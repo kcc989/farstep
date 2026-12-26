@@ -207,6 +207,8 @@ Usage limits: when a plan is used up, the turn ends with an error card that says
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
 thread keeps the failed turn and runs it again one minute after the reset, unless something else ran
 in between, `goOn` in the agent controls is off, or it did so 20 times with no turn that ended well.
+When the model or its plan failed (`otherModel` of the fault), the card has **Continue with another
+model**: it sets the thread's model (`SetThreadModel`) and then runs the failed turn (`ResumeThread`).
 
 Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script

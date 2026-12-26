@@ -83,6 +83,7 @@ export const optionName = (option: ModelOption) =>
 const Space = Schema.Struct({
   top: Schema.Number,
   bottom: Schema.Number,
+  left: Schema.Number,
   right: Schema.Number,
   minX: Schema.Number,
   maxX: Schema.Number,
@@ -134,11 +135,12 @@ const MeasureSpace = Command.make("farstep/MeasureMenuSpace", {}, () =>
   Effect.map(
     Renderer.Refs.use((refs) => refs.lookup(Trigger)),
     Option.map((trigger) => {
-      const { top, bottom, right } = trigger.getBoundingClientRect();
+      const { top, bottom, left, right } = trigger.getBoundingClientRect();
 
       const space = {
         top,
         bottom,
+        left,
         right,
         minX: 0,
         maxX: globalThis.innerWidth,
@@ -171,8 +173,9 @@ const MeasureSpace = Command.make("farstep/MeasureMenuSpace", {}, () =>
  * taller than that room. The side menu ends level with the menu's foot, so it
  * can also use the height beside the button when the menu opens below.
  *
- * The menu ends level with the button's right edge, moved by `shift` to stay in
- * view. The side menu goes left, else right, else opens inside the menu.
+ * The menu ends level with the button's right edge, or starts level with its left
+ * one (`fromLeft`), moved by `shift` to stay in view. The side menu goes left, else
+ * right, else opens inside the menu.
  */
 const Place = Schema.Struct({
   side: Schema.Literals(["above", "below"]),
@@ -182,10 +185,11 @@ const Place = Schema.Struct({
   more: Schema.Literals(["left", "right", "inside"]),
 });
 
-const placeOf = (space: typeof Space.Type): typeof Place.Type => {
+const placeOf = (space: typeof Space.Type, fromLeft: boolean): typeof Place.Type => {
   const above = space.top - space.minY;
   const below = space.maxY - space.bottom;
-  const left = Math.max(space.minX + GAP, Math.min(space.right, space.maxX - GAP) - WIDTH);
+  const end = fromLeft ? space.left + WIDTH : space.right;
+  const left = Math.max(space.minX + GAP, Math.min(end, space.maxX - GAP) - WIDTH);
   const right = left + WIDTH;
   const beside = SIDE_GAP + WIDTH + GAP;
 
@@ -216,6 +220,8 @@ export const ModelMenu = Html.component({
      * the model; null where there is none.
      */
     effort: Schema.NullOr(Schema.Struct({ current: Effort, levels: Schema.Array(Effort) })),
+    /** The words of a plain button in place of the picker, for a menu that does more than pick. */
+    button: Schema.optional(Schema.String),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -241,7 +247,7 @@ export const ModelMenu = Html.component({
             ),
           ),
     Measured: ($, { space }) =>
-      $.evolve({ open: true, side: null, place: placeOf(space) }).run(
+      $.evolve({ open: true, side: null, place: placeOf(space, $.props.button !== undefined) }).run(
         HtmlCommand.focus(Panel, () => Message.Focused(), { preventScroll: true }),
       ),
     Closed: ($) => $.evolve({ open: false, side: null }),
@@ -278,7 +284,9 @@ export const ModelMenu = Html.component({
     const front = props.options.slice(0, FRONT_MODELS);
     const more = props.options.slice(FRONT_MODELS);
 
-    const shown = currentOption === undefined ? "Choose a model" : modelName(currentOption.model);
+    const shown =
+      props.button ??
+      (currentOption === undefined ? "Choose a model" : modelName(currentOption.model));
 
     let shortcut = 0;
 
@@ -368,7 +376,7 @@ export const ModelMenu = Html.component({
     return h.div.class("model-menu").children(
       h.button
         .ref(Trigger)
-        .class("model-picker")
+        .class(props.button === undefined ? "model-picker" : "button button-small")
         .attr("type", "button")
         .attr("aria-label", props.ariaLabel)
         .attr("aria-haspopup", "menu")
@@ -376,7 +384,7 @@ export const ModelMenu = Html.component({
         .attr("title", shown)
         .on("click", Message.Toggled())
         .children(
-          h.span.class("model-picker-model").children(shown),
+          props.button ?? h.span.class("model-picker-model").children(shown),
           props.effort === null
             ? null
             : h.span.class("model-picker-effort").children(EFFORT_LABELS[props.effort.current]),

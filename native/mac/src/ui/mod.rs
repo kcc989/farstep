@@ -32,7 +32,7 @@ mod menu;
 mod merging;
 mod model_menu;
 mod models;
-mod notice;
+pub mod notice;
 mod page;
 pub mod parts;
 mod plugins;

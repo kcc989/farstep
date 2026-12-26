@@ -240,7 +240,7 @@ import {
   SlashItem,
   tokenOf,
 } from "../ui/Slash.ts";
-import { levelsFor, ModelMenu, modelOptions } from "./ModelMenu.ts";
+import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
 import {
@@ -329,6 +329,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
   PickedModel: { value: Schema.String },
+  /** Go on with the failed turn on this model. */
+  PickedOtherModel: { value: Schema.String },
   PickedEffort: { effort: Effort },
   FinishedAction: {},
   ClickedSignIn: {},
@@ -1199,40 +1201,69 @@ const workerCard = (
     );
 
 /** What failed and what to do. The error as the machine said it opens on demand. */
-const faultCard = (h: H, fault: Fault, times: number, again: boolean) =>
-  h.div
+const faultCard = (
+  h: H,
+  fault: Fault,
+  times: number,
+  again: boolean,
+  others: ReadonlyArray<ModelOption>,
+) => {
+  const tryAgain = again
+    ? h.button
+        .class("button button-small")
+        .attr("type", "button")
+        .on("click", ThreadPageMessage.ClickedTryAgain())
+        .children("Try again")
+    : null;
+
+  const offers = again && fault.otherModel === true && others.length > 0;
+
+  return h.div
     .class("fault")
     .attr("role", again ? "alert" : undefined)
     .children(
       icon(h, "info", 16, 2),
-      h.div
-        .class("fault-body")
-        .children(
-          h.div.class("fault-title").children(fault.title, times > 1 ? repeated(h, times) : null),
-          h.div
-            .class("fault-hint")
-            .children(
-              fault.resetsAt === undefined
-                ? fault.hint
-                : `It resets at ${clockOf(fault.resetsAt, Date.now())}. ${fault.hint}`,
-            ),
-          fault.detail === null
-            ? null
-            : h.details
-                .class("fault-detail")
-                .children(
-                  h.summary.children("Details", icon(h, "chevronRight", 12, 2.4)),
-                  h.pre.class("code").children(fault.detail),
-                ),
-        ),
-      again
-        ? h.button
-            .class("button button-small")
-            .attr("type", "button")
-            .on("click", ThreadPageMessage.ClickedTryAgain())
-            .children("Try again")
-        : null,
+      h.div.class("fault-body").children(
+        h.div.class("fault-title").children(fault.title, times > 1 ? repeated(h, times) : null),
+        h.div
+          .class("fault-hint")
+          .children(
+            fault.resetsAt === undefined
+              ? fault.hint
+              : `It resets at ${clockOf(fault.resetsAt, Date.now())}. ${fault.hint}`,
+          ),
+        fault.detail === null
+          ? null
+          : h.details
+              .class("fault-detail")
+              .children(
+                h.summary.children("Details", icon(h, "chevronRight", 12, 2.4)),
+                h.pre.class("code").children(fault.detail),
+              ),
+        offers
+          ? h.div.class("fault-actions").children(
+              ModelMenu(h, {
+                key: "fault-model",
+                props: {
+                  options: others,
+                  current: "",
+                  note: "The work goes on at once with the model that you pick.",
+                  ariaLabel: "Continue with another model",
+                  effort: null,
+                  button: "Continue with another model",
+                },
+                onEmit: {
+                  Picked: ({ value }) => ThreadPageMessage.PickedOtherModel({ value }),
+                  PickedEffort: () => undefined,
+                },
+              }),
+              tryAgain,
+            )
+          : null,
+      ),
+      offers ? null : tryAgain,
     );
+};
 
 const repeated = (h: H, times: number) =>
   h.span.class("notice-times").children(` · ${times} times`);
@@ -1248,6 +1279,8 @@ const noticeLine = (
   times: number,
   /** Nothing came after it and the thread does not work: a failed turn can run again. */
   last: boolean,
+  /** The models that a failed turn can go on with. */
+  others: ReadonlyArray<ModelOption>,
 ) => {
   if (entry.edit !== undefined)
     return AgentEditCard(h, {
@@ -1261,7 +1294,7 @@ const noticeLine = (
         .children(
           ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
         )
-    : faultCard(h, entry.fault, times, last && entry.fault.retry);
+    : faultCard(h, entry.fault, times, last && entry.fault.retry, others);
 };
 
 /** Whether the chat ends with an error that it can try again. */
@@ -2096,6 +2129,8 @@ type TurnUi = {
   readonly project: Project | null;
   /** A reviewer's thread (`takesMessages`): it is not answered, edited or forked. */
   readonly readOnly: boolean;
+  /** The models that a failed turn can go on with. */
+  readonly others: ReadonlyArray<ModelOption>;
 };
 
 /** Whether a message may be edited here: sent again, it has the name of the person who edits it. */
@@ -3900,6 +3935,7 @@ const transcript = (
             block.entry,
             block.times,
             block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
+            ui.others,
           );
         case "said":
           return h.div.class("bubble").children(block.text);
@@ -4101,6 +4137,21 @@ const warmWorkspace = (threadId: ThreadId) =>
     }),
   );
 
+/** `value` is an option of the model menu; "" is the project's own model. */
+const setThreadModel = (threadId: ThreadId, value: string, next: () => Msg) => {
+  const [credentialId = "", model = ""] = value.split("|");
+
+  return SetThreadModel.make({
+    threadId,
+    model: value === "" ? null : { credentialId: CredentialId.make(credentialId), model },
+  }).pipe(
+    Command.match({
+      onSuccess: next,
+      onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not change the model" }),
+    }),
+  );
+};
+
 /** Run the turn again that waits for a sign-in, or that ended with an error. */
 const resumeThread = (threadId: ThreadId, reason: string) =>
   ResumeThread.make({ threadId }).pipe(
@@ -4192,6 +4243,8 @@ type ChatUi = {
   /** For the tabs its pages have. */
   readonly project: Project | null;
   readonly working: boolean;
+  /** The models that a failed turn can go on with. */
+  readonly others: ReadonlyArray<ModelOption>;
 };
 
 /** Time, react, reply, copy and more: shown over a message on hover or focus. */
@@ -4423,7 +4476,9 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class(item.edit === undefined ? "msg-notice" : "msg")
-          .children(noticeLine(h, item, item.times, index === items.length - 1 && !ui.working));
+          .children(
+            noticeLine(h, item, item.times, index === items.length - 1 && !ui.working, ui.others),
+          );
       case "said":
         return h.div
           .key(item.id)
@@ -5344,21 +5399,13 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
-    PickedModel: ($, { value }) => {
-      const [credentialId = "", model = ""] = value.split("|");
-
-      return $.run(
-        SetThreadModel.make({
-          threadId: $.props.threadId,
-          model: value === "" ? null : { credentialId: CredentialId.make(credentialId), model },
-        }).pipe(
-          Command.match({
-            onSuccess: () => ThreadPageMessage.FinishedAction(),
-            onFailure: () => ThreadPageMessage.FailedSend({ reason: "Could not change the model" }),
-          }),
-        ),
-      );
-    },
+    PickedModel: ($, { value }) =>
+      $.run(setThreadModel($.props.threadId, value, () => ThreadPageMessage.FinishedAction())),
+    // The turn runs on the model that the thread has, so it waits for the new one.
+    PickedOtherModel: ($, { value }) =>
+      $.evolve({ notice: null }).run(
+        setThreadModel($.props.threadId, value, () => ThreadPageMessage.ClickedTryAgain()),
+      ),
     FinishedAction: ($) => $.model,
     Failed: ($, { reason }) => $.evolve({ notice: reason }),
     ClickedShare: ($) => $.evolve({ share: true, copied: null, menu: null }),
@@ -5665,6 +5712,13 @@ export const ThreadPageNoDeps = Html.component({
             ? undefined
             : credentials.find((item) => item.id === effective.credentialId);
 
+        const picker = modelOptions(modelSettings, credentials, effective);
+
+        // A reviewer's model is picked in the project's settings.
+        const others = readOnly
+          ? []
+          : picker.options.filter((option) => option.value !== picker.current);
+
         const rows = model.slashClosed
           ? []
           : rowsOf(
@@ -5905,6 +5959,7 @@ export const ThreadPageNoDeps = Html.component({
                                       me: me?.id ?? null,
                                       project,
                                       working: summary?.state === "Working",
+                                      others,
                                     },
                                     model.artifact,
                                   )
@@ -5921,6 +5976,7 @@ export const ThreadPageNoDeps = Html.component({
                                       me: me?.id ?? null,
                                       project,
                                       readOnly,
+                                      others,
                                     },
                                   )),
                               summary?.state === "Working" && !past

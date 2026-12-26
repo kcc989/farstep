@@ -4,6 +4,9 @@ import { isUsageLimit, resetOf } from "./UsageLimit.ts";
 const HOUR = 3_600_000;
 const NOW = 1_766_600_000_000;
 
+const ANTIGRAVITY =
+  "Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 3h41m2s. (response may be truncated).";
+
 const window = (label: string, usedPercent: number, hours: number) => ({
   label,
   usedPercent,
@@ -18,6 +21,7 @@ it.each([
     "The model call failed: You have hit your ChatGPT usage limit (plus plan). Try again in ~95 min.",
     true,
   ],
+  [ANTIGRAVITY, true],
   [
     "API Error: Server is temporarily limiting requests (not your usage limit) · Rate limited",
     false,
@@ -39,6 +43,10 @@ it("waits for the last of the used-up windows that count for the model", () => {
 
   expect(resetOf(error, windows, "claude-sonnet-5-6", NOW)).toBe(NOW + 30 * HOUR);
   expect(resetOf(error, windows, "claude-opus-5-6", NOW)).toBe(NOW + 90 * HOUR);
+});
+
+it("reads the time that Antigravity says", () => {
+  expect(resetOf(ANTIGRAVITY, [], "gemini", NOW)).toBe(NOW + 3 * HOUR + 41 * 60_000 + 2_000);
 });
 
 it("knows no time from a reading that is over, so nothing starts at once", () => {

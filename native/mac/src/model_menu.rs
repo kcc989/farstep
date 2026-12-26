@@ -4,14 +4,16 @@
 use rune::{Key, KeyEvent, Tx};
 
 use crate::app::{
-    State, effort_label, inherited_model, model_name, new_chat_current, new_chat_options, pick_new_chat_model,
-    set_thread_model,
+    State, effort_label, go_on_with, inherited_model, model_name, new_chat_current, new_chat_options,
+    pick_new_chat_model, set_thread_model,
 };
 use crate::beside::on_side;
 use crate::generated::contract::{Effort, ModelChoice};
 use crate::layer::Layer;
 use crate::models::{FRONT, Offer};
+use crate::reviews::takes_messages;
 use crate::ui::controls::{chat_effort, set_chat_effort};
+use crate::ui::notice::ends_with_fault;
 use crate::ui::parts::{options_with, thread_choice, thread_runs_on};
 
 /// The button that the menu opens on.
@@ -20,6 +22,8 @@ pub enum Place {
     Chat,
     Home,
     NewProject,
+    /// The card of an error: the failed turn goes on with the picked model.
+    Fault,
 }
 
 /// The lists that open beside the menu.
@@ -85,6 +89,8 @@ impl Rows {
 pub fn anchor(menu: &Menu) -> &'static str {
     match (menu.place, menu.right) {
         (Place::NewProject, _) => "new-project-model",
+        (Place::Fault, true) => "fault-model-right",
+        (Place::Fault, false) => "fault-model",
         (_, true) => "model-picker-right",
         (_, false) => "model-picker",
     }
@@ -100,6 +106,16 @@ pub fn toggle(s: &mut State, place: Place) {
         Some(_) => None,
         None => Some(Menu { place, right: s.right, side: None, mark: None, pointer: None }),
     };
+}
+
+/// The models that a failed turn of the thread on show can go on with. A reviewer's model is
+/// picked in the project's settings.
+pub fn other_models(s: &State) -> Vec<Offer> {
+    if !s.data.thread.as_ref().is_some_and(takes_messages) {
+        return Vec::new();
+    }
+    let (options, current) = options_with(s, thread_choice(s).or(inherited_model(s)));
+    options.into_iter().filter(|offer| offer.value != current).collect()
 }
 
 /// The menu's rows; `None` when what it was opened for is gone.
@@ -125,6 +141,14 @@ pub fn rows(s: &State, menu: &Menu) -> Option<Rows> {
             let current = crate::projects::current_model(s, form)?;
             let note = "The project's threads start on this model. Each can use another.";
             (new_chat_options(s), current, note.to_owned())
+        }
+        Place::Fault => {
+            // The turn can run again by itself while the menu is open.
+            if !ends_with_fault(&s.data.entries) {
+                return None;
+            }
+            let note = "The work goes on at once with the model that you pick.";
+            (other_models(s), String::new(), note.to_owned())
         }
     };
     let model = |offer: &Offer| Row {
@@ -169,9 +193,13 @@ pub fn act(s: &mut State, act: &Act) {
     let Some(menu) = s.model_menu.take() else { return };
     on_side(s, menu.right, |s| match (act, menu.place) {
         (Act::Effort(effort), _) => set_chat_effort(s, *effort),
-        (Act::Model(value), Place::Chat) => {
+        (Act::Model(value), Place::Chat | Place::Fault) => {
             if let Some((id, model)) = value.split_once('|') {
-                set_thread_model(s, Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() }));
+                let choice = ModelChoice { credential_id: id.to_owned(), model: model.to_owned() };
+                match menu.place {
+                    Place::Fault => go_on_with(s, choice),
+                    _ => set_thread_model(s, Some(choice)),
+                }
             }
         }
         (Act::Model(value), Place::Home) => pick_new_chat_model(s, value),

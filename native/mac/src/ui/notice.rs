@@ -8,6 +8,7 @@ use crate::app::{State, try_again};
 use crate::generated::contract::{AgentEditRef, Entry, Fault};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::model_menu::{Place, is_open, other_models, toggle as toggle_models};
 use crate::theme::sans;
 
 /// What a Notice entry says, and how many times in a row Farstep said it.
@@ -65,13 +66,28 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
             .on_press(toggle(key.clone()));
         col().w_full().items_start().child(head).children(open.then(|| col().w_full().pt(8.0).child(code(p, detail))))
     });
+    let again = (last && fault.retry)
+        .then(|| button(p, "Try again", false, 32.0).key(format!("again-{id}")).on_press(try_again));
+    let offers = again.is_some() && fault.other_model == Some(true) && !other_models(s).is_empty();
+    // With one button it stands at the right of the words, with two they stand under them.
+    let (under, beside) = if offers { (again, None) } else { (None, again) };
+    let actions = under.map(|again| {
+        let other = button(p, "Continue with another model", false, 32.0)
+            .gap(6.0)
+            .child(icon(&icons::CHEVRON_DOWN_W22, 12.0, p.ink.c()))
+            .key(s.at("fault-model"))
+            .expanded(is_open(s, Place::Fault))
+            .on_press(|s: &mut State| toggle_models(s, Place::Fault));
+        row().pt(12.0).gap(8.0).child(other).child(again)
+    });
     let body = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .child(label(format!("{}{times}", fault.title), sans(14.0, 21.0, 500.0), p.ink.c()).wrap().w_full())
         .child(label(said, hint, p.ink2.c()).wrap_anywhere().w_full().selectable(true))
-        .children(details);
+        .children(details)
+        .children(actions);
     row()
         .w_full()
         .py(12.0)
@@ -83,8 +99,5 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
         .border(1.0, p.line.c())
         .child(col().pt(2.5).child(icon(&icons::INFO_W2, 16.0, p.danger.c())))
         .child(body)
-        .children(
-            (last && fault.retry)
-                .then(|| button(p, "Try again", false, 32.0).key(format!("again-{id}")).on_press(try_again)),
-        )
+        .children(beside)
 }

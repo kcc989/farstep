@@ -92,8 +92,8 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
     let openers = main.split_off(models);
     let note = label(rows.note, sans(13.0, 18.85, 400.0), p.ink3.c()).wrap().pt(4.0).px(10.0).pb(6.0);
     let under = (!openers.is_empty()).then(|| divider(p));
-    // The dialog has its button at the left, the message boxes at the right.
-    let align = if menu.place == Place::NewProject { Align::Start } else { Align::End };
+    // The dialog and the card of an error have their button at the left, the message boxes at the right.
+    let align = if matches!(menu.place, Place::NewProject | Place::Fault) { Align::Start } else { Align::End };
     let menu_panel = panel(p, WIDTH)
         .child(list("model-menu-list", main))
         .children(under)

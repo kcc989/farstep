@@ -9720,6 +9720,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "otherModel": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -12639,6 +12642,9 @@
                                       ]
                                     }
                                   ]
+                                },
+                                "otherModel": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -15555,6 +15561,9 @@
                                     ]
                                   }
                                 ]
+                              },
+                              "otherModel": {
+                                "type": "boolean"
                               }
                             },
                             "required": [
