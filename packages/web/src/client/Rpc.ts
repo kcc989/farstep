@@ -977,30 +977,6 @@ export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
   },
 ) {}
 
-export const FastDecisionsTag = Query.Tag("fast-decisions");
-
-export class GetFastDecisions extends UiRpc.QueryService<GetFastDecisions>()(
-  "farstep/GetFastDecisions",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "GetFastDecisions",
-    tags: [FastDecisionsTag],
-    staleTime: "10 seconds",
-  },
-) {}
-
-export class SetFastDecision extends UiRpc.CommandService<SetFastDecision>()(
-  "farstep/SetFastDecision",
-  {
-    group: Api,
-    client: ApiClient,
-    tag: "SetFastDecision",
-    mode: "queue",
-    invalidates: () => [FastDecisionsTag],
-  },
-) {}
-
 export const ProviderModelsTag = Query.Tag("provider-models");
 
 /** The server keeps each provider's list, so the page reads it without asking the provider. */

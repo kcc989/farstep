@@ -28,7 +28,6 @@ mod edits;
 mod environment;
 mod explain;
 mod export;
-mod fast;
 mod files;
 mod first;
 mod generated;

@@ -67,13 +67,4 @@ In a project's chat you can also name the model for a new thread, such as "start
 
 You can also say it in the project chat, such as "use high effort by default" or "start a thread on Opus with max effort".
 
-## Let a small model take clear decisions
-
-**Settings > Models > Fast decisions** has two parts. Both are on, and you can turn each one off.
-
-- **Send clear messages straight to their thread**: in a project chat, a small model decides in less than a second where a clear message goes. The project chat still answers all that is not clear.
-- **Read the result when an agent gives no report**: the thread does not stop to ask you if the agent's last message is clear.
-
-Shared projects do not use this.
-
 To see what is left on each plan, open [Usage](/deploy/usage/).

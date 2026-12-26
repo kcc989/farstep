@@ -108,7 +108,7 @@ fn nav(p: &Palette, tabs: impl IntoIterator<Item = El>) -> El {
 type Entry = (&'static str, &'static str, Route);
 
 /// Each setting by its name, and by the names it had before.
-const INDEX: [Entry; 34] = [
+const INDEX: [Entry; 33] = [
     ("Appearance", "theme dark light system mode color", Route::General),
     ("How much of the work shows", "detail thinking steps verbose chats", Route::General),
     ("Suggest the next message", "suggestions chats", Route::General),
@@ -120,7 +120,6 @@ const INDEX: [Entry; 34] = [
     ("Memory", "remember forget facts topics", Route::Memory),
     ("Model accounts", "credentials claude chatgpt openrouter antigravity api key subscription", Route::Models),
     ("Model list", "default order picker", Route::Models),
-    ("Fast decisions", "system one small model routing report", Route::Models),
     ("How long agents think", "effort thinking reasoning", Route::Models),
     ("GitHub", "integrations repositories pull requests", Route::Tools),
     ("Linear", "integrations issues", Route::Tools),

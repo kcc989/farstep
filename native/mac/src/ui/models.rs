@@ -187,12 +187,5 @@ fn model_list(s: &State, p: &Palette) -> El {
 
 pub fn view(s: &State, p: &Palette) -> El {
     let first = [super::accounts::accounts(s, p), model_list(s, p)];
-    page(
-        "models-page",
-        first
-            .into_iter()
-            .chain(claude_chats(s, p))
-            .chain([super::controls::thinking(s, p)])
-            .chain(super::fast::section(s, p)),
-    )
+    page("models-page", first.into_iter().chain(claude_chats(s, p)).chain([super::controls::thinking(s, p)]))
 }
