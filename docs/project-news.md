@@ -41,7 +41,8 @@ words, the chat shows that the model did not reply.
 
 News can start work, and that work ends in news. So there are at most 12 such turns in an hour (the
 rest wait), and 40 with no message from a person in between. After that the reports in the chat and
-the notifications are all there is, until a person writes.
+the notifications are all there is, until a person writes. One such turn starts or continues 4
+threads at most, where a message of a person can start 20 (`routeLimit` in `lib/Routing.ts`).
 
 In a shared project the turn runs for the person whose work the thread does.
 

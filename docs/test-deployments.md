@@ -101,7 +101,8 @@ be in memory and `search_history` must find it. It deletes the accounts of the d
 runs only when it is named.
 
 The check `threads` uses it for four threads at the same time: one gets an error from the model, two
-report, and one fills its context and goes on in a new session. It runs only when it is named.
+report, and one fills its context and goes on in a new session. Then one message asks for one thread
+more than the limit: 20 must work at the same time and finish. It runs only when it is named.
 
 ## The test guard
 
