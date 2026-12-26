@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use crate::generated::contract::{
-    ChangeRequestState, CheckState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
-    ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
+    ChangeRequestState, CheckState, CheckSummary, InboxChange, InboxChangeTone, MergeRecord, Merges, Num, Review,
+    ThreadChange, ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
 };
 use crate::thread_menu::is_aside;
 
@@ -140,14 +140,30 @@ pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
     thread.state == ThreadState::ReadyForReview && !is_aside(thread) && has_open(thread) && !queued()
 }
 
-/// The thread has an answer to read and nothing to do (`isUnread`).
-pub fn is_unread(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
-    let queued = merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
-    thread.unread.is_some()
-        && matches!(thread.state, ThreadState::Idle | ThreadState::ReadyForReview)
-        && thread.reminder.is_none()
-        && !is_for_review(thread, merges)
-        && !queued
+/// The thread has an answer to read, whatever else it needs (`isUnread`).
+pub fn is_unread(thread: &ThreadSummary) -> bool {
+    thread.unread.is_some() && thread.state != ThreadState::Working && !is_aside(thread)
+}
+
+/// The merge of one change of a thread, while Farstep still has its record (`recordOf`).
+pub fn record_of<'a>(
+    merges: Option<&'a Merges>,
+    thread: &ThreadSummary,
+    change: &ThreadChange,
+) -> Option<&'a MergeRecord> {
+    let merged = |one: &ThreadChange| one.state == ChangeRequestState::Merged;
+    if !merged(change) {
+        return None;
+    }
+    let same = |repository: &str| repository.eq_ignore_ascii_case(&change.repository);
+    // An older record does not name its change, so it counts only when there is one to choose from.
+    let changes = of(thread);
+    let all = changes.iter().chain(earlier_of(thread));
+    let alone = all.filter(|one| merged(one) && same(&one.repository)).count() == 1;
+    merges?.records.iter().find(|record| {
+        let its = record.change.as_ref().map_or(alone, |name| *name == key(change));
+        record.thread_id == thread.id && same(&record.repository) && its
+    })
 }
 
 /// The reviews of a thread's open changes.

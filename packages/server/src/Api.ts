@@ -4981,7 +4981,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       return {
         items,
-        unread: Inbox.unreadOf(sources),
+        unread: Inbox.unreadOf(sources, items),
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
       };
@@ -4989,6 +4989,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** For the history of the caller's inbox. What they did holds, also when this fails. */
     const acted = (act: Inbox.Act) => owner().actedOnInbox(act).pipe(Effect.ignore);
+
+    /** A person who merges or resolves a thread needs no news of its last answer. */
+    const dealtWith = (stub: ReturnType<typeof threads.getByName>) =>
+      stub.markRead(Date.now()).pipe(Effect.ignore);
 
     const inboxHistory = Effect.gen(function* () {
       const [{ own, shared }, ended] = yield* Effect.all([openProjects, owner().inboxEnded()], {
@@ -5453,6 +5457,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(
+              Effect.tap(({ stub }) => (payload.resolved ? dealtWith(stub) : Effect.void)),
               Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
               Effect.tap(() =>
                 payload.resolved
@@ -5524,11 +5529,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+              const { stub: thread, summary } = yield* threadOf(payload.threadId);
               const stub = yield* projectOf(summary.projectId);
               const problem = yield* stub.pressMerge(summary.id, (yield* teamAuthor) ?? null);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              yield* dealtWith(thread);
             }),
 
           GetMerges: (payload) =>
@@ -5573,7 +5580,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           QueueMerge: (payload) =>
             Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+              const { stub: thread, summary } = yield* threadOf(payload.threadId);
               const stub = yield* projectOf(summary.projectId);
 
               if (payload.on) {
@@ -5588,6 +5595,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
 
+                yield* dealtWith(thread);
                 yield* acted({ id: `thread:${summary.id}`, how: "You chose to merge it." });
               } else yield* stub.leaveQueue(summary.id);
 

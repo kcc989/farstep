@@ -4,13 +4,13 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::merging::{Actions, card_actions};
+use super::merging::{Actions, allowed, card_actions};
 use super::parts::{elevate, icon, label};
 use super::reviews;
-use crate::app::State;
+use crate::app::{State, ago};
 use crate::changes;
 use crate::generated::color::{Rgba, Shadow};
-use crate::generated::contract::{CheckState, ThreadChange, ThreadSummary};
+use crate::generated::contract::{CheckState, MergeRecordAfter, ThreadChange, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reviews::CHECKS;
@@ -100,6 +100,21 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
     ))
 }
 
+/// Who or what allowed the merge of a change, and how the default branch is after it (`mergedLine`).
+fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Option<El> {
+    let record = changes::record_of(s.data.merges.as_ref(), thread, change)?;
+    let after = match record.after {
+        MergeRecordAfter::Pending => ", checks run",
+        MergeRecordAfter::Passed => ", checks passed",
+        MergeRecordAfter::Failed => ", checks failed",
+        MergeRecordAfter::Unknown => "",
+    };
+    let when = ago(record.at.0, s.now);
+    let past = if when == "now" { "" } else { " ago" };
+    let text = format!("{}{after} · {when}{past}", allowed(&record.allowed));
+    Some(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap())
+}
+
 /// `.pr-card`: a change that the thread works on.
 fn card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, alone: bool) -> El {
     let own = |repository: &Option<Option<String>>| {
@@ -122,6 +137,7 @@ fn card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
         .child(head(p, thread, change, alone))
         .children(alone.then(|| reviews::card_title(s, p, thread)))
         .children(reviews::stats(p, change))
+        .children(merged_line(s, p, thread, change))
         .children(card_actions(s, p, thread, actions))
         .children(check_list(s, p, change, &checks))
         .children(reviews::findings(s, p, thread, change))
@@ -136,6 +152,7 @@ fn earlier_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     let card = surface(p)
         .child(head(p, thread, change, alone))
         .children(reviews::stats(p, change))
+        .children(merged_line(s, p, thread, change))
         .children(super::review::opener_of_earlier(s, p, thread, change))
         .children(reviews::checked_by(s, p, thread, change))
         .children(change.url.as_ref().map(|url| host_link(s, p, url)));

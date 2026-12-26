@@ -58,8 +58,13 @@ file is silent, the Claude Code Projects design applies.
 - **Unread**: `unread` on the summary is the time of an answer that nobody read. The end of a worker's
   turn sets it, but not a turn that only answered in the project chat, or with an emoji. An app that
   shows the thread in the window in front takes it away (`read` of `WarmThread`), and so does a
-  message of a person. It is one mark for all people of a shared project. A thread that has only this
-  (`isUnread`) is under "Unread messages" in the Threads panel, and not under Idle.
+  message of a person, or their press to merge or resolve it. It is one mark for all people of a shared
+  project. It is apart from the group (`isUnread`): a thread for review or one that asks something shows
+  the mark on its row. One that needs nothing is under "Unread messages" in the Threads panel, also when
+  it is Resolved because its change merged by itself.
+- The Threads panel has each thread once, whatever number of pull requests it has. How a change was
+  merged (`MergeRecord`) is on its card in the thread's Pull requests tab (`recordOf`). Only a merge
+  that broke the default branch has a row of its own, because it waits for the person.
 
 ## Inbox
 
@@ -91,7 +96,8 @@ permission, and it does not count as a no of the person. A new kind of question 
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
-  history and no Later, and a gray number beside the blue one. Older apps do not see them.
+  history and no Later. A thread that has an item is not in that list: the item says `unread`. The gray
+  number beside the blue one counts both. Older apps do not see them.
 - Each item says what the person can do (`asks`), and has a button that does it or that goes to the
   place. A press opens the thread anew at its end, with the message box ready, also when it is
   open beside the list already.

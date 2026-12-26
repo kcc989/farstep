@@ -2603,6 +2603,28 @@ button.model-picker {
   color: var(--ink);
 }
 
+.rail-group-fold .unread-dot {
+  margin-left: auto;
+}
+
+/* Gray is to read, blue is to do: the colors of the numbers on the tab. */
+.unread-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  align-self: center;
+  border-radius: var(--pill);
+  background: var(--ink-3);
+}
+
+.unread-dot.action {
+  background: var(--signal);
+}
+
+.rail-thread-unread .rail-thread-title {
+  font-weight: 600;
+}
+
 .rail-thread {
   position: relative;
   display: flex;

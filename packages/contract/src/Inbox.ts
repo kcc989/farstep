@@ -86,6 +86,8 @@ export const InboxItem = Schema.Struct({
   threads: Schema.Number,
   /** The person put it away: it is not counted. Also true for a dismissed item. */
   later: Schema.Boolean,
+  /** Nobody has read the answer of its thread yet. Missing: it is read. */
+  unread: Schema.optionalKey(Schema.Boolean),
   /** The person dismissed it, and it is in the history. What waited for them still waits. */
   dismissed: Schema.optionalKey(
     Schema.Struct({
@@ -99,7 +101,7 @@ export const InboxItem = Schema.Struct({
 
 export type InboxItem = typeof InboxItem.Type;
 
-/** An answer that nobody read yet, of a thread that needs nothing else from a person. */
+/** An answer that nobody read yet, of a thread that has no item of its own. */
 export const InboxUnread = Schema.Struct({
   projectId: ProjectId,
   threadId: ThreadId,
@@ -116,8 +118,8 @@ export const Inbox = Schema.Struct({
   /** In the order to show them: group by group, the newest first. */
   items: Schema.Array(InboxItem),
   /**
-   * Answers to read, the newest first. They ask for nothing, so they are no items: no number counts
-   * them, and they have no history. Missing on an older deployment.
+   * Answers to read, the newest first. They ask for nothing, so they are no items: the number of
+   * what needs the person leaves them out, and they have no history. Missing on an older deployment.
    */
   unread: Schema.optionalKey(Schema.Array(InboxUnread)),
   /** Threads that work now, and in how many projects. */
@@ -159,12 +161,13 @@ export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
   !queue.some((item) => item.threadId === thread.id);
 
 /**
- * The thread has an answer to read and nothing to do. One that needs the person for another reason
- * is in the lists with that.
+ * The thread has an answer to read. That says nothing about what else it needs: a change for review
+ * is unread too, and so is a thread that closed when its change merged by itself. While the agent
+ * works, a newer answer is on its way.
  */
-export const isUnread = (thread: ThreadSummary, queue: Merges["queue"]) =>
-  thread.unread !== undefined &&
-  (thread.state === "Idle" || thread.state === "ReadyForReview") &&
-  thread.reminder === undefined &&
-  !isForReview(thread, queue) &&
-  !queue.some((item) => item.threadId === thread.id);
+export const isUnread = (thread: ThreadSummary) =>
+  thread.unread !== undefined && thread.state !== "Working" && !isAside(thread);
+
+/** The gray number on the Inbox row: answers to read, also those of threads that need the person. */
+export const unreadCount = ({ items, unread = [] }: Pick<Inbox, "items" | "unread">) =>
+  unread.length + items.filter((item) => item.unread === true && !item.later).length;

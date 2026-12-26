@@ -15,7 +15,7 @@ import {
   reviewLabel,
   runsAbout,
 } from "@farstep/contract/ReviewAgent";
-import { EMPTY_MERGES } from "@farstep/contract/Merge";
+import { EMPTY_MERGES, type MergeRecord, recordLabel, recordOf } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
@@ -2793,6 +2793,25 @@ const changeStats = (h: H, change: ThreadChange) =>
           h.span.class("change-del").children(`−${change.deletions}`),
         );
 
+/** Who or what allowed the merge of a change, and how the default branch is after it. */
+const mergedLine = (
+  h: H,
+  summary: ThreadSummary,
+  change: ThreadChange,
+  records: ReadonlyArray<MergeRecord>,
+  now: number,
+) => {
+  const record = recordOf(records, summary, change);
+
+  if (record === undefined) return null;
+
+  const when = ago(record.at, now);
+
+  return h.div
+    .class("change-base")
+    .children(`${recordLabel(record)} · ${when}${when === "now" ? "" : " ago"}`);
+};
+
 /** Where the card of a change is. */
 interface CardPlace {
   /** The reviewer whose thread is on show; null: the thread that made the change is. */
@@ -2810,8 +2829,10 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
+  records: ReadonlyArray<MergeRecord>,
   reviewing: boolean,
   at: CardPlace,
+  now: number,
 ) => {
   const changes = changesOf(summary);
   const alone = changes.length === 1;
@@ -2842,6 +2863,7 @@ const changeCard = (
             )
         : null,
       changeStats(h, change),
+      mergedLine(h, summary, change, records, now),
       h.div.class("pr-card-actions").children(
         alone && open ? mergeButton(h, summary, reviewing, "rail") : null,
         at.reviewer === null
@@ -2927,11 +2949,16 @@ const changeCards = (
   h: H,
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
+  records: ReadonlyArray<MergeRecord>,
   reviewing: boolean,
   at: CardPlace,
+  now: number,
 ) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, reviewing, at));
+
+  const cards = changes.map((change) =>
+    changeCard(h, summary, change, checks, records, reviewing, at, now),
+  );
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2952,6 +2979,7 @@ const earlierCard = (
   h: H,
   summary: ThreadSummary,
   change: ThreadChange,
+  records: ReadonlyArray<MergeRecord>,
   reviews: ReadonlyArray<Review>,
   at: CardPlace,
   now: number,
@@ -2980,6 +3008,7 @@ const earlierCard = (
           h.span.children(changeWord(summary, change)),
         ),
       changeStats(h, change),
+      mergedLine(h, summary, change, records, now),
       key === ""
         ? null
         : h.div.class("pr-card-actions").children(
@@ -3032,6 +3061,7 @@ const pullsPage = (
   h: H,
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
+  records: ReadonlyArray<MergeRecord>,
   reviews: ReadonlyArray<Review>,
   at: CardPlace,
   now: number,
@@ -3043,14 +3073,14 @@ const pullsPage = (
     .class("thread-main thread-pulls")
     .children(
       h.div.class("pulls-column").children(
-        changeCards(h, summary, checks, isInReview(summary, reviews, now), at),
+        changeCards(h, summary, checks, records, isInReview(summary, reviews, now), at, now),
         earlier.length === 0
           ? null
           : h.h2
               .key("earlier")
               .class("pulls-label")
               .children(`Earlier ${pullsName(earlier).toLowerCase()}`),
-        earlier.map((change) => earlierCard(h, summary, change, reviews, at, now)),
+        earlier.map((change) => earlierCard(h, summary, change, records, reviews, at, now)),
       ),
     );
 };
@@ -4726,10 +4756,11 @@ export const ThreadPageNoDeps = Html.component({
           : { projectId: ProjectId.make(props.projectId), commits };
       },
     },
-    // For the number on the Threads tab.
+    // For the number on the Threads tab, and for how a pull request was merged.
     merges: {
       query: GetMerges,
-      args: ({ props, queries }) =>
+      args: ({ model, props, queries }) =>
+        model.pulls ||
         AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
           ({ id, kind }) => id === props.threadId && kind === "orchestrator",
         )
@@ -5798,7 +5829,7 @@ export const ThreadPageNoDeps = Html.component({
                         full: model.panelFull,
                         counts: {
                           waiting: needYou(threads, merges),
-                          unread: unreadIn(threads, merges),
+                          unread: unreadIn(threads),
                         },
                         over:
                           split === null ? null : { projectId: h.props.projectId, threadId: split },
@@ -5828,7 +5859,7 @@ export const ThreadPageNoDeps = Html.component({
               )
               .children(
                 pulls && summary !== null
-                  ? pullsPage(h, original ?? summary, checks, reviews, place, now)
+                  ? pullsPage(h, original ?? summary, checks, merges.records, reviews, place, now)
                   : h.div.class("thread-main").children(
                       readOnly
                         ? runBar(h, {

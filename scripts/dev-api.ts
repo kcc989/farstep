@@ -2621,6 +2621,8 @@ addThread(
 /** One thread that changed two repositories, on two hosts. */
 const both = withChanges(
   summary("thr_two", "Rename the notes endpoint", "ReadyForReview", 4, {
+    // It needs a merge, and its answer is unread too.
+    unread: now - 4 * MINUTE,
     branch: "farstep/rename-notes-endpoint",
   }),
   [
@@ -2934,6 +2936,51 @@ unreadThread(
   "Keep the fonts on your own server. It saves one connection, and the first page shows its text 200 ms sooner.",
 );
 
+/** A thread with two merged pull requests. It closed by itself before anyone read its answer. */
+const merged = (number: number, branch: string, insertions: number) => ({
+  repository: "kcc989/farstep",
+  branch: `farstep/${branch}`,
+  base: "main",
+  head: `${number}c0de7a0b3e5d6c7f8091a2b3c4d5e6f7081920`,
+  commits: 2,
+  files: 3,
+  insertions,
+  deletions: 9,
+  state: "merged" as const,
+  url: `https://github.com/kcc989/farstep/pull/${number}`,
+});
+
+addThread(
+  withChanges(
+    summary("thr_keys", "Show the keyboard shortcuts", "Resolved", 21, {
+      unread: now - 21 * MINUTE,
+      earlier: [merged(7, "shortcuts", 84)],
+      report: {
+        outcome: "done",
+        summary: "Press ? to see all shortcuts. They are in the menu too.",
+        branch: null,
+        prUrl: null,
+        testsPassed: null,
+        testsFailed: null,
+        failureCause: null,
+      },
+    }),
+    [merged(10, "shortcuts-menu", 31)],
+  ),
+  [
+    Entry.cases.User.make({
+      id: "keys1",
+      at: now - 90 * MINUTE,
+      text: "Show the keyboard shortcuts in the app.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "keys2",
+      at: now - 21 * MINUTE,
+      text: "Press ? to see all shortcuts. They are in the menu too.",
+    }),
+  ],
+);
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
@@ -2952,6 +2999,9 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
 
     if (before.kind === "worker" && before.state === "Working" && state === "Idle")
       thread.summary = { ...thread.summary, unread: Date.now() };
+
+    // Only a person resolves a thread here.
+    if (state === "Resolved") thread.summary = asRead(thread.summary, Date.now());
 
     yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
   });
@@ -3349,6 +3399,23 @@ const sampleMerges = (key: string): Merges => {
       },
     ],
     records: [
+      ...[
+        { number: 10, minutes: 20, allowed: MergeAllowed.cases.Rule.make({}) },
+        { number: 7, minutes: 70, allowed: MergeAllowed.cases.Person.make({ by: null }) },
+      ].map(({ allowed, minutes, number }) => ({
+        id: `merge-keys-${number}`,
+        threadId: ThreadId.make("thr_keys"),
+        title: "Show the keyboard shortcuts",
+        repository: "kcc989/farstep",
+        change: `https://github.com/kcc989/farstep/pull/${number}`,
+        commit: `${number}ef44c2`,
+        allowed,
+        at: now - minutes * MINUTE,
+        after: "passed" as const,
+        problem: null,
+        revertThreadId: null,
+        dismissed: false,
+      })),
       {
         id: "merge-2",
         threadId: ThreadId.make("thr_csv"),
@@ -4407,7 +4474,11 @@ const sendMessage = (
 
 const queueMerge = (threadId: ThreadId, on: boolean, note = "Waits for its place") =>
   Effect.gen(function* () {
-    const { summary: thread } = yield* threadOf(threadId);
+    const known = yield* threadOf(threadId);
+    const { summary: thread } = known;
+
+    if (on) known.summary = asRead(thread, Date.now());
+
     const all = mergesOf(thread.projectId);
     const repository = thread.change?.repository ?? "kcc989/farstep";
     const others = all.queue.filter((item) => item.threadId !== threadId);
@@ -4611,7 +4682,7 @@ const handlers = Api.toLayer({
 
       return {
         items,
-        unread: Inbox.unreadOf(sources),
+        unread: Inbox.unreadOf(sources, items),
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
       };

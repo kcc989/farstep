@@ -3576,7 +3576,7 @@ This project is shared, so it has no general memory: use only the project scope,
               threads: all.filter(
                 (thread) =>
                   shown.has(thread.id) ||
-                  isUnread(thread, queue) ||
+                  isUnread(thread) ||
                   thread.state === "WaitingOnYou" ||
                   thread.reminder?.due === true,
               ),

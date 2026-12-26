@@ -146,6 +146,12 @@ pub fn unread(s: &State) -> Vec<&InboxUnread> {
     s.inbox.now.iter().flat_map(|now| now.unread.iter().flatten()).filter(|one| !gone(one)).collect()
 }
 
+/// The gray number on the Inbox row: answers to read, also those of threads that need the person
+/// (`unreadCount`).
+pub fn unread_count(s: &State) -> usize {
+    unread(s).len() + items(s).iter().filter(|item| item.unread == Some(true) && !item.later).count()
+}
+
 /// What `answered` and `failed` know an unread answer by.
 pub fn unread_key(thread_id: &str, at: Num) -> (String, String) {
     (format!("unread:{thread_id}"), at.0.to_string())
