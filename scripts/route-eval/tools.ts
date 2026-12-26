@@ -12,6 +12,7 @@ import {
   threadPage,
 } from "../../packages/server/src/lib/Routing.ts";
 import { THREADS, type ThreadFixture } from "./cases.ts";
+import { type MergeCall, type Merges, mergeTool } from "./merging.ts";
 import { ThreadId } from "@farstep/contract/Ids";
 
 /**
@@ -78,6 +79,8 @@ export interface Answer {
   readonly handoff: Handoff | null;
   /** What it changed. A stop of a thread that does no work changes nothing. */
   readonly controls: ReadonlyArray<Control>;
+  /** What it asked of the merge tools. */
+  readonly merging?: MergeCall | null;
 }
 
 /** One call of a turn with its answer. */
@@ -108,7 +111,13 @@ export interface Caller {
   readonly busy?: string | undefined;
   /** What `thread_read` shows of a thread's messages, by its id. */
   readonly said?: Readonly<Record<string, string>> | undefined;
+  /** Threads of this case beside the fixed ones. */
+  readonly threads?: ReadonlyArray<ThreadFixture> | undefined;
+  /** What the owner's words allow about merges. Missing: the merge tools do not answer. */
+  readonly merges?: Merges | undefined;
 }
+
+const threadsOf = ({ threads = [] }: Caller) => [...THREADS, ...threads];
 
 type State = (typeof THREADS)[number]["state"];
 
@@ -136,12 +145,13 @@ const ACTIONS = [
 
 /** `thread_update`, answered as the server does (updateThread in lib/ProjectMcp.ts). */
 const updated = (
+  threads: ReadonlyArray<ThreadFixture>,
   id: string,
   wanted: string,
   title: string,
   waiting: ReadonlyArray<string>,
 ): Answer => {
-  const thread = THREADS.find((item) => item.id === id);
+  const thread = threads.find((item) => item.id === id);
   const act = ACTIONS.find(({ action }) => action === wanted);
 
   if (thread === undefined) return failed(`This project has no worker thread with the id ${id}.`);
@@ -188,6 +198,7 @@ export const answer = (
   args: Schema.JsonObject,
   earlier: ReadonlyArray<Answer>,
 ): Answer => {
+  const threads = threadsOf(caller);
   const text = (key: string) => String(args[key] ?? "").trim();
   const before = earlier.flatMap(({ handoff }) => (handoff === null ? [] : [handoff]));
 
@@ -222,6 +233,12 @@ export const answer = (
       : said(reply, handoff);
   };
 
+  if (caller.merges !== undefined) {
+    const reply = mergeTool(caller.merges, threads, name, args, Date.now());
+
+    if (reply !== null) return { ...reply, handoff: null, controls: [] };
+  }
+
   if (name === "start_thread") {
     const title = text("title");
 
@@ -247,7 +264,7 @@ export const answer = (
 
     if ("isError" in message) return message;
 
-    if (question && THREADS.some((thread) => thread.id === to && thread.state === "Resolved"))
+    if (question && threads.some((thread) => thread.id === to && thread.state === "Resolved"))
       return failed("Not sent: the thread is resolved. Answer the owner yourself.");
 
     if (question && caller.busy === to)
@@ -255,7 +272,7 @@ export const answer = (
         "Not sent: the thread cannot read a message before its present step or turn ends. Answer the owner yourself, from its report and thread_read",
       );
 
-    return THREADS.some((thread) => thread.id === to) ||
+    return threads.some((thread) => thread.id === to) ||
       (caller.kind === "worker" && to === "project")
       ? take(
           { tool: name, to, title: "", ...message },
@@ -269,10 +286,10 @@ export const answer = (
   }
 
   if (name === "thread_list")
-    return said(threadPage(summariesOf(THREADS), text("query"), Number(args["page"] ?? 1)));
+    return said(threadPage(summariesOf(threads), text("query"), Number(args["page"] ?? 1)));
 
   if (name === "thread_read") {
-    const thread = THREADS.find((item) => item.id === text("threadId"));
+    const thread = threads.find((item) => item.id === text("threadId"));
 
     return thread === undefined
       ? failed("This project has no thread with that id.")
@@ -290,7 +307,13 @@ export const answer = (
       .flatMap(({ controls }) => controls)
       .filter((control) => control.to === id && control.action === "stop").length;
 
-    return updated(id, text("action"), text("title"), (caller.waiting?.[id] ?? []).slice(stops));
+    return updated(
+      threads,
+      id,
+      text("action"),
+      text("title"),
+      (caller.waiting?.[id] ?? []).slice(stops),
+    );
   }
 
   if (name === ASK_TOOL)

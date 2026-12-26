@@ -1,3 +1,6 @@
+import { MERGE_CASES } from "./merges.ts";
+import type { Merges } from "./merging.ts";
+
 /**
  * Labeled cases for the routing eval (scripts/route-eval.ts). Each case is one
  * turn of the project chat or of a worker thread, with the routing a careful
@@ -189,6 +192,10 @@ interface Common {
   /** Words (case ignored) each must appear in some handoff text: task or message. */
   readonly mustMention?: ReadonlyArray<string>;
   readonly note?: string;
+  /** Threads of this case only, beside the fixed ones. */
+  readonly threads?: ReadonlyArray<ThreadFixture>;
+  /** What the owner's words allow about merges (merges.ts). Omitted: merge calls are not judged. */
+  readonly merges?: Merges;
 }
 
 /** `ask`: the message is a question that a thread answers, so its call must say so. */
@@ -202,7 +209,8 @@ export interface OrchestratorCase extends Common {
     | "split"
     | "from-thread"
     | "coordinate"
-    | "older";
+    | "older"
+    | "merge";
   readonly message: string;
   /**
    * The asks of a message that holds several. Each thread gets the whole message, so only the
@@ -223,7 +231,7 @@ export interface OrchestratorCase extends Common {
 
 export interface WorkerCase extends Common {
   readonly kind: "worker";
-  readonly category: "worker-message";
+  readonly category: "worker-message" | "merge";
   /** The thread this worker is. */
   readonly self: `thr_${string}`;
   /** The task, then what the worker did, as its own notes. */
@@ -298,6 +306,7 @@ const OLDER_CASES: ReadonlyArray<Case> = [
 
 export const CASES: ReadonlyArray<Case> = [
   ...(OLDER === 0 ? [] : OLDER_CASES),
+  ...MERGE_CASES,
 
   /* ---------- answer directly ---------- */
   o({
