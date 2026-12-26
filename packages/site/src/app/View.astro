@@ -178,7 +178,37 @@ const tabs = [
           label="Share or export"
           tip="Share a read-only link, or export the conversation."
         />
-        <Tip icon="more" label="More actions" tip="Rename, export or delete." />
+        {parts ? (
+          <div class="thread-menu-anchor">
+            <button
+              class="icon-button thread-more"
+              type="button"
+              aria-label="More thread actions"
+              aria-haspopup="menu"
+              aria-expanded="false"
+              data-picker
+            >
+              <Icon name="more" size={17} />
+            </button>
+            <div class="msg-menu thread-menu" role="menu" hidden>
+              <button class="msg-menu-item" type="button" role="menuitem" data-part="browser">
+                <Icon name="globe" size={15} />
+                Open browser
+              </button>
+              <button
+                class="msg-menu-item"
+                type="button"
+                role="menuitem"
+                data-tip="Give the thread another name."
+              >
+                <Icon name="pen" size={15} />
+                Rename
+              </button>
+            </div>
+          </div>
+        ) : (
+          <Tip icon="more" label="More actions" tip="Rename, export or delete." />
+        )}
         {parts &&
           (["hide", "show"] as const).map((action) => (
             <button
@@ -208,7 +238,10 @@ const tabs = [
           <slot name="dock" />
         </div>
         <div class="composer-floor">
-          <Dock placeholder={kind === "thread" ? "Reply to this thread" : `Message ${title}`} />
+          <Dock
+            placeholder={kind === "thread" ? "Reply to this thread" : `Message ${title}`}
+            effort={kind !== "project"}
+          />
         </div>
       </div>
     </div>
