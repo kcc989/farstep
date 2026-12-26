@@ -17,6 +17,9 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 
 - `bun install` once, then `bun run check`: format, lint, types, stack and tests. It takes about
   20 seconds, and CI runs the same.
+- `bun scripts/local-server.ts check` starts the real server on this machine and sends it a message:
+  about 25 seconds, no account, no cost. Run it after a change of `packages/server`. CI runs it too.
+  The unit tests do not start `Thread.ts`, `Project.ts` or `Api.ts`, so they pass when no agent can answer.
 - While you work, run one test file: `bunx vitest run packages/server/src/lib/ToolSearch.test.ts`.
 - Test files share their workers (`vitest.config.ts`), so a test must not leave a change behind. One
   that stubs a global, `process.env`, a module or the clock gets a worker of its own.
@@ -28,7 +31,10 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 
 ## See your change
 
-- Web and API with sample data, no account needed: run
+- The real server and web app, with a model that follows a script: `bun scripts/local-server.ts`
+  prints the address and the token (`docs/local-server.md`). Use it for what the server or an agent
+  does. It has no workspaces.
+- Web and API with sample data for each screen, but no agents: run
   `FARSTEP_DEV_TOKEN=devtoken bun scripts/dev-api.ts`, then
   `VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite`.
 - The Mac app runs on Linux with no display. In `native/mac`: `cargo run -- --scene chat --snap

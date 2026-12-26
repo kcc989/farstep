@@ -1,10 +1,11 @@
 // A model with a script, for the check `busy` of scripts/acceptance.ts: in Gemini's format for
 // Antigravity, and in OpenRouter's for our own agent. The first runs in the workspace (`serveBeside`).
 // The second runs in the server of a test deployment (`answerHere`), because our
-// own agent asks its model from there: scripts/test-deploy.ts puts this file into pi-ai for the deploy.
+// own agent asks its model from there: scripts/stand-in.ts puts this file into pi-ai. The local server
+// (scripts/local-server.ts) uses it too.
 //
 // "HOLD <seconds>" waits for a command. "SAY <word>" gets the answer ANSWER-<word>, and the
-// output of the command gets GOT-RESULT.
+// output of the command gets GOT-RESULT. The message of the check `smoke` gets the text it asks for.
 
 const PORT = 8787;
 
@@ -34,7 +35,9 @@ const lines = (events) => events.map((event) => `data: ${JSON.stringify(event)}\
 
 const openrouter = (asked) => {
   const hasShell = asked.tools?.some((tool) => tool.function?.name === "bash");
-  const does = hasShell ? answer(heardIn(asked.messages, "assistant")) : { text: "Stand-in" };
+  const heard = heardIn(asked.messages, "assistant");
+  const exact = /Reply with this exact text and nothing else: ([\w-]+)/.exec(heard)?.[1];
+  const does = hasShell ? answer(heard) : { text: exact ?? "Stand-in" };
 
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
 
@@ -156,8 +159,13 @@ export const serveBeside = async () => {
 
 let here = false;
 
-/** In the server: what goes to OpenRouter's models is answered here, and all else goes on. */
-export const answerHere = () => {
+const OPENROUTER = "https://openrouter.ai/api/v1/";
+
+/**
+ * In the server: what goes to OpenRouter's models is answered here, and all else goes on. With a
+ * key, only for requests that have it, and the check of the key is answered too.
+ */
+export const answerHere = (key = null) => {
   if (here) return;
 
   here = true;
@@ -167,8 +175,13 @@ export const answerHere = () => {
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
 
-    if (request.url !== "https://openrouter.ai/api/v1/chat/completions") return send(input, init);
+    if (key !== null && request.headers.get("authorization") !== `Bearer ${key}`)
+      return send(input, init);
 
-    return openrouter(await request.json());
+    if (request.url === `${OPENROUTER}chat/completions`) return openrouter(await request.json());
+
+    if (key !== null && request.url === `${OPENROUTER}key`) return Response.json({ data: {} });
+
+    return send(input, init);
   };
 };

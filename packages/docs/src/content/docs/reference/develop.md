@@ -23,10 +23,17 @@ VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
 
 Open the address that Vite prints, and sign in with the device token `dev`.
 
+To run the real server in place of the sample one, use this. It needs no account and costs nothing: a model that follows a script gives the answers. It prints the address and the token to sign in with. It has no workspaces, so agents cannot run commands there.
+
+```sh
+bun scripts/local-server.ts
+```
+
 Before you open a pull request, run every check:
 
 ```sh
 bun run check
+bun scripts/local-server.ts check
 ```
 
 ## Where things are

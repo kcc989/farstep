@@ -2,7 +2,8 @@
 
 After each deploy of stage prod, CI sends one real message per signed-in provider
 and fails the run when a chat does not answer. It is `bun scripts/acceptance.ts smoke`,
-through the same RPC contract as every client.
+through the same RPC contract as every client. Before the deploy, the same check runs on a server in
+the CI job itself ([local-server.md](local-server.md)).
 
 ## What one check does
 

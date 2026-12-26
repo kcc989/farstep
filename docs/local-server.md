@@ -1,0 +1,39 @@
+# The real server on your machine
+
+```sh
+bun scripts/local-server.ts          # start it, print the address and the token, stop with Ctrl+C
+bun scripts/local-server.ts check    # start it, send one message, want the answer, stop it
+```
+
+It needs no account, no key and no network, and it costs nothing. It starts in about 15 seconds. Each
+start is a new, empty Farstep. A change of the code loads again by itself. The log of the server is
+`test-results/local-server.log`.
+
+`check` runs `scripts/acceptance.ts smoke`, the check that also follows a deploy
+([deploy-check.md](deploy-check.md)). CI runs it for each pull request, and a deploy waits for it. The
+unit tests never start the Workers and Durable Objects, so they also pass when no agent can answer.
+
+## What is real
+
+| Real                                                                     | Stand-in                                                            |
+| ------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| All Workers and Durable Objects, in Cloudflare's runtime (`alchemy dev`) | The model: `scripts/stand-in-agents.js`, in the place of OpenRouter |
+| Storage, buckets, the web app and the API                                | Docker: it says that there is no container                          |
+| Farstep's own agent (`adapter/Pi.ts`) and the turn driver                | Cloudflare's API: `scripts/local-server/no-cloud.ts`                |
+
+- **Nothing can reach a Cloudflare account.** Alchemy gets no token, no `.env` and none of your
+  settings, and each of its requests that would leave the machine is refused. So the log has the error
+  "The local server asks nothing of api.cloudflare.com" for the small models of Workers AI. That is as
+  it should be.
+- **The model** is put into the package `pi-ai` in `node_modules` and taken out at the end. It answers
+  only requests with the key of the local server. When a run was killed, what is left there does
+  nothing, and the next start or `bun install --force` removes it.
+
+## Limits
+
+- No workspaces: no commands, no Claude Code or Antigravity, no code in Git, no merges and no
+  previews. A [test deployment](test-deployments.md) has them.
+- One model is on offer, and it says "Stand-in", or the text that a message asks for with "Reply with this exact text and
+  nothing else: …".
+- `check` finds a server that is broken. It does not find a wrong detail: for that, put the decision
+  in a small file with a test.
