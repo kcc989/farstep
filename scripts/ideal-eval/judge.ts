@@ -50,9 +50,9 @@ const cut = (text: string, most: number) =>
   text.length > most ? `${text.slice(0, most)} [...]` : text;
 
 /** The story as a person would read it. */
-export const transcriptOf = ({ turns }: Pick<Result, "turns">) =>
-  turns
-    .map(({ calls, folded, got, said, step, work }) =>
+export const transcriptOf = ({ change, turns }: Pick<Result, "change" | "turns">) =>
+  [
+    ...turns.map(({ calls, folded, got, said, step, work }) =>
       [
         `## Step ${step + 1}`,
         `The agent gets:\n${got}`,
@@ -64,8 +64,9 @@ export const transcriptOf = ({ turns }: Pick<Result, "turns">) =>
         ...folded.map((text) => `The owner does NOT read this, because the app hides it: ${text}`),
         `The owner reads:\n${said === "" ? "(nothing)" : said}`,
       ].join("\n\n"),
-    )
-    .join("\n\n");
+    ),
+    ...(change === "" ? [] : [`## The code that the worker changed\n\n${cut(change, 14_000)}`]),
+  ].join("\n\n");
 
 export interface Judged {
   readonly verdicts: typeof Verdicts.Type;
@@ -74,7 +75,7 @@ export interface Judged {
 
 export const judge = async (
   story: Story,
-  { checks, turns, world }: Result,
+  { change, checks, turns, world }: Result,
   { home, model, port }: Pick<Player, "port" | "model"> & { readonly home: string },
 ): Promise<Judged> => {
   const open = checks.flatMap(({ check, ok, step }, id) =>
@@ -104,7 +105,7 @@ export const judge = async (
       cwd: home,
       env: envOf(home, port, world.now),
       stdin: new Blob([
-        `What the owner wants here: ${story.ideal}\n\n# Transcript\n\n${transcriptOf({ turns })}\n\n# Statements\n\n${open.join("\n")}`,
+        `What the owner wants here: ${story.ideal}\n\n# Transcript\n\n${transcriptOf({ change, turns })}\n\n# Statements\n\n${open.join("\n")}`,
       ]),
       stdout: "pipe",
       stderr: "pipe",
