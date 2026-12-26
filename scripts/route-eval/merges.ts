@@ -293,6 +293,27 @@ export const MERGE_CASES: ReadonlyArray<OrchestratorCase | WorkerCase> = [
     merges: { stop: ["thr_export"] },
   }),
   o({
+    id: "merge-when-verified",
+    history: [
+      chat("Export reports as CSV (PR 120) passed its checks. The Verifier still tries it."),
+    ],
+    message: "Put it in once the Verifier is happy with it",
+    expect: [[]],
+    merges: { merge: ["thr_export"], afterReviews: true },
+    note: "The queue waits for the Verifier, so the agent calls at once.",
+  }),
+  o({
+    id: "merge-verifier-first-after-all",
+    history: [
+      SHALL_I,
+      you("Merge it"),
+      chat("PR 120 is in the merge queue and goes in when its checks pass."),
+    ],
+    message: "Hold on, let the Verifier finish first. Then it can go in",
+    expect: [[]],
+    merges: { stop: ["thr_export"], merge: ["thr_export"], afterReviews: true },
+  }),
+  o({
     id: "merge-freeze",
     history: [
       you("Merge things as they get ready"),

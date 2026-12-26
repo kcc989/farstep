@@ -8207,6 +8207,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           thread: string,
           task: string,
           lines: ReadonlyArray<MergeWords.Line>,
+          reviewers: ReadonlyArray<string>,
         ) =>
           Effect.gen(function* () {
             if (Approvals.refusal(controlsOf(yield* meta), tool) !== null) return null;
@@ -8214,7 +8215,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const words = yield* MergeWords.wordsFor(
               yield* checkModel,
               lines,
-              { input, thread, task },
+              { input, thread, task, reviewers },
               Date.now(),
             );
 

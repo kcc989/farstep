@@ -27,6 +27,7 @@ import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitH
 import type { Check, CiState } from "./GitHubCi.ts";
 import type { MergeAsked } from "./MergeQueue.ts";
 import { NO_PROOF } from "./MergeRule.ts";
+import type { Words } from "./MergeWords.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 import type { Requested } from "./Reviews.ts";
 
@@ -79,7 +80,7 @@ export interface Deps {
     input: string,
     /** Only words after this time count. */
     since: number,
-  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  ) => Effect.Effect<Words | null, never, RuntimeContext>;
   /**
    * What is substantially different since the owner's last yes to this merge, and when that work
    * came. Null: there was no yes, or it still holds.
@@ -104,8 +105,8 @@ export interface Deps {
     repository: string,
   ) => Effect.Effect<boolean, never, RuntimeContext>;
   /**
-   * When the owner chose "Merge when verified" for this change. Null: its merge waits for no
-   * review.
+   * When the owner chose "Merge when verified" for this change, or said so in words. Null: its
+   * merge waits for no review.
    */
   readonly mergeAfterReviews: (
     threadId: string,
@@ -118,6 +119,8 @@ export interface Deps {
     threadId: string,
     repository: string,
     allowed: MergeAllowed,
+    /** It waits for its reviews too, not only for its checks. */
+    afterReviews: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Take a thread's changes out of the merge queue. Gives how many were in it. */
   readonly stopMerge: (threadId: string) => Effect.Effect<number, never, RuntimeContext>;
@@ -249,7 +252,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which waits for the checks of its newest commit and then merges it, also when it is behind its base. So do not bring in the base or push again first when nothing conflicts: that starts all checks again. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue.`,
+    `Merge a change. The owner's own words ("merge it", "merge it when it passes") in the project chat or in the change's thread, the project's merge rule or a grant can allow it. Else the owner gets a card and can answer there. Call it as soon as the owner wants the merge, also while checks and reviews still run: it goes into the merge queue, which waits for the checks of its newest commit and then merges it, also when it is behind its base. So do not bring in the base or push again first when nothing conflicts: that starts all checks again. A conflict or a failed check goes to the change's thread, and the change merges after that repair with no new question, unless it is substantially different from what the owner allowed. No check may have failed, and no review finding of high severity may be open. Your own change merges after your turn. When a change is ready and the owner said nothing about merging, you may call it to show them the card. When the owner wants to wait after all, call it at once with \`stop\`: that takes the change out of the queue. It does not wait for reviews, unless the owner's words say so ("merge it when the Verifier passes"): then call it at once too, and the queue waits for them. When the owner wants that for a change that is in the queue already, call it with \`stop\` and then again without.`,
     {
       change,
       stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
@@ -734,15 +737,18 @@ const merge = (deps: Deps, target: Target) =>
 
       if (since !== null) {
         // They chose to wait for the reviews. Only newer words ask for the merge at once.
-        if ((yield* deps.asked(thread, repository, input, since)) === null)
+        const newer = yield* deps.asked(thread, repository, input, since);
+
+        if (newer === null || newer.afterReviews)
           return ok(
-            'The owner chose "Merge when verified". The change is in the merge queue and merges by itself when its reviews and its checks pass. Do not wait for it. To merge it before that, the owner can press "Merge now" on the change.',
+            'The owner wants this merge when it is verified. The change is in the merge queue and merges by itself when its reviews and its checks pass. Do not wait for it. To merge it before that, the owner can press "Merge now" on the change.',
           );
 
         const problem = yield* deps.queueMerge(
           thread.id,
           repository,
           MergeAllowed.cases.Approval.make({ head: ci.sha, patch: patchOf(target) }),
+          false,
         );
 
         if (problem !== null) return fail(`Not merged: ${problem}`);
@@ -765,6 +771,7 @@ const merge = (deps: Deps, target: Target) =>
         thread.id,
         repository,
         MergeAllowed.cases.Rule.make({}),
+        false,
       );
 
       return problem === null
@@ -837,6 +844,8 @@ const merge = (deps: Deps, target: Target) =>
     }
 
     if (thread !== undefined) {
+      const afterReviews = words?.afterReviews === true;
+
       const problem = yield* deps.queueMerge(
         thread.id,
         repository,
@@ -844,17 +853,20 @@ const merge = (deps: Deps, target: Target) =>
           head: ci.sha,
           patch: patchOf(target),
         }),
+        afterReviews,
       );
 
       if (problem !== null) return fail(`Not merged: ${problem}`);
 
       const why =
-        words === null ? "Approved" : `The owner asked for this merge in words ("${words}")`;
+        words === null ? "Approved" : `The owner asked for this merge in words ("${words.words}")`;
+
+      const waitsFor = afterReviews ? "reviews and checks" : "checks";
 
       return ok(
         thread.id === deps.caller
-          ? `${why}. The change merges after this turn, when its checks pass: end your turn now, and change nothing more.`
-          : `${why}. It is in the merge queue, which waits for its checks and then merges it. The thread "${thread.title}" shows the result. Do not wait for it.`,
+          ? `${why}. The change merges after this turn, when its ${waitsFor} pass: end your turn now, and change nothing more.`
+          : `${why}. It is in the merge queue, which waits for its ${waitsFor} and then merges it. The thread "${thread.title}" shows the result. Do not wait for it.`,
       );
     }
 
