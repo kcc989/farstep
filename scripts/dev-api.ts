@@ -83,7 +83,6 @@ import {
   EMPTY_MODEL_SETTINGS,
   knownModels,
   type ModelSettings,
-  Provider,
 } from "@farstep/contract/Credential";
 import type { Environment } from "@farstep/contract/Environment";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
@@ -107,7 +106,7 @@ import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
 import { answerTo, monthOf, teamModel } from "../packages/server/src/lib/Team.ts";
-import { effortsOf } from "../packages/server/src/lib/ModelEfforts.ts";
+import { allLevels } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
 import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
@@ -5578,12 +5577,8 @@ const handlers = Api.toLayer({
   GetModelSettings: () => Effect.sync(() => ({ ...modelSettings, defaults: defaultsOf([]) })),
   ListModelEfforts: () =>
     Effect.sync(() =>
-      Provider.literals.flatMap((provider) =>
-        knownModels({ ...modelSettings, defaults: defaultsOf([]) }, provider).map((model) => ({
-          provider,
-          model,
-          efforts: effortsOf(provider, model),
-        })),
+      allLevels([], (provider) =>
+        knownModels({ ...modelSettings, defaults: defaultsOf([]) }, provider),
       ),
     ),
   // The real sources answer, so a sample card changes to today's facts.

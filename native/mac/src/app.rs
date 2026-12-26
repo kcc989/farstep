@@ -34,7 +34,7 @@ use crate::generated::contract::{
     SetThreadModel, SetThreadModelPayload,
 };
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
-use crate::generated::contract::{EmptyPayload, ModelSettings, ProviderModels};
+use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, ListCustomizations, ListEnvironments, ListMcpConnections, McpConnection, NetworkAccess,
     ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, UpdateProject, UpdateProjectPayload,
@@ -216,6 +216,8 @@ pub struct Data {
     pub connections: Option<Vec<McpConnection>>,
     /// The owner's changes to the model pickers (Settings > Models).
     pub model_settings: Option<ModelSettings>,
+    /// The effort levels of each model; `None` until they are known.
+    pub model_efforts: Option<Vec<ModelEfforts>>,
     /// The tool and permission controls that apply to the thread or chat on show.
     pub controls: Option<ControlsView>,
     /// Each plan's limits on the Usage screen; `None` while they load, or when they could not be read.
@@ -372,8 +374,11 @@ pub struct State {
     pub skills_notice: Option<String>,
     /// The skill, subagent or command whose Delete was pressed once.
     pub confirm_delete: Option<String>,
-    /// The model on the project's General settings, until saved.
+    /// What the threads and the project chat run on, on the project's General settings, until
+    /// saved. With no effort the page shows the one that runs.
     pub project_model: Option<ModelChoice>,
+    pub project_effort: Option<Effort>,
+    pub chat_model: Option<ModelChoice>,
     /// The thread title being typed while renaming.
     pub renaming: Option<rune::TextEdit>,
     /// Approval answers sent and not yet in the transcript, by approval id.
@@ -740,6 +745,8 @@ impl Default for State {
             project_repos: Vec::new(),
             read: false,
             project_model: None,
+            project_effort: None,
+            chat_model: None,
             renaming: None,
             tools_open: false,
             fast_failed: false,
@@ -1227,6 +1234,7 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.person = data.person.take().or(kept.person);
     data.me = data.me.take().or(kept.me);
     data.model_settings = data.model_settings.take().or(kept.model_settings);
+    data.model_efforts = data.model_efforts.take().or(kept.model_efforts);
     data.plan_usage = data.plan_usage.take().or(kept.plan_usage);
     data.usage = data.usage.take().or(kept.usage);
 }
@@ -1398,6 +1406,8 @@ pub fn fill_forms(s: &mut State) {
         s.project_name = rune::TextEdit::new(project.name.clone());
         s.project_instructions = rune::TextEdit::new(project.instructions.clone());
         s.project_model = project.model.clone();
+        s.project_effort = project.thread_effort.flatten();
+        s.chat_model = project_model(project, Role::Orchestrator).cloned();
         s.project_repos = project.repositories.clone();
     }
     if s.route == Route::Preferences {
@@ -1417,11 +1427,17 @@ pub fn fill_forms(s: &mut State) {
     }
 }
 
-/// Saves the project's name, instructions, repositories and model.
+/// Whether the form has another model than the project, for its threads or its chat.
+pub fn models_changed(s: &State, project: &Project) -> bool {
+    project.model != s.project_model || project_model(project, Role::Orchestrator) != s.chat_model.as_ref()
+}
+
+/// Saves the project's name, instructions, repositories, models and effort.
 pub fn save_project(s: &mut State) {
     let Route::ProjectSettings(project_id) = s.route.clone() else { return };
-    // The rest saves nothing about the model, which the project chat can have its own of.
-    let other_model = s.data.project.as_ref().is_none_or(|project| project.model != s.project_model);
+    // Both: a chat with no model of its own would follow that of the threads.
+    let other_model = s.data.project.as_ref().is_none_or(|project| models_changed(s, project));
+    let saved_effort = s.data.project.as_ref().and_then(|project| project.thread_effort.flatten());
     let name = s.project_name.text.trim().to_owned();
     let payload = UpdateProjectPayload {
         deploys: None,
@@ -1432,9 +1448,9 @@ pub fn save_project(s: &mut State) {
         repositories: Some(Some(s.project_repos.clone())),
         environment_id: None,
         model: other_model.then(|| s.project_model.clone()),
-        orchestrator_model: other_model.then_some(None),
+        orchestrator_model: other_model.then(|| s.chat_model.clone()),
         orchestrator_effort: None,
-        thread_effort: None,
+        thread_effort: (saved_effort != s.project_effort).then_some(s.project_effort),
         pinned: None,
         icon: None,
         hue: None,
@@ -2475,6 +2491,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             );
             if shows { crate::models::load(client) } else { None }
         });
+        let model_efforts = beside(scope, || {
+            let shows = matches!(route, Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_));
+            // Without the list, each model has the levels that almost all have.
+            shows.then(|| client.call::<ListModelEfforts>(&EmptyPayload {}).unwrap_or_default())
+        });
 
         // An Api that can't be reached leaves the screens empty; say why on stderr.
         let projects = done(projects).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
@@ -2511,6 +2532,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             explanations: done(explanations).unwrap_or_default(),
             credentials: done(credentials).unwrap_or_default(),
             model_settings: done(model_settings),
+            model_efforts: done(model_efforts),
             ..Data::default()
         }
     });
@@ -2758,7 +2780,7 @@ pub fn entry_at(entry: &Entry) -> f64 {
 /// The controls in effect, as `resolveControls` adds the layers up.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Effective {
-    /// `None`: the model's default.
+    /// `None`: nobody chose, so it is the model's usual level.
     pub effort: Option<Effort>,
     pub go_on: bool,
     pub skills: bool,

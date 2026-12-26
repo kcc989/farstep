@@ -8,8 +8,8 @@ use super::controls::{control_facts, switch};
 use super::flat;
 use super::merging::waits_while;
 use super::parts::{button, label};
-use crate::app::{State, effort_label};
-use crate::generated::contract::{Automation, AutomationList, Project, ReviewAgent};
+use crate::app::State;
+use crate::generated::contract::{Automation, AutomationList, ReviewAgent};
 use crate::generated::tokens::Palette;
 use crate::in_force;
 use crate::theme::sans;
@@ -77,14 +77,10 @@ fn deploys(s: &State, p: &Palette) -> El {
     line(p, None, format!("Each change gets a preview, and each merge goes live{place}"), [off])
 }
 
-/// What the project has of its own about tools and effort, in words.
-fn tool_facts(s: &State, project: &Project) -> Vec<String> {
+/// What the project has of its own about tools, in words.
+fn tool_facts(s: &State) -> Vec<String> {
     let own = s.data.controls.as_ref().and_then(|view| view.project.as_ref());
-    let efforts = [("Project chat", project.orchestrator_effort), ("Threads", project.thread_effort)];
-    let efforts = efforts
-        .into_iter()
-        .filter_map(|(who, effort)| Some(format!("{who}: {} effort", effort_label(effort.flatten()?).to_lowercase())));
-    own.map(control_facts).unwrap_or_default().into_iter().chain(efforts).collect()
+    own.map(control_facts).unwrap_or_default()
 }
 
 pub fn parts(s: &State, p: &Palette) -> Vec<El> {
@@ -104,7 +100,7 @@ pub fn parts(s: &State, p: &Palette) -> Vec<El> {
     if in_force::deploys(project) {
         out.push(part(p, "Deploys", [deploys(s, p)]));
     }
-    let facts = tool_facts(s, project);
+    let facts = tool_facts(s);
     if !facts.is_empty() {
         let back = waits_while(s.in_force.busy, button(p, "Use my settings", false, 36.0))
             .key("use-my-settings")

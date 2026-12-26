@@ -478,8 +478,6 @@ export const NewProjectDialog = Html.component({
                       props: {
                         options,
                         current,
-                        defaultLabel: null,
-                        defaultModel: null,
                         note: "The project's threads start on this model. Each can use another.",
                         ariaLabel: "Model for this project",
                         effort: null,

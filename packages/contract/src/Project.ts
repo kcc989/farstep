@@ -297,8 +297,9 @@ export const Project = Schema.Struct({
   model: Schema.NullOr(ModelChoice),
   /** The orchestrator's own model. Missing until the owner chooses: see `modelOf`. */
   orchestratorModel: Schema.optional(Schema.NullOr(ModelChoice)),
-  /** The effort of each. Null: the default from Settings, or the model's own. */
+  /** Not used since the model chooses how hard it thinks in a project chat. Older apps send it. */
   orchestratorEffort: Schema.optional(Schema.NullOr(Effort)),
+  /** The effort of the threads. Null: the one from Settings, or the model's usual level. */
   threadEffort: Schema.optional(Schema.NullOr(Effort)),
   orchestratorId: ThreadId,
   /**

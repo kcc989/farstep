@@ -21,11 +21,12 @@ import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
+  type ModelEfforts,
   type ModelSettings,
 } from "@farstep/contract/Credential";
 import { ArtifactId } from "@farstep/contract/Artifact";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { Effort, resolveControls } from "@farstep/contract/Controls";
+import { COMMON_EFFORTS, Effort, levelOf, resolveControls } from "@farstep/contract/Controls";
 import {
   hueOf,
   iconOf,
@@ -171,6 +172,7 @@ import {
   GetControls,
   GetMcpPrompt,
   GetModelSettings,
+  ListModelEfforts,
   GetProject,
   GetThreadShare,
   LandThread,
@@ -226,7 +228,7 @@ import {
   SlashItem,
   tokenOf,
 } from "../ui/Slash.ts";
-import { ModelMenu, modelOptions } from "./ModelMenu.ts";
+import { levelsFor, ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
 import {
@@ -317,7 +319,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
   PickedModel: { value: Schema.String },
-  PickedEffort: { effort: Schema.NullOr(Effort) },
+  PickedEffort: { effort: Effort },
   FinishedAction: {},
   ClickedSignIn: {},
   ClosedSignIn: {},
@@ -3250,10 +3252,8 @@ const workerRail = (
   credentials: ReadonlyArray<Credential>,
   now: number,
 ) => {
-  const credential =
-    summary.model === null
-      ? undefined
-      : credentials.find((item) => item.id === summary.model?.credentialId);
+  const runsOn = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
+  const credential = credentials.find((item) => item.id === runsOn?.credentialId);
 
   return h.aside.class("rail rail-details").children(
     // Before there is a pull request, the pushed branch can be reviewed.
@@ -3271,15 +3271,11 @@ const workerRail = (
       .children(
         h.h2.class("rail-label").children("Thread"),
         factRow(h, "Started by", project?.name ?? "Project chat"),
-        factRow(
-          h,
-          "Model",
-          summary.model === null ? "Project default" : modelName(summary.model.model),
-        ),
+        factRow(h, "Model", runsOn === null ? "Not chosen yet" : modelName(runsOn.model)),
         factRow(
           h,
           "Credential",
-          credential === undefined ? "Project default" : providerName[credential.provider],
+          credential === undefined ? "Not chosen yet" : providerName[credential.provider],
         ),
         summary.kind === "reviewer"
           ? null
@@ -3623,12 +3619,20 @@ const modelPicker = (
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   modelSettings: ModelSettings,
-  effort: Effort | null | undefined,
+  /** The levels of each model, and the one that is asked for; undefined until both are known. */
+  thinking:
+    | { readonly known: ReadonlyArray<ModelEfforts>; readonly wanted: Effort | null }
+    | undefined,
 ) => {
-  const inherited = project === null ? null : modelOf(project, summary.kind);
-  const effective = summary.model ?? inherited;
+  const effective = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
 
   const { options, current } = modelOptions(modelSettings, credentials, effective);
+
+  const levels =
+    thinking === undefined ? undefined : levelsFor(thinking.known, credentials, effective);
+
+  const level =
+    thinking === undefined || effective === null ? null : levelOf(levels, thinking.wanted);
 
   // Known from the first message on: the server picks the sign-in for the project's model.
   const runsOn = credentials.find((item) => item.id === summary.model?.credentialId);
@@ -3637,15 +3641,13 @@ const modelPicker = (
     key: `model-${summary.id}`,
     props: {
       options,
-      current: summary.model === null ? "" : current,
-      defaultLabel: inherited === null ? "Default" : `Default (${modelName(inherited.model)})`,
-      defaultModel: inherited?.model ?? null,
+      current,
       note:
         runsOn === undefined
           ? "Change the list in Settings > Models."
           : `Runs on ${providerName[runsOn.provider]}. Change the list in Settings > Models.`,
       ariaLabel: "Model for this thread",
-      effort: effort === undefined ? null : { current: effort },
+      effort: level === null ? null : { current: level, levels: levels?.efforts ?? COMMON_EFFORTS },
     },
     onEmit: {
       Picked: ({ value }) => ThreadPageMessage.PickedModel({ value }),
@@ -4684,6 +4686,7 @@ export const ThreadPageNoDeps = Html.component({
         AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    efforts: { query: ListModelEfforts, args: () => ({}) },
     // For the tabs. For the thread of a reviewer, they also say whose change it reads.
     reviews: {
       query: ListReviews,
@@ -5710,6 +5713,13 @@ export const ThreadPageNoDeps = Html.component({
             ? AsyncResult.getOrElse(h.queries.suggestion, () => null)
             : null;
 
+        // Without the list, each model has the levels that almost all have.
+        const efforts = AsyncResult.match(h.queries.efforts, {
+          onInitial: () => null,
+          onFailure: (): ReadonlyArray<ModelEfforts> => [],
+          onSuccess: ({ value: known }) => known,
+        });
+
         const controls = AsyncResult.match(h.queries.controls, {
           onInitial: () => null,
           onFailure: () => null,
@@ -6223,7 +6233,10 @@ export const ThreadPageNoDeps = Html.component({
                                         project,
                                         credentials,
                                         modelSettings,
-                                        controls?.effort,
+                                        // In a project chat the model chooses its effort.
+                                        orchestrator || controls === null || efforts === null
+                                          ? undefined
+                                          : { known: efforts, wanted: controls.effort },
                                       ),
                                   summary === null
                                     ? null
@@ -6428,6 +6441,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListCredentials.layer,
     ListTeamCredentials.layer,
     GetModelSettings.layer,
+    ListModelEfforts.layer,
     GetMe.layer,
     ListChecks.layer,
     ListPullRequestChecks.layer,

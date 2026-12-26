@@ -75,7 +75,7 @@ Threads can also message each other when one depends on another's work. You see 
 
 ## Choose a model for a thread
 
-A project has one model for its chat and its new threads, in **Project settings > General > Model**. You can choose another model or effort for one thread, or for the project chat, below its message box. You can also ask for it in the project chat, for example "Fix the login bug with Opus, high effort".
+**Project settings > General > Models** has the model of the project chat, and the model and effort of the threads. You can choose another model or effort for one thread, or another model for the project chat, below its message box. You can also ask for it in the project chat, for example "Fix the login bug with Opus, high effort".
 
 ## Finish
 

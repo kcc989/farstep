@@ -1330,14 +1330,12 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
             .child(label(key, sans(13.0, 19.5, 400.0), p.ink3.c()))
             .child(label(value, sans(13.0, 19.5, 400.0), p.ink.c()).shrink().truncate())
     };
-    let model =
-        thread.model.as_ref().map(|choice| model_name(&choice.model)).unwrap_or_else(|| "Project default".into());
-    let credential = thread
-        .model
-        .as_ref()
+    let runs_on = thread.model.as_ref().or(crate::app::inherited_model(s));
+    let model = runs_on.map(|choice| model_name(&choice.model)).unwrap_or_else(|| "Not chosen yet".into());
+    let credential = runs_on
         .and_then(|choice| s.data.credentials.iter().find(|credential| credential.id == choice.credential_id))
         .map(|credential| provider_name(credential.provider).to_owned())
-        .unwrap_or_else(|| "Project default".into());
+        .unwrap_or_else(|| "Not chosen yet".into());
     // A reviewer has no branch of its own and sends no report.
     let own = thread.kind == ThreadKind::Worker;
     let facts = col()

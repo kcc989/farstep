@@ -118,7 +118,7 @@ import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { PreviewKey } from "@farstep/contract/Cloudflare";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { PROJECT_SERVER, type Remembered } from "./lib/ProjectMcp.ts";
-import { subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
+import { defaultsOf, subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as McpConnections from "./lib/McpConnections.ts";
@@ -2174,7 +2174,8 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.gen(function* () {
           if (chats.length === 0) return;
 
-          const { environmentId, mergeMethod = "auto" } = yield* info;
+          const project = yield* settled;
+          const { environmentId, mergeMethod = "auto" } = project;
           const { grant, rules } = yield* merges.state;
 
           const now = {
@@ -2187,6 +2188,7 @@ This project is shared, so it has no general memory: use only the project scope,
               reviewAgents: yield* reviews.agents,
               runNotes: yield* reviews.runNotes,
               learning: yield* learning,
+              defaults: defaultsOf(project),
             },
             at: Date.now(),
           };
@@ -2978,8 +2980,14 @@ This project is shared, so it has no general memory: use only the project scope,
               return refused(`${why}. Answer the owner yourself, from its report and thread_read`);
           }
 
-          // The model too: the same work on two models is two threads.
-          const work = [decision.threadId ?? decision.title, note, chosen.setup.named ?? []].flat();
+          // The model and effort too: the same work on two models is two threads.
+          const work = [
+            decision.threadId ?? decision.title,
+            note,
+            chosen.setup.named ?? [],
+            chosen.setup.effort ?? [],
+          ].flat();
+
           const requestId = `route:${asked.requestId}:${textKey(work.join("|"))}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
@@ -3466,6 +3474,13 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
+            if (
+              patch.model !== undefined ||
+              patch.orchestratorModel !== undefined ||
+              patch.threadEffort !== undefined
+            )
+              yield* steered(SUBJECTS.defaults);
+
             if (patch.repositories !== undefined)
               yield* noteGithub(githubOf(before.repositories), githubOf(patch.repositories));
 
@@ -3476,13 +3491,8 @@ This project is shared, so it has no general memory: use only the project scope,
               patch.orchestratorModel !== undefined &&
               !sameChoice(model, modelOf(before, "orchestrator"));
 
-            const newEffort = project.orchestratorEffort !== before.orchestratorEffort;
-
             // A change here goes before what was picked in the project chat itself.
-            if (newModel || newEffort)
-              yield* threads
-                .getByName(project.orchestratorId)
-                .followProject(newModel ? model : undefined, newEffort);
+            if (newModel) yield* threads.getByName(project.orchestratorId).followProject(model);
 
             return yield* toClient;
           }),
@@ -4040,6 +4050,12 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return yield* reviews.deleteAgent(agentId);
           }),
+
+        /** The model and effort that words mean for the project's threads. A string is why not. */
+        setupNamed: (wanted: ThreadSetup.Wanted) =>
+          setupOf(wanted).pipe(
+            Effect.map((chosen) => (chosen.ok ? chosen.setup : `Not saved: ${chosen.reason}.`)),
+          ),
 
         /** The one model that a name means. A string is why there is none. */
         modelNamed: (name: string) =>
@@ -5636,10 +5652,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const project = yield* settled;
 
-            return patchControls(yield* controls, {
-              effort:
-                project.orchestratorEffort === project.threadEffort ? project.threadEffort : null,
-            });
+            return patchControls(yield* controls, { effort: project.threadEffort });
           }),
 
         setControls: ({ effort, ...patch }: ControlsPatch) =>

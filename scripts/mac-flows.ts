@@ -75,7 +75,7 @@ const FLOWS = {
   // Settings name merging only while changes merge by themselves. One press ends that.
   merging: {
     scene: "general",
-    shows: "You can pick another one",
+    shows: "You can pick another model",
     data: { FARSTEP_DEV_MERGE: "auto" },
   },
   // The card and the row are one question: an answer to either is an answer to both.

@@ -3315,11 +3315,23 @@ textarea:focus,
   overflow-wrap: anywhere;
 }
 
-.model-default {
+.model-line-picks {
   display: flex;
-  max-width: 320px;
-  flex-direction: column;
-  gap: 6px;
+  max-width: 100%;
+  flex: 0 1 400px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dropdown.model-line-model {
+  width: auto;
+  flex: 1 1 200px;
+}
+
+.dropdown.model-line-effort {
+  width: 130px;
+  flex: none;
 }
 
 .setup-code {

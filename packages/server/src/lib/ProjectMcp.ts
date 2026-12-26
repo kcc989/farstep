@@ -77,7 +77,8 @@ const FOR_PROJECT_CHAT = new Map([
           effort: {
             type: "string",
             enum: Effort.literals,
-            description: "How hard the model thinks. Omit it for the project's effort.",
+            description:
+              "How hard the model thinks: what the owner calls effort, reasoning or thinking level. xhigh is extra high. Omit it for the project's effort.",
           },
           last: LAST,
         },
@@ -756,7 +757,7 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     return started.ok
       ? ok(
-          `Started the thread "${started.title}" (id ${started.id})${started.model === undefined ? "" : ` on the model ${started.model}`}. ${next}`,
+          `Started the thread "${started.title}" (id ${started.id})${started.model === undefined ? "" : ` on the model ${started.model}`}${wanted.effort === undefined ? "" : ` with the effort ${wanted.effort}`}. ${next}`,
         )
       : fail(`No thread was started: ${started.reason}`);
   });
