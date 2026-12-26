@@ -91,8 +91,8 @@ const FLOWS = {
   "changes-earlier": { scene: "verifier", shows: "This one has ended" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   threads: { scene: "chat", shows: "Write failure-mode table" },
-  // One of the three unread answers is marked in the inbox.
-  unread: { scene: "home", shows: "Unread messages · 2" },
+  // One of the four unread answers, one of them in a chat, is marked in the inbox.
+  unread: { scene: "home", shows: "Unread messages · 3" },
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   settings: { scene: "chat", shows: "half a thought" },

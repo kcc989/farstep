@@ -1,5 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
-import { inboxCount, unreadCount } from "@farstep/contract/Inbox";
+import { type Inbox, inboxCount, unreadCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -29,6 +29,7 @@ import { AppRoute, Section } from "../routes.ts";
 import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
+import { unreadDot } from "../ui/View.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
@@ -224,9 +225,16 @@ const projectRow = (
   project: Project,
   at: { readonly projectId: string | null; readonly section: Section },
   ui: RowUi,
+  inbox: Inbox | null | undefined,
 ) => {
   const chat = project.kind === "conversation";
   const selected = project.id === at.projectId;
+
+  // The chat on show is read a moment after its answer comes. A project has its threads for this.
+  const unread =
+    chat &&
+    !selected &&
+    inbox?.unread?.some(({ threadId }) => threadId === project.orchestratorId) === true;
 
   if (ui.renaming?.id === project.id)
     return h.form
@@ -257,7 +265,7 @@ const projectRow = (
     .class("side-chat", open && "side-chat-open")
     .children(
       h.a
-        .class("side-row", selected && "selected")
+        .class("side-row", selected && "selected", unread && "side-unread")
         .attr("href", chat ? AppRoute.Chat.href({ params }) : AppRoute.Project.href({ params }))
         .attr("aria-current", selected ? here : undefined)
         .on("click", SidebarMessage.ClickedLink())
@@ -278,7 +286,7 @@ const projectRow = (
                 .attr("title", "Shared with people")
                 .children(icon(h, "people", 13)),
           draft ? h.span.class("side-meta").children("Draft") : null,
-          rowMark(h, project),
+          rowMark(h, project) ?? (unread ? unreadDot(h) : null),
         ),
       h.button
         .class("side-more")
@@ -595,12 +603,12 @@ export const SidebarNoDeps = Html.component({
           group(
             h,
             "Pinned",
-            pinned.map((project) => projectRow(h, project, h.props, model)),
+            pinned.map((project) => projectRow(h, project, h.props, model, inbox)),
           ),
           group(
             h,
             "Recents",
-            recents.map((project) => projectRow(h, project, h.props, model)),
+            recents.map((project) => projectRow(h, project, h.props, model, inbox)),
           ),
           model.error === null
             ? null

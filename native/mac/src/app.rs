@@ -1861,7 +1861,8 @@ fn note_read(s: &mut State) -> bool {
     for right in [false, true] {
         let side = s.side(right);
         // What is on show can come from the cache, without the answer.
-        let thread = side.data.thread.as_ref().filter(|_| side.read && matches!(side.route, Route::Thread(..)));
+        let shows = matches!(side.route, Route::Thread(..) | Route::Project(_));
+        let thread = side.data.thread.as_ref().filter(|_| side.read && shows);
         let Some((thread_id, until)) = thread.and_then(|thread| Some((thread.id.clone(), thread.unread?))) else {
             continue;
         };

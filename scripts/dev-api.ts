@@ -2041,6 +2041,8 @@ const cardChat = (
   addThread(
     {
       ...summary(`thr_${chatId}`, title, "Idle", minutesAgo),
+      // Nobody has read the newest one.
+      ...(chatId === "chat_map" && { unread: now - minutesAgo * MINUTE }),
       projectId: ProjectId.make(chatId),
       kind: "orchestrator",
       branch: null,
@@ -2851,6 +2853,11 @@ addThread(
   ],
 );
 
+const isConversation = (threadId: string) =>
+  projects.some(
+    (project) => project.orchestratorId === threadId && project.kind === "conversation",
+  );
+
 const setState = (threadId: string, state: ThreadSummary["state"]) =>
   Effect.gen(function* () {
     const thread = threads.get(threadId);
@@ -2867,7 +2874,9 @@ const setState = (threadId: string, state: ThreadSummary["state"]) =>
       updatedAt: Date.now(),
     };
 
-    if (before.kind === "worker" && before.state === "Working" && state === "Idle")
+    const reads = before.kind === "worker" || isConversation(threadId);
+
+    if (reads && before.state === "Working" && state === "Idle")
       thread.summary = { ...thread.summary, unread: Date.now() };
 
     // Only a person resolves a thread here.
@@ -3005,11 +3014,7 @@ const reply = (threadId: string, text: string) =>
       return yield* setState(threadId, "Idle");
     }
 
-    const conversation = projects.some(
-      (project) => project.orchestratorId === threadId && project.kind === "conversation",
-    );
-
-    if (thread?.summary.kind === "orchestrator" && !conversation) {
+    if (thread?.summary.kind === "orchestrator" && !isConversation(threadId)) {
       const workerId = id("thr");
       const title = text.split(/\s+/).slice(0, 5).join(" ");
 

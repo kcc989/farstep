@@ -407,7 +407,7 @@ export const unreadOf = (
   const listed = new Set(items.map((item) => item.id));
 
   return sources
-    .flatMap(({ projectId, threads }) =>
+    .flatMap(({ name, projectId, threads }) =>
       threads
         .filter(
           (thread) =>
@@ -418,7 +418,7 @@ export const unreadOf = (
         .map((thread) => ({
           projectId,
           threadId: thread.id,
-          title: thread.title,
+          title: thread.kind === "worker" ? thread.title : name,
           text: thread.report?.summary.slice(0, TEXT_LIMIT) || null,
           at: thread.unread ?? thread.updatedAt,
         })),

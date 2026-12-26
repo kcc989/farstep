@@ -321,6 +321,10 @@ button.side-row {
   white-space: nowrap;
 }
 
+.side-unread .side-label {
+  font-weight: 600;
+}
+
 .side-hint {
   position: absolute;
   right: 10px;
