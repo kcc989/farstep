@@ -108,6 +108,7 @@ it("keeps apart what a person wrote and what came from elsewhere", () => {
 
   expect(record).toEqual({
     upTo: 4,
+    cards: [],
     said: [
       { text: "Look at the footer" },
       { from: "route", text: "Start with the links." },
@@ -116,4 +117,97 @@ it("keeps apart what a person wrote and what came from elsewhere", () => {
     actions: [{ tool: "bash", input: "{}" }],
   });
   expect(AutoMode.recorded(record, page)).toEqual(record);
+});
+
+const choice = (label: string) => ({ label, says: "" });
+
+const stopped = (id: string) =>
+  Entry.cases.Approval.make({
+    id,
+    at: 0,
+    approvalId: `a${id}`,
+    tool: "bash",
+    input: "{}",
+    card: {
+      question: "Run this command?",
+      link: null,
+      facts: [],
+      code: null,
+      covered: true,
+      once: choice("Run it"),
+      always: null,
+      deny: choice("Don't run it"),
+    },
+  });
+
+const closed = (id: string, of: string) => ({ id, at: 0, approvalId: `a${of}` });
+
+it("keeps what a person answered on a card, with its question", () => {
+  const question = "May I correct the nine faults?";
+
+  const card = Entry.cases.McpInput.make({
+    id: "2",
+    at: 0,
+    inputId: "ask:1",
+    server: "Farstep",
+    tool: "ask_owner",
+    requests: [{ key: "answer", mode: "form", message: question, url: null, schema: null }],
+  });
+
+  const done = { at: 0, inputId: "ask:1", action: "accept" as const };
+
+  // The answer comes in a later read than its question.
+  const asked = AutoMode.recorded(AutoMode.EMPTY, [
+    Entry.cases.User.make({ id: "1", at: 0, text: "Ask before you change any code" }),
+    card,
+  ]);
+
+  const record = AutoMode.recorded(asked, [
+    Entry.cases.McpInputDone.make({ ...done, id: "3", said: "Correct all nine" }),
+    ...["4", "5", "6"].map(stopped),
+    // A button is good for its own call only.
+    Entry.cases.ApprovalDone.make({ ...closed("7", "4"), decision: "once", said: "Run it" }),
+    Entry.cases.ApprovalDone.make({ ...closed("8", "5"), decision: "deny", said: "Don't run it" }),
+    Entry.cases.ApprovalDone.make({ ...closed("9", "6"), decision: "deny", said: "Use staging" }),
+  ]);
+
+  expect(record.cards).toEqual([]);
+  expect(record.said).toEqual([
+    { text: "Ask before you change any code" },
+    { text: "Correct all nine", answers: question },
+    { text: "Use staging", answers: "Run this command?" },
+  ]);
+
+  // News that no person wrote does not push the answer out.
+  const news = Array.from({ length: 30 }, (_, at) =>
+    Entry.cases.User.make({
+      id: String(10 + at),
+      at: 0,
+      text: "A check failed",
+      relayed: "checks",
+    }),
+  );
+
+  const { messages } = AutoMode.stateOf(
+    { ...EVIDENCE, said: AutoMode.recorded(record, news).said },
+    "bash",
+    "{}",
+  );
+
+  expect(messages[1]).toEqual({ from: "person", text: "Correct all nine", answers: question });
+  expect(messages.at(-1)?.from).toBe("checks");
+});
+
+it("keeps what belongs to this call when people wrote a lot", () => {
+  const said = [
+    ...Array.from({ length: 20 }, (_, at) => ({ text: `Message ${at}` })),
+    { from: "checks", text: "The checks ended" },
+    { from: "app", text: "A page makes this call" },
+  ];
+
+  const { messages } = AutoMode.stateOf({ ...EVIDENCE, said }, "bash", "{}");
+
+  expect(messages).toHaveLength(14);
+  expect(messages[0]?.text).toBe("Message 0");
+  expect(messages.slice(-3).map(({ from }) => from)).toEqual(["person", "checks", "app"]);
 });
