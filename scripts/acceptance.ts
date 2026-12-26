@@ -418,34 +418,8 @@ const program = Effect.gen(function* () {
    * A new project whose agents run the real Claude Code in a real workspace, with a model that
    * follows a script (stand-in-model.cjs) and a sign-in that no provider knows.
    */
-<<<<<<< HEAD
   const standInProject = Effect.fn(function* (name: string, hosts: ReadonlyArray<string> = []) {
-    const signedIn = yield* client
-      .StartAuth({ provider: "claude-subscription", label: "stand-in", method: "token" })
-      .pipe(
-        Stream.tap((step) =>
-          AuthStep.guards.NeedInput(step)
-            ? client.AuthInput({ sessionId: step.sessionId, text: FAKE_CLAUDE_TOKEN })
-            : Effect.void,
-        ),
-        Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
-        Stream.runLast,
-        Effect.timeout(4 * MINUTE),
-      );
-
-    if (!Option.exists(signedIn, AuthStep.guards.Done))
-      throw new Error("stand-in: the sign-in was not stored.");
-
-    const credential = (yield* client.ListCredentials()).find(
-      (item) => item.provider === "claude-subscription",
-    );
-
-    if (credential === undefined) throw new Error("stand-in: no Claude account.");
-
-=======
-  const standInProject = Effect.fn(function* (name: string) {
     const credential = yield* standInAccount("claude-subscription", FAKE_CLAUDE_TOKEN);
->>>>>>> origin/main
     const model = readFileSync(new URL("stand-in-model.cjs", import.meta.url)).toString("base64");
 
     const environment = yield* client.SaveEnvironment({
@@ -1040,7 +1014,6 @@ const program = Effect.gen(function* () {
       return;
     }
 
-<<<<<<< HEAD
     case "types": {
       // Type errors after an edit (workspace/bin/type-errors), and the memory that they take.
       const project = yield* standInProject("types", ["github.com"]);
@@ -1080,7 +1053,10 @@ const program = Effect.gen(function* () {
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
-=======
+
+      return;
+    }
+
     case "busy": {
       // A message that comes while a long command runs, on our own agent and on Antigravity
       // (stand-in-agents.js). For Claude Code, `background` does it.
@@ -1207,7 +1183,6 @@ const program = Effect.gen(function* () {
       );
 
       if (!passed.every(Boolean)) process.exitCode = 1;
->>>>>>> origin/main
 
       return;
     }
@@ -3447,11 +3422,7 @@ process.exit(1);
 
     default:
       console.log(
-<<<<<<< HEAD
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
-=======
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
->>>>>>> origin/main
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
