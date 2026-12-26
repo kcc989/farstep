@@ -63,7 +63,7 @@ const fail = (text: string, merging: MergeCall | null = null): Answered => ({
 });
 
 /** As `ask` in lib/Approvals.ts says it. */
-const CARD =
+export const CARD =
   "The owner has a card with this question, and it shows them what the call does. Do not retry it now: end your turn. Do not say again what is on the card, or that you are waiting: write only what they must know and the card cannot tell, in one or two lines. Their answer arrives as your next message.";
 
 const numberIn = (text: string) => /(?:#|\/pull\/)(\d+)/.exec(text)?.[1];

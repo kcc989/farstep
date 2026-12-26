@@ -37,6 +37,8 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
   `native/mac/README.md`.
 - A change of what people see goes in both the web app and the Mac app, with a picture of each.
 - Agent behaviour (handoffs, restarts, repairs) before and after: `docs/offline-eval.md`.
+- What the ideal agent would do, over several turns with a real model (costs money):
+  `docs/ideal-eval.md`.
 - A change of an adapter, a turn script or the approvals: `bun scripts/agent-check.ts` plays the same
   checks on all four sign-ins at no cost (`docs/agent-check.md`).
 - A real deployment for a test: `docs/test-deployments.md`.
