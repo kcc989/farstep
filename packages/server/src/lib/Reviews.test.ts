@@ -27,8 +27,7 @@ import {
   type Submission,
   type Target,
 } from "./ReviewAgents.ts";
-import * as ReviewAgents from "./ReviewAgents.ts";
-import { type Deps, make, type Touched } from "./Reviews.ts";
+import { type Deps, make } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
 
@@ -79,7 +78,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   /** Whether each message ended the run before it. */
   const instead: Array<boolean> = [];
   let thread = summaryOf(author, "worker");
-  let files: Touched | null = null;
+  let files: ReadonlyArray<string> | null = null;
+  let between: ReadonlyArray<string> | null = null;
+  /** The two commits of each comparison. */
+  const compared: Array<string> = [];
   const erased: Array<string> = [];
   const ended: Array<string> = [];
   let stopping: Effect.Effect<void, never, RuntimeContext> = Effect.void;
@@ -127,6 +129,12 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
     askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later, shots }),
     filesOf: () => Effect.sync(() => files),
+    changedBetween: (_id, _repository, from, to) =>
+      Effect.sync(() => {
+        compared.push(`${from[0]}${to[0]}`);
+
+        return between;
+      }),
     finished: (review) => Effect.sync(() => void finished.push(review.problem)),
     hurry: (id) => Effect.sync(() => void hurried.push(id)),
     needsProof: () => Effect.succeed(false),
@@ -184,13 +192,13 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
   await run(reviews.saveAgent({ ...agent, enabled: true }));
 
-  /** What the change does to each file: a list says the same of all of them. */
-  const touch = (paths: ReadonlyArray<string> | ReviewAgents.Prints) => {
-    const prints = Array.isArray(paths)
-      ? Object.fromEntries(paths.map((path) => [path, "same"]))
-      : paths;
+  const touch = (paths: ReadonlyArray<string>) => {
+    files = paths;
+  };
 
-    files = { head: null, files: Object.keys(prints), prints };
+  /** What is new in the next commit, from the author and from the base. */
+  const bring = (paths: ReadonlyArray<string> | null) => {
+    between = paths;
   };
 
   const be = (state: ThreadSummary["state"], more: Partial<ThreadSummary> = {}) => {
@@ -246,6 +254,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     retries,
     instead,
     touch,
+    bring,
+    compared,
     be,
     erased,
     ended,
@@ -472,7 +482,7 @@ it("lets the verifier leave the app off only for a small change that it did not 
     const flow = await first(files, picture);
 
     expect([files, flow.sent[0]?.includes("app_not_run")]).toEqual([files, false]);
-    expect(await flow.answer(small)).toContain("full check");
+    expect(await flow.answer(small)).toContain("app to run");
   }
 
   const flow = await first(["src/list.css"]);
@@ -494,7 +504,8 @@ it("lets the verifier leave the app off only for a small change that it did not 
   expect(flow.sent[1]).not.toContain("app_not_run");
   await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
   await flow.push("b".repeat(40), "p2");
-  expect(flow.sent[2]).not.toContain("app_not_run");
+  expect(flow.sent[2]).not.toContain("pictures that the author took");
+  expect(await flow.answer(small)).toContain("app to run");
 });
 
 it("stops after three rounds and tells the owner once", async () => {
@@ -616,11 +627,11 @@ it("runs again only for what is new since the last result", async () => {
   const state = async (head: string) =>
     proofState(await flow.list(), { repository: "notes", head }, Date.now());
 
-  flow.touch({ "src/a.ts": "1", "src/b.ts": "1" });
+  flow.touch(["src/a.ts"]);
   await flow.push(at("a"), "p1");
 
   // Only a test is new while it runs: the run goes on, and its result holds for the new commit.
-  flow.touch({ "src/a.ts": "1", "src/b.ts": "1", "src/a.test.ts": "1" });
+  flow.bring(["src/a.test.ts"]);
   await flow.push(at("b"), "p2");
   expect(flow.sent).toHaveLength(1);
   await flow.answer(resultOf(own("own-1"), own("own-2")));
@@ -628,17 +639,26 @@ it("runs again only for what is new since the last result", async () => {
   expect(await state(at("b"))).toBe("passed");
   expect((await flow.list())[0]?.summary).toContain("from the commit aaaaaaa");
 
-  // Newer work of the base: the same change on another commit.
-  await flow.push(at("c"), "p3");
-  expect(flow.sent).toHaveLength(1);
-  expect(await state(at("c"))).toBe("passed");
-
-  // Real work: only that file is named, and one that passed may be left out.
-  flow.touch({ "src/a.ts": "1", "src/b.ts": "2" });
-  await flow.push(at("d"), "p4");
+  // Newer work of the base that runs: the verifier looks at it, and may leave the app off.
+  flow.bring(["src/a.test.ts", "src/other.ts"]);
+  await flow.push(at("c"), "p2");
   expect(flow.sent).toHaveLength(2);
-  expect(flow.sent[1]).toContain("- src/b.ts");
-  expect(flow.sent[1]).not.toContain("- src/a.ts");
+  expect(flow.sent[1]).toContain("since-main.diff");
+  // Compared with the commit that really ran.
+  expect(flow.compared.at(-1)).toBe("ac");
+  expect(await flow.answer({ summary: "No reach.", findings: [], notRun: true })).toBeNull();
+  expect(await state(at("c"))).toBe("passed");
+  expect((await flow.list())[0]).toMatchObject({
+    state: "done",
+    proof: [
+      { id: "own-1", notes: expect.stringMatching(/^Not played again: it passed at aaaaaaa,/) },
+      { id: "own-2" },
+    ],
+  });
+
+  // What passed may be left out, and stays.
+  flow.bring(["src/b.ts"]);
+  await flow.push(at("d"), "p4");
   await flow.answer(resultOf(own("own-2", { result: "failed" })));
   expect((await flow.list())[0]?.proof).toMatchObject([
     { id: "own-2", result: "failed" },
@@ -646,40 +666,93 @@ it("runs again only for what is new since the last result", async () => {
   ]);
 
   // A failure is never kept, also when only a document is new.
-  flow.touch({ "src/a.ts": "1", "src/b.ts": "2", "README.md": "1" });
+  flow.bring(["README.md"]);
   await flow.push(at("e"), "p5");
-  expect(flow.sent).toHaveLength(3);
+  expect(flow.sent).toHaveLength(4);
+  expect(await flow.answer({ summary: "", findings: [], notRun: true })).toContain("app to run");
   expect(await flow.answer(resultOf(own("own-1")))).toContain("own-2");
   await flow.answer(resultOf(own("own-2")));
   expect(await state(at("e"))).toBe("passed");
 
-  // A picture has no text to compare, and files that nobody could read say nothing.
-  flow.touch({ "src/a.ts": "1", "src/b.ts": "2", "icon.png": null });
-  await flow.push(at("f"), "p6");
-  expect(flow.sent).toHaveLength(4);
-  await flow.answer(resultOf(own("own-1"), own("own-2")));
-  await flow.push(at("0"), "p7");
+  // A host that cannot compare the two is no reason to keep a result.
+  flow.bring(null);
+  await flow.push(at("f"), "p5");
   expect(flow.sent).toHaveLength(5);
 });
 
-it("compares what a change does to a file, not where its lines are", async () => {
-  const file = {
-    path: "a.ts",
-    previousPath: null,
-    status: "modified",
-    additions: 1,
-    deletions: 0,
-  } as const;
+it("splits what is new into the author's part and that of the default branch", () => {
+  const root = mkdtempSync(join(tmpdir(), "farstep-since-"));
+  const work = join(root, "work");
 
-  const print = (patch: string) => ReviewAgents.printsOf([{ ...file, patch }]);
-  const before = await print("@@ -1,2 +1,3 @@ one\n x\n+y");
+  const commit = (message: string, files: Readonly<Record<string, string>>) => {
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(work, path), text);
 
-  expect(ReviewAgents.newSince(before, await print("@@ -9,2 +12,3 @@ two\n x\n+y"))).toEqual([]);
-  expect(ReviewAgents.newSince(before, await print("@@ -1,2 +1,3 @@ one\n x\n+z"))).toEqual([
-    "a.ts",
-  ]);
-  expect(ReviewAgents.newSince(before, {})).toEqual(["a.ts"]);
-  expect(ReviewAgents.newSince(undefined, before)).toBeNull();
+    git(work, "add", ".");
+    git(work, "commit", "-qm", message);
+
+    return git(work, "rev-parse", "HEAD");
+  };
+
+  const lines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+
+  mkdirSync(work);
+  git(work, "init", "-q", "-b", "main");
+  commit("base", { "both.ts": lines, "gone.ts": "a\n", "other [x].ts": "a\n" });
+  git(work, "checkout", "-qb", "change");
+
+  const ran = commit("change", { "both.ts": `${lines}mine\n`, "gone.ts": "b\n", "own.ts": "a\n" });
+
+  const since = (from: string) => {
+    const dir = mkdtempSync(join(root, "out-"));
+
+    const output = execFileSync(
+      "bash",
+      [
+        "-c",
+        `set -e\n${Acceptance.newSince(from, "main", dir)}\n${Acceptance.printFacts("main", join(dir, "none"), dir)}`,
+      ],
+      { cwd: work, encoding: "utf8", stdio: "pipe" },
+    );
+
+    const facts = Acceptance.factsOf(output);
+
+    const read = (name: string) =>
+      existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null;
+
+    return {
+      since: facts.since,
+      free: Acceptance.onlyFromBase(facts),
+      main: read("since-main.diff"),
+      last: read("since-last.diff"),
+    };
+  };
+
+  // Only the default branch has news, in a file that the change does not touch.
+  git(work, "checkout", "-q", "main");
+  commit("theirs", { "other [x].ts": "b\n" });
+  git(work, "checkout", "-q", "change");
+  git(work, "merge", "-q", "--no-edit", "main");
+
+  const theirs = since(ran);
+
+  expect(theirs).toMatchObject({ since: [], free: true, last: "" });
+  expect(theirs.main).toContain("other [x].ts");
+
+  // In a file of the change too, and the author takes back a part of the work.
+  git(work, "checkout", "-q", "main");
+  commit("both", { "both.ts": `theirs\n${lines}` });
+  git(work, "checkout", "-q", "change");
+  git(work, "merge", "-q", "--no-edit", "main");
+  commit("back", { "gone.ts": "a\n" });
+
+  const both = since(ran);
+
+  expect(both).toMatchObject({ since: ["both.ts", "gone.ts"], free: false });
+  expect(both.last).toContain("+theirs");
+  expect(both.main).not.toContain("both.ts");
+
+  // The old commit is gone: nothing is known.
+  expect(since("f".repeat(40))).toMatchObject({ since: undefined, free: false, last: null });
 });
 
 it("keeps a proof for each repository of one thread", async () => {
@@ -878,14 +951,13 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(existsSync(join(root, "review", "since-last.diff"))).toBe(false);
   expect(git(join(root, "notes"), "rev-parse", "HEAD")).toBe(head);
 
-  // A later round sees only what is new in the named files.
-  const later = scriptOf({ previous: git(origin, "rev-parse", "main"), only: ["import.ts"] });
+  // A later round sees what is new.
+  const later = scriptOf({ previous: git(origin, "rev-parse", "main") });
 
   execFileSync("bash", ["-c", later], { stdio: "pipe" });
 
-  const since = readFileSync(join(root, "review", "since-last.diff"), "utf8");
-
-  expect(since.match(/^diff --git .*/gm)).toEqual(["diff --git a/import.ts b/import.ts"]);
+  expect(readFileSync(join(root, "review", "since-last.diff"), "utf8")).toContain("+rows.pop();");
+  expect(readFileSync(join(root, "review", "since-main.diff"), "utf8")).toBe("");
 
   // The next round keeps what was built of the code before the change, and nothing else there.
   const before = join(root, "before");

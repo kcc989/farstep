@@ -328,6 +328,23 @@ export const make = (
       );
     },
 
+    changedFiles: (slug, from, to) =>
+      GitHubWork.ask(
+        call,
+        Diff.GitHubCompare,
+        "GET",
+        `${root(slug)}/compare/${Diff.refPath(from)}...${Diff.refPath(to)}`,
+      ).pipe(
+        Effect.map((found) => {
+          const { files, truncated } = Diff.ofCompare(slug, from, to, found);
+
+          // After a rebase GitHub compares with an older commit, which hides what was taken back.
+          return truncated || (found.status !== "ahead" && found.status !== "identical")
+            ? null
+            : Diff.pathsOf(files);
+        }),
+      ),
+
     files: (slug, ref) =>
       GitHubWork.ask(
         call,

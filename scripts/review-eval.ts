@@ -184,7 +184,6 @@ const review = async (item: Case, model: string) => {
         answer: null,
         previous: null,
         cutShort: false,
-        changed: null,
         shots: [],
       },
     );

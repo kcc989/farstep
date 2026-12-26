@@ -87,10 +87,11 @@ If three checks in a row can run nothing, the verifier stops and asks for your h
 
 A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can.
 
-**After a new commit**, Farstep compares the change with the last one that the verifier checked:
+**After a new commit**, Farstep looks at all that is new since the last check, from the thread and from the default branch:
 
-- If only newer work from the default branch, documents or tests came in, the result stays and nothing runs again. The result says which commit was checked.
-- If something else is new, the verifier checks what failed before and what the new part can affect. The rest keeps its result, marked "Not played again".
+- If only documents or tests are new, the result stays and nothing runs again. The result says which commit was checked.
+- If newer work from the default branch came in, the verifier reads it. It starts the app only when that work can affect your change.
+- If the thread changed something that runs, the verifier checks what failed before and what the new part can affect. The rest keeps its result, marked "Not played again".
 
 To check everything again, open the verifier's line on the card and press **Check again**.
 

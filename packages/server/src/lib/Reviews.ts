@@ -86,7 +86,14 @@ export interface Deps {
   readonly filesOf: (
     thread: ThreadId,
     repository: string,
-  ) => Effect.Effect<Touched | null, never, RuntimeContext>;
+  ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
+  /** The files that are not the same in two commits of a change, with newer work of its base. */
+  readonly changedBetween: (
+    thread: ThreadId,
+    repository: string,
+    from: string,
+    to: string,
+  ) => Effect.Effect<ReadonlyArray<string> | null, never, RuntimeContext>;
   /** A review ended, with or without a result. */
   readonly finished: (review: Review) => Effect.Effect<void, never, RuntimeContext>;
   /** The time of a run is over: its reviewer stops what it does and gives what it has. */
@@ -104,14 +111,6 @@ export interface Deps {
     review: Pick<Review, "id" | "threadId">,
     afterMs: number,
   ) => Effect.Effect<void, never, RuntimeContext>;
-}
-
-/** What a change touches, as it is on its host now. */
-export interface Touched {
-  /** The commit; null when the host does not say. */
-  readonly head: string | null;
-  readonly files: ReadonlyArray<string>;
-  readonly prints: ReviewAgents.Prints;
 }
 
 /** What came of an agent's request for a review. `no` says why, and `later` is after the turn. */
@@ -171,9 +170,7 @@ const publicOf = ({
   maySkip: _maySkip,
   notRun: _notRun,
   hurried: _hurried,
-  prints: _prints,
   ranAt,
-  ranPrints: _ranPrints,
   narrow: _narrow,
   ...review
 }: ReviewAgents.Stored): Review =>
@@ -333,7 +330,6 @@ export const make = (deps: Deps) => {
     byOwner: boolean,
     /** The files that the change touches. Null: not read, or somebody asked for this run. */
     files: ReadonlyArray<string> | null,
-    prints: ReviewAgents.Prints | null,
   ) =>
     Effect.gen(function* () {
       const reviewerId = before?.reviewerId ?? deps.newThreadId();
@@ -351,7 +347,7 @@ export const make = (deps: Deps) => {
       const previous = isVerifier(agent)
         ? result === null
           ? null
-          : (result.ranAt ?? result.proofHead ?? result.head)
+          : ReviewAgents.ranAt(result)
         : retry === null
           ? before !== null && before.state === "done"
             ? before.head
@@ -359,9 +355,6 @@ export const make = (deps: Deps) => {
           : retry.previous;
 
       const full = files === null || (retry !== null && before?.full === true);
-
-      const changed =
-        full || result === null ? null : ReviewAgents.newSince(result.ranPrints, prints);
 
       // The same start again is no run of its own.
       const ended = before === null || retry !== null ? null : runOf(before, Date.now());
@@ -392,7 +385,6 @@ export const make = (deps: Deps) => {
         ...(change.key === "" ? undefined : { change: change.key }),
         ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
         ...(full ? { full } : undefined),
-        ...(prints === null ? undefined : { prints }),
       };
 
       // The last proof stays on show until this run gives its own. That of another change does not.
@@ -404,8 +396,7 @@ export const make = (deps: Deps) => {
               proof: result.proof,
               proofHead: result.proofHead ?? result.head,
               ...(previous === null ? undefined : { ranAt: previous }),
-              ...(result.ranPrints === undefined ? undefined : { ranPrints: result.ranPrints }),
-              ...(changed === null ? undefined : { narrow: true }),
+              ...(full ? undefined : { narrow: true }),
             };
 
       yield* save(stored);
@@ -429,7 +420,6 @@ export const make = (deps: Deps) => {
           answer: author.report?.summary ?? null,
           previous,
           cutShort: instead,
-          changed,
         };
 
         // With no picture of the author, only a run shows how the change looks. A change that ran
@@ -468,9 +458,9 @@ export const make = (deps: Deps) => {
             head: change.head,
             previous,
             runs: isVerifier(agent),
-            ...(changed === null
-              ? undefined
-              : { only: changed, passed: Acceptance.passedIn(stored.proof ?? []) }),
+            ...(stored.narrow === true
+              ? { passed: Acceptance.passedIn(stored.proof ?? []) }
+              : undefined),
           },
           text,
           `review:${stored.id}:${stored.starts}`,
@@ -606,11 +596,9 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const next = asked ? ReviewAgents.nextAsked : ReviewAgents.next;
 
-      const touched = (yield* needsFiles(list, threadId, slug, next))
+      const files = (yield* needsFiles(list, threadId, slug, next))
         ? yield* deps.filesOf(threadId, slug)
         : null;
-
-      const files = touched?.files ?? null;
 
       // The files took a call to the thread: read again what may have changed meanwhile.
       const author = yield* deps.thread(threadId);
@@ -621,10 +609,6 @@ export const make = (deps: Deps) => {
       const repository = change === undefined ? null : yield* repositoryOf(change);
 
       if (change === undefined || repository === null) return;
-
-      // The host can have a newer or an older commit than the thread told.
-      const prints =
-        touched !== null && (touched.head ?? change.head) === change.head ? touched.prints : null;
 
       for (const agent of list) {
         // The start of the reviewer before this one took calls: the thread can be gone.
@@ -640,20 +624,32 @@ export const make = (deps: Deps) => {
             ...(change.key === "" ? undefined : { change: change.key }),
           });
 
-        if (step === "start" && stored !== null && isVerifier(agent)) {
-          // The run that works on the commit before is as good for this one. Its result is kept.
-          if (
-            ReviewAgents.retryOf(stored) === null &&
-            isRunning(stored, Date.now()) &&
-            ReviewAgents.nothingNew(stored.prints, prints)
-          )
-            continue;
+        if (
+          step === "start" &&
+          stored !== null &&
+          isVerifier(agent) &&
+          ReviewAgents.retryOf(stored) === null &&
+          stored.head !== change.head
+        ) {
+          const runs = isRunning(stored, Date.now());
 
           if (
-            !isRunning(stored, Date.now()) &&
-            stored.head !== change.head &&
-            ReviewAgents.stillHolds(stored, change, prints)
+            (runs || ReviewAgents.mayKeep(stored, change)) &&
+            ReviewAgents.nothingNew(
+              yield* deps.changedBetween(
+                threadId,
+                slug,
+                runs ? stored.head : ReviewAgents.ranAt(stored),
+                change.head,
+              ),
+            )
           ) {
+            // A run on the commit before is as good for this one. Its result is kept when it ends.
+            if (runs) continue;
+
+            // The call took time: the review can be gone.
+            if ((yield* reviewOf(threadId, agent.id, slug)) === null) return;
+
             const kept = ReviewAgents.keepResult(stored, change);
 
             yield* save(kept);
@@ -669,16 +665,7 @@ export const make = (deps: Deps) => {
           const reason = again ? null : yield* leftOut(agent, slug, files, asked);
 
           if (reason === null)
-            yield* start(
-              agent,
-              author,
-              change,
-              repository,
-              stored,
-              false,
-              asked ? null : files,
-              prints,
-            );
+            yield* start(agent, author, change, repository, stored, false, asked ? null : files);
           else yield* skip(agent, author, change, reason);
         }
       }
@@ -977,7 +964,7 @@ export const make = (deps: Deps) => {
             const stored = yield* reviewOf(threadId, agent.id, change.repository);
 
             if (stored === null || !isRunning(stored, Date.now()))
-              yield* start(agent, author, change, repository, stored, true, null, null);
+              yield* start(agent, author, change, repository, stored, true, null);
           }
         }
 

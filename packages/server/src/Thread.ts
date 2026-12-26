@@ -7840,6 +7840,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
+        /** The files that are not the same in two commits; null when its host cannot say. */
+        changedBetween: (repository: string, from: string, to: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const pull = pullAt(
+              hostsFor("system", current),
+              changeIn(current, repository)?.url ?? null,
+            );
+
+            return pull === null ? null : yield* pull.host.changedFiles(pull.slug, from, to);
+          }).pipe(Effect.catch(() => Effect.succeed(null))),
+
         /**
          * Put a review's result on its pull request, as this thread's agent: its controls count.
          * Gives the comment's id, or null when there is none.
@@ -8118,10 +8131,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               saved.value,
               given,
               facts.files,
-              Acceptance.stillPassed(saved.value, target.passed ?? []),
+              facts.since === undefined
+                ? new Set()
+                : Acceptance.stillPassed(saved.value, target.passed ?? []),
             );
 
             if (problem !== null) return proofRefused(problem);
+
+            // With an earlier result, only new work from elsewhere may leave the app off.
+            if (
+              target.passed !== undefined &&
+              Acceptance.isNotRun(given) &&
+              !Acceptance.onlyFromBase(facts)
+            )
+              return proofRefused(Acceptance.MUST_RUN);
 
             // Proof is about one commit, so that commit must be what is on the disk.
             const at = yield* Box.sh(

@@ -28,7 +28,6 @@ import {
   Entry,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
-import type { DiffFile } from "@farstep/contract/Review";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
@@ -42,61 +41,18 @@ import * as Speaker from "./Speaker.ts";
  * Pure: the project (lib/Reviews.ts) keeps the records and does the steps.
  */
 
-/** One hash for each file of a change. Null: its text is not known, as of a picture. */
-const Prints = Schema.Record(Schema.String, Schema.NullOr(Schema.String));
+/** Whether these files change nothing that runs. Null, for files that are not known, does not. */
+export const nothingNew = (files: ReadonlyArray<string> | null) =>
+  files !== null && (files.length === 0 || Acceptance.nothingToRun(files));
 
-export type Prints = typeof Prints.Type;
-
-/**
- * What the change does to each file, with no line numbers: newer work of the base that only moves
- * the lines changes nothing here.
- */
-export const printsOf = async (files: ReadonlyArray<DiffFile>): Promise<Prints> =>
-  Object.fromEntries(
-    await Promise.all(
-      files.map(async ({ path, previousPath, status, patch }) => {
-        if (patch === null) return [path, null] as const;
-
-        const text = patch.replaceAll(/^@@ -[\d,]+ \+[\d,]+ @@.*$/gm, "@@");
-        const bytes = new TextEncoder().encode(JSON.stringify([status, previousPath, text]));
-        const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
-
-        return [
-          path,
-          Array.from(hash, (byte) => byte.toString(16).padStart(2, "0")).join(""),
-        ] as const;
-      }),
-    ),
-  );
-
-/** The files whose part of the change is not the same in both. Null: not known. */
-export const newSince = (
-  before: Prints | undefined,
-  now: Prints | null,
-): ReadonlyArray<string> | null =>
-  before === undefined || now === null
-    ? null
-    : [...new Set([...Object.keys(before), ...Object.keys(now)])].filter(
-        (path) => (before[path] ?? null) === null || before[path] !== now[path],
-      );
-
-/** Whether nothing that runs is different: the same, or only documents, tests and tool settings. */
-export const nothingNew = (before: Prints | undefined, now: Prints | null) => {
-  const files = newSince(before, now);
-
-  return files !== null && (files.length === 0 || Acceptance.nothingToRun(files));
-};
-
-/** Whether the verifier's last result also holds for this commit, so that no run is needed. */
-export const stillHolds = (
-  stored: Stored,
-  change: Pick<Change, "key">,
-  now: Prints | null,
-): boolean =>
+/** Whether the verifier's last result can hold for a commit that brings nothing that runs. */
+export const mayKeep = (stored: Stored, change: Pick<Change, "key">) =>
   (stored.proof !== undefined || stored.notRun === true) &&
   openProblems(stored) === 0 &&
-  (stored.change ?? "") === change.key &&
-  nothingNew(stored.ranPrints, now);
+  (stored.change ?? "") === change.key;
+
+/** The commit that the verifier's last result is really from. */
+export const ranAt = (stored: Stored) => stored.ranAt ?? stored.proofHead ?? stored.head;
 
 /** The review, with its result kept for the newest commit. */
 export const keepResult = (stored: Stored, change: Pick<Change, "head" | "patch">): Stored => ({
@@ -143,12 +99,9 @@ export const Stored = Schema.Struct({
   notRun: Schema.optionalKey(Schema.Boolean),
   /** Its time was over, and it was told to give what it has. */
   hurried: Schema.optionalKey(Schema.Boolean),
-  /** What the change to each file was at `head`. Missing: not known. */
-  prints: Schema.optionalKey(Prints),
-  /** The commit that the verifier's last result is really from, and the prints of that commit. */
+  /** The commit that the verifier's last result is really from; `proofHead` can be newer. */
   ranAt: Schema.optionalKey(Schema.String),
-  ranPrints: Schema.optionalKey(Prints),
-  /** This run plays only what the new part of the change can reach. */
+  /** This run plays only what is new since `ranAt`, and what that can reach. */
   narrow: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -167,9 +120,7 @@ export const Target = Schema.Struct({
   previous: Schema.NullOr(Schema.String),
   /** The verifier: it has a shell and runs the commit. Missing in older records: it reads. */
   runs: Schema.optionalKey(Schema.Boolean),
-  /** The files that are new since `previous`; missing when that is not known. */
-  only: Schema.optionalKey(Schema.Array(Schema.String)),
-  /** Listed scenarios that passed at `previous`, which this run may leave out. */
+  /** Listed scenarios that passed at `previous`, which this run may leave out. Missing: play all. */
   passed: Schema.optionalKey(Schema.Array(Acceptance.Earlier)),
 });
 
@@ -371,9 +322,10 @@ export type Result = Submission & {
 /** Why a result cannot be taken, or null. The reviewer reads it and submits again. */
 export const submissionProblem = (stored: Stored, given: Result): string | null => {
   if (given.notRun === true)
-    return stored.maySkip === true
+    return stored.maySkip === true ||
+      (stored.narrow === true && (stored.proof ?? []).every((item) => item.result === "passed"))
       ? null
-      : 'This change needs the full check, so run the app. Give the result of your scenarios, with no "app_not_run".';
+      : Acceptance.MUST_RUN;
 
   if (given.proof !== undefined)
     return Acceptance.dropped(stored.proof ?? [], given.proof, stored.narrow === true);
@@ -439,13 +391,18 @@ export const submit = (stored: Stored, given: Result): Stored => {
 
   if (given.proof === undefined && given.notRun !== true) return ended;
 
-  const { ranPrints: _before, ...rest } = ended;
+  const ran: Stored = { ...ended, ranAt: stored.head };
 
-  const ran: Stored = {
-    ...rest,
-    ranAt: stored.head,
-    ...(stored.prints === undefined ? undefined : { ranPrints: stored.prints }),
-  };
+  // The verifier read what is new, and it reaches nothing: the earlier results stand.
+  if (given.proof === undefined && stored.narrow === true) {
+    const { notRun: _notRun, ...rest } = ran;
+
+    return {
+      ...rest,
+      proof: Acceptance.withEarlier(stored.proof ?? [], [], ranAt(stored)),
+      proofHead: stored.head,
+    };
+  }
 
   return given.proof === undefined
     ? ran
@@ -453,11 +410,7 @@ export const submit = (stored: Stored, given: Result): Stored => {
         ...ran,
         proof: Acceptance.worstFirst(
           stored.narrow === true
-            ? Acceptance.withEarlier(
-                stored.proof ?? [],
-                given.proof,
-                stored.ranAt ?? stored.proofHead ?? stored.head,
-              )
+            ? Acceptance.withEarlier(stored.proof ?? [], given.proof, ranAt(stored))
             : given.proof,
         ),
         proofHead: stored.head,
@@ -626,9 +579,11 @@ export const checkout = (target: Target, dir: string, base: string) =>
     `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,
     fromBase(REVIEW_FILE, [REVIEW_FILE]),
     ...PRINCIPLES_FILES.map((file) => fromBase(file, placesOf(file))),
-    target.previous === null || target.previous === target.head || target.only?.length === 0
+    target.previous === null || target.previous === target.head
       ? "true"
-      : `git diff ${quote(target.previous)} HEAD${(target.only ?? []).map((file, index) => `${index === 0 ? " --" : ""} ${quote(`:(literal)${file}`)}`).join("")} > ${REVIEW_DIR}/since-last.diff 2>/dev/null || rm -f ${REVIEW_DIR}/since-last.diff`,
+      : target.runs === true
+        ? Acceptance.newSince(target.previous, "origin/$B", REVIEW_DIR)
+        : `git diff ${quote(target.previous)} HEAD > ${REVIEW_DIR}/since-last.diff 2>/dev/null || rm -f ${REVIEW_DIR}/since-last.diff`,
     // Files that the last round left would be part of what runs now.
     ...(target.runs === true
       ? [
@@ -641,7 +596,7 @@ export const checkout = (target: Target, dir: string, base: string) =>
             [true, false].map((alone) => Acceptance.skillPath(target.repository.slug, alone)),
             `${REVIEW_DIR}/verify.md`,
           ),
-          Acceptance.printFacts("origin/$B", `${REVIEW_DIR}/verify.md`),
+          Acceptance.printFacts("origin/$B", `${REVIEW_DIR}/verify.md`, REVIEW_DIR),
           Acceptance.readScript("origin/$B"),
         ]
       : []),
@@ -767,8 +722,6 @@ interface Round extends Asked {
   readonly previous: string | null;
   /** The run before this one was stopped, because its commit is not the newest any more. */
   readonly cutShort: boolean;
-  /** The verifier: the files that are new since its last result (`newSince`). Null: not known. */
-  readonly changed: ReadonlyArray<string> | null;
 }
 
 /** The message that starts one run of the verifier. */
@@ -791,7 +744,9 @@ export const runRequest = (
       ? ""
       : `The author's answer:\n${block("author-report", round.answer)}`,
     Acceptance.notesText(notes),
-    stored.proof === undefined ? "" : Acceptance.again(stored.proof, round.changed, REVIEW_DIR),
+    stored.proof === undefined
+      ? ""
+      : Acceptance.again(stored.proof, stored.narrow === true, REVIEW_DIR),
     stored.maySkip === true ? Acceptance.smallText(REVIEW_DIR, round.shots) : "",
   ]
     .filter((part) => part !== "")

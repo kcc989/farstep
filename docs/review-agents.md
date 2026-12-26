@@ -80,26 +80,34 @@ work of the base came in, keeps its result and starts no review.
 
 ### When the verifier runs again
 
-Farstep compares the change as it is now with the change at the last commit that has a result, file by
-file (`printsOf` and `newSince` in `lib/ReviewAgents.ts`). A run that was stopped or timed out has no
-result, so the next one compares with the one before it. Line numbers do not count.
+Farstep compares the commit that the verifier really checked last (`ranAt`) with the newest one. That
+takes in the author's work and what came from the default branch. A run that was stopped or timed out has no
+result, so the next one compares with the one before it.
 
-| What is new since the last result                                          | What happens                                                |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Nothing: only newer work of the base came in                               | The result is kept for the new commit                       |
-| Only documents, tests or settings of tools (`nothingToRun`)                | The same                                                    |
-| The same two, while a run works                                            | The run goes on, and its result is kept                     |
-| Other files                                                                | A run gets their names and `since-last.diff` with only them |
-| Not known: more than 300 files, a file with no text diff, or an old record | A file with no text counts as new; else all is played again |
+| What is new since the last result                           | What happens                                          |
+| ----------------------------------------------------------- | ----------------------------------------------------- |
+| Only documents, tests or settings of tools (`nothingToRun`) | The result is kept for the new commit, with no run    |
+| The same, while a run works                                 | The run goes on, and its result is kept               |
+| Other files, only from the default branch                   | The verifier reads them. The app can stay off         |
+| Other files of the author, or files that both changed       | The app runs, for what is new and what that can reach |
 
+- **Who compares.** The Git host first (`changedFiles` in `lib/GitHost.ts`), because that needs no container.
+  When it cannot say (a rebase on GitHub, 300 files or more, a stored repository), a run starts and
+  its workspace compares the two commits exactly (`newSince` in `lib/Acceptance.ts`).
+- **What the verifier gets.** `since-last.diff` has what the author did, with files that the default branch
+  changed too. `since-main.diff` has the rest of what came in. When the old commit is gone, there are no such
+  files and it plays all again.
+- **What it may leave out.** Each scenario that passed and that the new work cannot reach, also a listed one
+  with the same words. It keeps its result, with "Not played again" and the commit in its notes
+  (`withEarlier`). What failed or could not run needs a new result.
+- **When the app may stay off.** All passed before, and all that is new and runs came from the default branch,
+  in files that this change does not touch. The server reads that from git (`onlyFromBase`) and refuses it else.
+  The verifier decides if that work can reach the change, because a list of files cannot tell.
 - A result with a failed scenario is never kept: the verifier runs again.
-- In a run with a known difference it plays what failed or could not run, and what the difference can reach.
-  Another one that passed may be left out, also a listed one with the same words. It keeps its result, with
-  "Not played again" and the commit in its notes (`withEarlier`).
-- A kept result says in its summary which commit was really run (`ranAt`). It counts as proof for the merge
-  rule too. The risk: newer work of the base can break a change that is itself the same. The repository's
-  checks run for the new commit and are there for that.
-- **Check again**, **Check that it works** and a `change_review` for a commit with no result play all again.
+- A result that was kept with no run says in its summary which commit was really checked. It counts as proof for
+  the merge rule too.
+- **Check again**, **Check that it works** and a `change_review` for a commit with no result play all again. So
+  does a change whose files could not be read.
 
 ## Which run was about which change
 

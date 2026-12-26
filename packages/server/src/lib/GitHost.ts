@@ -97,6 +97,12 @@ export interface Host {
   readonly pullDiff: (slug: string, number: number) => Answer<BranchDiff>;
   /** A pushed branch against the default branch of its repository. */
   readonly branchDiff: (slug: string, base: string, branch: string) => Answer<BranchDiff>;
+  /** The paths that are not the same in two commits. Null: not known, or too many. */
+  readonly changedFiles: (
+    slug: string,
+    from: string,
+    to: string,
+  ) => Answer<ReadonlyArray<string> | null>;
   /** The paths of all files at a branch, tag or commit. */
   readonly files: (slug: string, ref: string) => Answer<ReadonlyArray<string>>;
   readonly ci: (slug: string, sha: string) => Answer<CommitCi>;

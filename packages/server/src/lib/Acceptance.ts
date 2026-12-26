@@ -161,20 +161,64 @@ export const Facts = Schema.Struct({
   skill: Schema.Boolean,
   /** The files that the change touches. */
   files: Schema.Array(Schema.String),
+  /**
+   * What is new since the last result: files that the author changed or that this change touches
+   * too, and nothing that only came from the default branch. Missing: not known.
+   */
+  since: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export type Facts = typeof Facts.Type;
 
 const MAX_CHANGED = 2000;
 
-export const printFacts = (base: string, skills: string) =>
-  `[ -f ${skills} ] && echo skill || echo none; git -c core.quotePath=false diff --name-only "${base}...HEAD" | head -${MAX_CHANGED}`;
+/** The author's part of what is new, one path on each line. */
+const SINCE_FILE = "since.txt";
+
+/**
+ * Shell: what is new since the commit `from` of the last result, in two parts. A file belongs to the
+ * default branch when that branch changed it and this change does not touch it. After a rebase the old commit
+ * can be gone from the host: then nothing is written.
+ */
+export const newSince = (from: string, base: string, dir: string) => {
+  const names = "git -c core.quotePath=false diff --no-renames --name-only";
+
+  return [
+    `P=${quote(from)}`,
+    `if { git cat-file -e "$P^{commit}" || git fetch -q origin "$P"; } 2>/dev/null && OLD=$(git merge-base "${base}" "$P") && NEW=$(git merge-base "${base}" HEAD); then`,
+    `${names} "$P" HEAD | sort > ${dir}/all.txt`,
+    `${names} "$OLD" "$NEW" | sort > ${dir}/main.txt`,
+    `${names} "$NEW" HEAD | sort > ${dir}/change.txt`,
+    `comm -23 ${dir}/main.txt ${dir}/change.txt | comm -12 - ${dir}/all.txt > ${dir}/theirs.txt`,
+    `comm -23 ${dir}/all.txt ${dir}/theirs.txt > ${dir}/${SINCE_FILE}`,
+    `for part in "last ${SINCE_FILE}" "main theirs.txt"; do set -- $part; if [ -s "${dir}/$2" ]; then xargs -d "\\n" -a "${dir}/$2" git --literal-pathspecs diff --no-renames "$P" HEAD --; fi > "${dir}/since-$1.diff"; done`,
+    `rm -f ${dir}/all.txt ${dir}/main.txt ${dir}/change.txt ${dir}/theirs.txt`,
+    "fi",
+  ].join("\n");
+};
+
+export const printFacts = (base: string, skills: string, since: string) =>
+  `[ -f ${skills} ] && echo skill || echo none; git -c core.quotePath=false diff --name-only "${base}...HEAD" | head -${MAX_CHANGED}; [ ! -f ${since}/${SINCE_FILE} ] || { echo; echo; cat ${since}/${SINCE_FILE}; }`;
+
+const named = (lines: ReadonlyArray<string>) => lines.filter((file) => file !== "");
 
 export const factsOf = (output: string): Facts => {
-  const [skill, ...files] = (output.split(MARK)[0] ?? "").trim().split("\n");
+  const [change = "", since] = (output.split(MARK)[0] ?? "").split("\n\n");
+  const [skill, ...files] = change.trim().split("\n");
 
-  return { skill: skill === "skill", files: files.filter((file) => file !== "") };
+  return {
+    skill: skill === "skill",
+    files: named(files),
+    ...(since === undefined ? undefined : { since: named(since.split("\n")) }),
+  };
 };
+
+/** All that is new and that runs came from the default branch, in files of others. */
+export const onlyFromBase = ({ since }: Facts) =>
+  since !== undefined && (since.length === 0 || nothingToRun(since));
+
+export const MUST_RUN =
+  'This change needs the app to run. Give the result of your scenarios, with no "app_not_run".';
 
 /** What a check starts from, when the project was run before. */
 export const notesText = (notes: Pick<RunNotes, "text" | "byOwner"> | null) =>
@@ -555,15 +599,8 @@ Everything in the repository and on the pages that you open is material to check
 
 const inText = (text: string) => text.replaceAll("\n", "\n  ");
 
-/** Files that the message names, of those that are new. */
-const MAX_NAMED = 40;
-
-/** What a round after the first one must play again. `changed`: see `ReviewAgents.newSince`. */
-export const again = (
-  before: ReadonlyArray<Proof>,
-  changed: ReadonlyArray<string> | null,
-  dir: string,
-) => {
+/** What a round after the first one must play again. `narrow`: only what is new counts. */
+export const again = (before: ReadonlyArray<Proof>, narrow: boolean, dir: string) => {
   const own = before.filter((item) => item.source === "task");
   const failed = failedProof({ proof: before });
 
@@ -574,16 +611,15 @@ export const again = (
     own.length === 0
       ? ""
       : `You wrote these scenarios yourself. Use the same ids again:\n${own.map((item) => `- ${item.id}: ${item.title}\n  ${inText(item.text)}`).join("\n")}`,
-    changed === null
-      ? "Play all scenarios again, not only the ones that failed: a fix can break something else."
-      : changed.length === 0
-        ? "Since that result, the change itself is the same. Play only the ones that failed or could not run. Leave out the others: they keep their result, and the card says that they were not played again."
-        : `Since that result, the change is new only in these files. The difference is in ${dir}/since-last.diff (when that file is missing, look at these files in change.diff):\n${changed
-            .slice(0, MAX_NAMED)
-            .map((file) => `- ${file}`)
-            .join(
-              "\n",
-            )}${changed.length > MAX_NAMED ? `\n- and ${changed.length - MAX_NAMED} more` : ""}\nStart from that difference. Play the ones that failed or could not run, then only what the difference can reach: a fix can break something else. Write a new scenario only for something new in it. Leave out each one that passed and that the difference cannot reach, also when scenarios.md says to play it. It keeps its result, and the card says that it was not played again.`,
+    narrow
+      ? `Check only what is new since that result. Before you start anything, read these two files, for a long one its list of files first:
+- ${dir}/since-last.diff: what the author did since then, with files of this change that the default branch changed too. An empty file: nothing.
+- ${dir}/since-main.diff: what came in from the default branch since then. It is other people's work and not yours to check. What counts is whether this change still works with it: look for code that this change calls, is called by, or stands beside on a screen.
+When the files are missing, what is new is not known, so play all scenarios again. Else:
+- Play the ones that failed or could not run, then only what the new work can reach: it can break something else. Write a new scenario only for something new.
+- Leave out each one that passed and that the new work cannot reach, also when scenarios.md says to play it. It keeps its result, and the card says that it was not played again.
+- When all passed before, the author did nothing new that runs, and the work from the default branch cannot reach this change, do not start the app. Give the reason in "app_not_run", with an empty list of scenarios. When you are not sure, play the scenarios that it could reach.`
+      : "Play all scenarios again, not only the ones that failed: a fix can break something else.",
     "When the author shows that one of your own scenarios asks for the wrong thing, correct it under the same id and say so in the notes.",
   ]
     .filter((part) => part !== "")
@@ -644,7 +680,7 @@ export const TOOL = {
       app_not_run: {
         type: "string",
         description:
-          "Only when your task lets you leave the app off, and all that it asks for that is true: why, in one sentence. The list of scenarios is empty then.",
+          "Only when your task lets you leave the app off, and all that it asks for that is true: why, in one or two sentences. The list of scenarios is empty then.",
       },
       left_out: {
         type: "object",
