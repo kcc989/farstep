@@ -163,7 +163,7 @@ export const newsText = (items: ReadonlyArray<string>) =>
   [
     "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see each thread's report in this chat.",
     ...items,
-    "Take the next step that the owner asked for already. Then tell them in one or two sentences what needs them, or what is ready.",
+    "Take the next step that the owner asked for already. Then tell them in one or two sentences what needs them, or what is ready. When they asked not to hear of news like this and nothing needs them, call `stay_quiet` in place of that.",
   ].join("\n\n");
 
 export const make = (deps: Deps) => {

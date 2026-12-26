@@ -101,7 +101,9 @@ small fix ended with four calls (`docs/native-eval.md`).
 The report ends the turn (`lib/EndTurn.ts`). Its reply, or else its summary, is the agent's last message, so
 the agent writes the result one time and there is no model call only to say goodbye. The thread adds
 it to the chat when the agent wrote nothing after its last tool call
-(`lacksLastWords`). In the project chat, the last `start_thread` or `message_thread` of a turn
+(`lacksLastWords`). A note on the way to the next step does not count: Claude Code sends what Claude
+writes to the person between two steps as a thinking block with text, and its reasoning as one with none.
+`Cli.ts` makes the first kind a message with `note`, so the chats show it and later sessions read it. In the project chat, the last `start_thread` or `message_thread` of a turn
 can have `last: true`, which ends the turn, also when the agent wrote no text: the chat shows a row for
 the thread. Before, it had to write in the same step. When a thread started only at the second try, or
 the step had no text, the model was asked again and wrote "The thread is running and will report

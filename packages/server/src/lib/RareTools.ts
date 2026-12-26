@@ -83,6 +83,7 @@ const FIRST_FOR_PROJECT_CHAT: ReadonlySet<string> = new Set([
   "stop_thread",
   "remember",
   "search_history",
+  "stay_quiet",
 ]);
 
 const RARE_FOR_PROJECT_CHAT: Lists = new Map([

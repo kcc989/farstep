@@ -1510,10 +1510,11 @@ addThread(
       text: "The export button does nothing on Safari. Can you look?",
       forwarded: { note: "This is the export of notes, not the usage export from PR 9." },
     }),
-    Entry.cases.Thinking.make({
+    Entry.cases.Assistant.make({
       id: "s2",
       at: now - 39 * MINUTE,
-      text: "Check how the download link is built first.",
+      text: "I look at how the download link is built first. Safari needs the link to be in the page.",
+      note: true,
     }),
     Entry.cases.ToolCall.make({
       id: "s3",

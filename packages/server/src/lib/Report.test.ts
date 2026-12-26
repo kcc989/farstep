@@ -20,6 +20,10 @@ it("asks for the summary as the last message only when the agent wrote none", ()
   expect(lacksLastWords([result, text, report, result])).toBe(false);
   expect(lacksLastWords([result, report, result, text])).toBe(false);
   expect(lacksLastWords([text, result])).toBe(false);
+
+  const note = Entry.cases.Assistant.make({ ...base, text: "Now I report.", note: true });
+
+  expect(lacksLastWords([result, note, report, result])).toBe(true);
 });
 
 it("takes the reply as the report when there is none that still holds", () => {

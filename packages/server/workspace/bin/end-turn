@@ -3,7 +3,7 @@
 // as its report. Without it the model is asked once more, reads its whole context again, and has
 // nothing left to say.
 //
-// `work_report` is always the last call. Another tool says so with `last`. That ends the turn also
+// `work_report` and `stay_quiet` are always the last call. Another tool says so with `last`. That ends the turn also
 // when the agent wrote no text: the chat shows a row for the thread, and an agent that is asked
 // again only says the same in words. A call that failed does not come here. It never ends a turn of a project with a Stop hook or plugins: their hook would not run.
 // The same holds for Claude Code's own `/goal`, which looks at the work when the turn ends. A report
@@ -53,7 +53,7 @@ const main = () => {
   const end = () => console.log(JSON.stringify({ continue: false, stopReason: "The turn is done." }));
   if (asked.tool_name.endsWith("__work_report"))
     return asked.tool_input?.outcome === "done" && hasGoal(asked.transcript_path) ? undefined : end();
-  if (asked.tool_input?.last === true) end();
+  if (asked.tool_name.endsWith("__stay_quiet") || asked.tool_input?.last === true) end();
 };
 
 main();

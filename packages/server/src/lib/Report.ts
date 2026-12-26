@@ -160,7 +160,7 @@ export const reportOf = (submitted: Complete | null, text: string): WorkerReport
 
 /**
  * Whether the thread's chat needs the words of the report as the agent's last message. Not when the
- * agent wrote one in the step of its report, or after it.
+ * agent wrote one in the step of its report, or after it. A note on the way there is none.
  */
 export const lacksLastWords = (entries: ReadonlyArray<Entry>) => {
   const at = entries.findLastIndex(
@@ -175,7 +175,9 @@ export const lacksLastWords = (entries: ReadonlyArray<Entry>) => {
 
   return !entries
     .slice(before + 1)
-    .some((entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "");
+    .some(
+      (entry) => Entry.guards.Assistant(entry) && entry.note !== true && entry.text.trim() !== "",
+    );
 };
 
 /** The approvals that the agent asked for before its last report. */

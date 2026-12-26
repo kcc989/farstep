@@ -153,7 +153,7 @@ import * as Goals from "./lib/Goals.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
-import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { FETCH_TOOL, PROJECT_SERVER, QUIET_TOOL } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL, type SecretAsked } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
@@ -282,6 +282,8 @@ const REACTED_IN = "react:turn";
 const MERGE_KEY = `mcp__${PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
 
 const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
+
+const QUIET_CALL = `mcp__${PROJECT_SERVER}__${QUIET_TOOL}`;
 
 /** The answer that was stopped last, for the next message to an agent on the Pi harness. */
 const PI_STOPPED = "pi:stopped";
@@ -2921,8 +2923,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
-      /** Calls of the `react` tool that wait for their result. */
-      const reactCalls = new Set<string>();
+      /** Calls that the chat does not show and that wait for their result. */
+      const unseenCalls = new Set<string>();
 
       const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
@@ -2938,7 +2940,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return Effect.andThen(
               text === ""
                 ? Effect.void
-                : append(Entry.cases.Assistant.make({ id: "", at: 0, text })),
+                : append(
+                    Entry.cases.Assistant.make({
+                      id: "",
+                      at: 0,
+                      text,
+                      ...(value.note === true && { note: true }),
+                    }),
+                  ),
               saveArtifacts(value.text),
             );
           },
@@ -2950,9 +2959,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             // Its draft had no text yet: the next text belongs to an entry after this call.
             if (writing?.sent === "") writing = null;
 
-            // The emoji on the message shows it: a step would say it twice.
-            if (value.name === REACT_CALL) {
-              reactCalls.add(value.callId);
+            // The emoji on the message shows it: a step would say it twice. And silence is silent.
+            if (value.name === REACT_CALL || value.name === QUIET_CALL) {
+              unseenCalls.add(value.callId);
 
               return Effect.void;
             }
@@ -2969,7 +2978,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           },
           ToolResult: (value) =>
-            reactCalls.delete(value.callId)
+            unseenCalls.delete(value.callId)
               ? Effect.void
               : append(
                   Entry.cases.ToolResult.make({
@@ -4162,6 +4171,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           let failed = false;
           // Whether it used a tool other than `react`.
           let worked = false;
+          // Whether it chose to say nothing.
+          let quiet = false;
 
           compacted = compacting;
 
@@ -4196,6 +4207,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
+
+              if (AgentEvent.guards.ToolCall(event) && event.name === QUIET_CALL) quiet = true;
 
               // What a subagent did between two turns comes at the start of the next one.
               if (
@@ -4279,7 +4292,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted && !waitsByItself && !follow) yield* showFault(Fault.NO_REPLY);
+          // Only news and reminders can end with no words: a person who wrote waits for some.
+          const asked = (yield* meta).turn ?? turn;
+
+          const chosen =
+            quiet && ![asked, ...(asked.joined ?? [])].some((item) => sourceOf(item) === "person");
+
+          if (silent && !reacted && !waitsByItself && !follow && !chosen)
+            yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 

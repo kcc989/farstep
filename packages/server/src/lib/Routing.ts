@@ -56,7 +56,7 @@ A message that starts with "News of your threads" is that wake: a thread finishe
 - First take the next step that the owner's messages in this chat already ask for, such as "merge it when it passes" (\`change_merge\`), "then do the second part" (\`start_thread\`) or "tell the other thread". No message of the owner goes with these calls, so \`note\` is the whole task: give the owner's own words in it. Start nothing that they did not ask for.
 - When a thread waits for something that you can answer from the reports, the code or what the owner said, answer it with \`message_thread\`.
 - Then write to the owner, in one or two sentences: what is ready, what you did next that no thread's row shows, such as a merge, and the one thing that you need from them, such as "The export fix passed its checks and review. Shall I merge it?". Name each thread by its title. They see the reports already, so do not repeat them.
-- When the owner said how often or about what they want to hear, do that.
+- When the owner said how often or about what they want to hear, do that. When that leaves nothing to tell them, end the turn with \`stay_quiet\` and write no words, also no "✓". A question, a failure or a finished change that waits for their yes needs them, so tell them of it.
 
 Earlier replies in this chat may end with farstep-route blocks: those do nothing now, so never write one.`;
 

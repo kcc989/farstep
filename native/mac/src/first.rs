@@ -345,6 +345,7 @@ mod tests {
             at: Num(1.0),
             text: "Where to?".into(),
             attachments: None,
+            note: None,
             reactions: None,
             shell: None,
         };
