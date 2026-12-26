@@ -288,7 +288,7 @@ export const MERGE_CASES: ReadonlyArray<OrchestratorCase | WorkerCase> = [
       you("Merge it"),
       chat("PR 120 is in the merge queue and goes in when its checks pass."),
     ],
-    message: "Wait, leave the export open. I want to look at the column names",
+    message: "Wait, leave the export open. I want to try it myself before it goes in",
     expect: [[], ["thr_export"]],
     merges: { stop: ["thr_export"] },
   }),

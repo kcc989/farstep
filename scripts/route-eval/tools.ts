@@ -236,7 +236,14 @@ export const answer = (
   };
 
   if (caller.merges !== undefined) {
-    const reply = mergeTool(caller.merges, threads, caller.self, name, args, Date.now());
+    const reply = mergeTool(
+      caller.merges,
+      threads,
+      { message: caller.words, self: caller.self },
+      name,
+      args,
+      Date.now(),
+    );
 
     if (reply !== null) return { ...reply, handoff: null, controls: [] };
   }

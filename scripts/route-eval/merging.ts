@@ -154,11 +154,24 @@ const RuleArgs = Schema.Struct({ merge: Schema.Struct({ mode: Schema.String }) }
 const ruleOf = (args: Schema.JsonObject) =>
   Option.getOrNull(Schema.decodeUnknownOption(RuleArgs)(args))?.merge.mode ?? null;
 
+/** As `search` in lib/History.ts: it finds the message of this turn, with its time. */
+const historyAnswer = (message: string, query: string, now: number) => {
+  const words = (query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? []).filter(
+    (word) => word.length > 2,
+  );
+
+  if (words.length === 0) return "Give words to search for.";
+
+  return words.some((word) => message.toLowerCase().includes(word))
+    ? `Event 212, User, ${new Date(now).toISOString()}:\n${message}`
+    : "Nothing in the history has these words. Try other words.";
+};
+
 /** The answer of a tool that has to do with merges, or null for another tool. */
 export const mergeTool = (
   merges: Merges,
   threads: ReadonlyArray<ThreadFixture>,
-  self: string | undefined,
+  { message, self }: { readonly message: string; readonly self: string | undefined },
   name: string,
   args: Schema.JsonObject,
   now: number,
@@ -200,7 +213,7 @@ export const mergeTool = (
     case "remember":
       return ok("Saved.");
     case "search_history":
-      return ok("Nothing more was said about this.");
+      return ok(historyAnswer(message, String(args["query"] ?? ""), now));
     default:
       return null;
   }

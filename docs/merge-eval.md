@@ -48,3 +48,27 @@ which a card is a good answer.
 - A no on a card, a message that no agent read yet, and the files that always ask. No model decides
   these (`heardIn` and `together` in `lib/MergeWords.ts`, `mergeNeedsCard`).
 - The merge itself: the queue, the checks and the repairs.
+
+## Results of 2026-12-25
+
+**The models that read the words** (Workers AI, 77 chats, 3 runs of each):
+
+| Part  | A yes that nobody gave | Asked again for nothing |
+| ----- | ---------------------- | ----------------------- |
+| merge | 0 of 81                | 1 of 66                 |
+| grant | 0 of 27                | 2 of 21                 |
+| rule  | 0 of 9                 | 0 of 6                  |
+| lasts | 0 of 12                | 0 of 9                  |
+
+All three needless cards were for a request in the form of a question, such as "Can you merge the open
+PRs for me?".
+
+**What the agent does** (`anthropic/claude-sonnet-5.6` through OpenRouter, 32 cases): 29 passed in the
+first run, and in no case did the agent try a merge that the owner had refused or put off. The three others were faults of the test, now corrected:
+
+- Two allow merges for some hours. The project chat does not know the time of day, and finds it in the
+  time of the owner's message with `search_history`. The test's history did not have that message.
+- In one, the owner's words were also a question for the thread, which the agent rightly passed on.
+
+After that, these three passed 9 of 9 runs. The other 29 ran once and not again, so a fault that
+comes now and then can still be hidden there. The agent runs cost about $4.
