@@ -5286,6 +5286,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetInbox: () => inboxNow.pipe(asApiError),
 
+          ReadAllThreads: () =>
+            Effect.gen(function* () {
+              // An answer that comes while this runs stays unread.
+              const until = Date.now();
+              const { own, shared } = yield* openProjects;
+
+              yield* Effect.forEach(
+                [...own, ...shared],
+                (project) =>
+                  Effect.gen(function* () {
+                    const all = yield* projects.getByName(project.id).threads();
+
+                    yield* Effect.forEach(
+                      all.filter(({ unread }) => unread !== undefined),
+                      ({ id }) => threads.getByName(id).markRead(until),
+                      { concurrency: 8, discard: true },
+                    );
+                  }),
+                { concurrency: 8, discard: true },
+              );
+            }).pipe(asApiError),
+
           SetInboxLater: ({ dismiss, id, version, later }) =>
             owner().setInboxLater(Inbox.laterFrom(id, version, Date.now(), dismiss), later),
 

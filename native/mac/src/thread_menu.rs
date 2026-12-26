@@ -11,7 +11,7 @@ use crate::beside::on_side;
 use crate::generated::contract::{
     DeleteThread, HideAttachments, HideAttachmentsPayload, Num, RemindThread, RemindThreadPayload, RenameThread,
     RenameThreadPayload, ResolveThread, ResolveThreadPayload, StarThread, StarThreadPayload, ThreadReminder,
-    ThreadState, ThreadSummary, WatchThreadPayload,
+    ThreadState, ThreadSummary, WarmThread, WarmThreadPayload, WatchThreadPayload,
 };
 use crate::model_menu::Mark;
 use crate::rpc::{Client, RpcError};
@@ -46,6 +46,7 @@ pub enum Act {
     Open(Side),
     CopyLink,
     PublicLink,
+    Read,
     Attachments,
     Rename,
     Pin,
@@ -134,6 +135,9 @@ pub fn rows(s: &State, menu: &Menu) -> Option<Rows> {
     let hidden = thread.attachments_hidden == Some(true);
 
     let mut own = Vec::new();
+    if crate::changes::is_unread(thread) {
+        own.push(row(Act::Read, "Mark as read", None));
+    }
     if attached {
         own.push(row(Act::Attachments, if hidden { "Show attachments" } else { "Hide attachments" }, None));
     }
@@ -264,6 +268,16 @@ pub fn act(s: &mut State, act: &Act, tx: &mut Tx) {
                 None => open_share_of(s, id),
             },
             Act::PublicLink => open_share_of(s, id),
+            Act::Read => {
+                let payload = WarmThreadPayload { thread_id: id.clone(), read: thread.unread };
+                change(
+                    s,
+                    &id,
+                    "Could not mark the thread as read. Try again.",
+                    |thread| thread.unread = None,
+                    move |client| client.call::<WarmThread>(&payload),
+                );
+            }
             Act::Attachments => {
                 let hidden = thread.attachments_hidden != Some(true);
                 let payload = HideAttachmentsPayload { thread_id: id.clone(), hidden };

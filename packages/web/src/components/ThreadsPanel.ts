@@ -25,6 +25,7 @@ import {
   ListReviews,
   ListThreads,
   QueueMerge,
+  ReadThread,
   RemindThread,
   RenameThread,
   ResolveThread,
@@ -38,6 +39,7 @@ import { changeLine } from "../ui/ChangeLine.ts";
 import { icon, stateGlyph } from "../ui/Icons.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
+  OpenWindow,
   reminderText,
   reminderTimes,
   threadMenuItems,
@@ -179,16 +181,6 @@ const CopyLink = Command.make(
   { args: { url: Schema.String } },
   ({ url }) =>
     Effect.promise(() => globalThis.navigator.clipboard.writeText(url)).pipe(Effect.ignore),
-);
-
-/** With a size, the browser opens a window and not a tab. */
-const OpenWindow = Command.make(
-  "farstep/OpenThreadWindow",
-  { args: { href: Schema.String } },
-  ({ href }) =>
-    Effect.sync(() => {
-      globalThis.open(href, "_blank", "noopener,width=1100,height=820");
-    }),
 );
 
 const ROW_ID = "thread-row-";
@@ -613,6 +605,12 @@ export const ThreadsPanel = Html.component({
             );
           case "public":
             return $.evolve({ ...closed, sharing: { threadId, copied: false } });
+          case "read":
+            return $.evolve(closed).run(
+              ReadThread.make({ threadId, read: thread.unread ?? Date.now() }).pipe(
+                savedOr("Could not mark the thread as read."),
+              ),
+            );
           case "attachments":
             return $.evolve(closed).run(
               HideAttachments.make({ threadId, hidden: thread.attachmentsHidden !== true }).pipe(
@@ -880,6 +878,7 @@ export const ThreadsPanel = Html.component({
       ResolveThread.layer,
       RenameThread.layer,
       StarThread.layer,
+      ReadThread.layer,
       RemindThread.layer,
       HideAttachments.layer,
       DeleteThread.layer,

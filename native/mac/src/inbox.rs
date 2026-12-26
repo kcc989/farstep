@@ -12,8 +12,8 @@ use crate::generated::contract::{
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
     EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, InboxItemDismissed,
     InboxPast, InboxUnread, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num, QueueMerge,
-    QueueMergePayload, RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload, SetInboxLater,
-    SetInboxLaterPayload, WarmThread, WarmThreadPayload,
+    QueueMergePayload, ReadAllThreads, RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload,
+    SetInboxLater, SetInboxLaterPayload, WarmThread, WarmThreadPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -114,7 +114,7 @@ pub fn take(s: &mut State, news: News) {
         News::Past(items) => s.inbox.past = Some(items),
         News::NoPast => s.inbox.no_past = true,
         News::Failed(id, reason) => {
-            s.inbox.answered.retain(|item| item.id != id);
+            s.inbox.answered.retain(|item| if id == ALL_READ { !item.id.starts_with(ALL_READ) } else { item.id != id });
             s.inbox.failed = Some((id, reason));
         }
     }
@@ -139,22 +139,53 @@ pub fn count(s: &State) -> usize {
 
 /// The answers that nobody read yet, the newest first. They ask for nothing, so `count` leaves them out.
 pub fn unread(s: &State) -> Vec<&InboxUnread> {
-    let gone = |one: &InboxUnread| {
-        let (id, version) = unread_key(&one.thread_id, one.at);
-        s.inbox.answered.iter().any(|done| done.id == id && done.version == version && s.now - done.at < ANSWER_MS)
-    };
+    let gone = |one: &InboxUnread| was_read(s, &one.thread_id, one.at);
     s.inbox.now.iter().flat_map(|now| now.unread.iter().flatten()).filter(|one| !gone(one)).collect()
+}
+
+/// The person marked this answer as read a moment ago.
+fn was_read(s: &State, thread_id: &str, at: Num) -> bool {
+    let (id, version) = unread_key(thread_id, at);
+    s.inbox.answered.iter().any(|done| done.id == id && done.version == version && s.now - done.at < ANSWER_MS)
+}
+
+/// The unread answer of an item, if it has one. An older deployment does not say when it came.
+pub fn answer_of(item: &InboxItem) -> Option<(&String, Num)> {
+    item.thread_id.as_ref().zip(item.unread_at).filter(|_| item.unread == Some(true))
+}
+
+/// The item has an answer that nobody read yet.
+pub fn is_new(s: &State, item: &InboxItem) -> bool {
+    item.unread == Some(true) && answer_of(item).is_none_or(|(thread_id, at)| !was_read(s, thread_id, at))
+}
+
+/// There is something for "Mark all as read".
+pub fn has_unread(s: &State) -> bool {
+    !unread(s).is_empty() || items(s).into_iter().any(|item| is_new(s, item))
 }
 
 /// The gray number on the Inbox row: answers to read, also those of threads that need the person
 /// (`unreadCount`).
 pub fn unread_count(s: &State) -> usize {
-    unread(s).len() + items(s).iter().filter(|item| item.unread == Some(true) && !item.later).count()
+    unread(s).len() + items(s).into_iter().filter(|item| is_new(s, item) && !item.later).count()
 }
 
 /// What `answered` and `failed` know an unread answer by.
 pub fn unread_key(thread_id: &str, at: Num) -> (String, String) {
-    (format!("unread:{thread_id}"), at.0.to_string())
+    (format!("{ALL_READ}{thread_id}"), at.0.to_string())
+}
+
+/// What `failed` knows "Mark all as read" by. The key of each unread answer starts with it.
+pub const ALL_READ: &str = "unread:";
+
+/// The person saw every answer, in all threads of all projects.
+pub fn read_all(s: &mut State) {
+    let of_items = items(s).into_iter().filter_map(answer_of).map(|(id, at)| unread_key(id, at));
+    let keys: Vec<_> = unread(s).into_iter().map(|one| unread_key(&one.thread_id, one.at)).chain(of_items).collect();
+    let at = now_ms();
+    s.inbox.answered.retain(|done| at - done.at < ANSWER_MS && keys.iter().all(|(id, _)| *id != done.id));
+    s.inbox.answered.extend(keys.into_iter().map(|(id, version)| Answered { id, version, at }));
+    run(s, ALL_READ.to_owned(), |client| client.call::<ReadAllThreads>(&()));
 }
 
 /// The person saw the answer that came at `until`, in the thread or in this list.
@@ -171,7 +202,8 @@ fn run(s: &mut State, id: String, call: impl FnOnce(&Client) -> Result<(), RpcEr
     s.inbox.failed = None;
     run_jobs(s, move |client, send| {
         if let Err(error) = call(client) {
-            send(Update::Inbox(News::Failed(id, error_text(error, FAILED))));
+            let words = if id == ALL_READ { "Could not mark all as read. Try again." } else { FAILED };
+            send(Update::Inbox(News::Failed(id, error_text(error, words))));
         }
         if let Some(now) = read(client) {
             send(Update::Inbox(News::Listed(now)));
