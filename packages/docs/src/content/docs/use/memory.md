@@ -11,6 +11,8 @@ When a thread is quiet for a few minutes, a small model reads its new messages a
 
 The chat does not show what was saved. To see it, open the memory. Your corrections, decisions and preferences are at the top of the **Index**, under **Rules from the owner**. Every agent gets the index with your next message to it, so a rule there needs no search.
 
+A rule can be about anything, and it can hold for a time or at certain times only. Say it in the chat, such as "make PR titles rhyme for a week" or "after 3 PM on Tuesdays, end your sentences with an exclamation point". Agents follow it while it holds, in your time zone. To end it sooner, say so. A permission, such as to merge or deploy without asking, is not a memory rule: see [Review and merge](/use/review/).
+
 When you correct something in the project chat, it also passes your message to the open threads whose work it changes.
 
 - Project memory learns from whole threads.

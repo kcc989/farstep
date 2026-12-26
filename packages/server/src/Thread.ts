@@ -863,6 +863,10 @@ const spoken = (
     : item.text;
 };
 
+/** The time that goes ahead of a message, in the zone of the person. */
+const clockAt = (current: Pick<Meta, "context">, at: number) =>
+  Prompt.clock({ now: new Date(at), timeZone: current.context?.timeZone ?? null });
+
 /** Whether these are the owner's own words from the project chat, and not a question about the work. */
 const isPassedOn = (source: MessageSource, forwarded: Forwarded | undefined) =>
   source === "route" && forwarded !== undefined && forwarded.question === undefined;
@@ -3495,7 +3499,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
 
           const taken = yield* session.join({
-            text: spoken(next),
+            text: `${clockAt(waits, Date.now())}${spoken(next)}`,
             requestId: next.requestId,
             attachments: next.attachments ?? [],
             patience: now === null ? COMMAND_PATIENCE : 0,
@@ -4100,9 +4104,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
+          const grantedAt = turn.grantedAt ?? Date.now();
+
+          const clock =
+            turn.text.startsWith("/") || follow || current.summary.kind === "reviewer"
+              ? ""
+              : clockAt(current, grantedAt);
+
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
-            text: compacting ? turn.text : `${update}${ahead}${turn.prefix ?? ""}${spoken(turn)}`,
+            text: compacting
+              ? turn.text
+              : `${update}${ahead}${turn.prefix ?? ""}${clock}${spoken(turn)}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
             newContext: fresh,
@@ -4111,7 +4124,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
           const choice = choiceOf(current);
-          const grantedAt = turn.grantedAt ?? Date.now();
 
           if (choice !== null) {
             if (!(yield* mayUse(current, choice.credentialId)))
@@ -4171,7 +4183,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* (
                 session.join?.({
                   ...item,
-                  text: spoken(item),
+                  text: `${clockAt(current, Date.now())}${spoken(item)}`,
                   attachments: item.attachments ?? [],
                 }) ?? Effect.void
               );

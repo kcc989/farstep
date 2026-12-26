@@ -3198,27 +3198,6 @@ textarea:focus,
   gap: 8px 16px;
 }
 
-.merge-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-}
-
-.merge-grant-text {
-  min-width: 0;
-  flex: 1;
-}
-
-/* A time grant, over the list of threads. */
-.merge-strip {
-  flex-wrap: nowrap;
-  margin: 4px 12px 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  background: var(--sunken);
-}
-
 .merge-ready {
   display: contents;
 }
