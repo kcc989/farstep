@@ -102,7 +102,7 @@ runs only when it is named.
 
 The check `threads` uses it for four threads at the same time: one gets an error from the model, two
 report, and one fills its context and goes on in a new session. Then one message asks for one thread
-more than the limit: 20 must work at the same time and finish. It runs only when it is named.
+more than the limit: 20 must start and finish, and the last one must not start. It runs only when it is named.
 
 ## The test guard
 
