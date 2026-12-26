@@ -10,6 +10,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::slash::{Prompt, Row, marked, pick, prompt_command, rows, submit};
 use crate::theme::sans;
+use crate::web::one_line;
 
 /// The most values of a server that show under a field.
 const VALUES_SHOWN: usize = 8;
@@ -19,7 +20,13 @@ fn item(s: &State, p: &Palette, row_: Row, at: usize, on: bool) -> El {
     let line = if on { line.fill(p.sunken.c()) } else { line.hover_fill(p.sunken.c()) };
     let Row { label: name, detail, pick: picked, .. } = row_;
     line.child(label(name, sans(14.0, 18.2, 550.0), p.ink.c()).max_w(420.0).truncate())
-        .child(label(detail, sans(13.0, 16.9, 400.0), p.ink3.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+        .child(
+            label(one_line(&detail), sans(13.0, 16.9, 400.0), p.ink3.c())
+                .grow(1.0)
+                .flex_basis(0.0)
+                .min_w(0.0)
+                .truncate(),
+        )
         .key(s.at(&format!("slash-{at}")))
         .on_press(move |s: &mut State, tx: &mut Tx| pick(s, tx, picked.clone()))
 }

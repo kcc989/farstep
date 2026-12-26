@@ -18,6 +18,7 @@ import { noChecks } from "./Checks.ts";
 import { NO_PROOF, NOT_DONE } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
 import type { Place } from "./PreviewTools.ts";
+import { mergesPrompt } from "./ProjectRules.ts";
 import { parseEnv } from "@farstep/contract/Environment";
 import { callTool, toolsFor, type Caller, type Deps } from "./ProjectMcp.ts";
 
@@ -617,6 +618,31 @@ it("says that finished changes merge while the owner allows it for a time", asyn
   });
 
   expect((await over.call("settings_read")).text).not.toContain("still merge");
+});
+
+it("tells an agent whether a change needs the owner's yes, before it asks for one", async () => {
+  const { project } = DEFAULT_MERGE_RULES;
+  const grant = { until: 3_600_000, allPaths: false, by: null, at: 0 };
+  const given = mergesPrompt(DEFAULT_MERGE_RULES, grant);
+
+  expect(mergesPrompt(DEFAULT_MERGE_RULES, null)).toBe(
+    "# Merges\nThe owner says yes to each merge.",
+  );
+  expect(given).toContain("Until 1970-01-01T01:00:00.000Z");
+  expect(given).toContain(`still needs their yes: ${project.askPaths.join(", ")}`);
+  expect(given).toContain("Do not ask the owner for a yes");
+  expect(mergesPrompt(DEFAULT_MERGE_RULES, { ...grant, allPaths: true })).not.toContain(
+    "still needs their yes",
+  );
+
+  const caller: Caller = { threadId: "thr_a", kind: "worker" };
+
+  const read = (problem?: string) =>
+    setup(caller, false, null, problem).call("change_read", { change: "thr_two:notes" });
+
+  // A thread that answers a question works, so its report does not count at that time.
+  expect((await read(NOT_DONE)).text).toContain("needs no yes from the owner");
+  expect((await read()).text).toContain("Merge: not by itself now.");
 });
 
 it("adds variables whose values read back as they were", () => {

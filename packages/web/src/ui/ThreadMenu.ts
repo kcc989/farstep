@@ -1,5 +1,8 @@
+import { isUnread } from "@farstep/contract/Inbox";
 import { isAside, type ThreadSummary } from "@farstep/contract/Thread";
-import type { View } from "effect/ui";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { Command, type View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { type ContextMenuParts, Menu } from "effect/ui/kit";
 import { icon } from "./Icons.ts";
@@ -15,6 +18,16 @@ interface Row {
   /** Gray, at the right. */
   readonly note?: string;
 }
+
+/** With a size, the browser opens a window and not a tab. */
+export const OpenWindow = Command.make(
+  "farstep/OpenThreadWindow",
+  { args: { href: Schema.String } },
+  ({ href }) =>
+    Effect.sync(() => {
+      globalThis.open(href, "_blank", "noopener,width=1100,height=820");
+    }),
+);
 
 const DAY = 24 * 60 * 60_000;
 
@@ -60,6 +73,7 @@ const groupsOf = (thread: ThreadSummary, attached: boolean): ReadonlyArray<Reado
       { value: "share", label: "Share" },
     ],
     [
+      ...(isUnread(thread) ? [{ value: "read", label: "Mark as read" }] : []),
       ...(attached
         ? [
             {

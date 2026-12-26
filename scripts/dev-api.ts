@@ -2801,7 +2801,7 @@ unreadThread(
   "thr_fonts",
   "Compare two ways to load fonts",
   52,
-  "Keep the fonts on your own server. It saves one connection, and the first page shows its text 200 ms sooner.",
+  "Keep the fonts on your own server.\n\n- It saves one connection.\n- The first page shows its text 200 ms sooner.\n\nI changed nothing yet.",
 );
 
 /** A thread with two merged pull requests. It closed by itself before anyone read its answer. */
@@ -4554,6 +4554,22 @@ const handlers = Api.toLayer({
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
       };
+    }),
+  ReadAllThreads: (_, { headers }) =>
+    Effect.gen(function* () {
+      const open = new Set(
+        projects.flatMap((project) => (seenBy(project, callerId(headers)) ? [project.id] : [])),
+      );
+
+      for (const thread of threads.values()) {
+        if (thread.summary.unread === undefined || !open.has(thread.summary.projectId)) continue;
+
+        thread.summary = asRead(thread.summary, Date.now());
+        yield* publish(
+          thread.summary.id,
+          ThreadEvent.cases.Summary.make({ thread: thread.summary }),
+        );
+      }
     }),
   SetInboxLater: ({ dismiss, id: item, version, later }) =>
     Effect.sync(() => {
