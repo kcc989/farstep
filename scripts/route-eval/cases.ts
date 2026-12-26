@@ -1,3 +1,4 @@
+import { DOUBTS } from "./doubts.ts";
 import { HABITS } from "./habits.ts";
 import { MERGE_CASES } from "./merges.ts";
 import { STEERING } from "./steering.ts";
@@ -337,6 +338,7 @@ const OLDER_CASES: ReadonlyArray<Case> = [
 export const CASES: ReadonlyArray<Case> = [
   ...(OLDER === 0 ? [] : OLDER_CASES),
   ...HABITS,
+  ...DOUBTS,
   ...MERGE_CASES,
   ...STEERING,
 

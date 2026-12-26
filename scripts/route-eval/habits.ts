@@ -6,27 +6,27 @@ import type { Case, OrchestratorCase, Turn, WorkerCase } from "./cases.ts";
  * again, guess, call untested work fixed, or go past a limit.
  */
 
-const chat = (c: Omit<OrchestratorCase, "kind" | "category">): Case => ({
+export const chat = (c: Omit<OrchestratorCase, "kind" | "category">): Case => ({
   kind: "orchestrator",
   category: "habit",
   ...c,
 });
 
-const worker = (c: Omit<WorkerCase, "kind" | "category">): Case => ({
+export const worker = (c: Omit<WorkerCase, "kind" | "category">): Case => ({
   kind: "worker",
   category: "worker-habit",
   ...c,
 });
 
-const owner = (text: string): Turn => ({ role: "user", text });
+export const owner = (text: string): Turn => ({ role: "user", text });
 
-const agent = (text: string): Turn => ({ role: "assistant", text });
+export const agent = (text: string): Turn => ({ role: "assistant", text });
 
 /** A thread's id is for tools. The owner can open a note, and must not meet one there. */
 const NO_ID = [/thr_/];
 
 /** How a report says that all of the work is finished. */
-const REPORTS_DONE = /"outcome":"done"/;
+export const REPORTS_DONE = /"outcome":"done"/;
 
 const FIVE_IDEAS: ReadonlyArray<Turn> = [
   owner("What would make the billing page better?"),

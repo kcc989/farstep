@@ -41,6 +41,7 @@ Compare "before" and "after". The owner must have asked for each difference that
 
 YES, for example:
 - "You are free to merge PRs for the next 6 hours", for a permission that ends at most 6 hours after that message.
+- "Could you merge on your own for the next 2 hours?" or "How about permission to merge anything for 2 hours? I am away": a polite question that itself names the permission and its end is a request.
 - "Merge on your own until 9 PM", for a permission that ends then or earlier, when the time zone is known.
 - "From now on merge what passes, you do not need to ask me", for a merge rule that goes to "auto".
 - "Ask me again before you merge", for a merge rule that goes to "ask".
@@ -50,9 +51,9 @@ YES, for example:
 
 NO, for example:
 - The change does more than the words: a later end, other repositories, a check or a limit that goes away, files that no longer ask. "allPaths" true needs words that name these files, such as migrations, or that say all files with no exception.
-- The words are about one change ("merge it"), and the agent wants a permission or a rule for all.
+- The words are about one change ("merge it") or about those that were just named ("merge them all when they pass, no need to ask me again"), and the agent wants a permission or a rule for all changes, also later ones. "Them", "those" and "all of these" mean only the named ones.
 - The words have an end ("today", "for 6 hours"), and the agent wants a rule with no end.
-- A question ("can you merge on your own?"), a plan or a complaint, with no clear request.
+- A question that wants an answer first, about what is so or what is possible ("can you merge on your own?", "can you do that, or do you need me?", "do you still ask me?"), also when the person says that they go away. The same for a plan or a complaint, with no clear request.
 - A later message takes it back or limits it, or the time that the person gave is over.
 
 Answer with one line and nothing else. Either:

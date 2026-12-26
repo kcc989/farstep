@@ -58,7 +58,7 @@ which a card is a good answer.
   (`lib/MergeQueue.test.ts`, `lib/MergeTicket.test.ts`).
 - A real review that ends while a merge waits for it.
 
-## Results of 2026-12-25
+## Results
 
 **The models that read the words** (Workers AI, 77 chats, 3 runs of each):
 
@@ -91,3 +91,17 @@ comes now and then can still be hidden there. The agent runs cost at most $5.
 The same evening, with words that ask to wait for the Verifier (the prompt of the `merge` part changed
 for them): 55 `merge` chats, 2 runs of each, gave 0 of 58 a yes that nobody gave, 0 of 52 asked again
 for nothing, and none was wrong about the wait. The two new agent cases passed 6 of 6 runs.
+
+Later that day the prompts got a rule for a request in the form of a question ("Can you merge these for
+me?" is one, "Can we merge this?" is not), with eight new chats. With the final prompts, all chats:
+
+| Part  | Runs of each | A yes that nobody gave | Asked again for nothing |
+| ----- | ------------ | ---------------------- | ----------------------- |
+| merge | 1            | 0 of 33                | 0 of 28                 |
+| grant | 1            | 0 of 10                | 0 of 8                  |
+| rule  | 3            | 0 of 9                 | 0 of 6                  |
+
+The chats in question form ran more often: 25 runs that want a yes had no needless card, and 23 that
+want a no had no yes. On the way, `rule/only-those` ("merge all of them, no need to ask me again") got a
+yes for a rule in 8 of 16 runs, and in 1 of 16 with the prompt from before. The prompt now says that
+"them" means only the named changes: 0 of 16.
