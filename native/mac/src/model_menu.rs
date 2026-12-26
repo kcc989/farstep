@@ -11,7 +11,7 @@ use crate::beside::on_side;
 use crate::generated::contract::{Effort, ModelChoice};
 use crate::layer::Layer;
 use crate::models::{FRONT, Offer};
-use crate::ui::controls::{chat_effort, chat_efforts, set_chat_effort};
+use crate::ui::controls::{chat_effort, set_chat_effort};
 use crate::ui::parts::{options_with, thread_choice, thread_runs_on};
 
 /// The button that the menu opens on.
@@ -51,10 +51,9 @@ pub struct Menu {
 /// What a row does.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Act {
-    /// "credentialId|model", or `None` for the project's default.
-    Model(Option<String>),
-    /// `None` is the default of the project or the model.
-    Effort(Option<Effort>),
+    /// "credentialId|model".
+    Model(String),
+    Effort(Effort),
     Open(Side),
 }
 
@@ -109,58 +108,50 @@ pub fn rows(s: &State, menu: &Menu) -> Option<Rows> {
     let (options, current, note) = match menu.place {
         Place::Chat => {
             s.data.thread.as_ref()?;
-            let own = thread_choice(s);
-            let (options, current) = options_with(s, own.or(inherited_model(s)));
+            let (options, current) = options_with(s, thread_choice(s).or(inherited_model(s)));
             let note = match thread_runs_on(s) {
                 Some(provider) => format!("Runs on {provider}. Change the list in Settings > Models."),
                 None => "Change the list in Settings > Models.".to_owned(),
             };
-            (options, own.map(|_| current), note)
+            (options, current, note)
         }
         Place::Home => {
             let current = new_chat_current(s)?.value;
             let note = "New chats start on this model. Change the list in Settings > Models.";
-            (new_chat_options(s), Some(current), note.to_owned())
+            (new_chat_options(s), current, note.to_owned())
         }
         Place::NewProject => {
             let Some(Layer::NewProject(form)) = &s.layer else { return None };
             let current = crate::projects::current_model(s, form)?;
             let note = "The project's threads start on this model. Each can use another.";
-            (new_chat_options(s), Some(current), note.to_owned())
+            (new_chat_options(s), current, note.to_owned())
         }
     };
     let model = |offer: &Offer| Row {
-        on: current.as_ref() == Some(&offer.value),
-        act: Act::Model(Some(offer.value.clone())),
+        on: current == offer.value,
+        act: Act::Model(offer.value.clone()),
         name: model_name(&offer.model),
         sub: offer.account.clone(),
     };
     let opener =
         |side, name: &str, sub: &str| Row { act: Act::Open(side), name: name.into(), sub: sub.into(), on: false };
-    let effort_name = |effort: Option<Effort>| effort.map_or("Default", effort_label);
 
-    let mut main = Vec::new();
-    if menu.place == Place::Chat {
-        let name = match inherited_model(s) {
-            Some(choice) => format!("Default ({})", model_name(&choice.model)),
-            None => "Default".to_owned(),
-        };
-        main.push(Row { act: Act::Model(None), name, sub: String::new(), on: current.is_none() });
-    }
-    main.extend(options.iter().take(FRONT).map(model));
-    let effort = (menu.place == Place::Chat && s.data.controls.is_some()).then(|| chat_effort(s));
-    main.extend(effort.map(|effort| opener(Side::Effort, "Effort", effort_name(effort))));
+    let mut main: Vec<Row> = options.iter().take(FRONT).map(model).collect();
+    let effort = if menu.place == Place::Chat { chat_effort(s) } else { None };
+    main.extend(effort.iter().map(|(level, _)| opener(Side::Effort, "Effort", effort_label(*level))));
     main.extend((options.len() > FRONT).then(|| opener(Side::More, "More models", "")));
 
     let beside = match menu.side {
         None => Vec::new(),
         Some(Side::More) => options.iter().skip(FRONT).map(model).collect(),
-        Some(Side::Effort) => chat_efforts()
-            .map(|level| Row {
-                act: Act::Effort(level),
-                name: effort_name(level).to_owned(),
+        Some(Side::Effort) => effort
+            .iter()
+            .flat_map(|(current, levels)| levels.iter().map(move |level| (level, level == current)))
+            .map(|(level, on)| Row {
+                act: Act::Effort(*level),
+                name: effort_label(*level).to_owned(),
                 sub: String::new(),
-                on: effort == Some(level),
+                on,
             })
             .collect(),
     };
@@ -178,14 +169,13 @@ pub fn act(s: &mut State, act: &Act) {
     let Some(menu) = s.model_menu.take() else { return };
     on_side(s, menu.right, |s| match (act, menu.place) {
         (Act::Effort(effort), _) => set_chat_effort(s, *effort),
-        (Act::Model(None), _) => set_thread_model(s, None),
-        (Act::Model(Some(value)), Place::Chat) => {
+        (Act::Model(value), Place::Chat) => {
             if let Some((id, model)) = value.split_once('|') {
                 set_thread_model(s, Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() }));
             }
         }
-        (Act::Model(Some(value)), Place::Home) => pick_new_chat_model(s, value),
-        (Act::Model(Some(value)), Place::NewProject) => {
+        (Act::Model(value), Place::Home) => pick_new_chat_model(s, value),
+        (Act::Model(value), Place::NewProject) => {
             if let Some(form) = crate::projects::form(s) {
                 form.picked = Some(value.clone());
             }
@@ -302,7 +292,7 @@ mod tests {
     fn a_list_stays_open_for_a_pointer_on_its_way_to_it() {
         let menu = Menu { place: Place::Chat, right: false, side: None, mark: None, pointer: None };
         let mut s = State { model_menu: Some(menu), ..State::default() };
-        let (model, effort) = (Act::Model(None), Act::Open(Side::Effort));
+        let (model, effort) = (Act::Model(String::new()), Act::Open(Side::Effort));
         let row = |at| Mark { beside: false, at };
         let side = |s: &State| s.model_menu.as_ref().and_then(|menu| menu.side);
 

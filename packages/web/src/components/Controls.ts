@@ -589,7 +589,7 @@ export const ThinkingSection = Html.component({
               label: "How long agents think",
               sub:
                 effort === undefined
-                  ? "Each model uses its own default."
+                  ? "Each model thinks as long as its maker suggests."
                   : "Longer is slower and uses more tokens.",
             },
             Dropdown(h, {

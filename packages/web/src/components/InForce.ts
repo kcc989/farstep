@@ -1,5 +1,5 @@
 import { type Automation, describeTrigger, Trigger } from "@farstep/contract/Automation";
-import { type Controls, EFFORT_LABELS, type ControlsPatch } from "@farstep/contract/Controls";
+import { type Controls, type ControlsPatch } from "@farstep/contract/Controls";
 import { Invalid } from "@farstep/contract/Errors";
 import { AutomationId, ProjectId } from "@farstep/contract/Ids";
 import { isVerifier, type ReviewAgent } from "@farstep/contract/ReviewAgent";
@@ -110,7 +110,6 @@ const madeHere = (automations: ReadonlyArray<Automation>) =>
 
 /** Takes away each choice of the project's layer, so that the person's own settings hold. */
 const cleared = (own: Controls): ControlsPatch => ({
-  effort: null,
   webSearch: null,
   goOn: null,
   skills: null,
@@ -148,8 +147,6 @@ export const InForce = Html.component({
   props: Schema.Struct({
     projectId: Schema.String,
     deploys: Schema.Boolean,
-    /** The efforts of the project chat and of the threads, when the project has its own. */
-    efforts: Schema.Array(Schema.Struct({ who: Schema.String, effort: Schema.String })),
   }),
   model: Schema.Struct({
     problem: Schema.NullOr(Schema.String),
@@ -253,10 +250,7 @@ export const InForce = Html.component({
         AsyncResult.isFailure(h.queries.automations) ||
         AsyncResult.isFailure(h.queries.controls);
 
-      const facts = [
-        ...controlFacts(own),
-        ...h.props.efforts.map(({ who, effort }) => `${who}: ${effort.toLowerCase()} effort`),
-      ];
+      const facts = controlFacts(own);
 
       const button = (label: string, message: typeof Message.Type, about?: string) =>
         h.button
@@ -372,16 +366,4 @@ export const InForce = Html.component({
       SetControls.layer,
       UpdateProject.layer,
     ]),
-  );
-
-/** The efforts that a project has of its own, in words. */
-export const effortsOf = (project: {
-  readonly orchestratorEffort?: Controls["effort"] | null | undefined;
-  readonly threadEffort?: Controls["effort"] | null | undefined;
-}) =>
-  [
-    { who: "Project chat", effort: project.orchestratorEffort },
-    { who: "Threads", effort: project.threadEffort },
-  ].flatMap(({ who, effort }) =>
-    effort === null || effort === undefined ? [] : [{ who, effort: EFFORT_LABELS[effort] }],
   );

@@ -1,19 +1,22 @@
-//! Settings, Project, General (`ProjectSettings.ts`): name, instructions, repositories and model,
-//! then what a person said in the chat that still holds.
+//! Settings, Project, General (`ProjectSettings.ts`): name, instructions, repositories, models and
+//! effort, then what a person said in the chat that still holds.
 
 use rune::{El, Tx, col, row, text_input};
 
+use super::controls::{effort_id, effort_items, effort_of};
 use super::flat;
 use super::look::look_button;
 use super::parts::{
     icon, label, list_box, model_field_options, quiet_button, save_actions, setting_head, window_head, window_page,
 };
 use super::repos::{add_button, repo_picker};
-use crate::app::{State, model_name, save_project};
-use crate::generated::contract::{CredentialStatus, ModelChoice};
+use crate::app::{State, effort_label, model_name, models_changed, save_project};
+use crate::generated::contract::{CredentialStatus, Effort, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::Layer;
+use crate::models::level_of;
+use crate::select::Options;
 use crate::theme::{mono, sans};
 
 /// `input` and `textarea`: sunken, 10px radius, a hairline inside.
@@ -45,7 +48,8 @@ pub fn view(s: &State, p: &Palette) -> El {
         project.name != s.project_name.text
             || project.instructions != s.project_instructions.text
             || project.repositories != s.project_repos
-            || project.model != s.project_model
+            || models_changed(s, project)
+            || project.thread_effort.flatten() != s.project_effort
     });
     let actions = save_actions(s, p, changed, save_project);
     let head = window_head(
@@ -128,20 +132,38 @@ pub fn view(s: &State, p: &Palette) -> El {
             list_box(p, repo_rows)
         });
 
-    let mut parts = vec![name_field, instructions, repositories, model_setting(s, p)];
+    let mut parts = vec![name_field, instructions, repositories, models(s, p)];
     parts.extend(super::merging::setting(s, p));
     parts.extend(super::in_force::parts(s, p));
     window_page(head, parts)
 }
 
-/// One model for the project chat and for new threads (`modelSetting`).
-fn model_setting(s: &State, p: &Palette) -> El {
+/// The models of the project chat and of the threads, and the effort of the threads.
+fn models(s: &State, p: &Palette) -> El {
+    let about = "You can pick another model in any chat, and another effort in any thread.";
+    col()
+        .w_full()
+        .gap(12.0)
+        .child(setting_head(p, "Models", about))
+        .child(model_line(s, p, "Project chat", "chat-model", s.chat_model.as_ref(), pick_chat_model, None))
+        .child(model_line(s, p, "Threads", "project-model", s.project_model.as_ref(), pick_model, effort_field(s, p)))
+}
+
+/// A model for the chat or the threads, and at the right what goes with it (`modelRow`).
+fn model_line(
+    s: &State,
+    p: &Palette,
+    name: &str,
+    key: &'static str,
+    choice: Option<&ModelChoice>,
+    pick: fn(&mut State, &mut Tx),
+    level: Option<El>,
+) -> El {
     let credentials = &s.data.credentials;
-    let choice = s.project_model.as_ref();
     let credential = choice.and_then(|choice| credentials.iter().find(|item| item.id == choice.credential_id));
-    let name = choice.filter(|_| credential.is_some()).map(|choice| model_name(&choice.model));
-    let pick = select_box(p, name.as_deref().unwrap_or("Choose a model")).key("project-model");
-    let pick = if credentials.is_empty() { pick.opacity(0.5) } else { pick.on_press(pick_model) };
+    let shown = choice.filter(|_| credential.is_some()).map(|choice| model_name(&choice.model));
+    let field = select_box(p, shown.as_deref().unwrap_or("Choose a model")).key(key);
+    let field = if credentials.is_empty() { field.opacity(0.5) } else { field.on_press(pick) };
     let warning = if credentials.is_empty() {
         Some("Add a credential in Settings first.")
     } else if credential.is_some_and(|item| item.status == CredentialStatus::Failed) {
@@ -149,19 +171,49 @@ fn model_setting(s: &State, p: &Palette) -> El {
     } else {
         None
     };
-    let about = "For the project chat and new threads. You can pick another one in any chat.";
-    col()
+    let line = row()
         .w_full()
-        .gap(12.0)
-        .child(setting_head(p, "Model", about))
-        .child(row().w(320.0).child(pick))
-        .children(warning.map(|text| flat::note(p, text)))
+        .gap(8.0)
+        .items_center()
+        .child(label(name, sans(14.0, 21.0, 400.0), p.ink.c()).grow(1.0))
+        .child(row().w(262.0).child(field))
+        .child(row().w(130.0).children(level));
+    col().w_full().gap(6.0).child(line).children(warning.map(|text| flat::note(p, text)))
+}
+
+/// The effort that the threads run at, and all that their model has.
+fn thread_effort(s: &State) -> Option<(Effort, Vec<Effort>)> {
+    let usual = s.data.controls.as_ref().and_then(|view| view.general.effort);
+    level_of(s, s.project_model.as_ref()?, s.project_effort.or(usual))
+}
+
+/// How hard the threads think; none when their model has no levels (`effortPick`).
+fn effort_field(s: &State, p: &Palette) -> Option<El> {
+    let (level, _) = thread_effort(s)?;
+    Some(select_box(p, effort_label(level)).key("project-effort").on_press(pick_effort))
+}
+
+fn pick_effort(s: &mut State, tx: &mut Tx) {
+    let Some((level, efforts)) = thread_effort(s) else { return };
+    let menu = Options::new(effort_items(&efforts), effort_id(level));
+    crate::select::open(s, tx, "project-effort", menu, |s: &mut State, picked| s.project_effort = effort_of(picked));
+}
+
+fn choice_of(picked: &str) -> Option<ModelChoice> {
+    let (id, model) = picked.split_once('|')?;
+    Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() })
 }
 
 fn pick_model(s: &mut State, tx: &mut Tx) {
     let menu = model_field_options(s, s.project_model.as_ref());
     crate::select::open(s, tx, "project-model", menu, |s: &mut State, picked| {
-        let Some((id, model)) = picked.split_once('|') else { return };
-        s.project_model = Some(ModelChoice { credential_id: id.to_owned(), model: model.to_owned() });
+        s.project_model = choice_of(picked).or(s.project_model.take());
+    });
+}
+
+fn pick_chat_model(s: &mut State, tx: &mut Tx) {
+    let menu = model_field_options(s, s.chat_model.as_ref());
+    crate::select::open(s, tx, "chat-model", menu, |s: &mut State, picked| {
+        s.chat_model = choice_of(picked).or(s.chat_model.take());
     });
 }

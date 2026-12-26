@@ -1144,7 +1144,7 @@ const GetModelSettings = Rpc.make("GetModelSettings", {
   error: ApiError,
 });
 
-/** The effort levels of every model the pickers know. */
+/** The effort levels of every model that can run, in the owner's list or not. */
 const ListModelEfforts = Rpc.make("ListModelEfforts", {
   payload: {},
   success: Schema.Array(ModelEfforts),

@@ -55,15 +55,17 @@ The list starts with the newest models that your sign-ins offer, such as the new
 
 ## Choose a model
 
-| For                              | Set it in                              |
-| -------------------------------- | -------------------------------------- |
-| A new chat                       | The picker below the message box       |
-| A project's chat and new threads | **Project settings > General > Model** |
-| One thread, or the project chat  | The picker below its message box       |
+| For                              | Set it in                               |
+| -------------------------------- | --------------------------------------- |
+| A new chat                       | The picker below the message box        |
+| A project's chat and its threads | **Project settings > General > Models** |
+| One thread, or the project chat  | The picker below its message box        |
 
 In a project's chat you can also name the model for a new thread, such as "start a Fable thread" or "redo the UI with Neon". A short name means the first model in your list that fits it. If none fits, it means the newest one that your sign-ins can run. If the name is not clear, the chat asks you.
 
-**Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model. **Default** is medium on an API key or ChatGPT, and the vendor's own default in Claude Code.
+**Effort** sets how long the model thinks before it answers. More effort is slower and uses more tokens. The levels depend on the model, and each thread shows the one that it runs at. Set it for all threads of a project in **Project settings > General > Models**, or for one thread in the picker below its message box. When you set none, it is the level that the model's maker suggests, such as medium for Opus 5.6. In a project's chat there is nothing to set: the model chooses by itself.
+
+You can also say it in the project chat, such as "use high effort by default" or "start a thread on Opus with max effort".
 
 ## Let a small model take clear decisions
 

@@ -52,7 +52,14 @@ it("asks again in every repository when the project asks again", () => {
     expect(asked.next).toMatchObject({ rule: DEFAULT_MERGE_RULE, alsoAsk });
     expect(said(asked)).toContain("acme/api");
 
-    const now = { mergeMethod: "auto", reviewAgents: [], runNotes: [], learning: true } as const;
+    const now = {
+      mergeMethod: "auto",
+      reviewAgents: [],
+      runNotes: [],
+      learning: true,
+      defaults: { threadModel: null, threadEffort: null, chatModel: null },
+    } as const;
+
     const rules = { project: DEFAULT_MERGE_RULE, repositories };
 
     expect(isSaved(asked.input, { ...now, rules })).toBe(false);

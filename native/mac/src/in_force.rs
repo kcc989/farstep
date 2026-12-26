@@ -5,7 +5,7 @@
 use crate::app::{Data, Route, State, Update, run_job};
 use crate::cron;
 use crate::generated::contract::{
-    Automation, AutomationBy, AutomationList, ControlsScope, EmptyPayload, GetCloudflare, GetControls,
+    Automation, AutomationBy, AutomationList, ControlsPatch, ControlsScope, EmptyPayload, GetCloudflare, GetControls,
     GetControlsPayload, GetErrorAddress, GetErrorAddressPayload, GetProject, GetProjectPayload, ListAutomations,
     Project, ReviewAgent, ReviewAgentKind, SaveReviewAgent, SaveReviewAgentPayload, SetAutomationEnabled,
     SetAutomationEnabledPayload, SetControls, SetControlsPayload, Trigger, UpdateProject, UpdateProjectPayload,
@@ -161,7 +161,8 @@ pub fn end_deploys(s: &mut State) {
 /// Gives up what the project has of its own, so that the person's own settings hold.
 pub fn use_own_settings(s: &mut State) {
     let Some(own) = s.data.controls.as_ref().and_then(|view| view.project.as_ref()) else { return };
-    let patch = crate::ui::controls::cleared(own);
+    // The effort of the threads has its own place, with their model.
+    let patch = ControlsPatch { effort: None, ..crate::ui::controls::cleared(own) };
     change(s, move |client, project_id| {
         let payload =
             SetControlsPayload { scope: ControlsScope::Project, project_id: Some(project_id), thread_id: None, patch };

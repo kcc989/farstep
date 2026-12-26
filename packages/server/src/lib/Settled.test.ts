@@ -66,6 +66,7 @@ const NOW: Now = {
     reviewAgents: [VERIFIER],
     runNotes: [],
     learning: true,
+    defaults: { threadModel: "claude-opus-5-6", threadEffort: null, chatModel: null },
   },
   at: 1000,
 };

@@ -1,4 +1,4 @@
-import { Effort, EFFORT_LABELS } from "@farstep/contract/Controls";
+import { Effort, EFFORT_LABELS, type Levels } from "@farstep/contract/Controls";
 import {
   FRONT_MODELS,
   type ModelSettings,
@@ -6,6 +6,7 @@ import {
   offersOf,
   type Credential,
   type ModelChoice,
+  type ModelEfforts,
 } from "@farstep/contract/Credential";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -60,6 +61,18 @@ export const modelOptions = (
   return { options: [{ value: current, model: chosen.model, account: "" }, ...options], current };
 };
 
+/** The levels of a chosen model, also when its sign-in is not known. */
+export const levelsFor = (
+  known: ReadonlyArray<ModelEfforts>,
+  credentials: ReadonlyArray<Credential>,
+  choice: ModelChoice | null,
+): Levels | undefined => {
+  const provider = credentials.find((item) => item.id === choice?.credentialId)?.provider;
+  const same = known.filter((item) => item.model === choice?.model);
+
+  return same.find((item) => item.provider === provider) ?? same[0];
+};
+
 /** An option's name, for a menu that has no room for a second line of text. */
 export const optionName = (option: ModelOption) =>
   option.account === ""
@@ -86,15 +99,14 @@ const Message = UiSchema.TaggedEnum({
   Closed: {},
   ToggledSide: { side: Side },
   Picked: { value: Schema.String },
-  PickedEffort: { effort: Schema.NullOr(Effort) },
+  PickedEffort: { effort: Effort },
   PressedKey: { key: Schema.String },
   Focused: {},
 });
 
 const Events = UiSchema.TaggedEnum({
   Picked: { value: Schema.String },
-  /** Null is the default of the project or the model. */
-  PickedEffort: { effort: Schema.NullOr(Effort) },
+  PickedEffort: { effort: Effort },
 });
 
 const Panel = Html.ref("ModelMenuPanel", "div");
@@ -104,11 +116,6 @@ const Trigger = Html.ref("ModelMenuTrigger", "button");
 const More = Html.ref("ModelMenuMore", "div");
 
 const EffortRow = Html.ref("ModelMenuEffort", "div");
-
-const EFFORTS = [null, ...Effort.literals];
-
-const effortLabel = (effort: Effort | null) =>
-  effort === null ? "Default" : EFFORT_LABELS[effort];
 
 /** Space between the button, the menu and the edge it must stay in. */
 const GAP = 8;
@@ -200,16 +207,15 @@ export const ModelMenu = Html.component({
   name: "ModelMenu",
   props: Schema.Struct({
     options: Schema.Array(ModelOption),
-    /** The picked value; "" is the default row. */
+    /** The picked value; "" for none. */
     current: Schema.String,
-    /** The default row's label, such as "Project default (Opus 5.5)"; null for none. */
-    defaultLabel: Schema.NullOr(Schema.String),
-    /** What the button shows when the default row is picked. */
-    defaultModel: Schema.NullOr(Schema.String),
     note: Schema.String,
     ariaLabel: Schema.String,
-    /** The effort, picked in the same menu and shown after the model; null where there is none. */
-    effort: Schema.NullOr(Schema.Struct({ current: Schema.NullOr(Effort) })),
+    /**
+     * The level that runs and those that the model has, picked in the same menu and shown after
+     * the model; null where there is none.
+     */
+    effort: Schema.NullOr(Schema.Struct({ current: Effort, levels: Schema.Array(Effort) })),
   }),
   model: Schema.Struct({
     open: Schema.Boolean,
@@ -256,12 +262,8 @@ export const ModelMenu = Html.component({
     PressedKey: ($, { key }) => {
       if (key === "Escape") return $.evolve({ open: false, side: null });
 
-      const rows = [
-        ...($.props.defaultLabel === null ? [] : [""]),
-        ...$.props.options.slice(0, FRONT_MODELS).map((option) => option.value),
-      ];
-
-      const picked = /^[1-9]$/.test(key) ? rows[Number(key) - 1] : undefined;
+      const rows = $.props.options.slice(0, FRONT_MODELS);
+      const picked = /^[1-9]$/.test(key) ? rows[Number(key) - 1]?.value : undefined;
 
       return picked === undefined
         ? $.model
@@ -276,12 +278,7 @@ export const ModelMenu = Html.component({
     const front = props.options.slice(0, FRONT_MODELS);
     const more = props.options.slice(FRONT_MODELS);
 
-    const shown =
-      currentOption === undefined
-        ? props.defaultModel === null
-          ? "Choose a model"
-          : modelName(props.defaultModel)
-        : modelName(currentOption.model);
+    const shown = currentOption === undefined ? "Choose a model" : modelName(currentOption.model);
 
     let shortcut = 0;
 
@@ -325,7 +322,7 @@ export const ModelMenu = Html.component({
         );
     };
 
-    const effortRow = (current: Effort | null) =>
+    const effortRow = ({ current, levels }: { current: Effort; levels: ReadonlyArray<Effort> }) =>
       h.div
         .ref(EffortRow)
         .class("model-menu-more", model.side === "effort" && "open")
@@ -341,7 +338,7 @@ export const ModelMenu = Html.component({
               h.span
                 .class("model-menu-chevron")
                 .children(
-                  h.span.class("model-menu-value").children(effortLabel(current)),
+                  h.span.class("model-menu-value").children(EFFORT_LABELS[current]),
                   icon(h, "chevronRight", 14, 2),
                 ),
             ),
@@ -350,16 +347,16 @@ export const ModelMenu = Html.component({
             .attr("role", "menu")
             .attr("aria-label", "Effort")
             .children(
-              EFFORTS.map((effort) =>
+              levels.map((effort) =>
                 h.button
-                  .key(effort ?? "default")
+                  .key(effort)
                   .class("model-menu-row", effort === current && "selected")
                   .attr("type", "button")
                   .attr("role", "menuitemradio")
                   .attr("aria-checked", effort === current ? "true" : "false")
                   .on("click", Message.PickedEffort({ effort }))
                   .children(
-                    h.span.class("model-menu-name").children(effortLabel(effort)),
+                    h.span.class("model-menu-name").children(EFFORT_LABELS[effort]),
                     effort === current
                       ? h.span.class("model-menu-check").children(icon(h, "check", 16, 2))
                       : null,
@@ -376,13 +373,13 @@ export const ModelMenu = Html.component({
         .attr("aria-label", props.ariaLabel)
         .attr("aria-haspopup", "menu")
         .attr("aria-expanded", model.open ? "true" : "false")
-        .attr("title", currentOption === undefined ? (props.defaultLabel ?? shown) : shown)
+        .attr("title", shown)
         .on("click", Message.Toggled())
         .children(
           h.span.class("model-picker-model").children(shown),
-          props.effort === null || props.effort.current === null
+          props.effort === null
             ? null
-            : h.span.class("model-picker-effort").children(effortLabel(props.effort.current)),
+            : h.span.class("model-picker-effort").children(EFFORT_LABELS[props.effort.current]),
           icon(h, "chevronDown", 12, 2.2),
         ),
       model.open
@@ -417,15 +414,12 @@ export const ModelMenu = Html.component({
               h.div
                 .class("model-menu-list")
                 .children(
-                  props.defaultLabel === null ? null : row("", props.defaultLabel, ""),
-                  ...front.map((option) =>
-                    row(option.value, modelName(option.model), option.account),
-                  ),
+                  front.map((option) => row(option.value, modelName(option.model), option.account)),
                 ),
               more.length === 0 && props.effort === null
                 ? null
                 : h.div.class("model-menu-divider").attr("role", "separator"),
-              props.effort === null ? null : effortRow(props.effort.current),
+              props.effort === null ? null : effortRow(props.effort),
               more.length === 0
                 ? null
                 : h.div

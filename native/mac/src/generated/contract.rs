@@ -2841,6 +2841,8 @@ pub struct ModelEfforts {
     pub provider: Provider,
     pub model: String,
     pub efforts: Vec<Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub usual: Option<Option<Effort>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

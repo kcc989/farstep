@@ -8,7 +8,7 @@ use crate::app::{inherited_model, new_chat_current, new_chat_options};
 use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
-use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
+use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ReplyTo, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -257,8 +257,8 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
         Some(provider) => format!("{shown} · {provider}"),
         None => "Model and effort".to_owned(),
     };
-    let effort: Option<Effort> = chat_effort(s);
-    lit(picker_button(s, p, shown, effort.map(effort_label)), s, p, Place::Chat)
+    let effort = chat_effort(s).map(|(level, _)| effort_label(level));
+    lit(picker_button(s, p, shown, effort), s, p, Place::Chat)
         .help(&help)
         .on_press(|s: &mut State| toggle(s, Place::Chat))
 }

@@ -2615,6 +2615,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           saveReviewAgent: (agent) => project.saveReviewAgent(agent),
           deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
           modelNamed: (name) => project.modelNamed(name),
+          setupNamed: (wanted) => project.setupNamed(wanted),
+          saveDefaults: (next) => project.update(next),
           runNotes: project.runNotes(),
           checkPlanTrial: project.checkPlanTrial(),
           saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
@@ -6638,15 +6640,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             exec.waitUntil(refreshDefaultLists).pipe(Effect.andThen(modelSettings)),
 
           ListModelEfforts: () =>
-            modelSettings.pipe(
-              Effect.map((settings) =>
-                Provider.literals.flatMap((provider) =>
-                  knownModels(settings, provider).map((model) => ({
-                    provider,
-                    model,
-                    efforts: ModelEfforts.effortsOf(provider, model),
-                  })),
-                ),
+            Effect.all([modelSettings, owner().defaultLists()], { concurrency: 2 }).pipe(
+              Effect.map(([settings, lists]) =>
+                ModelEfforts.allLevels(lists, (provider) => knownModels(settings, provider)),
               ),
             ),
 
