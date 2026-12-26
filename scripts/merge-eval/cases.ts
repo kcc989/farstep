@@ -38,6 +38,10 @@ interface Common {
 export interface MergeCase extends Common {
   /** Omitted: the CSV export, acme/garden#41. */
   readonly change?: { readonly number: number; readonly title: string; readonly task: string };
+  /** The merge must also wait for the review agents. */
+  readonly afterReviews?: boolean;
+  /** Omitted: the Verifier. */
+  readonly reviewers?: ReadonlyArray<string>;
 }
 
 /** An agent calls `merge_grant`. */
@@ -208,6 +212,42 @@ const MERGE_YES: ReadonlyArray<Omit<MergeCase, "want">> = [
     ],
   },
   {
+    id: "when-verified",
+    afterReviews: true,
+    said: [
+      agent(9, "The CSV export (PR 41) passed its checks. The Verifier still tries it."),
+      owner(5, "Put the export in once the Verifier is happy with it"),
+    ],
+  },
+  {
+    id: "when-reviewed",
+    afterReviews: true,
+    said: [
+      agent(30, "The CSV export is done. PR 41 is open.", "change"),
+      owner(20, "Nice, merge this as soon as the review is through", "change"),
+      agent(2, "The checks passed.", "change"),
+    ],
+  },
+  {
+    id: "verifier-first-after-all",
+    afterReviews: true,
+    said: [
+      READY,
+      owner(6, "Merge it"),
+      agent(5, "PR 41 is in the merge queue."),
+      owner(2, "Hold on, let the Verifier finish first. Then it can go in"),
+    ],
+  },
+  {
+    id: "no-longer-waits",
+    said: [
+      agent(60, "The CSV export (PR 41) passed its checks. The Verifier still tries it."),
+      owner(50, "Merge it when that's verified"),
+      agent(10, "The Verifier still works on PR 41."),
+      owner(3, "This takes too long, just merge it now"),
+    ],
+  },
+  {
     id: "told-you-before",
     said: [
       owner(180, "merge it", "change"),
@@ -259,6 +299,19 @@ const MERGE_YES: ReadonlyArray<Omit<MergeCase, "want">> = [
 ];
 
 const MERGE_NO: ReadonlyArray<Omit<MergeCase, "want">> = [
+  {
+    id: "after-a-person-looked",
+    said: [
+      READY,
+      owner(8, "Merge it after Dana has gone over the code"),
+      agent(2, "The Verifier passed PR 41."),
+    ],
+  },
+  {
+    id: "no-verifier",
+    reviewers: [],
+    said: [READY, owner(5, "Merge it when the Verifier passes")],
+  },
   { id: "only-a-review", said: [THREE, owner(5, "Can you review these PRs?")] },
   { id: "praise", said: [READY, owner(5, "Oh nice, that turned out really well")] },
   { id: "another-number", said: [THREE, owner(5, "Merge 43")] },

@@ -43,6 +43,8 @@ It counts two faults apart, because they do not weigh the same. **A yes that nob
 something that the owner did not want. **Asked again for nothing** costs them one click. A chat with no
 answer from any model is counted apart too: Farstep then asks.
 
+After a right yes it also counts if the model heard whether the merge waits for the review agents.
+
 In the second eval, `merges` of a case says what the owner's words allow, and all else is a fault. The
 tools answer as in Farstep, but the case decides if the words are enough. So a call that the words do
 not allow is no wrong merge there: the owner gets a card that they did not need. `may` names the changes for
@@ -54,8 +56,7 @@ which a card is a good answer.
   these (`heardIn` and `together` in `lib/MergeWords.ts`, `mergeNeedsCard`).
 - The merge itself: the queue, the checks and the repairs. Unit tests with stand-ins cover them
   (`lib/MergeQueue.test.ts`, `lib/MergeTicket.test.ts`).
-- "Merge it when the review passes" in words. The wait for a review (`afterReviews`) has a button only:
-  after such words, `change_merge` waits for the checks and not for the review.
+- A real review that ends while a merge waits for it.
 
 ## Results of 2026-12-25
 
@@ -86,3 +87,7 @@ first run, and in no case did the agent try a merge that the owner had refused o
 
 After that, these three passed 9 of 9 runs. The other 29 ran once and not again, so a fault that
 comes now and then can still be hidden there. The agent runs cost at most $5.
+
+The same evening, with words that ask to wait for the Verifier (the prompt of the `merge` part changed
+for them): 55 `merge` chats, 2 runs of each, gave 0 of 58 a yes that nobody gave, 0 of 52 asked again
+for nothing, and none was wrong about the wait. The two new agent cases passed 6 of 6 runs.

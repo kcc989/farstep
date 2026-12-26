@@ -73,6 +73,10 @@ It is always a card when:
 - the owner wrote a message in one of these chats that its agent did not read yet,
 - no model answers.
 
+The model also says if the words want the merge only after a review ("merge it when the Verifier
+passes"). Then the change waits for all its reviews, as after **Merge when verified** (below). A review by a
+person, or by a review agent that is off, is a condition that Farstep cannot see: that is a card.
+
 Both hold until the change is merged or is substantially different (see [A yes lasts](#a-yes-lasts)).
 
 When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the
@@ -152,7 +156,7 @@ A person's yes to a merge (words, a card or a button) means "merge it", not "mer
 - **It asks again**, and says in one line what is different, when the model finds a substantial
   difference or gives no answer, when a file that always asks is different, or when the lines cannot
   be compared or are too many. Then only words from after the new work, a card or a button count.
-- **It does not wait for a review that still runs.** Reviews take minutes, start again after each
+- **It does not wait for a review that still runs**, unless the person said so. Reviews take minutes, start again after each
   repair, and the base moves on meanwhile. The checks must pass. A serious finding in this commit
   that is there before the merge stops it, also in the last question (`MayMerge`). The agent repairs
   it and the yes goes on; when it does not, the change is left to the person.
@@ -165,7 +169,8 @@ A rule or a grant looks at no single change, so these merges still wait for thei
 
 While a review of the change runs, the button is a quiet **Merge when verified**, and **Merge now** is in
 a small menu beside it (`MergeButton` and the review pane, in both apps). It is a yes that waits for
-the reviews (`afterReviews` of `QueueMerge`):
+the reviews (`afterReviews` of `QueueMerge`). Words such as "merge it when the Verifier passes" do the same
+through `change_merge`:
 
 - The change waits in the queue until all its reviews ended, also after a repair by its thread. Then it
   merges as after any other yes.
