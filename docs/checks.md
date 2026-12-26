@@ -216,7 +216,7 @@ keep logs. Production does when its Wrangler file has `observability`.
 - The `Ci` Worker (`packages/server/src/ci/worker.ts`) holds the SDK's Workflow
   and sandboxes. No route leads to it. The `Pipeline` Durable Object in the Api,
   one for each repository, keeps the queue, the last 50 pipelines and their logs
-  (the last 28 kB of each step).
+  (the last 64 kB of each step).
 - The CI file runs in a Worker that is loaded for it (Worker Loader), with no
   network, no binding and 5 seconds of CPU time. The one thing it can do is to
   start steps. An endless loop in it ends that pipeline only.

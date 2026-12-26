@@ -220,7 +220,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 - **Second ink** (#55554F, dark #B0B0AA) and **third ink** (#73736E, dark #86867F): supporting text, then labels, times and hints.
 - **Sheet** (#FFFFFF, dark #181918): the chat and the pages. **Side** (#F3F5F3, dark #232524) is the sidebar, which in dark is lighter than the chat.
 - **Raised** (#FFFFFF, dark #222423): cards, menus and the message box. **Sunken** (#F7FAF8, dark #121312): fields, code and notices.
-- **Hairline** (#E6E8E7, dark #292B2A): all borders and dividers. **Track** (#E1E4E2, dark #323432): what is off.
+- **Hairline** (#E6E8E7, dark #292B2A): borders and dividers. **Bar line** (#DADDDB, dark #363837): the line under a bar at the top and beside the side panel, a little clearer. **Track** (#E1E4E2, dark #323432): what is off.
 
 ### Named Rules
 

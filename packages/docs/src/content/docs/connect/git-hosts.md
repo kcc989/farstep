@@ -34,6 +34,6 @@ Agents never see the token. Farstep adds it only to requests for the repositorie
 
 ## What is different from GitHub
 
-- On GitLab, the project's own settings decide between a merge commit and a straight line. **Merge method** decides only if the commits are squashed.
+- On GitLab, the project's own settings decide between a merge commit and a straight line. The [merge method](/use/review/#merge) that you ask for in the project chat decides only if the commits are squashed.
 - The checks run on your host. Farstep's own pipelines and deploys are for repositories on github.com or stored in Farstep.
 - The list of open issues, and automations that start on an issue or a pull request that someone else opened, are for github.com. Agents can still work with the issues of your host.

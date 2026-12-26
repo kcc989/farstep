@@ -19,10 +19,11 @@ To compare two files of `--out`, see [offline-eval.md](offline-eval.md).
 
 In GitHub: Actions > Routing eval > Run workflow (manual only, never on push).
 It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
-`OPENROUTER_API_KEY` with the openrouter backend.
+`OPENROUTER_API_KEY` with the openrouter backend. On your machine, that backend is the default when
+`OPENROUTER_API_KEY` is set.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is about 150 cases, two short model calls each.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is about 160 cases, two short model calls each.
 
 ## What is scored
 
@@ -238,7 +239,7 @@ searches for the others with `thread_list`. 9 cases, 3 runs each. Each case was 
 settings.
 
 Since 2026-12-25 a worker's prompt lists only the open threads, with no reports (`openThreads`), here as on
-the server. No results on this page are from after that change.
+the server. Only the results with the short texts are from after that change.
 
 | Threads | List in the prompt | List, characters | Read in a run | Cost of 27 runs | Median time |
 | ------- | ------------------ | ---------------- | ------------- | --------------- | ----------- |

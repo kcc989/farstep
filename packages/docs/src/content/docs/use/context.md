@@ -27,10 +27,11 @@ Every thread clones all the project's repositories. Threads that change code eac
 
 Drop files or a whole folder on the tab, or write a note there. Agents can read and save files at any time. They cannot delete them.
 
-**Pin** a text file to put it in every prompt. Pin short files that always matter, such as a style guide. A pinned file can be up to 100 KB. Agents see the names of the other files and open them when they need them.
+**Pin** a text file to put it in every prompt. Pin short files that always matter, such as a style guide. A pinned file can be up to 100 KB, but a prompt has room for 48,000 characters of pinned files together. For a file that does not fit, the agent gets only its name and reads it when needed. Agents see the names of the other files and open them when they need them.
 
-| Limit                    | Value  |
-| ------------------------ | ------ |
-| Size of one file         | 100 MB |
-| Storage for each project | 10 GB  |
-| Size of a pinned file    | 100 KB |
+| Limit                    | Value             |
+| ------------------------ | ----------------- |
+| Size of one file         | 100 MB            |
+| Storage for each project | 10 GB             |
+| Size of a pinned file    | 100 KB            |
+| Pinned files in a prompt | 48,000 characters |

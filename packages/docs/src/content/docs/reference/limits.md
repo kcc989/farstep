@@ -12,6 +12,7 @@ description: Sizes, counts and times that Farstep sets.
 | **Projects**                        |                                                  |
 | Project storage                     | 10 GB, with files up to 100 MB                   |
 | Pinned text file                    | 100 KB                                           |
+| Pinned files in a prompt            | 48,000 characters together                       |
 | Time between runs of a schedule     | 15 minutes or more                               |
 | Runs of an automation by events     | 20 in 24 hours; you can change it, up to 100     |
 | Runs by events in a project         | 20 an hour                                       |

@@ -38,9 +38,14 @@ bun run check
 | `packages/web`      | The web app                                              |
 | `packages/design`   | Colors, type and spacing                                 |
 | `packages/cli`      | The command line                                         |
+| `packages/install`  | The installer that `npx farstep` runs                    |
 | `packages/shell`    | The desktop and mobile shell                             |
 | `packages/docs`     | This site                                                |
+| `packages/site`     | The public site, farstep.dev                             |
 | `native/mac`        | The Mac app                                              |
+| `docs`              | How each part works, and why                             |
+| `changelog`         | One small file for each change that people notice        |
+| `scripts`           | Setup, checks and tests for developers                   |
 
 For how the parts work together, read [`docs/architecture.md`](https://github.com/kcc989/farstep/blob/main/docs/architecture.md) and [`docs/trust-boundaries.md`](https://github.com/kcc989/farstep/blob/main/docs/trust-boundaries.md).
 

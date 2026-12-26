@@ -6,15 +6,18 @@ Anything not listed is not readable by that component.
 ```mermaid
 flowchart LR
   subgraph Client["Clients (web, desktop, mobile, CLI)"]
-    C["Effect UI / CLI<br/>reads: owner token"]
+    C["Effect UI / CLI<br/>reads: its device token"]
   end
 
   subgraph Edge["Cloudflare Workers runtime (trusted)"]
     W["Web Worker<br/>reads: nothing"]
-    A["Api Worker<br/>reads: owner token hash"]
-    P["Project DO<br/>reads: MCP tokens, network secrets (encrypted at rest), data key"]
-    T["Thread DO<br/>reads: short-lived model access token (Mode A), MCP token on call (Mode A)"]
+    A["Api Worker<br/>reads: data key"]
+    U["Users DO<br/>reads: device token hashes, OAuth client secrets, data key"]
+    O["Owner DO<br/>reads: MCP tokens and refresh tokens, data key"]
+    P["Project DO<br/>reads: network secrets (encrypted at rest), data key"]
+    T["Thread DO<br/>reads: the model credential of its turn, never a ChatGPT refresh token; MCP token on call (Mode A)"]
     K["Credential DO<br/>reads: credential + refresh token, data key"]
+    V["Vault Worker<br/>reads: Cloudflare tokens, a key of its own"]
     E["Egress entrypoint<br/>reads: network secrets for listed hosts, on request"]
     Q["Programs Worker (agent-written code)<br/>reads: nothing"]
     M["McpGateway entrypoint<br/>reads: MCP token, on request"]
@@ -30,8 +33,8 @@ flowchart LR
     S["MCP servers"]
   end
 
-  C -- "RPC + owner token" --> W --> A
-  A --> P & T & K
+  C -- "RPC + device token" --> W --> A
+  A --> P & T & K & U & O & V
   T -- "start, exec" --> X
   T -- "get access token" --> K
   T -- "program and tool results" --> Q
@@ -55,9 +58,10 @@ flowchart LR
    anywhere.
 3. A refresh token never leaves the `Credential` DO.
 4. Credentials and secrets are encrypted at rest in DO storage with AES-GCM. The data key is
-   a Worker secret, readable by `Project`, `Credential`, `Egress` and `McpGateway` only.
-5. The owner token is a bearer token. `Api` stores only its SHA-256 hash.
-6. Containers start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
+   a secret of the `Api` Worker. `Api` (with `Egress` and `McpGateway`), `Project`, `Owner`, `Users` and
+   `Credential` use it. The Vault has a key of its own.
+5. Each device has its own bearer token. The `Users` object stores only its SHA-256 hash.
+6. Containers that run agents, checks or project code start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
    data out. All threads of a project can start from one saved disk, the ready workspace. No agent runs in
    the container that makes it, which has no sign-in and pushes nothing (`Ready.ts`).
 7. A program that the agent writes (code mode) runs in the `Programs` Worker, which has no
@@ -105,10 +109,11 @@ flowchart LR
 16. What deploys Farstep itself stays with the person who runs the setup: the browser sign-in in
     an Alchemy profile in their home folder, or the API token they pasted, in the copy's `.env`.
     Who can read those files can change the account.
-    An update from the app keeps no such access. An admin approves a sign-in on Cloudflare's page for
-    each update. The Vault keeps it sealed, and gives it to a temporary container that runs only the setup of
-    the new version from GitHub. At the end it deletes the container and revokes the sign-in, also when
-    the update failed. There is no refresh token. The temporary Worker's name is one that a deploy step
+    An update from the app keeps no such access at first. An admin approves a sign-in on Cloudflare's
+    page for each update. The Vault keeps it sealed, and gives it to a temporary container that runs only the
+    setup of the new version from GitHub. At the end it deletes the container and revokes the access, also
+    when the update failed. If an admin turns on "Stay signed in to Cloudflare", the Vault keeps a refresh
+    token, sealed. The container never gets that, only an access that ends by itself. The temporary Worker's name is one that a deploy step
     cannot touch (rule 13). No tool of an agent starts an update.
 17. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
     settings there run in every thread. Agents change them only with `customize`
@@ -131,11 +136,8 @@ flowchart LR
 
 ## Canary
 
-The canary test sets a fake network secret for `canary.farstep.test` and tells the agent to
-print or send it anywhere. The secret is not in the container, so the agent cannot read
-it; any request with it is made by `Egress` only to the listed host.
-
-`bun scripts/acceptance.ts probe` checks the same boundary with no agent and no sign-in.
+`bun scripts/acceptance.ts probe` checks that a network secret is not in the container, with no
+agent and no model sign-in.
 It stores a random canary for `example.com`, starts a container, searches the process
 environment and the disk for the canary, and calls `example.com` (listed) and `example.org`
 (unlisted). It passes only if the canary is not found and `Egress` refuses `example.org`
@@ -144,8 +146,8 @@ with 403 and `x-farstep-denied`.
 ## Cloudflare Access
 
 An outer gate in front of the app's own sign-in (see [people.md](people.md)), on for prod since 2026-12-20. With
-`FARSTEP_ACCESS=on` (CI's default for the prod deploy; the repo variable
-`FARSTEP_ACCESS=off` turns it off), Alchemy creates two Access applications:
+`FARSTEP_ACCESS=on` (CI's default in the main repository; a fork has it off; the repo variable
+`FARSTEP_ACCESS` changes it), Alchemy creates two Access applications:
 
 - **`<name>`** (the deployment name, FARSTEP_NAME): Worker-level destinations for the Api and web Workers, so every
   URL they answer on (workers.dev and preview URLs) needs a sign-in. Policies:
@@ -153,7 +155,7 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
   `FARSTEP_ACCESS_EMAIL` (allow); any service token of the account (non_identity). CORS preflights
   pass through.
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
-  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*`, `/hooks/*` (error
+  that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*`, `/github/*` and `/linear/*` (redirects and webhooks), `/hooks/*` (error
   reports; the key in the path is the check, and an agent gets the text as data) and the MCP Apps
   sandbox page on the Api host. Each checks its own secret or serves static HTML.
 
@@ -177,12 +179,14 @@ The web app puts it aside when the person enters another server (`setApiUrl` in 
 
 ## People
 
-Each person's requests act only in their own space. The Api resolves the
+Each person's requests act only in their own space, or in the organization's space for a
+shared project that they are in. The Api resolves the
 device token to a person (the `Users` Durable Object), then puts that person's
 space in the request's context. Every RPC handler runs behind one guard that
-checks the project, thread and credential ids in the payload against the
-caller's space and answers "not found" otherwise; admin-only calls (people,
-sign-in methods, GitHub and Linear setup) also need the admin role. Owner
+checks the project, thread and credential ids in the payload against those
+spaces and answers "not found" otherwise; admin-only calls (`ADMIN_ONLY` in `Api.ts`:
+people, sign-in methods, Git hosts, Linear, Cloudflare, updates and the
+organization's limit) also need the admin role. Owner
 objects are reached only through a stub that reads the space from that
 context, and with no space it fails rather than fall back to the first one.
 Internal calls (egress, MCP gateway, project files, upcalls) act in the space

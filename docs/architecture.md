@@ -14,8 +14,8 @@ file is silent, the Claude Code Projects design applies.
 
 | Component               | Kind                               | Role                                                                                                                                                                                                                                       |
 | ----------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Web`                   | Worker (Effect UI website)         | Serves the web client. Forwards `/rpc` to `Api` over a service binding.                                                                                                                                                                    |
-| `Api`                   | Worker                             | The one Effect RPC server for every client (web, desktop, mobile, CLI). Checks the owner token. Routes calls to Durable Objects.                                                                                                           |
+| `Web`                   | Worker (Effect UI website)         | Serves the web client. Forwards `/api/*` to `Api` over a service binding.                                                                                                                                                                  |
+| `Api`                   | Worker                             | The one Effect RPC server for every client (web, desktop, mobile, CLI). Checks the device token (`Users`). Routes calls to Durable Objects.                                                                                                |
 | `Project`               | Durable Object, one per project    | Standing context (instructions, memory index, repositories, environment, credential and model settings, MCP connections). Thread index and states. Notification events.                                                                    |
 | `Thread`                | Durable Object, one per thread     | Transcript, queue, state, session ID. Runs the agent loop (Mode A) or drives the vendor CLI (Mode B). Owns its container.                                                                                                                  |
 | `Credential`            | Durable Object, one per credential | Holds one credential, encrypted. The only component that refreshes a rotating credential. Warns before expiry.                                                                                                                             |
@@ -26,7 +26,7 @@ file is silent, the Claude Code Projects design applies.
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
-| Workers AI + AI Gateway | Binding                            | Small models (auto mode, titles, page reading) and gateway logging for API-key model calls.                                                                                                                                                |
+| Workers AI + AI Gateway | Binding                            | Small models (auto mode, page reading, learning for memory) and gateway logging for API-key model calls.                                                                                                                                   |
 
 ## Thread model
 
@@ -133,11 +133,12 @@ permission, and it does not count as a no of the person. A new kind of question 
 ## Run modes
 
 One adapter interface for every provider: `start`, `send`, `stream`, `stop`, `resume`,
-`report`. No provider-specific code outside an adapter.
+`answer`. No provider-specific code outside an adapter.
 
 | Credential                   | Mode | Where the loop runs                                                            |
 | ---------------------------- | ---- | ------------------------------------------------------------------------------ |
 | OpenRouter API key           | A    | `Thread` DO, Pi Durable + pi-ai. Tools exec in the container.                  |
+| Anthropic API key            | A    | `Thread` DO, Pi Durable + pi-ai. Tools exec in the container.                  |
 | ChatGPT subscription (Codex) | A    | `Thread` DO, pi-ai `openai-codex` provider. Access token from `Credential` DO. |
 | Claude subscription          | B    | Unmodified `claude -p --output-format stream-json` in the container.           |
 | Antigravity subscription     | B    | Unmodified `agy -p` headless in the container.                                 |
@@ -150,8 +151,8 @@ Mode B rules: no change to the binary, no use as a raw model proxy, no subscript
 outside its vendor CLI, no shared or resold usage. The CLI token reaches only the CLI
 process environment.
 
-Chat titles: after a chat's first message, a small model (GPT 6 Luna) on the owner's Codex
-subscription or OpenRouter key writes the title, in the background. Mode B credentials never
+Chat titles: after a chat's first message, a small model writes the title, in the background: GPT 6 Luna
+on the owner's Codex subscription or OpenRouter key, else Claude Haiku 5.5 on an Anthropic key. Mode B credentials never
 write titles, by the rules above; with no Mode A credential the chat keeps its first line.
 
 Subscription sign-in has two paths, both through the provider's own unmodified CLI. In the
@@ -465,9 +466,9 @@ until "Send review" gives them to the agent as one message, each with its file, 
 the line's text. The agent then works on them like on any other message. With nothing
 written, the pane has the Merge of a change that is ready, as on the change's card.
 
-There are two diff sources. For a GitHub repository the diff comes from GitHub through
-`Egress`, so the token stays there: with a pull request it is the request's files; before
-one, the pushed branch against the default branch. For a repository stored in Farstep it is
+There are two diff sources. For a repository on a Git host the diff comes from that host through
+`Egress`, so the token stays there: with a pull request it is the request's files. Before
+one, only GitHub gives a diff: the pushed branch against the default branch. For a repository stored in Farstep it is
 the `git diff` text the thread keeps with its change request. `@farstep/contract/Review`
 holds the shapes (`BranchDiff`, `ReviewComment`) and names no host; `lib/Diff.ts` maps both
 sources to them.
@@ -647,7 +648,7 @@ A project's standing context is its instructions, its repositories and its files
 
 - Instructions go into every prompt of the project.
 - Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
-- Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
+- Files live in project storage. Pinned text files (100 KB each at most) go into every prompt, up to 48,000 characters together; the prompt only names one that does not fit, and lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.
 - The built-in `files` MCP server (`lib/FilesMcp.ts`) gives the project chat `files_list`, `files_read` and `files_write`, because it can be without a workspace. With one, its prompt names the address above, which also gives a PDF or a picture. A worker has only the address, and gets these tools when its shell is not allowed freely. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.

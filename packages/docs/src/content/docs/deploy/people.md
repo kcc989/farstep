@@ -26,12 +26,12 @@ If you use [Cloudflare Access](/deploy/access/), also add their email there.
 
 ## Ways to sign in
 
-| Method               | To turn it on                                                                                                                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Passkey**          | Always on. Each person adds one in **Settings > Account**.                                                                                     |
-| **Email link**       | Set [`FARSTEP_EMAIL_FROM`](/reference/settings/) and deploy.                                                                                   |
-| **GitHub or Google** | Make an OAuth app with that provider. Paste its client ID and secret in **People > Sign-in methods**, which shows the callback address to use. |
-| **Device token**     | Make one in **Settings > Account > Signed in on**, for an app or the command line.                                                             |
+| Method               | To turn it on                                                                                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Passkey**          | Always on. Each person adds one in **Settings > Account**.                                                                                                            |
+| **Email link**       | Set [`FARSTEP_EMAIL_FROM`](/reference/settings/) and deploy.                                                                                                          |
+| **GitHub or Google** | Make an OAuth app with that provider. Paste its client ID and secret in **Settings > Team > Sign-in methods and addresses**, which shows the callback address to use. |
+| **Device token**     | Make one in **Settings > Account > Signed in on**, for an app or the command line.                                                                                    |
 
 Nobody can sign up by themselves. A person must have an invite, and GitHub and Google sign in only the people whose email address matches.
 

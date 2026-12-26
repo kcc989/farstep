@@ -68,7 +68,8 @@ A merge to `main` that changes the app builds it (`native-mac.yml`). To start a 
 Actions > Native Mac app > Run workflow on `main`. Builds on `main` run one at a time, and the
 newest waiting one goes next. In a private copy of the repository, where macOS minutes cost
 money, builds start only by hand. The run's `farstep-mac` artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
-On first launch, Settings > Account (Connection details) takes the server URL, the owner token and, behind
+On first launch, **Sign in with browser** connects the app to a deployment. Without a browser,
+Connection details takes the server URL, a token and, behind
 Cloudflare Access, the service token's client ID and secret. They live in
 `~/Library/Application Support/farstep/config.json`, so the app reads no Keychain item
 and asks for no permission.
@@ -289,11 +290,10 @@ What still differs:
 - Spinners and progress bars: the web animates them, so their frozen frame is not
   the one Rune draws.
 - Relative times ("17m ago") move with the time each side was rendered.
-- Hover states, the composer's live text input, and screens not yet built
-  (Preferences, Usage, sign-in flows). Their sidebar rows show but do nothing.
-- Threads: the More menu stars, renames (the title turns into a field; Return saves) and
-  deletes (it asks again first). The composer's context meter shows how full the model's
-  context is (blue from 80%); pressing it puts `/compact ` in the composer.
+- Hover states and the composer's live text input.
+- Threads: the More menu pins, renames (the title turns into a field; Return saves), forks, shares and
+  deletes (it asks again first). The ring in the message box shows the plan's weekly limit; its panel
+  has the context size and Compact.
 - Settings > Account has the Cloudflare Access fields (web PR 79): client ID and secret, kept
   in config.json; an empty ID clears both.
 - Layout follows web PR 82: the sheet sits flush beside the sidebar past a hairline, the
@@ -303,24 +303,19 @@ What still differs:
   sorted with buttons only, not by dragging. Every model picker offers that list.
 - Chats: the card for an approval or a question (`src/ui/ask.rs`, `--scene approval`, `question`,
   `merge-ask`, `tool-ask`; flow `ask`) and the waiting banner, with Sign in again opening the browser, work as on the web.
-- Threads: Fork (the header button and "Fork from here") and Rewind work. Share opens the
+- Threads: Fork (the More menu and "Fork from here") and Rewind work. Share opens the
   same sheet as the web (create, copy, update and turn off the link; export Markdown,
   Markdown with tools or JSON through the save dialog). The Api does not know the web app's
   address, so the link uses `webUrl` in config.json (or `FARSTEP_WEB_URL`; the dev web app
-  beside the dev Api by default), and the sheet asks for it once when it is missing. The web composer's Dictate button has no Mac counterpart yet, so the model
-  picker sits 38px further right. Web search steps and their sources are not drawn yet.
-- The composer's tools button turns blue when a control is narrower than the default, as
-  on the web, and names the mode and effort when they are not the default. It opens this
-  chat's controls over the composer, with an editor of its own. Escape does not
-  close the pop-over yet (press Tools or its close button).
-- "Mark all read" lasts for one run of the app; the web app keeps it in localStorage.
+  beside the dev Api by default), and the sheet asks for it once when it is missing.
+- "Tools and connections" in the composer's plus menu opens this chat's controls over the composer.
+  Escape closes them. The effort is in the model menu.
+- "Mark all as read" is kept on the server, for all apps.
 - Notifications (`src/notices.rs`) are macOS's own, through `rune-notify`. They need the app bundle, so a
   build from `cargo run` sends none. The app stays in the Dock when its window closes.
 - Settings: a new passkey, the sign-in methods and the web addresses open or stay in the web app.
-- Project settings: the model saves with Save; New file, Add repository and
-  Remove do nothing yet. The thread composer's model picker sets the thread's own model. Environment: Add
-  secret, Replace and Remove open no form yet. Plugins: a
-  new event subscription still needs the web app (Stop works here).
+- The thread composer's model picker sets the thread's own model.
+- Environment: a secret that is added, replaced or removed goes to the server with Save.
 
 ## Fonts
 
