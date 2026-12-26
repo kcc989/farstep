@@ -224,7 +224,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 ### Named Rules
 
-**The Three Jobs Rule.** Color has three jobs: Forest for the send button and the logo, blue for what needs the person, and the project's own color for its icon and the owner's messages in it. All else stays gray.
+**The Three Jobs Rule.** Color has three jobs: Forest for the send button and the logo, blue for what needs the person, and the project's own color for its icon and the owner's messages in it. All else stays gray. Two marks are green, as people know them: the count of added lines, and the check on the answer that the person picked.
 
 **The Ink Action Rule.** The main button of a card or a form is ink, not green. Green on a button means send.
 
@@ -328,7 +328,7 @@ A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono
 
 Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then the actions. A card is for one thing that needs a look or an answer: a change, a question, an offer.
 
-A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question, and the answer stands under it as the person's message.
+A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question and the answer that the person picked or wrote, with a green check. It stands where they gave the answer. A press on the question shows the other answers too.
 
 ### Fields
 

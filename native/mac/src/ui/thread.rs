@@ -82,7 +82,7 @@ enum Block<'a> {
     Notice(Notice<'a>),
     /// A card that waits for the person, or did.
     Ask(&'a Entry),
-    /// The person's answer to a card.
+    /// The person's answer to a card that is not loaded here.
     Said(&'a str, &'a str),
 }
 
@@ -123,9 +123,16 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
             continue;
         }
         match entry {
-            entry if ask::asks(entry) => blocks.push((id, Block::Ask(entry))),
+            entry if ask::asks(entry) => {
+                if ask::answered(entries, entry).is_none() {
+                    blocks.push((id, Block::Ask(entry)));
+                }
+            }
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
-                blocks.extend(ask::said(entry).map(|(of, text)| (id, Block::Said(of, text))))
+                blocks.extend(ask::answer(entries, entry).map(|answer| match answer {
+                    ask::Answer::Card(card) => (steady_id(card), Block::Ask(card)),
+                    ask::Answer::Words(of, text) => (id, Block::Said(of, text)),
+                }))
             }
             Entry::User { text, attachments, forwarded, relayed, reply_to, .. } => blocks.push((
                 id,
@@ -876,6 +883,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             // Text between two steps of one turn: its tools float, so they take no room in the turn.
             Block::Agent(..) => match blocks.get(index + 1) {
                 Some((_, Block::User(..) | Block::Said(..))) => Turn::Answer,
+                Some((_, Block::Ask(card))) if ask::answered(entries, card).is_some() => Turn::Answer,
                 _ if last_reply == Some(index) && !working => Turn::Answer,
                 _ => Turn::Text,
             },

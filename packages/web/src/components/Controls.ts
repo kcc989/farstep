@@ -28,7 +28,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { AnswerApproval, GetControls, SetControls } from "../client/Rpc.ts";
-import { choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
+import { answeredCard, choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { readable } from "../ui/Readable.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
@@ -627,6 +627,8 @@ const ApprovalMessage = UiSchema.TaggedEnum({
   /** A no, with what the agent should do in place of the call. */
   SentOwn: {},
   ChangedOwn: { text: Schema.String },
+  /** All answers of a question that has its answer, or only that one. */
+  Toggled: {},
   Sent: { ok: Schema.Boolean },
 });
 
@@ -749,28 +751,40 @@ export const ApprovalCard = Html.component({
     done: Schema.NullOr(Ended),
     /** For a withdrawn one: how it was settled in another place. */
     over: Schema.NullOr(Schema.String),
+    /** The person's answer: the words on the button, or their own. */
+    said: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     sent: Schema.NullOr(Decision),
+    /** The answer that is on its way, in words. */
+    picked: Schema.NullOr(Schema.String),
     failed: Schema.Boolean,
     own: Schema.String,
+    open: Schema.Boolean,
   }),
   message: ApprovalMessage,
 })
   .make({
-    init: () => ({ sent: null, failed: false, own: "" }),
+    init: () => ({ sent: null, picked: null, failed: false, own: "", open: false }),
     update: {
       ChangedOwn: ($, { text }) => $.evolve({ own: text }),
+      Toggled: ($) => $.evolve({ open: (open) => !open }),
       SentOwn: ($) =>
-        $.evolve({ sent: "deny", failed: false }).run(send($.props, "deny", $.model.own)),
+        $.evolve({ sent: "deny", picked: $.model.own.trim(), failed: false }).run(
+          send($.props, "deny", $.model.own),
+        ),
       Picked: ($, { index }) => {
         const answer = answersOf(cardFor($.props))[index];
 
         return answer === undefined
           ? $.model
-          : $.evolve({ sent: answer.decision, failed: false }).run(send($.props, answer.decision));
+          : $.evolve({
+              sent: answer.decision,
+              picked: answer.choice.label,
+              failed: false,
+            }).run(send($.props, answer.decision));
       },
-      Sent: ($, { ok }) => (ok ? $.model : $.evolve({ sent: null, failed: true })),
+      Sent: ($, { ok }) => (ok ? $.model : $.evolve({ sent: null, picked: null, failed: true })),
     },
     view: (h, model) => {
       const props = h.props;
@@ -780,11 +794,23 @@ export const ApprovalCard = Html.component({
       const answers = answersOf(card);
       const head = h.p.class("ask-question").children(card.question);
 
+      const said = props.said ?? (props.done === null ? model.picked : null);
+
+      if (said !== null)
+        return answeredCard(h, {
+          question: card.question,
+          ran: card.code,
+          choices: answers.map(({ choice }) => choice),
+          said,
+          open: model.open,
+          toggled: ApprovalMessage.Toggled(),
+        });
+
       if (done !== null)
         return h.div.class("ask closed").children(
           head,
           card.code === null ? null : h.code.class("ask-ran").children(card.code),
-          // The answer of a card with words of its own is the message under it.
+          // A yes in the person's own message is not said again here.
           props.card === null || done === "withdrawn"
             ? h.p.class("ask-ended").children(props.over ?? decisionText[done])
             : null,

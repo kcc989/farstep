@@ -97,6 +97,80 @@ export const choiceRows = <M>(
       ),
   );
 
+/**
+ * A question with its answer: what was asked, and the answer that the person picked or wrote. A
+ * press on the question shows the other answers too.
+ */
+export const answeredCard = <M>(
+  h: Html.H<M>,
+  {
+    choices,
+    open,
+    question,
+    ran,
+    said,
+    toggled,
+  }: {
+    readonly question: string;
+    /** The command that the question was about. */
+    readonly ran: string | null;
+    readonly choices: ReadonlyArray<AskChoice>;
+    /** The label of the choice, or the person's own words. */
+    readonly said: string;
+    readonly open: boolean;
+    readonly toggled: M;
+  },
+) => {
+  const picked = choices.findIndex(({ label }) => label === said);
+  const more = choices.some((_, index) => index !== picked);
+  const head = h.span.class("ask-question").children(question);
+
+  const line = (index: number, choice: AskChoice) =>
+    h.li
+      .key(String(index))
+      .class("ask-answer", index === picked && "ask-picked")
+      .children(
+        h.span
+          .class("ask-key")
+          .attr("aria-hidden", "true")
+          .children(index < 0 ? icon(h, "pen", 13) : String(index + 1)),
+        h.span
+          .class("ask-words")
+          .children(
+            h.span.class("ask-label").children(choice.label),
+            open && choice.says !== "" ? h.span.class("ask-says").children(choice.says) : null,
+          ),
+        index === picked
+          ? h.span
+              .class("ask-check")
+              .attr("role", "img")
+              .attr("aria-label", "Your answer")
+              .children(icon(h, "check", 16, 2))
+          : null,
+      );
+
+  return h.div.class("ask closed answered").children(
+    more
+      ? h.button
+          .class("ask-head")
+          .attr("type", "button")
+          .attr("aria-expanded", open ? "true" : "false")
+          .attr("title", open ? "Show only your answer" : "Show all answers")
+          .on("click", toggled)
+          .children(head, icon(h, open ? "chevronDown" : "chevronRight", 14, 2))
+      : h.div.class("ask-head").children(head),
+    ran === null ? null : h.code.class("ask-ran").children(ran),
+    h.ul
+      .class("ask-answers")
+      .children(
+        ...choices.flatMap((choice, index) =>
+          open || index === picked ? [line(index, choice)] : [],
+        ),
+        picked === -1 ? line(-1, { label: said, says: "" }) : null,
+      ),
+  );
+};
+
 /** A longer name, such as an address, stands above its value: beside it the value gets no room. */
 const NAME_BESIDE = 24;
 

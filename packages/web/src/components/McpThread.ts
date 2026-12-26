@@ -19,7 +19,7 @@ import { MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import { ApiClient } from "../client/ApiClient.ts";
 import { AnswerMcpInput, GetMcpApp } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
-import { choiceRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
+import { answeredCard, choiceRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { Dropdown } from "./Dropdown.ts";
 
@@ -152,6 +152,8 @@ const InputMessage = UiSchema.TaggedEnum({
   Declined: {},
   Picked: { option: Schema.String },
   ChangedOwn: { text: Schema.String },
+  /** All answers of a question that has its answer, or only that one. */
+  Toggled: {},
   Answered: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
 });
 
@@ -253,6 +255,8 @@ export const McpInputCard = Html.component({
     tool: Schema.String,
     requests: Schema.Array(McpInputRequest),
     done: Schema.NullOr(Schema.String),
+    /** The answer to a question of the agent's own. */
+    said: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     values: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
@@ -260,11 +264,22 @@ export const McpInputCard = Html.component({
     sent: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
     own: Schema.String,
+    /** The answer that is on its way. */
+    picked: Schema.NullOr(Schema.String),
+    open: Schema.Boolean,
   }),
   message: InputMessage,
 })
   .make({
-    init: () => ({ values: {}, opened: [], sent: false, error: null, own: "" }),
+    init: () => ({
+      values: {},
+      opened: [],
+      sent: false,
+      error: null,
+      own: "",
+      picked: null,
+      open: false,
+    }),
     update: {
       ChangedField: ($, { key, field, value }) =>
         $.evolve({
@@ -321,8 +336,9 @@ export const McpInputCard = Html.component({
         );
       },
       ChangedOwn: ($, { text }) => $.evolve({ own: text }),
+      Toggled: ($) => $.evolve({ open: (open) => !open }),
       Picked: ($, { option }) =>
-        $.evolve({ sent: true, error: null }).run(
+        $.evolve({ sent: true, error: null, picked: option }).run(
           AnswerMcpInput.make({
             threadId: ThreadId.make($.props.threadId),
             inputId: $.props.inputId,
@@ -354,7 +370,8 @@ export const McpInputCard = Html.component({
           ),
         );
       },
-      Answered: ($, { ok, error }) => (ok ? $.model : $.evolve({ sent: false, error })),
+      Answered: ($, { ok, error }) =>
+        ok ? $.model : $.evolve({ sent: false, error, picked: null }),
     },
     view: (h, model) => {
       const props = h.props;
@@ -364,11 +381,23 @@ export const McpInputCard = Html.component({
       if (isQuestion(props.tool) && question !== undefined) {
         const head = h.p.class("ask-question").children(question.message);
 
-        if (closed) return h.div.class("ask closed").children(head);
-
         const choices =
           question.choices ??
           (fieldsOf(question.schema)[0]?.options ?? []).map(({ label }) => ({ label, says: "" }));
+
+        const said = props.said ?? (props.done === null ? model.picked : null);
+
+        if (said !== null)
+          return answeredCard(h, {
+            question: question.message,
+            ran: null,
+            choices,
+            said,
+            open: model.open,
+            toggled: InputMessage.Toggled(),
+          });
+
+        if (closed) return h.div.class("ask closed").children(head);
 
         const pick = (index: number) =>
           InputMessage.Picked({ option: choices[index]?.label ?? "" });

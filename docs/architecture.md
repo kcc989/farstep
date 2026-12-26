@@ -549,7 +549,9 @@ happens after it. The last row takes the person's own words.
 - A merge says how the checks and the reviews ended, also that a review did not finish.
   "Recommended" is there only when the checks and all reviews of that commit passed.
 - The agent is told that the person sees the card, so its text does not say the same again.
-- The answer shows as the person's own message (`said` on `ApprovalDone` and `McpInputDone`). It
+- After the answer the card shows the question and the answer with a check (`said` on `ApprovalDone`
+  and `McpInputDone`), at the place where the person gave it (`asksOf` in the web app's `Chat.ts`).
+  When the question is not loaded, the words show as their message. The answer
   is not a `User` entry, so auto mode and the merge words do not read a pressed button as a
   request that the person wrote.
 
