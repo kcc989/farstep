@@ -91,6 +91,7 @@ const index: ReadonlyArray<Entry> = [
   entry("account", "Connection details", "server address url token cloudflare access"),
   entry("usage", "What is left on each plan", "limits subscription balance credits"),
   entry("usage", "Tokens and cost", "spend price money days projects threads models"),
+  entry("usage", "Run history", "runs turns log tools cost"),
   entry("usage", "Cloudflare cost", "bill spend"),
   entry("team", "People", "members invite admin"),
   entry("team", "Organization keys", "shared projects api key"),

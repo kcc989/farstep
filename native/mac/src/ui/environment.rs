@@ -190,10 +190,15 @@ fn network(s: &State, p: &Palette) -> El {
     });
     let host = input(p, "host-draft", "Add a host", &form.host, true, "api.example.com")
         .on_edit(|s: &mut State| &mut s.environment.host)
-        .on_submit(|s: &mut State, _| s.environment.add_host());
-    let add = button(p, "Add host", false, 38.0).key("host-add").on_press(|s: &mut State| s.environment.add_host());
+        .on_submit(|s: &mut State, _| {
+            s.environment.add_host();
+        });
+    let add = button(p, "Add host", false, 38.0).key("host-add").on_press(|s: &mut State| {
+        s.environment.add_host();
+    });
     part.children(chips)
         .child(row().w_full().gap(8.0).items_center().child(share(host)).child(add))
+        .children(form.host_problem().map(|why| bad(p, why).key("host-refused")))
         .child(switch_row(
             p,
             "Package managers",

@@ -31,7 +31,7 @@ import {
   type MergeGrant,
   type Merges,
 } from "@farstep/contract/Merge";
-import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
+import { DEFAULT_POLICY, isHost, requestAllowed } from "@farstep/contract/Network";
 import { type McpEventType, MergeMethod, modelOf, type Project } from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
 import type { ModelChoice } from "@farstep/contract/Credential";
@@ -732,8 +732,6 @@ const readSettings = (deps: Deps) =>
     );
   });
 
-const HOST = /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
-
 /**
  * A value as .env text that `parseEnv` reads back as it was, or null. A quoted value ends at
  * the first quote of its kind, so one with both kinds cannot be written.
@@ -762,7 +760,7 @@ export const changed = (environment: Environment, args: Args): Environment | str
     return `There is no variable ${unknown}. There are: ${known.map(({ name }) => name).join(", ") || "none"}.`;
 
   const added = args.addHosts ?? [];
-  const wrong = added.find((host) => !HOST.test(host));
+  const wrong = added.find((host) => !isHost(host));
 
   if (wrong !== undefined) return `${wrong} is not a host name.`;
 
@@ -1073,7 +1071,7 @@ const updateSettings = (deps: Deps, args: Args) =>
 const requestHosts = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const wanted = [...new Set((args.hosts ?? []).map((host) => host.trim().toLowerCase()))];
-    const wrong = wanted.find((host) => !HOST.test(host) || host.startsWith("*"));
+    const wrong = wanted.find((host) => !isHost(host) || host.startsWith("*"));
     const reason = reasonOf(args);
 
     if (wrong !== undefined) return fail(`${wrong} is not the full name of one host.`);
@@ -1180,7 +1178,7 @@ const requestSecret = (deps: Deps, args: Args) =>
     const host = (args.host ?? "").trim();
     const environment = yield* deps.environment;
 
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !HOST.test(host))
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !isHost(host))
       return fail("Give a name such as STRIPE_API_KEY and a host such as api.stripe.com.");
 
     if (environment?.secrets.some((secret) => secret.name === name && secret.host === host))

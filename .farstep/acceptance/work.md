@@ -22,8 +22,8 @@ In a new project, open the Context tab. Add a note or text file with some words 
 
 ## An automation is made, turned off and removed
 
-In a new project, open the project settings, Automations. Make one that runs every Monday at 9:00 with the prompt "Say hello." It is in the list with its schedule in words. Turn it off. Reload: it is still off. Remove it. The list no longer has it.
+This needs a model key. In a new project, send "Make an automation that says hello every Monday at 9:00." If a card asks, say yes. When the answer is there, open the project settings, General. Under Automations, the automation shows with its schedule in words. Turn it off with its switch. Reload: it is still off. In the project chat, send "Delete that automation." After the answer, General no longer shows it.
 
 ## A rule for a tool is kept
 
-In a new project, open the project settings, Agent controls. Set "Run shell commands" to Ask. Reload. It is still Ask. The other tools did not change.
+This needs a model key. In a new project, send "In this project, always ask me before you run a shell command." If a card asks, say yes. When the answer is there, open the project settings, General. Under Tools, it says that agents ask before they run commands, and names no other tool. Reload. It still says so. Press "Use my settings". The Tools part goes away.

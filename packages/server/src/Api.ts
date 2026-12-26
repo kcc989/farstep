@@ -38,6 +38,7 @@ import {
 import {
   DEFAULT_POLICY,
   hostMatches,
+  hostProblem,
   isPackageHost,
   isRead,
   requestAllowed,
@@ -7203,6 +7204,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const id = payload.id ?? EnvironmentId.make(newId("env"));
               const before = payload.id === null ? null : yield* owner().environment(payload.id);
+
+              // One that an older version saved must not stop each later save.
+              const kept = [
+                ...(before?.allowedHosts ?? []),
+                ...(before?.secrets ?? []).map((secret) => secret.host),
+              ];
+
+              const wrong = hostProblem(
+                [...payload.allowedHosts, ...payload.secrets.map((secret) => secret.host)].filter(
+                  (host) => !kept.includes(host),
+                ),
+              );
+
+              if (wrong !== null) return yield* new Invalid({ message: wrong });
+
               const sealed: Record<string, string> = {};
 
               for (const [name, value] of Object.entries(payload.secretValues)) {

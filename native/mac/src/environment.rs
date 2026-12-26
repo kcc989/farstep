@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use rune::TextEdit;
 
-use crate::app::{Route, State, save_form};
+use crate::app::{FormSave, Route, State, save_form};
 use crate::generated::contract::{
     Environment, NetworkAccess, NetworkSecret, SaveEnvironment, SaveEnvironmentPayload, UpdateProject,
     UpdateProjectPayload, WorkspaceSize,
@@ -35,6 +35,8 @@ pub struct Form {
     pub hosts: Vec<String>,
     /// The host being typed.
     pub host: TextEdit,
+    /// The typed text that was not added, and why.
+    pub host_refused: Option<(String, String)>,
     pub secrets: Vec<NetworkSecret>,
     /// New values by secret name. A secret that is not here keeps its stored value.
     pub values: BTreeMap<String, String>,
@@ -69,6 +71,7 @@ impl Form {
             web_pages: env.and_then(|env| env.web_pages).unwrap_or(true),
             hosts: env.map(|env| env.allowed_hosts.clone()).unwrap_or_default(),
             host: TextEdit::default(),
+            host_refused: None,
             secrets: env.map(|env| env.secrets.clone()).unwrap_or_default(),
             values: BTreeMap::new(),
             editor: None,
@@ -89,14 +92,29 @@ impl Form {
             || self.secrets != saved.secrets
     }
 
-    /// Puts the typed hosts in the list.
-    pub fn add_host(&mut self) {
-        let typed = std::mem::take(&mut self.host).text.to_lowercase();
-        for host in typed.split(|c: char| c == ',' || c.is_whitespace()).filter(|host| !host.is_empty()) {
+    /// Puts the typed hosts in the list. False when one is no host name: then all of the text stays.
+    pub fn add_host(&mut self) -> bool {
+        let typed = self.host.text.to_lowercase();
+        let typed = typed.split(|c: char| c == ',' || c.is_whitespace()).filter(|host| !host.is_empty());
+        let (hosts, wrong): (Vec<&str>, Vec<&str>) = typed.partition(|host| is_host(host));
+        if !wrong.is_empty() {
+            let why = format!("Not a host name: {}. Write one such as api.example.com.", wrong.join(", "));
+            self.host_refused = Some((self.host.text.clone(), why));
+            return false;
+        }
+        for host in hosts {
             if !self.hosts.iter().any(|one| one == host) {
                 self.hosts.push(host.to_owned());
             }
         }
+        self.host = TextEdit::default();
+        self.host_refused = None;
+        true
+    }
+
+    /// Why the host in the field was not added, until its text changes.
+    pub fn host_problem(&self) -> Option<&str> {
+        self.host_refused.as_ref().filter(|(text, _)| *text == self.host.text).map(|(_, why)| why.as_str())
     }
 
     pub fn edit_secret(&mut self, replaces: Option<String>) {
@@ -141,8 +159,8 @@ impl Form {
         let host = editor.host.text.trim().to_lowercase();
         let named = name.starts_with(|c: char| c.is_ascii_uppercase())
             && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
-        if !named || host.is_empty() || value.is_empty() {
-            editor.problem = Some("A secret needs a NAME, a host and a value.");
+        if !named || !is_host(&host) || value.is_empty() {
+            editor.problem = Some("A secret needs a NAME, a host such as api.example.com and a value.");
             return;
         }
         let or = |text: &TextEdit, empty: &str| match text.text.trim() {
@@ -155,6 +173,13 @@ impl Form {
         self.values.insert(name, value);
         self.editor = None;
     }
+}
+
+/// `isHost`: `api.example.com`, or `*.example.com`. No port and no path.
+fn is_host(text: &str) -> bool {
+    let name = text.strip_prefix("*.").unwrap_or(text);
+    let part = |part: &str| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    name.contains('.') && name.split('.').all(part)
 }
 
 fn github_secrets() -> [NetworkSecret; 2] {
@@ -174,7 +199,12 @@ fn github_secrets() -> [NetworkSecret; 2] {
 pub fn save(s: &mut State) {
     let (Route::Environment(project_id), Some(project)) = (s.route.clone(), &s.data.project) else { return };
     let project_name = project.name.clone();
-    s.environment.add_host();
+    // The field shows only for Limited.
+    if !s.environment.add_host() && s.environment.network == NetworkAccess::Limited {
+        s.form_refused = None;
+        s.form_save = FormSave::Failed;
+        return;
+    }
     let form = &s.environment;
     let env = s.data.environment.as_ref();
     let kept = |part: SetupPart| env.filter(|_| !form.back.contains(&part));

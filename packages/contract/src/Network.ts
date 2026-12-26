@@ -266,6 +266,20 @@ export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
   },
 ];
 
+const HOST = /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
+
+/** A name that a request can match: `api.example.com`, or `*.example.com`. No port and no path. */
+export const isHost = (text: string) => HOST.test(text);
+
+/** Says which of these are no host names, or null when all are. */
+export const hostProblem = (hosts: ReadonlyArray<string>) => {
+  const wrong = hosts.filter((host) => !isHost(host));
+
+  return wrong.length === 0
+    ? null
+    : `Not a host name: ${wrong.join(", ")}. Write one such as api.example.com.`;
+};
+
 /** `*.example.com` matches subdomains of example.com, not example.com itself. */
 export const hostMatches = (host: string, pattern: string) => {
   const lower = host.toLowerCase();

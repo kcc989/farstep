@@ -278,15 +278,7 @@ export const UsagePage = Html.component({
         threads.length === 0
           ? null
           : h.div.class("setting").children(
-              h.div
-                .class("plan-section-head")
-                .children(
-                  h.h2.class("setting-title").children("By thread"),
-                  h.a
-                    .class("button button-quiet")
-                    .attr("href", AppRoute.Runs.href())
-                    .children("Run history"),
-                ),
+              h.h2.class("setting-title").children("By thread"),
               h.p
                 .class("plan-note")
                 .children(
@@ -351,6 +343,11 @@ export const UsagePage = Html.component({
                   .children(
                     `How much is left on each plan, then tokens and cost over the last ${USAGE_DAYS} days. For a subscription the cost is what the same calls would cost on the API.`,
                   ),
+              ),
+            h.div
+              .class("page-head-actions")
+              .children(
+                h.a.class("button").attr("href", AppRoute.Runs.href()).children("Run history"),
               ),
           ),
         plansSection,

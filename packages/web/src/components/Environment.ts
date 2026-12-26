@@ -7,7 +7,7 @@ import {
   SIZE_LABEL,
 } from "@farstep/contract/Environment";
 import { ProjectId } from "@farstep/contract/Ids";
-import { DEFAULT_POLICY } from "@farstep/contract/Network";
+import { DEFAULT_POLICY, hostProblem, isHost } from "@farstep/contract/Network";
 import { Project } from "@farstep/contract/Project";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
@@ -91,6 +91,8 @@ const Draft = Schema.Struct({
   network: Schema.NullOr(Network),
   /** The host being typed. */
   host: Schema.String,
+  /** Why the typed host was not added. */
+  hostProblem: Schema.NullOr(Schema.String),
   github: Schema.Boolean,
   secrets: Schema.Array(NetworkSecret),
   /** New values by secret name. Names left out keep their stored value. */
@@ -108,6 +110,7 @@ const draftOf = (environment: Environment | null): Draft => ({
   envVars: null,
   network: null,
   host: "",
+  hostProblem: null,
   github: environment?.secrets.some(isGithub) ?? false,
   secrets: environment?.secrets.filter((secret) => !isGithub(secret)) ?? [],
   values: [],
@@ -141,14 +144,19 @@ type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
 
+const typedHosts = (draft: Draft) =>
+  draft.host
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((host) => host !== "");
+
 /** The network as the page shows it, with the host that is typed but not added yet. */
 const networkWithHost = (draft: Draft, environment: Environment | null): Network => {
   const network = draft.network ?? networkOf(environment);
-  const typed = draft.host.toLowerCase().split(/[\s,]+/);
 
   return {
     ...network,
-    allowedHosts: [...new Set([...network.allowedHosts, ...typed.filter((host) => host !== "")])],
+    allowedHosts: [...new Set([...network.allowedHosts, ...typedHosts(draft).filter(isHost)])],
   };
 };
 
@@ -200,7 +208,7 @@ const changedParts = (
   ];
 };
 
-const networkEditor = (h: H, network: Network, host: string) => {
+const networkEditor = (h: H, network: Network, host: string, problem: string | null) => {
   const change = (part: Partial<Network>) =>
     Message.ChangedNetwork({ network: { ...network, ...part } });
 
@@ -257,6 +265,9 @@ const networkEditor = (h: H, network: Network, host: string) => {
                   h.button.class("button").attr("type", "submit").children("Add host"),
                 ),
             ),
+          problem === null
+            ? null
+            : h.p.key("host-problem").class("bad small").attr("role", "alert").children(problem),
           h.div.key("more").children(
             settingsRow(
               h,
@@ -389,9 +400,15 @@ const EnvironmentEditor = Html.component({
       ClickedBack: ($, { part }) => $.evolve({ back: (back) => [...back, part] }),
       ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value, notice: null }),
       ChangedNetwork: ($, { network }) => $.evolve({ network }),
-      ChangedHost: ($, { value }) => $.evolve({ host: value }),
-      SubmittedHost: ($) =>
-        $.evolve({ network: networkWithHost($.model, $.props.environment), host: "" }),
+      ChangedHost: ($, { value }) => $.evolve({ host: value, hostProblem: null }),
+      SubmittedHost: ($) => {
+        const problem = hostProblem(typedHosts($.model));
+
+        // What was typed stays, so a person can correct it.
+        if (problem !== null) return $.evolve({ hostProblem: problem });
+
+        return $.evolve({ network: networkWithHost($.model, $.props.environment), host: "" });
+      },
       ClickedAddSecret: ($) => $.evolve({ editing: "", secret: emptySecret }),
       ClickedReplace: ($, { name }) =>
         $.evolve({ editing: name, secret: { ...emptySecret, name } }),
@@ -432,8 +449,10 @@ const EnvironmentEditor = Html.component({
         const name = secret.name.trim().toUpperCase();
         const host = secret.host.trim().toLowerCase();
 
-        if (!/^[A-Z][A-Z0-9_]*$/.test(name) || host === "" || value === "")
-          return $.evolve({ notice: "A secret needs a NAME, a host and a value." });
+        if (!/^[A-Z][A-Z0-9_]*$/.test(name) || !isHost(host) || value === "")
+          return $.evolve({
+            notice: "A secret needs a NAME, a host such as api.example.com and a value.",
+          });
 
         return $.evolve({
           secrets: (secrets) => [
@@ -473,6 +492,11 @@ const EnvironmentEditor = Html.component({
 
         const typed = $.model.host.trim() !== "";
         const network = networkWithHost($.model, environment);
+        const problem = hostProblem(typedHosts($.model));
+
+        // The field shows only for Limited.
+        if (network.network === "limited" && problem !== null)
+          return $.evolve({ notice: "Correct the hosts first", hostProblem: problem });
 
         return $.evolve({
           notice: null,
@@ -637,7 +661,12 @@ const EnvironmentEditor = Html.component({
           problems.map((problem) => h.p.key(problem).class("bad small").children(problem)),
         ),
 
-        networkEditor(h, model.network ?? networkOf(h.props.environment), model.host),
+        networkEditor(
+          h,
+          model.network ?? networkOf(h.props.environment),
+          model.host,
+          model.hostProblem,
+        ),
 
         parts.map(({ code, part, text, title }) =>
           h.div
