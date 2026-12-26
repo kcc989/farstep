@@ -59,7 +59,7 @@ call ends with `{"_tag":"Exit","requestId":"1","exit":...}`. The exit is
 ```rust
 let client = rpc::Client::new("https://…workers.dev", Some(token));
 let projects = client.call::<ListProjects>(&())?;
-client.stream::<WatchThread>(&WatchThreadPayload { thread_id }, |event| { … })?;
+client.stream::<WatchThread>(&WatchThreadPayload { thread_id, beats: None }, |event| { … })?;
 ```
 
 ## Install on a Mac
