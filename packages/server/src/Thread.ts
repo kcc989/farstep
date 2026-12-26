@@ -377,11 +377,16 @@ const Queued = Schema.Struct({
   replyTo: Schema.optionalKey(ReplyTo),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
+  /** Farstep's own news that the running agent gets like a waiting message. Its notice is shown. */
+  soon: Schema.optionalKey(Schema.Boolean),
   /** Sent again after its turn failed: what went ahead of it, and whether the agent had begun. */
   again: Schema.optionalKey(Schema.Struct({ prefix: Schema.String, began: Schema.Boolean })),
 });
 
 type Queued = typeof Queued.Type;
+
+/** Whether a message can go to an agent that is in the middle of a turn. */
+const mayJoin = ({ soon, waiting }: Queued) => waiting === true || soon === true;
 
 const Turn = Schema.Struct({
   requestId: Schema.String,
@@ -3434,8 +3439,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
       /**
-       * Give the running agent the first message of the owner that waits, where its provider can
-       * take one between two steps. When it cannot, the message stays and is the next turn. News
+       * Give the running agent the first message that waits for it, where its provider can take one
+       * between two steps. When it cannot, the message stays and is the next turn. Other news
        * of Farstep that came before it does not hold it up. `now`: only this one, and at once.
        */
       const joinWaiting = (
@@ -3447,7 +3452,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const waits = yield* meta;
 
           const next = waits.queue.find(
-            ({ requestId, waiting }) => waiting === true && (now === null || requestId === now),
+            (item) => mayJoin(item) && (now === null || item.requestId === now),
           );
 
           if (session.join === undefined || next === undefined) return;
@@ -3483,7 +3488,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               joined: [...(after.turn.joined ?? []), next],
             },
           });
-          yield* showWaited(next);
+
+          if (next.waiting === true) yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
 
       /** Asks a worker for its report when its context is full, once in a turn. */
@@ -4089,7 +4095,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             while (true) {
               yield* Effect.sleep(OFFER_EVERY);
 
-              const next = (yield* meta).queue.find(({ waiting }) => waiting === true)?.requestId;
+              const next = (yield* meta).queue.find(mayJoin)?.requestId;
 
               // Our own agent has no open step while its turn waits for a command in the background.
               // Once the agent has it, the thread must know, also when the turn ends just then.
@@ -5299,6 +5305,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         text: string,
         shown: EntryDraft | null,
         first = false,
+        soon = false,
       ) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -5313,7 +5320,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (current.summary.state === "Resolved") return;
 
-          const item = { requestId, source, text };
+          const item = { requestId, source, text, ...(soon ? { soon } : undefined) };
 
           yield* saveMeta({
             ...current,
@@ -7365,12 +7372,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Queue what a review or a check of a page found. With no notice, the chat shows only the answer. */
-        ask: (requestId: string, text: string, notice: string | null) =>
+        ask: (requestId: string, text: string, notice: string | null, soon = false) =>
           enqueue(
             "review",
             requestId,
             text,
             notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+            false,
+            soon,
           ),
 
         /** The same, but the turn that runs ends first. With no turn there is nothing to end. */
@@ -8132,7 +8141,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** What the verifier must play, or why its result cannot be taken now. */
-        proofFor: (given: Acceptance.Submission) =>
+        proofFor: (
+          given:
+            | { readonly result: Acceptance.Submission }
+            | { readonly failure: typeof Acceptance.Failure.Type },
+        ) =>
           Effect.gen(function* () {
             const target = (yield* meta).context?.review;
 
@@ -8145,21 +8158,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const facts = yield* changeFacts;
 
-            const problem = Acceptance.submissionProblem(
-              saved.value,
-              given,
-              facts.files,
-              facts.since === undefined
-                ? new Set()
-                : Acceptance.stillPassed(saved.value, target.passed ?? []),
-            );
+            const problem =
+              "failure" in given
+                ? Acceptance.failureProblem(saved.value, given.failure)
+                : Acceptance.submissionProblem(
+                    saved.value,
+                    given.result,
+                    facts.files,
+                    facts.since === undefined
+                      ? new Set()
+                      : Acceptance.stillPassed(saved.value, target.passed ?? []),
+                  );
 
             if (problem !== null) return proofRefused(problem);
 
             // With an earlier result, only new work from elsewhere may leave the app off.
             if (
               target.passed !== undefined &&
-              Acceptance.isNotRun(given) &&
+              "result" in given &&
+              Acceptance.isNotRun(given.result) &&
               !Acceptance.onlyFromBase(facts)
             )
               return proofRefused(Acceptance.MUST_RUN);

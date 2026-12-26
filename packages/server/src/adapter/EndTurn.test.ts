@@ -56,6 +56,9 @@ it("ends a turn after another call when the agent says so, with or without words
   expect(ends({ ...call, tool_input: { last: true } })).toBe(true);
   expect(ends({ ...call, tool_input: {} })).toBe(false);
   expect(ends({ tool_name: "mcp__project__stay_quiet" })).toBe(true);
+  expect(ends({ tool_name: "mcp__project__proof_submit" })).toBe(true);
+  // The verifier goes on after a failure.
+  expect(ends({ tool_name: "mcp__project__proof_failed" })).toBe(false);
 });
 
 it("leaves the end of finished work to /goal until the goal is met", () => {

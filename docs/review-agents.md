@@ -52,7 +52,8 @@ owner gets a card only when the verifier is off, or ran and did not pass.
 3. When no review runs, the open findings of high severity go to the thread as one message. They
    also go to a thread that ended its turn with "I need this from you" (`waitsWithReport` in
    `lib/Report.ts`), with the words to ask for it again. They wait while a card, an error, a usage
-   limit or a sign-in holds the thread.
+   limit or a sign-in holds the thread. A scenario that the verifier saw fail
+   [does not wait](#a-failure-goes-to-the-thread-at-once).
 4. The thread pushes a fix, or says why a finding is wrong. The same reviewer looks again, and
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.
@@ -269,6 +270,21 @@ It writes them from the task and the diff: what is asked for, then where this ch
 likely wrong. It does things twice, with odd input or after a reload, as fits the change, and uses the one
 thing next to it that is most likely to break. Before it calls something failed it does it again, and does the same on the code before
 the change. A fault that was there before goes in the summary and does not fail the change.
+
+### A failure goes to the thread at once
+
+When the verifier is sure that a scenario failed, it calls `proof_failed` and goes on with the others.
+`Reviews.failed` keeps the failure in `early`, beside the last full result, and `tellFailures` sends it.
+
+- It does not wait for the run or for other review agents. A thread that works gets it between two steps
+  (`soon` in the queue of `Thread.ts`), and an agent that cannot take a message then gets it as its next turn.
+- `told` holds what was sent, so the result at the end sends only failures that are new. One run is one round.
+- The card says "1 failed, still checking" (`Review.failing`), and a merge counts the failure already.
+- When the run ends early, the failure stays. The next run gets it with the last full result. With no full result
+  yet, it plays all scenarios (`partial`).
+
+The review itself ends with the result (`Reviews.submit`), and not with the reviewer's turn. `proof_submit` and
+`review_submit` also end that turn (`lib/EndTurn.ts`).
 
 **What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
 blocked (it could not run, which is never a pass). The server refuses a result that

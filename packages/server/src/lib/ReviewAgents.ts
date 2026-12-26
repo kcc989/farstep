@@ -10,7 +10,7 @@ import {
   openFindings,
   openHigh,
   openProblems,
-  type Proof,
+  Proof,
   Review,
   REVIEW_FILE,
   type ReviewAgent,
@@ -48,11 +48,26 @@ export const nothingNew = (files: ReadonlyArray<string> | null) =>
 /** Whether the verifier's last result can hold for a commit that brings nothing that runs. */
 export const mayKeep = (stored: Stored, change: Pick<Change, "key">) =>
   (stored.proof !== undefined || stored.notRun === true) &&
-  openProblems(stored) === 0 &&
+  openProblems(seen(stored)) === 0 &&
   (stored.change ?? "") === change.key;
 
 /** The commit that the verifier's last result is really from. */
 export const ranAt = (stored: Stored) => stored.ranAt ?? stored.proofHead ?? stored.head;
+
+/**
+ * The review as people and merges see it: what failed in this run counts at once, in place of the
+ * result before it. Never saved.
+ */
+export const seen = (stored: Stored): Stored =>
+  stored.early === undefined
+    ? stored
+    : { ...stored, proof: stored.early, proofHead: stored.head, failing: true };
+
+/** The last result, with what failed since then in a run that has not given its own. */
+export const knownProof = ({ early = [], proof = [] }: Stored): ReadonlyArray<Proof> => [
+  ...early,
+  ...proof.filter((item) => !early.some((failed) => failed.id === item.id)),
+];
 
 /** The review, with its result kept for the newest commit. */
 export const keepResult = (stored: Stored, change: Pick<Change, "head" | "patch">): Stored => ({
@@ -75,7 +90,7 @@ export const Stored = Schema.Struct({
   asked: Schema.NullOr(Schema.String),
   /** The thread ended its turn since then. */
   answered: Schema.Boolean,
-  /** The reviewer gave its result; the review ends with the reviewer's turn. */
+  /** The reviewer gave its result. */
   submitted: Schema.Boolean,
   /** The owner was told that the rounds are used up. */
   gaveUp: Schema.Boolean,
@@ -103,6 +118,12 @@ export const Stored = Schema.Struct({
   ranAt: Schema.optionalKey(Schema.String),
   /** This run plays only what is new since `ranAt`, and what that can reach. */
   narrow: Schema.optionalKey(Schema.Boolean),
+  /** What failed in this run at `head`, from before its result. `proof` is still the last result. */
+  early: Schema.optionalKey(Schema.Array(Proof)),
+  /** The failures of this run that the thread was told of, by id. */
+  told: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** `proof` has only failures of a run that ended early, so the next run plays all. */
+  partial: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Stored = typeof Stored.Type;
@@ -194,6 +215,17 @@ const outdated = (
 
 const BUSY: ReadonlyArray<ThreadSummary["state"]> = ["Working", "Landing", "Resolved"];
 
+/**
+ * A card, an error or a sign-in holds the thread until a person acts. A report that says what the
+ * agent needs does not: most faults can be fixed without it.
+ */
+const isHeld = (author: Author) =>
+  author.state === "WaitingOnYou" && (author.ask !== undefined || !waitsWithReport(author));
+
+/** Whether the thread can get what failed right now. One that works gets it between two steps. */
+export const canHear = (author: Author) =>
+  author.state !== "Landing" && author.state !== "Resolved" && !isHeld(author);
+
 /** What to do next with one agent's review of a thread's change. */
 export const next = (
   agent: Pick<ReviewAgent, "enabled" | "fix" | "kind">,
@@ -234,15 +266,14 @@ export const next = (
   // The thread changed nothing: it may have said why a finding is wrong.
   if (inLoop) return stored.answered ? "start" : "wait";
 
-  if (stored.state !== "done" || !agent.fix || openProblems(stored) === 0) return "wait";
+  // What failed in a run that then stopped still has to be fixed.
+  if (stored.state !== "done" && stored.early === undefined) return "wait";
+
+  if (!agent.fix || openProblems(seen(stored)) === 0) return "wait";
 
   if (stored.rounds >= MAX_REVIEW_ROUNDS) return stored.gaveUp ? "wait" : "giveUp";
 
-  // A card, an error or a sign-in holds the thread until a person acts. A report that says what the
-  // agent needs does not: most faults can be fixed without it.
-  return author.state === "WaitingOnYou" && (author.ask !== undefined || !waitsWithReport(author))
-    ? "wait"
-    : "ask";
+  return isHeld(author) ? "wait" : "ask";
 };
 
 /**
@@ -322,13 +353,13 @@ export type Result = Submission & {
 /** Why a result cannot be taken, or null. The reviewer reads it and submits again. */
 export const submissionProblem = (stored: Stored, given: Result): string | null => {
   if (given.notRun === true)
-    return stored.maySkip === true ||
-      (stored.narrow === true && (stored.proof ?? []).every((item) => item.result === "passed"))
+    return (stored.maySkip === true || stored.narrow === true) &&
+      knownProof(stored).every((item) => item.result === "passed")
       ? null
       : Acceptance.MUST_RUN;
 
   if (given.proof !== undefined)
-    return Acceptance.dropped(stored.proof ?? [], given.proof, stored.narrow === true);
+    return Acceptance.dropped(knownProof(stored), given.proof, stored.narrow === true);
 
   const open = new Set(openFindings(stored).map((finding) => finding.id));
   const unknown = (given.closed ?? []).filter((item) => !open.has(item.id));
@@ -381,8 +412,10 @@ export const submit = (stored: Stored, given: Result): Stored => {
     }))
     .filter((finding) => !known.has(commentKey(finding)));
 
+  const { early: _early, partial: _partial, ...kept } = stored;
+
   const ended: Stored = {
-    ...stored,
+    ...kept,
     summary: given.summary.trim().slice(0, 3000),
     findings: [...before, ...fresh].slice(0, MAX_FINDINGS),
     submitted: true,
@@ -463,7 +496,7 @@ export const resultText = (before: Stored, after: Stored) => {
     .join("\n\n");
 };
 
-/** A reviewer's turn ended: the review is done, or it failed without a result. */
+/** A reviewer gave its result, or its turn ended without one: the review is done, or it failed. */
 export const settle = (stored: Stored, waitingReason: string | null, now: number): Stored => {
   if (stored.state !== "running") return stored;
 
@@ -828,6 +861,9 @@ export const askText = (
         alone ? branch : `${branch} of ${repository}`,
       ),
     ),
+    reviews.some((stored) => stored.state === "running")
+      ? "The verifier still plays the other scenarios. When one more fails, you get it too. Do not wait for that."
+      : "",
     "Check each one against the code first. Fix it when it is right. When it is wrong, do not change the code for it: say why in your last message, and name the finding or scenario. The reviewer reads your answer and looks again. Commit your work; do not merge.",
     needs === null
       ? ""
@@ -843,10 +879,15 @@ export const describe = (reviews: ReadonlyArray<Review>, now: number) =>
     .map((review) => {
       const open = openFindings(review);
 
-      if (isRunning(review, now)) return `Review by ${review.agentName}: still running.`;
+      const failed =
+        review.failing === true
+          ? `\nWhat failed so far: ${Acceptance.describe(review.proof ?? [], review.head)}`
+          : "";
+
+      if (isRunning(review, now)) return `Review by ${review.agentName}: still running.${failed}`;
 
       if (review.state !== "done")
-        return `Review by ${review.agentName}: no result. ${review.problem ?? ""}`.trim();
+        return `${`Review by ${review.agentName}: no result. ${review.problem ?? ""}`.trim()}${failed}`;
 
       if (review.proof !== undefined)
         return `${review.agentName}: ${Acceptance.describe(review.proof, review.proofHead ?? review.head)}`;

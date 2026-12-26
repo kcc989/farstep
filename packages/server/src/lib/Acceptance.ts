@@ -435,6 +435,26 @@ export const submissionProblem = (
   );
 };
 
+/** One scenario that failed, given before the result. */
+export const Failure = Schema.Struct({
+  id: Schema.String,
+  title: Schema.optional(Schema.String),
+  text: Schema.optional(Schema.String),
+  notes: Schema.String,
+  output: Schema.optional(Schema.String),
+  files: Schema.optional(Schema.Array(Schema.String)),
+});
+
+/** Why it cannot be taken, or null. */
+export const failureProblem = (
+  scenarios: ReadonlyArray<Scenario>,
+  given: typeof Failure.Type,
+): string | null =>
+  problemWith(
+    { ...given, result: "failed" },
+    scenarios.some((item) => item.id === given.id),
+  );
+
 /** What the owner reads first: the verifier's words, and how much of the list it did not play. */
 export const summaryOf = (scenarios: ReadonlyArray<Scenario>, given: Submission) => {
   const count = scenarios.filter(
@@ -539,6 +559,9 @@ export const withEarlier = (
 
 export const PROOF_TOOL = "proof_submit";
 
+/** Gives one failure at once, in the middle of a run. */
+export const FAILED_TOOL = "proof_failed";
+
 const MINUTE = 60_000;
 
 /**
@@ -585,6 +608,7 @@ Before you say that something failed:
 - Do the same on the code before the change: \`[ -e /tmp/before ] || git worktree add --detach /tmp/before "$(cat ${dir}/before.txt)"\`. When it is there from an earlier round, it is at the right commit, and a new build there has little to do. Do not build it when nothing failed, or when that build takes over a minute: then read the old code. A fault that was there before, and that the task does not ask to fix, is no failure of this change. Name it in the summary.
 - Say in the notes who asks for it: words of the task, a check or the documentation, or that it worked before. What the task leaves open, a matter of taste and a missing extra are no failures.
 - Ask if a user of this project would come across it and be worse off. A failure sends the author back to work. An input that nobody gives, or another wording of the same error, is a sentence in the summary.
+- When it is a failure, call ${FAILED_TOOL} at once, before you play or build anything else: the author starts to fix it while you go on with the other scenarios. Give one call for each failure, and give it again in the result.
 
 Results:
 - passed: you did it and saw the expected result. Give the evidence.
@@ -655,6 +679,43 @@ export const describe = (proof: ReadonlyArray<Proof>, head: string) =>
 export const role = (agent: Pick<ReviewAgent, "name" | "instructions">, dir: string) =>
   `# Your role\nYou are the agent "${agent.name}" of this project.\n\n${rules(dir)}\n\n# How the owner wants it checked\n${agent.instructions}`;
 
+/** What a scenario has besides its result, in both tools. */
+const PLAYED = {
+  id: {
+    type: "string",
+    description: "The id from the list, or a short id of your own, such as own-1.",
+  },
+  title: { type: "string", description: "Only for your own: a short name." },
+  text: {
+    type: "string",
+    description: "Only for your own: what a person does, and what they must see.",
+  },
+  notes: { type: "string", description: "What you did and saw, or why it could not run." },
+  output: {
+    type: "string",
+    description: "The lines of real output that show it, copied, not retold.",
+  },
+  files: {
+    type: "array",
+    items: { type: "string" },
+    description: `Screenshots that show it: absolute paths in the workspace, at most ${MAX_SHOTS}.`,
+  },
+} as const;
+
+/** `proof_failed`, which only the verifier has. */
+export const FAILED = {
+  name: FAILED_TOOL,
+  description:
+    "Give one scenario that failed to the author at once, when you are sure that it failed. Your run goes on.",
+  inputSchema: {
+    type: "object",
+    properties: PLAYED,
+    required: ["id", "notes"],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+} as const;
+
 /** `proof_submit`, which only the verifier has. */
 export const TOOL = {
   name: PROOF_TOOL,
@@ -694,29 +755,8 @@ export const TOOL = {
         items: {
           type: "object",
           properties: {
-            id: {
-              type: "string",
-              description: "The id from the list, or a short id of your own, such as own-1.",
-            },
-            title: { type: "string", description: "Only for your own: a short name." },
-            text: {
-              type: "string",
-              description: "Only for your own: what a person does, and what they must see.",
-            },
+            ...PLAYED,
             result: { type: "string", enum: ["passed", "failed", "blocked"] },
-            notes: {
-              type: "string",
-              description: "What you did and saw, or why it could not run.",
-            },
-            output: {
-              type: "string",
-              description: "The lines of real output that show it, copied, not retold.",
-            },
-            files: {
-              type: "array",
-              items: { type: "string" },
-              description: `Screenshots that show it: absolute paths in the workspace, at most ${MAX_SHOTS}.`,
-            },
           },
           required: ["id", "result", "notes"],
           additionalProperties: false,

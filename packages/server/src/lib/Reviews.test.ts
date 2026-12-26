@@ -680,6 +680,88 @@ it("runs again only for what is new since the last result", async () => {
   expect(flow.sent).toHaveLength(5);
 });
 
+it("sends a failure to the thread at once, while the run goes on and the thread works", async () => {
+  const flow = await project(VERIFIER);
+  const failed = (id: string) => own(id, { result: "failed", notes: `${id} broke.` });
+
+  const fail = (id: string) => run(flow.reviews.failed("thr_reviewer1", failed(id)));
+
+  flow.bring(["src/a.ts"]);
+  await flow.push(at("a"), "p1");
+  flow.be("Working");
+  expect(await fail("own-1")).toBeNull();
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.asked[0]).toContain("own-1 broke.");
+  expect((await flow.list())[0]).toMatchObject({
+    state: "running",
+    failing: true,
+    proofHead: at("a"),
+    rounds: 1,
+  });
+  expect(await run(flow.reviews.standing(author, "notes"))).toMatchObject({
+    running: true,
+    finding: expect.stringContaining("Import a file"),
+  });
+
+  // The result has it again: only what is new in it goes to the thread, in the same round.
+  expect(await flow.answer(resultOf(own("own-2")))).toContain("own-1");
+  // It is over with the result, before the reviewer's turn ends.
+  await run(
+    flow.reviews.submit("thr_reviewer1", resultOf(failed("own-1"), failed("own-2"), own("own-3"))),
+  );
+  expect((await flow.list())[0]).toMatchObject({ state: "done", rounds: 1 });
+  expect((await flow.list())[0]).not.toHaveProperty("failing");
+  expect(flow.asked).toHaveLength(2);
+  expect(flow.asked[1]).toContain("This scenario failed");
+  expect(flow.asked[1]).toContain("own-2 broke.");
+  expect(flow.finished).toEqual([null]);
+
+  // A failure of a run that a new commit ends is not lost, and the last full result stands behind it.
+  flow.be("Idle");
+  await flow.push(at("b"), "p2");
+  expect(await fail("own-3")).toBeNull();
+  await flow.push(at("c"), "p3");
+  expect(flow.sent[2]).toContain("own-3 broke.");
+  expect((await flow.list())[0]?.runs?.at(-1)).toMatchObject({ result: "failed" });
+  expect(await flow.answer(resultOf(own("own-1"), own("own-2")))).toContain("own-3");
+  await flow.answer(resultOf(own("own-1"), own("own-2"), own("own-3")));
+  expect((await flow.list())[0]).toMatchObject({ state: "done", rounds: 0 });
+});
+
+it("plays all again after a first run that only got to a failure", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  await run(flow.reviews.failed("thr_reviewer1", own("own-1", { result: "failed" })));
+  // The time is over, or the reviewer crashed.
+  await run(
+    flow.reviews.reviewerChanged({
+      ...summaryOf(ThreadId.make("thr_reviewer1"), "reviewer"),
+      state: "Working",
+    }),
+  );
+  await run(flow.reviews.reviewerChanged(summaryOf(ThreadId.make("thr_reviewer1"), "reviewer")));
+  expect((await flow.list())[0]).toMatchObject({ state: "failed", failing: true });
+
+  await flow.push(at("b"), "p2");
+  expect(flow.sent[1]).toContain("own-1");
+  expect(flow.sent[1]).toContain("Play all scenarios again");
+  expect(await flow.answer({ summary: "", findings: [], notRun: true })).toContain("app to run");
+});
+
+it("keeps the result of a run that the owner started when only a document is new", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  await flow.answer(resultOf(own("own-1")));
+  await run(flow.reviews.startNow(author, VERIFIER.id));
+  await flow.answer(resultOf(own("own-1")));
+  flow.bring(["docs/a.md"]);
+  await flow.push(at("b"), "p2");
+  expect(flow.sent).toHaveLength(2);
+  expect((await flow.list())[0]).toMatchObject({ state: "done", head: at("b") });
+});
+
 it("splits what is new into the author's part and that of the default branch", () => {
   const root = mkdtempSync(join(tmpdir(), "farstep-since-"));
   const work = join(root, "work");

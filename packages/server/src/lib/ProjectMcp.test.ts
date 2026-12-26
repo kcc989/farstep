@@ -268,6 +268,7 @@ const setup = (
     history: (query, event, page) => Effect.succeed(`${query} ${event} ${page}`),
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
+    submitFailure: () => Effect.succeed(null),
     report: () => Effect.succeed(null),
     refusal: (tool) =>
       Effect.succeed(

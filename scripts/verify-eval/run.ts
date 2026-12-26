@@ -202,6 +202,10 @@ const TOOLS: ReadonlyArray<Tool> = [
     ...Acceptance.TOOL,
     inputSchema: Schema.decodeUnknownSync(Schema.Json)(Acceptance.TOOL.inputSchema),
   },
+  {
+    ...Acceptance.FAILED,
+    inputSchema: Schema.decodeUnknownSync(Schema.Json)(Acceptance.FAILED.inputSchema),
+  },
 ];
 
 const Bash = Schema.fromJsonString(
@@ -377,6 +381,12 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
             }
           } else if (name === "preview_read")
             answer = "This project deploys no previews. Use the checkout.";
+          else if (name === Acceptance.FAILED_TOOL)
+            answer =
+              Acceptance.failureProblem(
+                scenarios,
+                Schema.decodeUnknownSync(Schema.fromJsonString(Acceptance.Failure))(input),
+              ) ?? "The failure is saved. Go on with the other scenarios.";
           else if (name === Acceptance.PROOF_TOOL) {
             const given = Schema.decodeUnknownSync(Schema.fromJsonString(Acceptance.Submission))(
               input,

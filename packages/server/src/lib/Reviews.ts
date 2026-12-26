@@ -10,6 +10,7 @@ import {
   MAX_REVIEW_ROUNDS,
   openHigh,
   openProblems,
+  type Proof,
   proofState,
   REVIEW_PRESETS,
   type Review,
@@ -67,6 +68,8 @@ export interface Deps {
     requestId: string,
     text: string,
     notice: string,
+    /** A turn that runs gets it between two steps, where its provider can do that. */
+    soon: boolean,
   ) => Effect.Effect<void, never, RuntimeContext>;
   readonly waitForOwner: (
     thread: ThreadId,
@@ -158,7 +161,12 @@ const turnedOn = (agent: ReviewAgent) =>
     ? { ...agent, enabled: true, instructions: VERIFIER.instructions }
     : agent;
 
-const publicOf = ({
+const publicOf = (stored: ReviewAgents.Stored) => withoutOwn(ReviewAgents.seen(stored));
+
+const withoutOwn = ({
+  early: _early,
+  told: _told,
+  partial: _partial,
   patch: _patch,
   asked: _asked,
   answered: _answered,
@@ -195,6 +203,13 @@ const mergedIn = (thread: ThreadSummary | null) =>
   (thread === null ? [] : changesOf(thread)).flatMap((change) =>
     change.state === "merged" ? [change.repository] : [],
   );
+
+/** What a thread waits for its owner with. With no report, nobody knows what it needs. */
+const needsOf = (author: ThreadSummary) =>
+  author.report?.missing === true ? null : author.waitingReason;
+
+const foundNotice = (names: string, count: number) =>
+  `${names} found ${count} ${count === 1 ? "problem" : "problems"}. Your agent looks at ${count === 1 ? "it" : "them"} now.`;
 
 const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?? "repo";
 
@@ -341,7 +356,11 @@ export const make = (deps: Deps) => {
         before?.change !== undefined && change.key !== "" && before.change !== change.key;
 
       /** The verifier's last result about this change, also when a run after it had none. */
-      const result = before?.proof === undefined || isOther ? null : before;
+      const known = before === null || isOther ? [] : ReviewAgents.knownProof(before);
+      const result = known.length === 0 ? null : before;
+
+      /** No run got to its end yet: what is known is only what failed. */
+      const partial = result !== null && (result.proof === undefined || result.partial === true);
 
       // A review with no result leaves nothing that a later round could go on from.
       const previous = isVerifier(agent)
@@ -357,7 +376,9 @@ export const make = (deps: Deps) => {
       const full = files === null || (retry !== null && before?.full === true);
 
       // The same start again is no run of its own.
-      const ended = before === null || retry !== null ? null : runOf(before, Date.now());
+      const ended =
+        before === null || retry !== null ? null : runOf(ReviewAgents.seen(before), Date.now());
+
       const runs = [...(before?.runs ?? []), ...(ended === null ? [] : [ended])];
 
       const fresh: ReviewAgents.Stored = {
@@ -389,14 +410,15 @@ export const make = (deps: Deps) => {
 
       // The last proof stays on show until this run gives its own. That of another change does not.
       const stored =
-        result?.proof === undefined
+        result === null
           ? fresh
           : {
               ...fresh,
-              proof: result.proof,
-              proofHead: result.proofHead ?? result.head,
+              proof: known,
+              proofHead: ReviewAgents.seen(result).proofHead ?? result.head,
               ...(previous === null ? undefined : { ranAt: previous }),
-              ...(full ? undefined : { narrow: true }),
+              ...(partial ? { partial } : undefined),
+              ...(full || partial ? undefined : { narrow: true }),
             };
 
       yield* save(stored);
@@ -510,7 +532,7 @@ export const make = (deps: Deps) => {
     Effect.gen(function* () {
       const before = yield* reviewOf(author.id, agent.id, change.repository);
       const now = Date.now();
-      const ended = before === null ? null : runOf(before, now);
+      const ended = before === null ? null : runOf(ReviewAgents.seen(before), now);
       const runs = [...(before?.runs ?? []), ...(ended === null ? [] : [ended])];
 
       yield* save({
@@ -671,6 +693,61 @@ export const make = (deps: Deps) => {
       }
     });
 
+  /**
+   * Send what failed in a run to the thread that made the change, at once: also while other
+   * scenarios or reviews still run, and while the thread works. What it cannot get now, `advance` sends later.
+   */
+  const tellFailures = (id: string) =>
+    Effect.gen(function* () {
+      const list = yield* agents;
+      const stored = yield* storedAt(reviewKey(id));
+
+      if (stored === null) return;
+
+      const { rounds, told = [] } = stored;
+      const agent = list.find((item) => item.id === stored.agentId);
+      const author = yield* deps.thread(stored.threadId);
+      const changes = author === null ? [] : ReviewAgents.changesToReview(author);
+      const change = changes.find((item) => item.repository === stored.repository);
+
+      const failed = failedProof(ReviewAgents.seen(stored)).filter(
+        (item) => !told.includes(item.id),
+      );
+
+      if (
+        failed.length === 0 ||
+        author === null ||
+        change === undefined ||
+        agent?.enabled !== true ||
+        !agent.fix ||
+        !ReviewAgents.canHear(author) ||
+        // One run is one round, however many messages it sends.
+        (told.length === 0 && rounds >= MAX_REVIEW_ROUNDS)
+      )
+        return;
+
+      yield* save({
+        ...stored,
+        asked: stored.head,
+        answered: false,
+        rounds: told.length === 0 ? rounds + 1 : rounds,
+        told: [...told, ...failed.map((item) => item.id)],
+      });
+
+      yield* deps.ask(
+        stored.threadId,
+        `review:${stored.id}:${stored.starts}:failed:${told.length}`,
+        ReviewAgents.askText(
+          [{ ...stored, proof: failed }],
+          change.branch,
+          changes.length === 1,
+          needsOf(author),
+        ),
+        `${foundNotice(stored.agentName, failed.length)}${stored.state === "running" ? " The other checks go on." : ""}`,
+        true,
+      );
+    });
+
   /** Take the next step of every agent on each of one thread's changes. */
   const advance = (threadId: ThreadId) =>
     Effect.gen(function* () {
@@ -730,7 +807,8 @@ export const make = (deps: Deps) => {
 
       if (author === null || changes.length === 0) return;
 
-      // The thread gets the findings of all agents at once, so it waits for the slowest one.
+      // The thread gets the findings of all agents at once, so it waits for the slowest one. What
+      // the verifier saw fail does not wait (`tellFailures`).
       const now = Date.now();
       const all = yield* storedOf(threadId);
 
@@ -756,19 +834,20 @@ export const make = (deps: Deps) => {
           { discard: true },
         );
 
-        const count = asks.reduce((sum, stored) => sum + openProblems(stored), 0);
+        const shown = asks.map(ReviewAgents.seen);
+        const count = shown.reduce((sum, stored) => sum + openProblems(stored), 0);
 
         yield* deps.ask(
           threadId,
           `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
           ReviewAgents.askText(
-            asks,
+            shown,
             changes[0]?.branch ?? "",
             changes.length === 1,
-            // With no report, nobody knows what it needs.
-            author.report?.missing === true ? null : author.waitingReason,
+            needsOf(author),
           ),
-          `${asks.map((stored) => stored.agentName).join(" and ")} found ${count} ${count === 1 ? "problem" : "problems"}. Your agent looks at ${count === 1 ? "it" : "them"} now.`,
+          foundNotice(asks.map((stored) => stored.agentName).join(" and "), count),
+          false,
         );
 
         return;
@@ -887,9 +966,9 @@ export const make = (deps: Deps) => {
 
         const now = Date.now();
 
-        const all = (yield* storedOf(threadId)).filter(
-          (stored) => stored.repository.toLowerCase() === repository.toLowerCase(),
-        );
+        const all = (yield* storedOf(threadId))
+          .filter((stored) => stored.repository.toLowerCase() === repository.toLowerCase())
+          .map(ReviewAgents.seen);
 
         const steps = (yield* agents).map((agent) =>
           ReviewAgents.next(
@@ -908,7 +987,9 @@ export const make = (deps: Deps) => {
         const wrong = all.find(
           (stored) =>
             openProblems(stored) > 0 &&
-            (!running || (stored.head === change.head && !isRunning(stored, now))),
+            (!running ||
+              (stored.head === change.head &&
+                (stored.failing === true || !isRunning(stored, now)))),
         );
 
         const finding =
@@ -1045,10 +1126,18 @@ export const make = (deps: Deps) => {
 
         if (problem !== null) return problem;
 
-        // A review that failed first (a sign-in, for example) runs again when its turn does.
-        const next = ReviewAgents.submit(stored, result);
+        // A review that failed first (a sign-in, for example) has a result after all.
+        const next = ReviewAgents.settle(
+          { ...ReviewAgents.submit(stored, result), state: "running" },
+          null,
+          Date.now(),
+        );
 
-        yield* save({ ...next, state: "running" });
+        // The review ends here and not with the reviewer's turn: people and the thread wait for it.
+        yield* save(next);
+        yield* tellFailures(next.id).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("failures not sent", cause)),
+        );
         yield* (
           deps
             .tell(
@@ -1064,6 +1153,31 @@ export const make = (deps: Deps) => {
         );
 
         if (result.proof !== undefined) yield* learn(stored.repository, result);
+
+        yield* deps
+          .finished(publicOf(next))
+          .pipe(Effect.catchCause((cause) => Effect.logWarning("review end not told", cause)));
+        yield* deps.later(stored.threadId);
+
+        return null;
+      }),
+
+    /** The verifier saw a scenario fail, and goes on with the others. A string is why it was not taken. */
+    failed: (reviewer: string, proof: Proof) =>
+      Effect.gen(function* () {
+        const stored = yield* ofReviewer(reviewer);
+
+        if (stored === null) return "This thread has no review to report on.";
+
+        if (stored.submitted) return "The result of this review is saved already.";
+
+        yield* save({
+          ...stored,
+          early: [...(stored.early ?? []).filter((item) => item.id !== proof.id), proof],
+        });
+        yield* tellFailures(stored.id).pipe(
+          Effect.catchCause((cause) => Effect.logWarning("failure not sent", cause)),
+        );
 
         return null;
       }),
@@ -1113,7 +1227,7 @@ export const make = (deps: Deps) => {
         ),
       ),
 
-    /** A reviewer's thread changed: with the end of its turn, the review ends. */
+    /** A reviewer's thread changed: a turn that ends with no result ends the review. */
     reviewerChanged: (next: ThreadSummary) =>
       Effect.gen(function* () {
         const previous = yield* kv
@@ -1126,7 +1240,11 @@ export const make = (deps: Deps) => {
 
         const stored = yield* ofReviewer(next.id);
 
-        if (stored === null || stored.state !== "running" || next.state === "Working") return;
+        if (stored === null || next.state === "Working") return;
+
+        // `submit` ended it. Looked at once more, in case the server stopped just after that.
+        if (stored.state !== "running")
+          return stored.submitted ? yield* deps.later(stored.threadId) : undefined;
 
         if (!stored.submitted && previous?.state !== "Working") return;
 

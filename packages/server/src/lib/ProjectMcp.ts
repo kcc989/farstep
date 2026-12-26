@@ -310,6 +310,10 @@ export interface Deps {
   readonly submitProof: (
     result: Acceptance.Submission,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Take one failure of the verifier before its result. A string is why it was not taken. */
+  readonly submitFailure: (
+    failure: typeof Acceptance.Failure.Type,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Keep a worker's report until its turn ends. A string is why it was not taken. */
   readonly report: (
     report: Report.Submitted,
@@ -585,7 +589,7 @@ export const toolsFor = (caller: Caller) => {
   if (caller.kind === "reviewer")
     return (caller.runs ?? null) === null
       ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
-      : [Acceptance.TOOL, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
+      : [Acceptance.TOOL, Acceptance.FAILED, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
 
   const web = caller.cli === true ? [FETCH_TOOL] : [];
 
@@ -987,6 +991,18 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
       const problem = yield* deps.submitReview(given.value);
 
       return problem === null ? ok("The review is saved. End your turn now.") : fail(problem);
+    }
+
+    if (call.name === Acceptance.FAILED_TOOL) {
+      const given = Schema.decodeUnknownOption(Acceptance.Failure)(call.arguments ?? {});
+
+      if (Option.isNone(given)) return fail(WRONG_ARGS);
+
+      const problem = yield* deps.submitFailure(given.value);
+
+      return problem === null
+        ? ok("The failure is saved, and goes to the author. Go on with the other scenarios.")
+        : fail(problem);
     }
 
     if (call.name === Acceptance.PROOF_TOOL) {

@@ -870,7 +870,7 @@ const HOOKS = JSON.stringify({
     PostToolUse: [
       {
         matcher:
-          "mcp__project__(work_report|stay_quiet|start_thread|message_thread|thread_start|thread_message)",
+          "mcp__project__(work_report|stay_quiet|review_submit|proof_submit|start_thread|message_thread|thread_start|thread_message)",
         hooks: [
           {
             type: "command",

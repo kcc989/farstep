@@ -303,7 +303,7 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.
-- The owner's message joins a turn that runs (`joinWaiting`), and Claude Code reads it between two
+- The owner's message, and a failure that the verifier saw, join a turn that runs (`joinWaiting`), and Claude Code reads it between two
   steps. A step can be a command of 20 minutes. So after 5 seconds `bin/chat-turn` asks the CLI to
   move its commands to the background (the control request `background_tasks`, which is Ctrl+B in its
   own screen), and again every 2 seconds until the message is read: the CLI knows a command only some

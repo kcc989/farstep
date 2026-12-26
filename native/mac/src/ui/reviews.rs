@@ -289,12 +289,12 @@ fn review_block(
     let running = reviews::is_running(review, s.now);
     let old = reviews::is_old_proof(review, change.head.as_deref());
     let lost = !running && matches!(review.state, ReviewState::Failed | ReviewState::Running);
-    let bad = !running && reviews::open_problems(review) > 0;
+    let bad = reviews::open_problems(review) > 0 && (!running || reviews::is_failing(review));
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
         && proof.iter().all(|item| item.result == ProofResult::Passed);
-    let glyph = if running {
+    let glyph = if running && !bad {
         spinner(13.0, p, p.ink2.c())
     } else if good {
         icon(&icons::CHECK_W2, 13.0, p.ink2.c())

@@ -2375,6 +2375,8 @@ pub struct Review {
     pub proof: Option<Vec<Proof>>,
     #[serde(rename = "proofHead", default, skip_serializing_if = "Option::is_none")]
     pub proof_head: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failing: Option<bool>,
     pub rounds: Num,
     #[serde(rename = "startedAt")]
     pub started_at: Num,

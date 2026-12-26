@@ -83,6 +83,8 @@ It is on for every project and runs on each change. It does not run when a chang
 
 A check has 5 minutes. Then the verifier gives the result that it has, and says what it did not get to. If it gives no result, Farstep stops it 2 minutes later.
 
+When something fails, the thread hears it at once and starts to fix it, also while the verifier still checks the rest. The card then says, for example, **1 failed, still checking**.
+
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 
 A failed scenario goes back to the thread by itself, for up to 3 rounds, also while the thread waits for something else from you. An agent cannot merge while a scenario fails. You still can.
