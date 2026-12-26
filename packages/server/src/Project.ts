@@ -77,6 +77,7 @@ import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract
 import type { GoalAction, GoalDraft } from "@farstep/contract/Goal";
 import { Issue, issueTask, sortIssues, withIds } from "@farstep/contract/Issue";
 import {
+  ATTACHMENTS_FOLDER,
   Author,
   Entry,
   ThreadSummary,
@@ -1122,7 +1123,13 @@ This project is shared, so it has no general memory: use only the project scope,
           });
         }
 
-        const rest = all.filter((file) => !file.pinned && !file.path.startsWith(".claude/"));
+        // Attachments, mostly screenshots, would fill the list: the message that has one names it.
+        const rest = all.filter(
+          (file) =>
+            !file.pinned &&
+            !file.path.startsWith(".claude/") &&
+            !file.path.startsWith(`${ATTACHMENTS_FOLDER}/`),
+        );
 
         const listing =
           rest.length === 0
@@ -1257,9 +1264,13 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.map((all) => all.reduce((sum, file) => sum + file.size, 0)),
       );
 
-      const reportsPrompt = summaries.pipe(
-        Effect.map((all) => Routing.threadList(all.filter((summary) => summary.kind === "worker"))),
-      );
+      const threadsPrompt = (kind: "orchestrator" | "worker") =>
+        summaries.pipe(
+          Effect.map((all) => all.filter((summary) => summary.kind === "worker")),
+          Effect.map((workers) =>
+            kind === "worker" ? Routing.openThreads(workers) : Routing.threadList(workers),
+          ),
+        );
 
       /** The space's credentials that can run a turn now. */
       const workingCredentials = owner.credentialIds().pipe(
@@ -1321,7 +1332,7 @@ This project is shared, so it has no general memory: use only the project scope,
             fast,
             art,
             linearToken,
-            reports,
+            threadLines,
             fileContext,
             custom,
             layers,
@@ -1339,7 +1350,7 @@ This project is shared, so it has no general memory: use only the project scope,
               owner.fastDecisions(),
               artifactPrompt,
               linearAuth,
-              reportsPrompt,
+              threadsPrompt(kind),
               filesPrompt,
               effectiveCustomization,
               controlLayers(kind),
@@ -1528,7 +1539,7 @@ This project is shared, so it has no general memory: use only the project scope,
             ...art.list,
             {
               key: "threads",
-              text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${reports || "(none yet)"}`,
+              text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${threadLines || "(none yet)"}`,
               list: true,
             },
           ];

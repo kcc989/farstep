@@ -16,6 +16,7 @@ import * as Prompts from "../../packages/server/src/lib/Prompt.ts";
 import { withoutParts } from "../../packages/server/src/lib/Recent.ts";
 import * as Report from "../../packages/server/src/lib/Report.ts";
 import {
+  openThreads,
   ORCHESTRATOR_ROLE,
   threadList,
   WORKER_ROLE,
@@ -247,7 +248,7 @@ const promptOf = (world: World, story: Story, model: string) => {
         // The project chat gets the list ahead of its message (`contextOf`).
         ...(orchestrator
           ? []
-          : [{ key: "threads", text: `# Other threads\n${threadList(others) || "(none yet)"}` }]),
+          : [{ key: "threads", text: `# Other threads\n${openThreads(others)}` }]),
       ],
     ),
   );
