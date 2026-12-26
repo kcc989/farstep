@@ -52,7 +52,8 @@ owner gets a card only when the verifier is off, or ran and did not pass.
 3. When no review runs, the open findings of high severity go to the thread as one message. They
    also go to a thread that ended its turn with "I need this from you" (`waitsWithReport` in
    `lib/Report.ts`), with the words to ask for it again. They wait while a card, an error, a usage
-   limit or a sign-in holds the thread.
+   limit or a sign-in holds the thread. A scenario that the verifier saw fail
+   [does not wait](#a-failure-goes-to-the-thread-at-once).
 4. The thread pushes a fix, or says why a finding is wrong. The same reviewer looks again, and
    closes what is fixed or was wrong.
 5. After 3 rounds the thread waits for the owner.
@@ -68,15 +69,46 @@ object.
 When the author replaces the commit that the verifier runs, that run ends and one of the new commit
 starts, in the same thread and workspace (`outdated` in `lib/ReviewAgents.ts`): a result about the old
 commit is no proof, and the new one would wait for it. The run goes on while the author still works,
-and when only newer work of the base came in. An agent that reads always ends its round, because its
+and when only newer work of the base, or documents and tests, came in. An agent that reads always ends its round, because its
 findings stay.
 
 When the change merges while the verifier runs, that run ends with no result (`endMerged` in
 `lib/Reviews.ts`), wherever the merge was made. The change's card says why. A run that gave its result
 already ends as usual, and so does an agent that reads.
 
-A commit with the same `git patch-id` as the reviewed one, such as after newer work of the
-base came in, keeps its result and starts no review.
+For an agent that reads, a commit with the same `git patch-id` as the reviewed one, such as after newer
+work of the base came in, keeps its result and starts no review.
+
+### When the verifier runs again
+
+Farstep compares the commit that the verifier really checked last (`ranAt`) with the newest one. That
+takes in the author's work and what came from the default branch. A run that was stopped or timed out has no
+result, so the next one compares with the one before it.
+
+| What is new since the last result                           | What happens                                          |
+| ----------------------------------------------------------- | ----------------------------------------------------- |
+| Only documents, tests or settings of tools (`nothingToRun`) | The result is kept for the new commit, with no run    |
+| The same, while a run works                                 | The run goes on, and its result is kept               |
+| Other files, only from the default branch                   | The verifier reads them. The app can stay off         |
+| Other files of the author, or files that both changed       | The app runs, for what is new and what that can reach |
+
+- **Who compares.** The Git host first (`changedFiles` in `lib/GitHost.ts`), because that needs no container.
+  When it cannot say (a rebase on GitHub, 300 files or more, a stored repository), a run starts and
+  its workspace compares the two commits exactly (`newSince` in `lib/Acceptance.ts`).
+- **What the verifier gets.** `since-last.diff` has what the author did, with files that the default branch
+  changed too. `since-main.diff` has the rest of what came in. When the old commit is gone, there are no such
+  files and it plays all again.
+- **What it may leave out.** Each scenario that passed and that the new work cannot reach, also a listed one
+  with the same words. It keeps its result, with "Not played again" and the commit in its notes
+  (`withEarlier`). What failed or could not run needs a new result.
+- **When the app may stay off.** All passed before, and all that is new and runs came from the default branch,
+  in files that this change does not touch. The server reads that from git (`onlyFromBase`) and refuses it else.
+  The verifier decides if that work can reach the change, because a list of files cannot tell.
+- A result with a failed scenario is never kept: the verifier runs again.
+- A result that was kept with no run says in its summary which commit was really checked. It counts as proof for
+  the merge rule too.
+- **Check again**, **Check that it works** and a `change_review` for a commit with no result play all again. So
+  does a change whose files could not be read.
 
 ## Which run was about which change
 
@@ -230,21 +262,36 @@ change cannot write to any of the three for its own check.
   in an earlier round, or one that the change adds.
 - `change`: new scenarios that the change adds. A scenario that the change edits or removes is
   played as the default branch has it, so an author cannot weaken its own judge.
-- `task`: up to 8 that the verifier writes from the task when the checks do not cover it. They
-  come back in every round. **Keep as an acceptance check** asks the thread to add one to the
+- `task`: those that the verifier writes from the task when the checks do not cover it. In later
+  rounds it plays them again when what is new can reach them. **Keep as an acceptance check** asks the thread to add one to the
   repository.
 
 It writes them from the task and the diff: what is asked for, then where this change is most
-likely wrong. It does things twice, with odd input, after a reload, and uses what stands next to
-the change. Before it calls something failed it does it again, and does the same on the code before
+likely wrong. It does things twice, with odd input or after a reload, as fits the change, and uses the one
+thing next to it that is most likely to break. Before it calls something failed it does it again, and does the same on the code before
 the change. A fault that was there before goes in the summary and does not fail the change.
+
+### A failure goes to the thread at once
+
+When the verifier is sure that a scenario failed, it calls `proof_failed` and goes on with the others.
+`Reviews.failed` keeps the failure in `early`, beside the last full result, and `tellFailures` sends it.
+
+- It does not wait for the run or for other review agents. A thread that works gets it between two steps
+  (`soon` in the queue of `Thread.ts`), and an agent that cannot take a message then gets it as its next turn.
+- `told` holds what was sent, so the result at the end sends only failures that are new. One run is one round.
+- The card says "1 failed, still checking" (`Review.failing`), and a merge counts the failure already.
+- When the run ends early, the failure stays. The next run gets it with the last full result. With no full result
+  yet, it plays all scenarios (`partial`).
+
+The review itself ends with the result (`Reviews.submit`), and not with the reviewer's turn. `proof_submit` and
+`review_submit` also end that turn (`lib/EndTurn.ts`).
 
 **What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
 blocked (it could not run, which is never a pass). The server refuses a result that
 
 - leaves out a scenario of the list, which the thread reads from git at the start of the turn
   and keeps outside the workspace,
-- leaves out a scenario that the verifier wrote in an earlier round,
+- leaves out a scenario that failed in an earlier round, or one of its own that could not run then,
 - says passed or failed with no output and no screenshot,
 - has no screenshot when the change touches files of a page, and does not say why, or
 - comes from a checkout that is at another commit.
@@ -258,6 +305,18 @@ minutes and the longest 33. The model had about 20% of that time, and commands h
 - The code before the change, in `/tmp/before`, stays for the next round with what was built there.
 - A turn that another `Thread` object takes over, which happens after about 15 minutes, goes on in
   the workspace as it is. The commit is shown once for each turn (`showReviewed` in `Thread.ts`).
+- A run has 5 minutes (`RUN_MS`). Then its turn ends, and it gets one more to give what it has
+  (`hurryText`): what it did not get to is `blocked`. After 2 minutes more with no result, Farstep ends the
+  run (`keepTime` in `lib/Reviews.ts`), and the card says so. The time counts from the start of the review,
+  with the start of the workspace.
+- It writes 1 to 4 scenarios (the server takes up to 8), and is told to stop after about 25 commands.
+- It builds no stand-in for a service or a platform. What needs one is `blocked`.
+- It runs again only for [what is new](#when-the-verifier-runs-again).
+- A project that compiles for minutes can build ahead with `.farstep/prebuild.sh`
+  ([ready workspace](architecture.md#ready-workspace)). The verifier then builds only what changed. For
+  the Mac app of this repository that is seconds in place of 6 minutes (2026-12-26).
+- A trial of these rules on change 375, with the builds and the browser in place, took 3.5 minutes for the web
+  app and the Mac app (2026-12-26, one run by a subagent, not on a deployment).
 - It gives commands a time limit. In two rounds one command took 7 and 11 minutes, with the same load
   all the time, as one that hangs.
 
@@ -268,8 +327,8 @@ gives it the errors of that preview, never those of production. The result does 
 preview: with none, the verifier uses the checkout.
 
 **What it is about.** One commit. `proofState(reviews, { repository, head }, now)` in the contract says what a
-change can show for itself, and only `passed` is proof. A new commit makes it `old`, also when
-only newer work of the base came in.
+change can show for itself, and only `passed` is proof. A new commit makes it `old`, until the result
+is kept for it or a new run ends.
 
 **What it may do.** It has a shell and the browser, the environment variables of the project,
 and its setup script when the change is to the project's first repository. It has no secrets, no push, no merge and no web search, and it can save
@@ -297,51 +356,37 @@ proportion.
 
 It runs on the model of the project's threads. Pick another one in its settings.
 
-## The check plan
+## How much it checks
 
-The wide run above does the same for a new label and for a new editor. A check plan fits the change:
-the verifier lists what must be true now (claims), and for each claim the cheapest check that would
-show it if it were false. That is one test, one command, one picture or the steps of a person.
+Farstep picks one of three levels for each commit. The author has no say in it, there is no setting, and
+in doubt the app runs.
 
-It is **on trial** (`lib/CheckPlan.ts`). In each project, 20 changes get both: first the plan, then
-the wide run as always, in the same turn. Only the wide run is the proof, so a poor plan harms nothing.
-A run of these changes takes longer.
+| Level           | When                                                          | What the card says                 |
+| --------------- | ------------------------------------------------------------- | ---------------------------------- |
+| Nothing         | Only documents, tests or settings of tools (`nothingToRun`)   | "Skipped: nothing to run"          |
+| Read the change | A small change to how one thing looks or reads, on one screen | "Small visual change, app not run" |
+| Full            | All others                                                    | How many scenarios passed          |
 
-**Which changes.** The first run of a change, when Farstep starts it. A run for a fix, one that a person
-or an agent asked for, and these changes get the wide run only (`wideOnly`):
+**Who decides the middle level.** Two must agree. The server looks at the paths and the size
+(`mayBeSmall` in `lib/Acceptance.ts`): at most 12 files and 120 lines, and no path about sign-in,
+permissions, secrets, payments, merges, stored data, the contract, dependencies or shared styles. Paths
+cannot tell a new word from a new condition, so the verifier reads the diff and the author's pictures
+(`shotsIn`) before it starts anything. When all points of `smallText` are true, it gives `app_not_run` in
+place of scenarios. The server refuses that when it did not allow it.
 
-- A path that has to do with sign-in, permissions, secrets, payments, merges, stored data or dependencies.
-- More than 40 files, or files that Farstep could not read.
+**When the app always runs.**
 
-**What Farstep refuses.** `plan_submit` takes the plan and `plan_result` its results. A plan is refused when
+- A person pressed **Check that it works**, or an agent called `change_review`.
+- The verifier ran an earlier commit of this change, so its scenarios need a result.
+- The author showed no picture.
+- The merge rule needs proof. A change that was only read has none (`proofState` says `none`).
 
-- a changed file is in no claim (documents, tests and settings of tools do not count),
-- a file of a page has only claims about rules, or
-- the check cannot show the claim: what a person sees needs a picture or the steps, and what a person
-  does needs the steps or a command.
+A review of this level ends as `skipped`, as the ones that never started. It holds up no merge.
 
-A result needs output or a picture. A test that passed counts only with the output of how it fails on
-the code before the change. A claim that failed must come back in the wide run with the same id. After 4
-refused calls the plan is left out, so that it never holds up the wide run.
-
-**The comparison.** The project keeps for each change what the plan found, what only the wide run found,
-and the time of both (`check-plan-trial` in `lib/Reviews.ts`). The summary of the run has one sentence
-about it. `settings_read` in the project chat shows the numbers at any time. After change 20 the plan
-stops, and the project chat tells the owner the result. If the plan should replace the wide run then, that
-is a change of the code.
-
-**System One.** A small model (Clef 2, `lib/SystemOne.ts`) gets one question for each claim: if this claim
-were false, would its check show it? The trial only keeps the answer. Nothing depends on it, because
-nobody has tested the model on code yet. It goes when the trial ends.
-
-**What the numbers do not say.** One agent plays both parts, so what it saw in the plan can help the wide
-run, and the wide run starts with an app that already runs. Thus its time looks shorter than it is
-alone. Twenty changes show a plan that often misses faults. They do not show that it never does.
-
-`scripts/verify-eval.ts --plan` plays both parts on the changes with planted faults, and counts what the
-plan alone found and refused. Four of them were played on 2026-12-25, with Claude in place of the project's
-model: the plan found both faults and refused neither of the two right changes. That shows that an agent
-can follow the plan, not how often a plan misses something.
+**The short check plan is gone.** In December 2026 the verifier first played a short plan and then its
+usual check, to compare the two. After 14 changes the plans had taken 104 minutes and the usual checks 74
+minutes more. The plans missed a failure in 2 changes and found one in 4. So the plan did not replace the
+usual check, and doing both made each run longer.
 
 ## Merge
 
@@ -370,10 +415,10 @@ then stops, and an agent that reads goes on. If that one finds a serious problem
 
 - Only changes of Farstep threads. Pull requests that other people open are not reviewed.
 - There is no GitHub check, and findings are not on their lines in the pull request.
-- A review that has no result after an hour counts as lost and holds nothing up.
+- A review that has no result after an hour counts as lost and holds nothing up. The verifier ends sooner.
 - Reviews use the project's model and credentials, so each commit of a change costs tokens.
   Runs of a reviewer are in the project's spend.
 
 Code: `packages/contract/src/ReviewAgent.ts`, `packages/server/src/lib/Acceptance.ts`, `packages/server/src/lib/ReviewAgents.ts`,
-`packages/server/src/lib/CheckPlan.ts`, `packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
+`packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
 `native/mac/src/reviews.rs` and `native/mac/src/ui/reviews.rs`.

@@ -26,7 +26,7 @@ file is silent, the Claude Code Projects design applies.
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
-| Workers AI + AI Gateway | Binding                            | Small models (auto mode, titles, page reading, the trial of the check plan) and gateway logging for API-key model calls.                                                                                                                   |
+| Workers AI + AI Gateway | Binding                            | Small models (auto mode, titles, page reading) and gateway logging for API-key model calls.                                                                                                                                                |
 
 ## Thread model
 
@@ -303,7 +303,7 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.
-- The owner's message joins a turn that runs (`joinWaiting`), and Claude Code reads it between two
+- The owner's message, and a failure that the verifier saw, join a turn that runs (`joinWaiting`), and Claude Code reads it between two
   steps. A step can be a command of 20 minutes. So after 5 seconds `bin/chat-turn` asks the CLI to
   move its commands to the background (the control request `background_tasks`, which is Ctrl+B in its
   own screen), and again every 2 seconds until the message is read: the CLI knows a command only some
@@ -339,6 +339,11 @@ that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new a
 - `Ready` makes it in a container that no agent uses, from the default branch: it clones, runs the
   setup script, and saves. With no setup script it installs what the lockfiles of npm, pnpm, Yarn,
   Bun, Cargo and uv say. Never save one from a thread: that disk has a sign-in and a conversation.
+- After that it runs `.farstep/prebuild.sh` of each repository, when there is one: a build that takes
+  minutes, such as the Mac app here. It runs only for the ready workspace, so no thread waits for it. It
+  has the time until 9 minutes after the start, what it built stays, and one that fails changes nothing.
+  Keep it to what most threads or the verifier build again: it makes the disk of each thread larger
+  (1.5 GB here).
 - Its requests go out as those of a check: they read the project's code and push nothing.
 - The first thread asks for one and does not wait for it. A thread that asks later has a new one
   made when the last is a day old, and one that is two days old is not used. Other repositories, another

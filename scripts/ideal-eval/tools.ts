@@ -172,7 +172,6 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
   setupNamed: () => Effect.succeed("The models cannot be changed here."),
   saveDefaults: () => Effect.void,
   runNotes: Effect.succeed([]),
-  checkPlanTrial: Effect.succeed(""),
   saveRunNotes: () => Effect.void,
   learning: Effect.succeed(true),
   setLearning: () => Effect.void,

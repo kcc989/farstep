@@ -19,7 +19,14 @@ import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
 import { ofReview } from "./Events.ts";
-import { BEFORE_DIR, checkout, type Result, REVIEW_DIR, type Submission } from "./ReviewAgents.ts";
+import {
+  BEFORE_DIR,
+  checkout,
+  type Result,
+  REVIEW_DIR,
+  type Submission,
+  type Target,
+} from "./ReviewAgents.ts";
 import { type Deps, make } from "./Reviews.ts";
 
 const REPO: Repository = { slug: "notes", defaultBranch: "main", host: "farstep" };
@@ -72,6 +79,9 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   const instead: Array<boolean> = [];
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
+  let between: ReadonlyArray<string> | null = null;
+  /** The two commits of each comparison. */
+  const compared: Array<string> = [];
   const erased: Array<string> = [];
   const ended: Array<string> = [];
   let stopping: Effect.Effect<void, never, RuntimeContext> = Effect.void;
@@ -80,6 +90,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
   let later: string | null = null;
+  let shots: ReadonlyArray<string> = [];
+  const hurried: Array<string> = [];
+  /** The problem of each review that ended. */
+  const finished: Array<string | null> = [];
 
   const kv: Deps["kv"] = {
     get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
@@ -113,10 +127,17 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     noProblems: () => Effect.void,
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
-    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
+    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later, shots }),
     filesOf: () => Effect.sync(() => files),
-    finished: () => Effect.void,
-    trialOver: (text) => Effect.sync(() => void told.push(text)),
+    changedBetween: (_id, _repository, from, to) =>
+      Effect.sync(() => {
+        compared.push(`${from[0]}${to[0]}`);
+
+        return between;
+      }),
+    finished: (review) => Effect.sync(() => void finished.push(review.problem)),
+    hurry: (id) => Effect.sync(() => void hurried.push(id)),
+    needsProof: () => Effect.succeed(false),
     erase: (id) => Effect.sync(() => void erased.push(id)),
     stop: (id) => Effect.suspend(() => (ended.push(id), stopping)),
     later: () => Effect.sync(() => void (looks += 1)),
@@ -175,6 +196,11 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     files = paths;
   };
 
+  /** What is new in the next commit, from the author and from the base. */
+  const bring = (paths: ReadonlyArray<string> | null) => {
+    between = paths;
+  };
+
   const be = (state: ThreadSummary["state"], more: Partial<ThreadSummary> = {}) => {
     const { ask: _ask, ...rest } = thread;
 
@@ -207,6 +233,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     later = text;
   };
 
+  const showPicture = () => {
+    shots = ["attachments/thr_author/new count.png"];
+  };
+
   const whileSending = (effect: typeof sending) => {
     sending = effect;
   };
@@ -224,6 +254,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     retries,
     instead,
     touch,
+    bring,
+    compared,
     be,
     erased,
     ended,
@@ -231,6 +263,9 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     whileStopping,
     whileSending,
     askMore,
+    showPicture,
+    hurried,
+    finished,
   };
 };
 
@@ -386,6 +421,93 @@ it("stops the verifier when its change merges, and only that one", async () => {
   expect(await flow.list()).toMatchObject([stopped, { state: "running" }]);
 });
 
+it("ends a run of the verifier that takes too long, first with a word", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    const flow = await project(VERIFIER);
+    const advance = () => run(flow.reviews.advance(author));
+
+    await flow.push("a".repeat(40), "p1");
+    // Nobody else wakes it.
+    expect(flow.retries).toEqual([Acceptance.RUN_MS]);
+
+    // The author works on: its verifier has the same limit.
+    flow.be("Working");
+    vi.advanceTimersByTime(Acceptance.RUN_MS);
+    await advance();
+    await advance();
+    expect(flow.hurried).toEqual(["thr_reviewer1"]);
+    expect(flow.retries.at(-1)).toBe(Acceptance.LAST_MS);
+    expect(flow.ended).toEqual([]);
+
+    vi.advanceTimersByTime(Acceptance.LAST_MS);
+    await advance();
+    expect(flow.ended).toEqual(["thr_reviewer1"]);
+    expect(await flow.list()).toMatchObject([{ state: "failed", problem: Acceptance.OVERTIME }]);
+    // A merge that waits for it hears of the end.
+    expect(flow.finished).toEqual([Acceptance.OVERTIME]);
+
+    flow.be("Idle");
+    await advance();
+    expect(flow.sent).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** A first run of a change to these files, and whether it may leave the app off. */
+const first = async (files: ReadonlyArray<string>, picture = true) => {
+  const flow = await project(VERIFIER);
+
+  flow.touch(files);
+
+  if (picture) flow.showPicture();
+
+  await flow.push("a".repeat(40), "p1");
+
+  return flow;
+};
+
+it("lets the verifier leave the app off only for a small change that it did not run before", async () => {
+  const small = { summary: "Green now.", findings: [], notRun: true };
+
+  for (const [files, picture] of [
+    [["src/list.css"], false],
+    [["src/SignIn.ts"], true],
+    [["src/list.css", "src/lib/MergeQueue.ts"], true],
+    [["src/theme.css"], true],
+    [["package.json"], true],
+  ] as const) {
+    const flow = await first(files, picture);
+
+    expect([files, flow.sent[0]?.includes("app_not_run")]).toEqual([files, false]);
+    expect(await flow.answer(small)).toContain("app to run");
+  }
+
+  const flow = await first(["src/list.css"]);
+  const head = "a".repeat(40);
+
+  expect(flow.sent[0]).toContain("/files/attachments/thr_author/new%20count.png");
+  expect(await flow.answer(small)).toBeNull();
+  expect(await flow.list()).toMatchObject([{ state: "skipped", problem: Acceptance.SMALL }]);
+  // It holds up no merge, and is no proof.
+  expect(await run(flow.reviews.standing(author, "notes"))).toMatchObject({
+    running: false,
+    problem: null,
+    proved: false,
+  });
+  expect(proofState(await flow.list(), { repository: "notes", head }, Date.now())).toBe("none");
+
+  // A person who asks gets the full check, and so does the fix after it.
+  await run(flow.reviews.startNow(author, VERIFIER.id));
+  expect(flow.sent[1]).not.toContain("app_not_run");
+  await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
+  await flow.push("b".repeat(40), "p2");
+  expect(flow.sent[2]).not.toContain("pictures that the author took");
+  expect(await flow.answer(small)).toContain("app to run");
+});
+
 it("stops after three rounds and tells the owner once", async () => {
   const flow = await project();
 
@@ -493,6 +615,228 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   expect(await state(a)).toBe("old");
 });
 
+const at = (letter: string) => letter.repeat(40);
+
+const own = (id: string, over: Partial<Proof> = {}) => played({ id, ...over });
+
+const resultOf = (...proof: ReadonlyArray<Proof>) => ({ summary: "Works.", findings: [], proof });
+
+it("runs again only for what is new since the last result", async () => {
+  const flow = await project(VERIFIER);
+
+  const state = async (head: string) =>
+    proofState(await flow.list(), { repository: "notes", head }, Date.now());
+
+  flow.touch(["src/a.ts"]);
+  await flow.push(at("a"), "p1");
+
+  // Only a test is new while it runs: the run goes on, and its result holds for the new commit.
+  flow.bring(["src/a.test.ts"]);
+  await flow.push(at("b"), "p2");
+  expect(flow.sent).toHaveLength(1);
+  await flow.answer(resultOf(own("own-1"), own("own-2")));
+  expect(flow.sent).toHaveLength(1);
+  expect(await state(at("b"))).toBe("passed");
+  expect((await flow.list())[0]?.summary).toContain("from the commit aaaaaaa");
+
+  // Newer work of the base that runs: the verifier looks at it, and may leave the app off.
+  flow.bring(["src/a.test.ts", "src/other.ts"]);
+  await flow.push(at("c"), "p2");
+  expect(flow.sent).toHaveLength(2);
+  expect(flow.sent[1]).toContain("since-main.diff");
+  // Compared with the commit that really ran.
+  expect(flow.compared.at(-1)).toBe("ac");
+  expect(await flow.answer({ summary: "No reach.", findings: [], notRun: true })).toBeNull();
+  expect(await state(at("c"))).toBe("passed");
+  expect((await flow.list())[0]).toMatchObject({
+    state: "done",
+    proof: [
+      { id: "own-1", notes: expect.stringMatching(/^Not played again: it passed at aaaaaaa,/) },
+      { id: "own-2" },
+    ],
+  });
+
+  // What passed may be left out, and stays.
+  flow.bring(["src/b.ts"]);
+  await flow.push(at("d"), "p4");
+  await flow.answer(resultOf(own("own-2", { result: "failed" })));
+  expect((await flow.list())[0]?.proof).toMatchObject([
+    { id: "own-2", result: "failed" },
+    { id: "own-1", notes: expect.stringMatching(/^Not played again: it passed at aaaaaaa,/) },
+  ]);
+
+  // A failure is never kept, also when only a document is new.
+  flow.bring(["README.md"]);
+  await flow.push(at("e"), "p5");
+  expect(flow.sent).toHaveLength(4);
+  expect(await flow.answer({ summary: "", findings: [], notRun: true })).toContain("app to run");
+  expect(await flow.answer(resultOf(own("own-1")))).toContain("own-2");
+  await flow.answer(resultOf(own("own-2")));
+  expect(await state(at("e"))).toBe("passed");
+
+  // A host that cannot compare the two is no reason to keep a result.
+  flow.bring(null);
+  await flow.push(at("f"), "p5");
+  expect(flow.sent).toHaveLength(5);
+});
+
+it("sends a failure to the thread at once, while the run goes on and the thread works", async () => {
+  const flow = await project(VERIFIER);
+  const failed = (id: string) => own(id, { result: "failed", notes: `${id} broke.` });
+
+  const fail = (id: string) => run(flow.reviews.failed("thr_reviewer1", failed(id)));
+
+  flow.bring(["src/a.ts"]);
+  await flow.push(at("a"), "p1");
+  flow.be("Working");
+  expect(await fail("own-1")).toBeNull();
+  expect(flow.asked).toHaveLength(1);
+  expect(flow.asked[0]).toContain("own-1 broke.");
+  expect((await flow.list())[0]).toMatchObject({
+    state: "running",
+    failing: true,
+    proofHead: at("a"),
+    rounds: 1,
+  });
+  expect(await run(flow.reviews.standing(author, "notes"))).toMatchObject({
+    running: true,
+    finding: expect.stringContaining("Import a file"),
+  });
+
+  // The result has it again: only what is new in it goes to the thread, in the same round.
+  expect(await flow.answer(resultOf(own("own-2")))).toContain("own-1");
+  // It is over with the result, before the reviewer's turn ends.
+  await run(
+    flow.reviews.submit("thr_reviewer1", resultOf(failed("own-1"), failed("own-2"), own("own-3"))),
+  );
+  expect((await flow.list())[0]).toMatchObject({ state: "done", rounds: 1 });
+  expect((await flow.list())[0]).not.toHaveProperty("failing");
+  expect(flow.asked).toHaveLength(2);
+  expect(flow.asked[1]).toContain("This scenario failed");
+  expect(flow.asked[1]).toContain("own-2 broke.");
+  expect(flow.finished).toEqual([null]);
+
+  // A failure of a run that a new commit ends is not lost, and the last full result stands behind it.
+  flow.be("Idle");
+  await flow.push(at("b"), "p2");
+  expect(await fail("own-3")).toBeNull();
+  await flow.push(at("c"), "p3");
+  expect(flow.sent[2]).toContain("own-3 broke.");
+  expect((await flow.list())[0]?.runs?.at(-1)).toMatchObject({ result: "failed" });
+  expect(await flow.answer(resultOf(own("own-1"), own("own-2")))).toContain("own-3");
+  await flow.answer(resultOf(own("own-1"), own("own-2"), own("own-3")));
+  expect((await flow.list())[0]).toMatchObject({ state: "done", rounds: 0 });
+});
+
+it("plays all again after a first run that only got to a failure", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  await run(flow.reviews.failed("thr_reviewer1", own("own-1", { result: "failed" })));
+  // The time is over, or the reviewer crashed.
+  await run(
+    flow.reviews.reviewerChanged({
+      ...summaryOf(ThreadId.make("thr_reviewer1"), "reviewer"),
+      state: "Working",
+    }),
+  );
+  await run(flow.reviews.reviewerChanged(summaryOf(ThreadId.make("thr_reviewer1"), "reviewer")));
+  expect((await flow.list())[0]).toMatchObject({ state: "failed", failing: true });
+
+  await flow.push(at("b"), "p2");
+  expect(flow.sent[1]).toContain("own-1");
+  expect(flow.sent[1]).toContain("Play all scenarios again");
+  expect(await flow.answer({ summary: "", findings: [], notRun: true })).toContain("app to run");
+});
+
+it("keeps the result of a run that the owner started when only a document is new", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  await flow.answer(resultOf(own("own-1")));
+  await run(flow.reviews.startNow(author, VERIFIER.id));
+  await flow.answer(resultOf(own("own-1")));
+  flow.bring(["docs/a.md"]);
+  await flow.push(at("b"), "p2");
+  expect(flow.sent).toHaveLength(2);
+  expect((await flow.list())[0]).toMatchObject({ state: "done", head: at("b") });
+});
+
+it("splits what is new into the author's part and that of the default branch", () => {
+  const root = mkdtempSync(join(tmpdir(), "farstep-since-"));
+  const work = join(root, "work");
+
+  const commit = (message: string, files: Readonly<Record<string, string>>) => {
+    for (const [path, text] of Object.entries(files)) writeFileSync(join(work, path), text);
+
+    git(work, "add", ".");
+    git(work, "commit", "-qm", message);
+
+    return git(work, "rev-parse", "HEAD");
+  };
+
+  const lines = "1\n2\n3\n4\n5\n6\n7\n8\n9\n";
+
+  mkdirSync(work);
+  git(work, "init", "-q", "-b", "main");
+  commit("base", { "both.ts": lines, "gone.ts": "a\n", "other [x].ts": "a\n" });
+  git(work, "checkout", "-qb", "change");
+
+  const ran = commit("change", { "both.ts": `${lines}mine\n`, "gone.ts": "b\n", "own.ts": "a\n" });
+
+  const since = (from: string) => {
+    const dir = mkdtempSync(join(root, "out-"));
+
+    const output = execFileSync(
+      "bash",
+      [
+        "-c",
+        `set -e\n${Acceptance.newSince(from, "main", dir)}\n${Acceptance.printFacts("main", join(dir, "none"), dir)}`,
+      ],
+      { cwd: work, encoding: "utf8", stdio: "pipe" },
+    );
+
+    const facts = Acceptance.factsOf(output);
+
+    const read = (name: string) =>
+      existsSync(join(dir, name)) ? readFileSync(join(dir, name), "utf8") : null;
+
+    return {
+      since: facts.since,
+      free: Acceptance.onlyFromBase(facts),
+      main: read("since-main.diff"),
+      last: read("since-last.diff"),
+    };
+  };
+
+  // Only the default branch has news, in a file that the change does not touch.
+  git(work, "checkout", "-q", "main");
+  commit("theirs", { "other [x].ts": "b\n" });
+  git(work, "checkout", "-q", "change");
+  git(work, "merge", "-q", "--no-edit", "main");
+
+  const theirs = since(ran);
+
+  expect(theirs).toMatchObject({ since: [], free: true, last: "" });
+  expect(theirs.main).toContain("other [x].ts");
+
+  // In a file of the change too, and the author takes back a part of the work.
+  git(work, "checkout", "-q", "main");
+  commit("both", { "both.ts": `theirs\n${lines}` });
+  git(work, "checkout", "-q", "change");
+  git(work, "merge", "-q", "--no-edit", "main");
+  commit("back", { "gone.ts": "a\n" });
+
+  const both = since(ran);
+
+  expect(both).toMatchObject({ since: ["both.ts", "gone.ts"], free: false });
+  expect(both.last).toContain("+theirs");
+  expect(both.main).not.toContain("both.ts");
+
+  // The old commit is gone: nothing is known.
+  expect(since("f".repeat(40))).toMatchObject({ since: undefined, free: false, last: null });
+});
+
 it("keeps a proof for each repository of one thread", async () => {
   const flow = await project(VERIFIER);
   const head = "a".repeat(40);
@@ -585,8 +929,18 @@ it("leaves out only checks of a long list, with a reason, and none that failed b
 
   const failed = Acceptance.proofOf(longList(9), { ...seen("app/c1"), result: "failed" }, []);
 
-  expect(Acceptance.dropped([failed], [])).toContain("app/c1");
-  expect(Acceptance.dropped([{ ...failed, result: "passed" }], [])).toBeNull();
+  // One that passed before may be left out, but not when it asks for something else now.
+  const earlier = (text: string) => Acceptance.stillPassed(longList(2), [{ id: "app/c1", text }]);
+
+  const less = { summary: "Works.", scenarios: [seen("app/c0"), seen("new/new")] };
+
+  expect(Acceptance.submissionProblem(longList(2), less, [], earlier("It works."))).toBeNull();
+  expect(Acceptance.submissionProblem(longList(2), less, [], earlier("Old words."))).toContain(
+    "app/c1",
+  );
+
+  expect(Acceptance.dropped([failed], [], true)).toContain("app/c1");
+  expect(Acceptance.dropped([{ ...failed, result: "passed" }], [], false)).toBeNull();
 });
 
 it("shows the reviewed commit, with the review rules of the default branch", () => {
@@ -627,22 +981,26 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   git(root, "clone", "-q", origin, "notes");
 
   // The copy of the author's thread is not there, so the branch comes from the repository.
-  const script = checkout(
-    {
-      repository: REPO,
-      threadId: author,
-      branch: "farstep/add-import",
-      pull: null,
-      head,
-      previous: null,
-      runs: true,
-    },
-    "notes",
-    "echo main",
-  )
-    .replaceAll(REVIEW_DIR, join(root, "review"))
-    .replaceAll(BEFORE_DIR, join(root, "before"))
-    .replaceAll("/workspace/", `${root}/`);
+  const scriptOf = (over: Partial<Target> = {}) =>
+    checkout(
+      {
+        repository: REPO,
+        threadId: author,
+        branch: "farstep/add-import",
+        pull: null,
+        head,
+        previous: null,
+        runs: true,
+        ...over,
+      },
+      "notes",
+      "echo main",
+    )
+      .replaceAll(REVIEW_DIR, join(root, "review"))
+      .replaceAll(BEFORE_DIR, join(root, "before"))
+      .replaceAll("/workspace/", `${root}/`);
+
+  const script = scriptOf();
 
   const output = execFileSync("bash", ["-c", script], { stdio: "pipe", encoding: "utf8" });
 
@@ -674,6 +1032,14 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(readFileSync(join(root, "review", "change.diff"), "utf8")).toContain("+rows.pop();");
   expect(existsSync(join(root, "review", "since-last.diff"))).toBe(false);
   expect(git(join(root, "notes"), "rev-parse", "HEAD")).toBe(head);
+
+  // A later round sees what is new.
+  const later = scriptOf({ previous: git(origin, "rev-parse", "main") });
+
+  execFileSync("bash", ["-c", later], { stdio: "pipe" });
+
+  expect(readFileSync(join(root, "review", "since-last.diff"), "utf8")).toContain("+rows.pop();");
+  expect(readFileSync(join(root, "review", "since-main.diff"), "utf8")).toBe("");
 
   // The next round keeps what was built of the code before the change, and nothing else there.
   const before = join(root, "before");

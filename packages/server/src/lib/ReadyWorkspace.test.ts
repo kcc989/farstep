@@ -56,6 +56,8 @@ const machine = () => {
       "git config --global init.defaultBranch main",
       "git init -q seed; cd seed; echo node_modules > .gitignore; echo 1 > package-lock.json",
       "mkdir -p test/fixtures/x web; echo 1 > test/fixtures/x/package-lock.json; echo 1 > web/package-lock.json",
+      // It fails after its work, which stays.
+      `mkdir .farstep; echo 'mkdir -p node_modules; echo "$PWD" >> node_modules/built; exit 1' > .farstep/prebuild.sh`,
       "git add .; git commit -q -m first; cd ..",
       "for name in app notes copy; do git clone -q --bare seed $name.git; done",
       at("https://github.com/acme/", ""),
@@ -107,6 +109,8 @@ it("installs once, and a thread that starts from it has the newest code", () => 
 
   expect(sh(thread())).not.toContain(ReadyWorkspace.CHANGED);
   expect(installs()).toEqual([]);
+  // Built ahead in both, and not again by the thread.
+  expect(sh("cat /workspace/*/node_modules/built | wc -l").trim()).toBe("2");
 
   expect(sh("cd /workspace/app; ls new-code node_modules; git branch --show-current")).toContain(
     "farstep/x",

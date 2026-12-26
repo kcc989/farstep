@@ -146,6 +146,11 @@ pub fn open_problems(review: &Review) -> usize {
     high + proof_of(review).iter().filter(|item| item.result == ProofResult::Failed).count()
 }
 
+/// The run on show saw a scenario fail before it gave its result (`Review.failing`).
+pub fn is_failing(review: &Review) -> bool {
+    review.failing == Some(true)
+}
+
 /// The scenarios that the verifier played; empty for an agent that reads.
 pub fn proof_of(review: &Review) -> &[Proof] {
     review.proof.as_deref().unwrap_or_default()
@@ -164,6 +169,11 @@ fn proof_text(proof: &[Proof]) -> String {
 
 /// How a review stands (`reviewLabel`).
 pub fn state_text(review: &Review, now: f64) -> String {
+    if is_failing(review) {
+        let failed = proof_of(review).iter().filter(|item| item.result == ProofResult::Failed).count();
+        let rest = if is_running(review, now) { "still checking" } else { "the rest not checked" };
+        return format!("{failed} failed, {rest}");
+    }
     if is_running(review, now) {
         if review.agent_id == VERIFIER {
             return "Running the app".into();
@@ -185,7 +195,7 @@ fn run_of(review: &Review, now: f64) -> Option<ReviewRun> {
     let done = review.state == ReviewState::Done;
     let good =
         open_findings(review).is_empty() && proof_of(review).iter().all(|item| item.result == ProofResult::Passed);
-    let result = match (done, good) {
+    let result = match (done || is_failing(review), good) {
         // The findings and the proof of a run with no result are those of the run before it.
         (true, _) if open_problems(review) > 0 => ReviewRunResult::Failed,
         (true, true) => ReviewRunResult::Passed,

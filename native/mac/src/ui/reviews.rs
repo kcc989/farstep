@@ -289,12 +289,12 @@ fn review_block(
     let running = reviews::is_running(review, s.now);
     let old = reviews::is_old_proof(review, change.head.as_deref());
     let lost = !running && matches!(review.state, ReviewState::Failed | ReviewState::Running);
-    let bad = !running && reviews::open_problems(review) > 0;
+    let bad = reviews::open_problems(review) > 0 && (!running || reviews::is_failing(review));
     let good = review.state == ReviewState::Done
         && !old
         && open.is_empty()
         && proof.iter().all(|item| item.result == ProofResult::Passed);
-    let glyph = if running {
+    let glyph = if running && !bad {
         spinner(13.0, p, p.ink2.c())
     } else if good {
         icon(&icons::CHECK_W2, 13.0, p.ink2.c())
@@ -363,7 +363,9 @@ fn review_block(
     });
     let restart = (again && (unfolded || old || lost)).then(|| {
         if review.agent_id == VERIFIER {
-            start_button(s, p, "Check again", "verify-start", Some(VERIFIER))
+            // Nothing ran yet, so there is nothing to do again.
+            let text = if review.state == ReviewState::Skipped { "Check that it works" } else { "Check again" };
+            start_button(s, p, text, "verify-start", Some(VERIFIER))
         } else {
             start_button(s, p, "Review again", "review-start", None)
         }

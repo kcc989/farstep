@@ -350,13 +350,14 @@ const reviewBlock = (
     open.length === 0 &&
     proof.every((item) => item.result === "passed");
 
-  const glyph = running
-    ? spinner(h, 13)
-    : icon(h, good ? "check" : openProblems(review) > 0 ? "failed" : "info", 13, 2);
+  const bad = openProblems(review) > 0 && (!running || review.failing === true);
+
+  const glyph =
+    running && !bad ? spinner(h, 13) : icon(h, good ? "check" : bad ? "failed" : "info", 13, 2);
 
   return h.div
     .key(review.id)
-    .class("review-agent", !running && openProblems(review) > 0 && "review-agent-bad")
+    .class("review-agent", bad && "review-agent-bad")
     .children(
       h.button
         .class("review-agent-head fold-line")
@@ -431,7 +432,10 @@ const reviewBlock = (
             !at.again
               ? null
               : review.agentId === VERIFIER.id
-                ? verifyButton(h, "Check again")
+                ? verifyButton(
+                    h,
+                    review.state === "skipped" ? "Check that it works" : "Check again",
+                  )
                 : reviewButton(h, "Review again"),
             !unfolded || closed.length === 0
               ? null

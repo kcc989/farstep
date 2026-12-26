@@ -31,6 +31,8 @@ export const GitHubPull = Schema.Struct({
 
 export const GitHubCompare = Schema.Struct({
   html_url: Schema.String,
+  /** "ahead" when the second commit has all of the first one. */
+  status: Schema.optional(Schema.String),
   commits: Schema.Array(Schema.Struct({ sha: Schema.String })),
   files: Schema.optional(Schema.Array(GitHubFile)),
 });
@@ -95,6 +97,12 @@ export const ofCompare = (
     url: compare.html_url,
   };
 };
+
+/** Every path that these files touch: a moved one has two. */
+export const pathsOf = (files: ReadonlyArray<DiffFile>): ReadonlyArray<string> =>
+  files.flatMap((file) =>
+    file.previousPath === null ? [file.path] : [file.path, file.previousPath],
+  );
 
 /** A git ref inside a URL path: slashes stay, the rest is encoded. */
 export const refPath = (ref: string) => encodeURIComponent(ref).replaceAll("%2F", "/");

@@ -549,6 +549,9 @@ const CHECKS: Readonly<Record<CiState, AskFact>> = {
 const reviewFact = (review: Review, commit: string, now: number): AskFact => {
   const { agentName } = review;
 
+  if (review.failing === true && review.head === commit)
+    return fact(null, `${agentName}: ${reviewLabel(review, now)}`, "bad");
+
   if (isRunning(review, now)) return fact(null, `${agentName} still runs`);
 
   if (review.state === "running" || review.state === "failed")

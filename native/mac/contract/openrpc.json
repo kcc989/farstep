@@ -28524,6 +28524,9 @@
               "proofHead": {
                 "type": "string"
               },
+              "failing": {
+                "type": "boolean"
+              },
               "rounds": {
                 "anyOf": [
                   {
@@ -28983,6 +28986,9 @@
             },
             "proofHead": {
               "type": "string"
+            },
+            "failing": {
+              "type": "boolean"
             },
             "rounds": {
               "anyOf": [

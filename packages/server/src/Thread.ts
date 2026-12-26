@@ -178,7 +178,6 @@ import {
 } from "./lib/Props.ts";
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
-import * as CheckPlan from "./lib/CheckPlan.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
@@ -378,11 +377,16 @@ const Queued = Schema.Struct({
   replyTo: Schema.optionalKey(ReplyTo),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
+  /** Farstep's own news that the running agent gets like a waiting message. Its notice is shown. */
+  soon: Schema.optionalKey(Schema.Boolean),
   /** Sent again after its turn failed: what went ahead of it, and whether the agent had begun. */
   again: Schema.optionalKey(Schema.Struct({ prefix: Schema.String, began: Schema.Boolean })),
 });
 
 type Queued = typeof Queued.Type;
+
+/** Whether a message can go to an agent that is in the middle of a turn. */
+const mayJoin = ({ soon, waiting }: Queued) => waiting === true || soon === true;
 
 const Turn = Schema.Struct({
   requestId: Schema.String,
@@ -730,11 +734,6 @@ const SHOWN_KEY = "shown";
 
 /** What the verifier's change touches, read at the same time. */
 const FACTS_KEY = "change-facts";
-
-/** The verifier's check plan for its turn, and what came of it. */
-const PLAN_KEY = "check-plan";
-
-const NO_PLAN = "Your task asks for no check plan. Do the wide run, as your role says.";
 
 /** The key of a thread's provider session: a new key is a new session with no earlier turns. */
 const sessionKeyOf = (choice: ModelChoice, generation: number) =>
@@ -2158,20 +2157,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         .get(Acceptance.Facts, FACTS_KEY)
         .pipe(Effect.map(Option.getOrElse((): Acceptance.Facts => ({ skill: true, files: [] }))));
 
-      /** The check plan of the turn that runs, or null when its run tries none. */
-      const planOf = ({ context, turn }: Meta) =>
-        context?.review?.plan !== true || turn === null
-          ? Effect.succeed(null)
-          : kv
-              .get(CheckPlan.Kept, PLAN_KEY)
-              .pipe(
-                Effect.map((kept) =>
-                  Option.isSome(kept) && kept.value.run === turn.requestId
-                    ? kept.value
-                    : CheckPlan.fresh(turn.requestId),
-                ),
-              );
-
       /** Show a reviewer the commit of its turn. A workspace that started again shows it again. */
       const showReviewed = (started: boolean) =>
         Effect.gen(function* () {
@@ -3454,8 +3439,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
       /**
-       * Give the running agent the first message of the owner that waits, where its provider can
-       * take one between two steps. When it cannot, the message stays and is the next turn. News
+       * Give the running agent the first message that waits for it, where its provider can take one
+       * between two steps. When it cannot, the message stays and is the next turn. Other news
        * of Farstep that came before it does not hold it up. `now`: only this one, and at once.
        */
       const joinWaiting = (
@@ -3467,7 +3452,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const waits = yield* meta;
 
           const next = waits.queue.find(
-            ({ requestId, waiting }) => waiting === true && (now === null || requestId === now),
+            (item) => mayJoin(item) && (now === null || item.requestId === now),
           );
 
           if (session.join === undefined || next === undefined) return;
@@ -3503,7 +3488,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               joined: [...(after.turn.joined ?? []), next],
             },
           });
-          yield* showWaited(next);
+
+          if (next.waiting === true) yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
 
       /** Asks a worker for its report when its context is full, once in a turn. */
@@ -4109,7 +4095,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             while (true) {
               yield* Effect.sleep(OFFER_EVERY);
 
-              const next = (yield* meta).queue.find(({ waiting }) => waiting === true)?.requestId;
+              const next = (yield* meta).queue.find(mayJoin)?.requestId;
 
               // Our own agent has no open step while its turn waits for a command in the background.
               // Once the agent has it, the thread must know, also when the turn ends just then.
@@ -5319,6 +5305,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         text: string,
         shown: EntryDraft | null,
         first = false,
+        soon = false,
       ) =>
         Effect.gen(function* () {
           const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -5333,7 +5320,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (current.summary.state === "Resolved") return;
 
-          const item = { requestId, source, text };
+          const item = { requestId, source, text, ...(soon ? { soon } : undefined) };
 
           yield* saveMeta({
             ...current,
@@ -7385,13 +7372,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Queue what a review or a check of a page found. With no notice, the chat shows only the answer. */
-        ask: (requestId: string, text: string, notice: string | null) =>
+        ask: (requestId: string, text: string, notice: string | null, soon = false) =>
           enqueue(
             "review",
             requestId,
             text,
             notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+            false,
+            soon,
           ),
+
+        /** The same, but the turn that runs ends first. With no turn there is nothing to end. */
+        askInstead: (requestId: string, text: string, notice: string) =>
+          Effect.gen(function* () {
+            const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
+
+            // Asked again after a call that failed: the turn that runs can be the answer already.
+            if (seen === true || (yield* meta).turn === null) return;
+
+            yield* enqueue(
+              "review",
+              requestId,
+              text,
+              Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+              true,
+            );
+            yield* endTurn((now) => now.queue, false);
+            // The running agent must not take the message between the two steps.
+          }).pipe(Semaphore.withPermit(offering)),
 
         /** Tell the owner in the chat why it waits, when no turn runs. */
         waitForOwner: (reason: string, by: (typeof Stuck.Type)["by"]) =>
@@ -7859,6 +7867,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
+        /** The files that are not the same in two commits; null when its host cannot say. */
+        changedBetween: (repository: string, from: string, to: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            const pull = pullAt(
+              hostsFor("system", current),
+              changeIn(current, repository)?.url ?? null,
+            );
+
+            return pull === null ? null : yield* pull.host.changedFiles(pull.slug, from, to);
+          }).pipe(Effect.catch(() => Effect.succeed(null))),
+
         /**
          * Put a review's result on its pull request, as this thread's agent: its controls count.
          * Gives the comment's id, or null when there is none.
@@ -8119,37 +8140,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
           ),
 
-        /** Take the verifier's check plan. A string is why it was not taken. */
-        takePlan: (given: CheckPlan.Plan) =>
-          Effect.gen(function* () {
-            const current = yield* meta;
-            const kept = yield* planOf(current);
-
-            if (kept === null) return NO_PLAN;
-
-            const likely = yield* SystemOne.shows(SystemOne.runOn(ai), given.claims);
-            const step = CheckPlan.takePlan(kept, given, (yield* changeFacts).files, likely);
-
-            yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
-
-            return step.problem;
-          }),
-
-        takePlanResults: (given: CheckPlan.Results) =>
-          Effect.gen(function* () {
-            const kept = yield* planOf(yield* meta);
-
-            if (kept === null) return NO_PLAN;
-
-            const step = CheckPlan.takeResults(kept, given, Date.now());
-
-            yield* kv.put(CheckPlan.Kept, PLAN_KEY, step.kept);
-
-            return step.problem;
-          }),
-
         /** What the verifier must play, or why its result cannot be taken now. */
-        proofFor: (given: Acceptance.Submission) =>
+        proofFor: (
+          given:
+            | { readonly result: Acceptance.Submission }
+            | { readonly failure: typeof Acceptance.Failure.Type },
+        ) =>
           Effect.gen(function* () {
             const target = (yield* meta).context?.review;
 
@@ -8161,13 +8157,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               return proofRefused("The acceptance checks were not read yet.");
 
             const facts = yield* changeFacts;
-            const plan = yield* planOf(yield* meta);
 
             const problem =
-              (plan === null ? null : CheckPlan.proofProblem(plan, given)) ??
-              Acceptance.submissionProblem(saved.value, given, facts.files);
+              "failure" in given
+                ? Acceptance.failureProblem(saved.value, given.failure)
+                : Acceptance.submissionProblem(
+                    saved.value,
+                    given.result,
+                    facts.files,
+                    facts.since === undefined
+                      ? new Set()
+                      : Acceptance.stillPassed(saved.value, target.passed ?? []),
+                  );
 
             if (problem !== null) return proofRefused(problem);
+
+            // With an earlier result, only new work from elsewhere may leave the app off.
+            if (
+              target.passed !== undefined &&
+              "result" in given &&
+              Acceptance.isNotRun(given.result) &&
+              !Acceptance.onlyFromBase(facts)
+            )
+              return proofRefused(Acceptance.MUST_RUN);
 
             // Proof is about one commit, so that commit must be what is on the disk.
             const at = yield* Box.sh(
@@ -8182,8 +8194,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   repository: target.repository.slug,
                   /** The project does not say yet how to run it. */
                   newSkill: !facts.skill,
-                  /** The check plan that it played before, to compare. */
-                  plan: plan === null ? null : CheckPlan.playedOf(plan),
                 }
               : proofRefused(
                   `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,
@@ -8283,6 +8293,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return {
               task: first?.text ?? null,
               later: ReviewAgents.laterRequests(entries, first?.id),
+              shots: ReviewAgents.shotsIn(entries),
             };
           }),
 

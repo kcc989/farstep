@@ -1638,9 +1638,9 @@ interface TabsOf {
   readonly pane: "pulls" | "changes" | "browser" | "page" | null;
 }
 
-/** How a review stands: it works, it found a problem, or it is good. */
+/** How a review stands: it found a problem, also when it still works, it works, or it is good. */
 const reviewGlyph = (h: H, review: Review) => {
-  if (isRunning(review, Date.now())) return spinner(h, 13);
+  if (review.failing !== true && isRunning(review, Date.now())) return spinner(h, 13);
 
   const good = review.state === "done" && openProblems(review) === 0;
 

@@ -581,9 +581,9 @@ fn details_toggle(s: &State, p: &Palette, details: bool) -> El {
         .on_press(move |s: &mut State| on_side(s, right, |s| set_details(s, !details)))
 }
 
-/// How a review stands, on its tab: it works, it found a problem, or it is good (`reviewGlyph`).
+/// How a review stands, on its tab: it found a problem, also when it still works, it works, or it is good (`reviewGlyph`).
 fn review_glyph(s: &State, p: &Palette, review: &Review, ink: rune::Color) -> El {
-    if crate::reviews::is_running(review, s.now) {
+    if crate::reviews::is_running(review, s.now) && !crate::reviews::is_failing(review) {
         return spinner(13.0, p, ink);
     }
     match crate::reviews::open_problems(review) {

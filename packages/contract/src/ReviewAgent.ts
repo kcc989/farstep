@@ -198,6 +198,11 @@ export const Review = Schema.Struct({
   proof: Schema.optionalKey(Schema.Array(Proof)),
   /** The commit that `proof` is about; `head` can be newer. */
   proofHead: Schema.optionalKey(Schema.String),
+  /**
+   * This run saw a scenario fail before it gave its result, and `proof` is what failed so far. While
+   * it runs, it goes on with the others.
+   */
+  failing: Schema.optionalKey(Schema.Boolean),
   /** Times the findings went back to the thread. */
   rounds: Schema.Number,
   startedAt: Schema.Number,
@@ -284,6 +289,9 @@ export const proofState = (
 
 /** How a review stands, in the words that the change shows. */
 export const reviewLabel = (review: Review, now: number) => {
+  if (review.failing === true)
+    return `${failedProof(review).length} failed, ${isRunning(review, now) ? "still checking" : "the rest not checked"}`;
+
   if (review.agentId === VERIFIER.id && isRunning(review, now)) return "Running the app";
 
   if (isRunning(review, now)) return review.rounds === 0 ? "Reviewing" : "Checking the fix";
@@ -315,7 +323,7 @@ export const runOf = (review: Review, now: number): ReviewRun | null => {
     (review.proof ?? []).every((item) => item.result === "passed");
 
   // The findings and the proof of a run with no result are those of the run before it.
-  const failed = review.state === "done" && openProblems(review) > 0;
+  const failed = (review.state === "done" || review.failing === true) && openProblems(review) > 0;
 
   return {
     ...(review.change === undefined ? undefined : { change: review.change }),

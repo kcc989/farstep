@@ -2591,6 +2591,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : { ok: true as const, file: Share.attachmentOf(file, path) };
           });
 
+        /** The files of one scenario, stored. */
+        const shotsOf = (paths: ReadonlyArray<string> = []) =>
+          Effect.gen(function* () {
+            const shots: Array<Attachment> = [];
+
+            for (const path of paths) {
+              const shot = yield* storedFrom(path);
+
+              if (!shot.ok) return { ok: false as const, problem: shot.reason };
+
+              shots.push(shot.file);
+            }
+
+            return { ok: true as const, files: shots };
+          });
+
         const ownerTools: OwnerTools.Deps = {
           now: () => Date.now(),
           remind: (minutes, note) => stub.remind(minutes, note),
@@ -2617,7 +2633,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           setupNamed: (wanted) => project.setupNamed(wanted),
           saveDefaults: (next) => project.update(next),
           runNotes: project.runNotes(),
-          checkPlanTrial: project.checkPlanTrial(),
           saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
           learning: project.learning(),
           setLearning: (on) => project.setLearning(on),
@@ -2713,28 +2728,46 @@ export default class Api extends Cloudflare.Worker<Api>()(
             remember: (asked) => project.remember(threadId, asked),
             history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
-            submitPlan: (plan) => stub.takePlan(plan),
-            submitPlanResults: (results) => stub.takePlanResults(results),
-            submitProof: (given) =>
+            submitFailure: (given) =>
               Effect.gen(function* () {
-                const wanted = yield* stub.proofFor(given);
+                const wanted = yield* stub.proofFor({ failure: given });
 
                 if (!wanted.ok) return wanted.problem;
+
+                const shots = yield* shotsOf(given.files);
+
+                return !shots.ok
+                  ? shots.problem
+                  : yield* project.reviewFailed(
+                      threadId,
+                      Acceptance.proofOf(
+                        wanted.scenarios,
+                        { ...given, result: "failed" },
+                        shots.files,
+                      ),
+                    );
+              }),
+            submitProof: (given) =>
+              Effect.gen(function* () {
+                const wanted = yield* stub.proofFor({ result: given });
+
+                if (!wanted.ok) return wanted.problem;
+
+                if (Acceptance.isNotRun(given))
+                  return yield* project.submitReview(threadId, {
+                    summary: `${given.summary.trim()}\n\n${given.app_not_run ?? ""}`,
+                    findings: [],
+                    notRun: true,
+                  });
 
                 const proof: Array<Proof> = [];
 
                 for (const item of given.scenarios) {
-                  const shots: Array<Attachment> = [];
+                  const shots = yield* shotsOf(item.files);
 
-                  for (const path of item.files ?? []) {
-                    const shot = yield* storedFrom(path);
+                  if (!shots.ok) return shots.problem;
 
-                    if (!shot.ok) return shot.reason;
-
-                    shots.push(shot.file);
-                  }
-
-                  proof.push(Acceptance.proofOf(wanted.scenarios, item, shots));
+                  proof.push(Acceptance.proofOf(wanted.scenarios, item, shots.files));
                 }
 
                 const refused = yield* project.submitReview(threadId, {
@@ -2742,7 +2775,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   findings: [],
                   proof,
                   howToRun: given.how_to_run ?? "",
-                  plan: wanted.plan,
                 });
 
                 if (refused === null && wanted.newSkill && info.kind !== "conversation")

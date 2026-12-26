@@ -83,6 +83,8 @@ const FileDiff = Schema.Struct({
 const Compare = Schema.Struct({
   commit: Schema.NullOr(Schema.Struct({ id: Schema.String })),
   diffs: Schema.Array(FileDiff),
+  /** GitLab gave up before it had all files. */
+  compare_timeout: Schema.optional(Schema.Boolean),
   web_url: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
@@ -509,6 +511,17 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
         })),
       );
     },
+
+    changedFiles: (slug, from, to) =>
+      ask(
+        Compare,
+        "GET",
+        `${root(slug)}/repository/compare?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&straight=true`,
+      ).pipe(
+        Effect.map((found) =>
+          found.compare_timeout === true ? null : Diff.pathsOf(found.diffs.map(fileOf)),
+        ),
+      ),
 
     files: (slug, ref) =>
       pages(

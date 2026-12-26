@@ -34,6 +34,8 @@ Farstep also prepares a workspace for each project, with the code on the default
 
 With no setup script, Farstep installs what your lockfiles say, for npm, pnpm, Yarn, Bun, Cargo and uv. To turn that off, use a setup script that does nothing, such as `true`.
 
+If your project takes minutes to compile, add a script `.farstep/prebuild.sh` to your default branch that builds it. Farstep runs it after the setup, only when it makes this workspace, so no thread waits for it. New threads and the [Verifier](/use/review/) then build only what changed. The files that it makes must be ones that git ignores. It has the time until nine minutes after the start.
+
 Farstep makes a new one once a day while you start threads, and when a lockfile, the setup script or the repositories change. That uses a container for a few minutes.
 
 ## Environment variables

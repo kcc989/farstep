@@ -234,8 +234,9 @@ export const ofReview = (review: Review, author: ThreadSummary): EventDraft => {
   // A scenario that could not run proves nothing, so the change is not clear.
   const unproved = (review.proof ?? []).some((item) => item.result === "blocked");
 
+  // "skipped" comes here only from a verifier that read a small change and found nothing.
   const outcome =
-    review.state !== "done" || (open === 0 && unproved)
+    (review.state !== "done" && review.state !== "skipped") || (open === 0 && unproved)
       ? "no result"
       : open === 0
         ? "clear"

@@ -64,8 +64,14 @@ import { DEFAULT_SIZE, parseEnv, type WorkspaceSize } from "@farstep/contract/En
 import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences";
 import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
+import * as Diff from "./lib/Diff.ts";
 import * as Runs from "./lib/Runs.ts";
-import { type Finding, openProblems, type ReviewAgent } from "@farstep/contract/ReviewAgent";
+import {
+  type Finding,
+  openProblems,
+  type Proof,
+  type ReviewAgent,
+} from "@farstep/contract/ReviewAgent";
 import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
 import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import {
@@ -145,6 +151,7 @@ import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
+import * as Acceptance from "./lib/Acceptance.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
@@ -415,13 +422,14 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         );
 
     const filesOf = (id: ThreadId, repository: string) =>
-      Effect.map(
-        diffOf(id, repository),
-        (files) =>
-          files?.flatMap((file) =>
-            file.previousPath === null ? [file.path] : [file.path, file.previousPath],
-          ) ?? null,
-      );
+      Effect.map(diffOf(id, repository), (files) => (files === null ? null : Diff.pathsOf(files)));
+
+    /** The files that are not the same in two commits of a change; null when they cannot be read. */
+    const changedBetween = (id: ThreadId, repository: string, from: string, to: string) =>
+      threads
+        .getByName(id)
+        .changedBetween(repository, from, to)
+        .pipe(Effect.catchCause(() => Effect.succeed(null)));
 
     /** The checks of a commit, read by the thread that made it. Null: not now. */
     const checksAt = (id: ThreadId, repository: string, commit: string) =>
@@ -1887,7 +1895,8 @@ This project is shared, so it has no general memory: use only the project scope,
             ),
           ),
         stop: (reviewer) => threads.getByName(reviewer).stop(null).pipe(Effect.asVoid),
-        ask: (id, requestId, text, notice) => threads.getByName(id).ask(requestId, text, notice),
+        ask: (id, requestId, text, notice, soon) =>
+          threads.getByName(id).ask(requestId, text, notice, soon),
         waitForOwner: (id, reason) => threads.getByName(id).waitForOwner(reason, "review"),
         noProblems: (id) => threads.getByName(id).noProblems(),
         tell: (reviewer, text, shots) =>
@@ -1901,6 +1910,7 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         askedOf: (id) => threads.getByName(id).requests(),
         filesOf,
+        changedBetween,
         finished: (review) =>
           kv.get(ThreadSummary, `thread:${review.threadId}`).pipe(
             Effect.flatMap(
@@ -1933,14 +1943,14 @@ This project is shared, so it has no general memory: use only the project scope,
               }),
             ),
           ),
-        trialOver: (text) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-
-            yield* threads
-              .getByName(project.orchestratorId)
-              .wake("thread", "check-plan-trial", text, null, yield* contextFor("orchestrator"));
-          }),
+        hurry: (reviewer, requestId) =>
+          threads
+            .getByName(reviewer)
+            .askInstead(requestId, Acceptance.hurryText, Acceptance.HURRY_NOTICE),
+        needsProof: (repository) =>
+          merges
+            .ruleOf(repository)
+            .pipe(Effect.map((rule) => rule.mode === "auto" && rule.needsProof)),
         erase: (reviewer) => threads.getByName(reviewer).erase(),
         later: (id) =>
           reviewTick.schedule(id, { after: 0, payload: { threadId: id } }).pipe(Effect.orDie),
@@ -3836,15 +3846,15 @@ This project is shared, so it has no general memory: use only the project scope,
         submitReview: (reviewer: string, result: ReviewAgents.Result) =>
           reviews.submit(reviewer, result),
 
+        /** The verifier saw a scenario fail, and its run goes on. */
+        reviewFailed: (reviewer: string, proof: Proof) => reviews.failed(reviewer, proof),
+
         reviewAgents: () => reviews.agents,
 
         saveReviewAgent: (agent: ReviewAgent) =>
           Effect.andThen(steered(SUBJECTS.reviewAgent(agent.name)), reviews.saveAgent(agent)),
 
         runNotes: () => reviews.runNotes,
-
-        /** How the trial of the Verifier's check plan stands; empty before its first change. */
-        checkPlanTrial: () => reviews.trial,
 
         saveRunNotes: (repository: string, text: string) =>
           Effect.andThen(steered(SUBJECTS.runNotes), reviews.saveRunNotes(repository, text)),
