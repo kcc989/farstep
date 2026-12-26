@@ -37,7 +37,7 @@ const Reminder = Schema.Struct({ id: Schema.String, note: Schema.String });
 const Watch = Schema.Struct({
   change: Schema.String,
   since: Schema.Number,
-  /** Farstep follows it, the agent did not ask: only a failure wakes the thread. */
+  /** From before auto-fix was on for every thread: Farstep followed it, the agent did not ask. */
   quiet: Schema.optional(Schema.Boolean),
 });
 
@@ -180,25 +180,6 @@ export const make = (deps: Deps) => {
       if (item.quiet !== true) yield* kv.remove(key);
   }).pipe(Effect.orDie);
 
-  /**
-   * Follow the checks of a commit that the agent handed in, so that it need not wait for them.
-   * Each commit once: an agent that leaves a failure as it is must not hear of it for ever.
-   */
-  const follow = (change: string, commit: string) =>
-    Effect.gen(function* () {
-      const key = `ci:${change}`;
-      const handedIn = `followed:${change}`;
-
-      if (Option.getOrNull(yield* kv.get(Schema.String, handedIn)) === commit) return;
-
-      yield* kv.put(Schema.String, handedIn, commit);
-
-      if (Option.isSome(yield* kv.get(Watch, key))) return;
-
-      yield* kv.put(Watch, key, { change, since: deps.now(), quiet: true });
-      yield* deps.startCi;
-    }).pipe(Effect.orDie);
-
   /** Wait for the result of a thread that this one starts. A string is why it cannot. */
   const awaitThread = (threadId: string) =>
     Effect.gen(function* () {
@@ -226,6 +207,11 @@ export const make = (deps: Deps) => {
   /** Look at each change this thread waits for; the ones that ended wake it. */
   const lookAtCi = Effect.gen(function* () {
     for (const [key, item] of yield* kv.list(Watch, "ci:")) {
+      if (item.quiet === true) {
+        yield* kv.remove(key);
+        continue;
+      }
+
       const ci = yield* deps.ciNow(item.change);
       const waited = deps.now() - item.since;
       const late = waited > WATCH_MS;
@@ -244,15 +230,10 @@ export const make = (deps: Deps) => {
         continue;
       }
 
-      if (item.quiet === true && (ci?.state !== "failure" || (yield* count) !== null)) {
-        yield* kv.remove(key);
-        continue;
-      }
-
       yield* deps.enqueue(
         "checks",
         `ci:${item.change}:${item.since}`,
-        `${item.quiet === true ? "A check of your change failed. Fix the cause and report again. If you still need something from the owner, say it again in that report." : ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
+        `${ended ? "The CI you waited for ended." : "The CI you waited for has not ended after three hours."}\n\n${ci?.text ?? `The checks of ${item.change} could not be read.`}${ci?.state === "failure" ? "\n\nRead the failed check with ci_log." : ""}`,
         notice(
           `CI of ${item.change}: ${ended ? (ci.state === "none" ? "no checks" : ci.state === "success" ? "passed" : "failed") : "no result after three hours"}.`,
         ),
@@ -369,7 +350,6 @@ export const make = (deps: Deps) => {
     watch,
     watching,
     unwatch,
-    follow,
     lookAtCi,
     awaitThread,
     awaited,

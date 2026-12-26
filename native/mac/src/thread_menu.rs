@@ -10,8 +10,8 @@ use crate::app::{Route, State, Update, open_share_of, report};
 use crate::beside::on_side;
 use crate::generated::contract::{
     DeleteThread, DeleteThreadPayload, HideAttachments, HideAttachmentsPayload, Num, RemindThread, RemindThreadPayload,
-    RenameThread, RenameThreadPayload, ResolveThread, ResolveThreadPayload, StarThread, StarThreadPayload,
-    ThreadReminder, ThreadState, ThreadSummary, WarmThread, WarmThreadPayload,
+    RenameThread, RenameThreadPayload, ResolveThread, ResolveThreadPayload, SetAutoFix, SetAutoFixPayload, StarThread,
+    StarThreadPayload, ThreadReminder, ThreadState, ThreadSummary, WarmThread, WarmThreadPayload,
 };
 use crate::model_menu::Mark;
 use crate::rpc::{Client, RpcError};
@@ -192,6 +192,26 @@ fn change(
     }
     let route = s.route.clone();
     report(s, failure, move |client| call(client).map(|()| Some(Update::Open(route))).map_err(drop));
+}
+
+/// Whether a thread fixes failing CI and review comments by itself: yes, until the owner says no.
+pub fn auto_fixes(thread: &ThreadSummary) -> bool {
+    thread.auto_fix != Some(false)
+}
+
+/// The switch on the card of a pull request.
+pub fn set_auto_fix(s: &mut State, thread_id: String, on: bool) {
+    if let Some(thread) = s.data.thread.as_mut().filter(|thread| thread.id == thread_id) {
+        thread.auto_fix = Some(on);
+    }
+    let payload = SetAutoFixPayload { thread_id: thread_id.clone(), on };
+    change(
+        s,
+        &thread_id,
+        "Could not change auto-fix. Try again.",
+        |thread| thread.auto_fix = Some(on),
+        move |client| client.call::<SetAutoFix>(&payload).map(drop),
+    );
 }
 
 /// Sets the reminder, or takes it away.

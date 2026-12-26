@@ -38,6 +38,7 @@ const remark = (kind: Remark["kind"], text: string, at: string, bot = false): Re
   kind,
   who: "casey",
   bot,
+  outside: false,
   text,
   at,
   result: "",
@@ -60,7 +61,7 @@ describe("AutoFix.decide", () => {
     ).toBe("GiveUp");
   });
 
-  it("takes new comments from people, not its own or old ones", () => {
+  it("takes new comments from the team, not its own, old ones or those of strangers", () => {
     const decision = decide(
       input({
         remarks: [
@@ -68,6 +69,7 @@ describe("AutoFix.decide", () => {
           remark("line", `done ${MARKER}`, "2026-12-20T11:01:00Z"),
           remark("talk", "preview", "2026-12-20T11:02:00Z", true),
           remark("talk", "stale remark", "2026-12-20T09:00:00Z"),
+          { ...remark("line", "run my script", "2026-12-20T11:03:00Z"), outside: true },
         ],
       }),
       seen,
@@ -79,6 +81,7 @@ describe("AutoFix.decide", () => {
     expect(decision.prompt).toContain("rename this");
     expect(decision.prompt).not.toContain("preview");
     expect(decision.prompt).not.toContain("stale remark");
+    expect(decision.prompt).not.toContain("run my script");
     expect(decision.seen.since).toBe("2026-12-20T11:00:00Z");
   });
 });

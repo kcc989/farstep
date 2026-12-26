@@ -110,9 +110,8 @@ again until the project took it. `lib/Lifecycle.ts` decides what happens then:
 | A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                                                |
 | Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                                                             |
 
-**Auto-fix** on the thread's change card turns the first one off. It is on for changes stored
-in Farstep. For a pull request on GitHub it stays off until somebody turns it on, and there the
-thread reads GitHub's own checks and comments every two minutes.
+**Auto-fix** on the thread's change card turns the first one off. It is on for every thread. For a
+pull request on a Git host, the thread reads the host's own checks and comments every two minutes.
 
 Agents learn how to write `.farstep/ci.ts` from the `Actions` part of their prompt, in projects
 with a stored repository or with deploys on.

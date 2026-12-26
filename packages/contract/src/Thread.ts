@@ -338,7 +338,7 @@ export const ThreadSummary = Schema.Struct({
   updatedAt: Schema.Number,
   /**
    * Auto-fix: the thread fixes failing CI and answers review comments on its pull request.
-   * Missing: see `autoFixes`.
+   * Missing: it is on (`autoFixes`).
    */
   autoFix: Schema.optionalKey(Schema.Boolean),
   /** Pinned threads sort first in lists. */
@@ -479,15 +479,8 @@ export const withChanges = (
   return { ...summary, change };
 };
 
-/**
- * Whether auto-fix is on. With only changes stored in Farstep it is on until the owner turns
- * it off; with a pull request it is off until they turn it on.
- */
-export const autoFixes = (summary: Changed & Pick<ThreadSummary, "autoFix">) => {
-  const changes = changesOf(summary);
-
-  return summary.autoFix ?? (changes.length > 0 && changes.every((change) => change.url === null));
-};
+/** Whether auto-fix is on: for every thread, until the owner turns it off there. */
+export const autoFixes = (summary: Pick<ThreadSummary, "autoFix">) => summary.autoFix ?? true;
 
 /** The Notice a turn shows when it picks up again after its container stopped. */
 export const RESUMED_NOTICE = "The workspace restarted, and the agent went on with its work.";

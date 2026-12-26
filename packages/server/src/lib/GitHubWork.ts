@@ -57,6 +57,12 @@ export const ask = <S extends Schema.Top>(
     );
   });
 
+const TEAM = ["OWNER", "MEMBER", "COLLABORATOR"];
+
+/** What GitHub says of an author in a repository. When it says nothing, it is not known to be the team. */
+export const isTeam = (association: string | undefined) =>
+  association !== undefined && TEAM.includes(association);
+
 export const repoPath = (slug: string) =>
   `/repos/${slug.split("/").map(encodeURIComponent).join("/")}`;
 

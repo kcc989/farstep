@@ -4,17 +4,18 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
+use super::controls::switch;
 use super::merging::{Actions, allowed, card_actions};
 use super::parts::{elevate, icon, label};
 use super::reviews;
 use crate::app::{State, ago};
 use crate::changes;
-use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{CheckState, MergeRecordAfter, ThreadChange, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reviews::CHECKS;
 use crate::theme::sans;
+use crate::thread_menu::{auto_fixes, set_auto_fix};
 
 /// What these changes are called: only a Git host has pull requests (`pullsName`).
 pub fn name<'a>(all: impl Iterator<Item = &'a ThreadChange>) -> String {
@@ -30,7 +31,7 @@ pub fn view(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let cards = changes.iter().map(|change| card(s, p, thread, change, alone));
     // With several, the merge is of all of them.
     let all = (!alone && changes::has_open(thread)).then(|| {
-        let auto = auto_fix_row(p, thread.auto_fix == Some(true));
+        let auto = auto_fix_row(s, p, thread);
         surface(p).child(auto).children(card_actions(s, p, thread, Actions::Merge))
     });
     let earlier = changes::earlier_of(thread);
@@ -142,7 +143,7 @@ fn card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
         .children(check_list(s, p, change, &checks))
         .children(reviews::findings(s, p, thread, change))
         .children(super::explain::on_card(s, p, thread, &change.repository))
-        .children(auto.then(|| auto_fix_row(p, thread.auto_fix == Some(true))))
+        .children(auto.then(|| auto_fix_row(s, p, thread)))
         .children(change.url.as_ref().map(|url| host_link(s, p, url)));
     elevate(card, p.e1)
 }
@@ -215,15 +216,14 @@ fn check_list(s: &State, p: &Palette, change: &ThreadChange, checks: &[CheckLine
     Some(reviews::part(p).child(head).children((bad || unfolded).then(|| check_rows(p, shown))))
 }
 
-/// `.switch-knob`'s `0 1px 2px rgb(0 0 0 / 0.2)`.
-const KNOB: &[Shadow] =
-    &[Shadow { x: 0.0, y: 1.0, blur: 2.0, spread: 0.0, color: Rgba::hex(0x000000, 0.2), inset: false }];
-
 /// `.pr-autofix`: whether the thread fixes failing CI and review comments by itself.
-fn auto_fix_row(p: &Palette, on: bool) -> El {
-    let knob = elevate(el().size(16.0, 16.0).radius(tokens::RADIUS_PILL).fill(p.sheet.c()), KNOB)
-        .absolute(if on { 17.0 } else { 3.0 }, 3.0);
-    let track = if on { p.ink.c() } else { p.track.c() };
+fn auto_fix_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
+    let on = auto_fixes(thread);
+    let id = thread.id.clone();
+    let right = s.right;
+    let flip = switch(p, on).key(s.at("auto-fix")).label("Auto-fix").on_press(move |s: &mut State| {
+        crate::beside::on_side(s, right, |s| set_auto_fix(s, id.clone(), !on));
+    });
     row()
         .pt(10.0)
         .gap(12.0)
@@ -236,5 +236,5 @@ fn auto_fix_row(p: &Palette, on: bool) -> El {
             sans(tokens::TYPE_META, 18.75, 400.0),
             p.ink3.c(),
         )))
-        .child(el().size(36.0, 22.0).radius(tokens::RADIUS_PILL).fill(track).child(knob))
+        .child(flip)
 }

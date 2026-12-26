@@ -83,6 +83,14 @@ const READ = "GET /merge_requests/7";
 
 const status = (name: string, state: string, more = {}) => ({ name, status: state, ...more });
 
+const note = (id: number, username: string) => ({
+  id,
+  body: "Rename this",
+  author: { id, username },
+  created_at: "2026-12-20T11:00:00Z",
+  system: false,
+});
+
 describe("GitLab", () => {
   it("merges the reviewed commit, and says squash only when the project chose", async () => {
     const auto = lab({
@@ -138,6 +146,18 @@ describe("GitLab", () => {
 
     await run(rests.host.notLater("group/app", 7));
     expect(rests.asked.map(({ at }) => at)).toEqual([READ]);
+  });
+
+  it("tells the comments of members from those of strangers", async () => {
+    const { host } = lab({
+      "GET /merge_requests/7/notes": [[200, [note(2, "stranger"), note(1, "robin")]]],
+      "GET /members/all/1": [[200, { id: 1 }]],
+    });
+
+    expect(await run(host.remarks("group/app", 7, "2026-12-20T10:00:00Z"))).toMatchObject([
+      { who: "robin", outside: false },
+      { who: "stranger", outside: true },
+    ]);
   });
 
   it("reads jobs and other services as checks, and a job that may fail as neutral", async () => {

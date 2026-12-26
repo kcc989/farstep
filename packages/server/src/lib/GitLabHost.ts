@@ -20,6 +20,7 @@ import type * as GitHubWork from "./GitHubWork.ts";
  */
 
 const Person = Schema.Struct({
+  id: Schema.optional(Schema.Number),
   username: Schema.String,
   bot: Schema.optional(Schema.Boolean),
 });
@@ -205,10 +206,14 @@ const REVIEWS: ReadonlyArray<readonly [RegExp, string]> = [
   [/^requested changes/, "changes_requested"],
 ];
 
-const remarksOf = (note: typeof Note.Type): ReadonlyArray<Remark> => {
+const remarksOf = (
+  note: typeof Note.Type,
+  team: ReadonlySet<number | undefined>,
+): ReadonlyArray<Remark> => {
   const base = {
     who: note.author?.username ?? "someone",
     bot: note.author?.bot === true,
+    outside: !team.has(note.author?.id),
     at: note.created_at,
     result: "",
     path: "",
@@ -438,12 +443,35 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
       }).pipe(Effect.map((made) => ({ url: made.web_url }))),
 
     // The newest ones first: GitLab cannot leave out the older ones by itself.
-    remarks: (slug, number, _since) =>
-      ask(
-        Schema.Array(Note),
-        "GET",
-        `${at(slug, number)}/notes?order_by=created_at&sort=desc&per_page=${PAGE}`,
-      ).pipe(Effect.map((notes) => notes.toReversed().flatMap(remarksOf))),
+    remarks: (slug, number, since) =>
+      Effect.gen(function* () {
+        const notes = yield* ask(
+          Schema.Array(Note),
+          "GET",
+          `${at(slug, number)}/notes?order_by=created_at&sort=desc&per_page=${PAGE}`,
+        );
+
+        const after = since === null ? 0 : Date.parse(since);
+
+        const authors = new Set(
+          notes.flatMap(({ author, created_at, system }) =>
+            system || author?.id === undefined || Date.parse(created_at) <= after
+              ? []
+              : [author.id],
+          ),
+        );
+
+        const team = yield* Effect.filter(
+          [...authors],
+          (id) =>
+            call("GET", `${root(slug)}/members/all/${id}`, null).pipe(
+              Effect.map(({ status }) => status === 200),
+            ),
+          { concurrency: 4 },
+        );
+
+        return notes.toReversed().flatMap((note) => remarksOf(note, new Set(team)));
+      }),
 
     remark: (slug, number, text) =>
       ask(Schema.Struct({ id: Schema.Number }), "POST", `${at(slug, number)}/notes`, {
