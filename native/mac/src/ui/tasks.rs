@@ -13,7 +13,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
-use crate::web::{duration, steps_summary};
+use crate::web::{duration, one_line, steps_summary};
 
 fn card(p: &Palette) -> El {
     elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.control)
@@ -198,7 +198,7 @@ fn background_list(s: &State, p: &Palette) -> Option<El> {
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
-            .child(label(&task.title, ui, p.ink.c()).w_full().truncate())
+            .child(label(one_line(&task.title), ui, p.ink.c()).w_full().truncate())
             .child(label(about, meta, p.ink3.c()).w_full().truncate());
         row()
             .w_full()
@@ -250,11 +250,10 @@ fn status(s: &State, p: &Palette) -> Option<El> {
     Some(row().w_full().mb(8.0).gap(8.0).items_end().justify_center().children(tasks).children(chip))
 }
 
-/// `room`: a thread can open beside the chat.
-pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
+pub fn over_composer(s: &State, p: &Palette) -> Vec<El> {
     let in_line = task_list(s, p).is_none() && chips(s, p).is_some();
     let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
-    [jump, super::auto_notice::card(s, p), super::principles::offer(s, p, room), background_list(s, p), status(s, p)]
+    [jump, super::auto_notice::card(s, p), super::principles::offer(s, p), background_list(s, p), status(s, p)]
         .into_iter()
         .flatten()
         .collect()

@@ -1,5 +1,7 @@
 import type { AskCard } from "@farstep/contract/Ask";
 import {
+  GRANT_TOOL,
+  type MergeGrant,
   type MergeRule,
   mergeRuleOf,
   mergeRuleProblem,
@@ -685,6 +687,8 @@ export const askDefaults = (
   };
 };
 
+const isAuto = ({ mode }: MergeRule) => mode === "auto";
+
 /** What the project has now. */
 export interface Now {
   readonly defaults: Defaults;
@@ -704,10 +708,42 @@ const describeReviewer = (agent: ReviewAgent) =>
     `instructions: ${agent.instructions}`,
   ].join("; ");
 
+const rulesText = (rules: MergeRules) =>
+  `${mergeRuleText(rules.project, Infinity, true)}${Object.entries(rules.repositories)
+    .map(([slug, rule]) => `\n${slug} has its own rule: ${mergeRuleText(rule, Infinity, true)}`)
+    .join("")}`;
+
+/** That changes merge now whatever the rule says. */
+export const grantText = ({ allPaths, until }: Pick<MergeGrant, "until" | "allPaths">) =>
+  `Until ${new Date(until).toISOString()} finished changes still merge without a question${allPaths ? ", also when the rule asks because of their files" : ""}, because the owner allowed that for a time. When they want that to stop, also for one change that they want to look at first, call ${GRANT_TOOL} with end.`;
+
+/** The key of the section below in the prompt of the threads and the project chat. */
+export const MERGES_SECTION = "merges";
+
+/** What allows a merge now, for the prompt: an agent does not look for a permission it never heard of. */
+export const mergesPrompt = (rules: MergeRules, grant: MergeGrant | null) => {
+  const byItself =
+    grant !== null || [rules.project, ...Object.values(rules.repositories)].some(isAuto);
+
+  const { askPaths } = rules.project;
+
+  return [
+    "# Merges",
+    rulesText(rules),
+    ...(grant === null ? [] : [grantText(grant)]),
+    ...(grant === null || grant.allPaths || askPaths.length === 0
+      ? []
+      : [`A change of one of these files still needs their yes: ${askPaths.join(", ")}.`]),
+    ...(byItself
+      ? [
+          "A change that may merge without a question waits only for its thread to report done, its checks and its reviews. Do not ask the owner for a yes to it, or say that it waits for one. `change_read` says what holds for one change.",
+        ]
+      : []),
+  ].join("\n");
+};
+
 const describeMerges = ({ mergeMethod, rules }: Now): ReadonlyArray<string> => [
-  `Merges: ${mergeRuleText(rules.project, Infinity)}${Object.entries(rules.repositories)
-    .map(([slug, rule]) => `\n${slug} has its own rule: ${mergeRuleText(rule, Infinity)}`)
-    .join("")}`,
+  `Merges: ${rulesText(rules)}`,
   `Merge method: ${METHODS[mergeMethod]}`,
 ];
 

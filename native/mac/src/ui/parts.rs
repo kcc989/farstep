@@ -335,8 +335,7 @@ pub fn link(element: El, route: Route) -> El {
     element.on_press(move |s: &mut State| go(s, route.clone()))
 }
 
-/// A press that goes from a thread to one of its reviewers, or back, on the side that shows it
-/// (`threadHere`).
+/// A press that goes from a thread to one of its reviewers, or back, on the side that shows it.
 pub fn step_link(element: El, s: &State, project_id: &str, thread_id: &str) -> El {
     let (right, project_id, thread_id) = (s.right, project_id.to_owned(), thread_id.to_owned());
     element.on_press(move |s: &mut State| crate::beside::step(s, right, project_id.clone(), thread_id.clone()))

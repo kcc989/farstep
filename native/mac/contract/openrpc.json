@@ -7777,6 +7777,21 @@
                   "unread": {
                     "type": "boolean"
                   },
+                  "unreadAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
                   "dismissed": {
                     "type": "object",
                     "properties": {
@@ -7929,6 +7944,17 @@
             "workingProjects"
           ],
           "additionalProperties": false
+        }
+      }
+    },
+    {
+      "name": "ReadAllThreads",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
         }
       }
     },
@@ -8485,6 +8511,21 @@
                       },
                       "unread": {
                         "type": "boolean"
+                      },
+                      "unreadAt": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
                       },
                       "dismissed": {
                         "type": "object",

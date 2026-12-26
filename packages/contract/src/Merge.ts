@@ -88,9 +88,12 @@ const filesOf = (paths: ReadonlyArray<string>, most: number) => {
   return more > 0 ? `${paths.slice(0, most).join(", ")} and ${more} more` : paths.join(", ");
 };
 
-/** What a rule does, in the words that the apps, the cards and the agents show. `most`: files to name. */
-export const mergeRuleText = (rule: MergeRule, most = 3): string => {
-  if (rule.mode === "ask") return "You say yes to each merge.";
+/**
+ * What a rule does, in the words that the apps and the cards show. `most`: files to name.
+ * `toAgent`: an agent reads it, for whom "you" is not the owner.
+ */
+export const mergeRuleText = (rule: MergeRule, most = 3, toAgent = false): string => {
+  if (rule.mode === "ask") return `${toAgent ? "The owner says" : "You say"} yes to each merge.`;
 
   const asks = [
     ...(rule.needsChecks ? ["has no checks"] : []),
@@ -102,7 +105,9 @@ export const mergeRuleText = (rule: MergeRule, most = 3): string => {
   const does =
     "A change merges by itself when its thread is done, its checks passed and no review has an open high finding.";
 
-  return asks.length === 0 ? does : `${does} It still asks you when it ${asks.join(", or ")}.`;
+  return asks.length === 0
+    ? does
+    : `${does} It still asks ${toAgent ? "the owner" : "you"} when it ${asks.join(", or ")}.`;
 };
 
 /** Until `until`, finished changes merge without a question. */

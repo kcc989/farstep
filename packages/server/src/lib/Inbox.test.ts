@@ -61,7 +61,9 @@ it("shows each unread answer once, also of a thread with a change or one that is
 
   const list = items([project]);
 
-  expect(list.map((item) => [item.threadId, item.unread])).toEqual([["review", true]]);
+  expect(list.map((item) => [item.threadId, item.unread, item.unreadAt])).toEqual([
+    ["review", true, 4],
+  ]);
   expect(Inbox.unreadOf([project], list).map((one) => one.threadId)).toEqual(["merged", "answer"]);
 });
 

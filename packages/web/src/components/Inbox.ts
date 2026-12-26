@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { ContextMenu, type ContextMenuParts } from "effect/ui/kit";
 import {
   AnswerApproval,
   AnswerBrokenMerge,
@@ -18,6 +19,7 @@ import {
   ListInboxHistory,
   ListProjects,
   QueueMerge,
+  ReadAllThreads,
   ReadThread,
   RemindThread,
   ResumeThread,
@@ -28,6 +30,7 @@ import { factRows } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
+import { OpenWindow } from "../ui/ThreadMenu.ts";
 import { ago, unreadDot } from "../ui/View.ts";
 
 /** What needs the person, of all projects. An item goes away when nothing waits for them any more. */
@@ -36,7 +39,6 @@ import { ago, unreadDot } from "../ui/View.ts";
 const Item = { id: Schema.String, version: Schema.String };
 
 const InboxMessage = UiSchema.TaggedEnum({
-  Opened: { projectId: Schema.String, threadId: Schema.String, changes: Schema.Boolean },
   Answered: { ...Item, threadId: Schema.String, inputId: Schema.String, answer: Schema.String },
   Decided: {
     ...Item,
@@ -60,6 +62,10 @@ const InboxMessage = UiSchema.TaggedEnum({
   TriedAgain: { ...Item, threadId: Schema.String },
   FinishedReminder: { ...Item, threadId: Schema.String },
   MarkedRead: { ...Item, threadId: Schema.String, at: Schema.Number },
+  MarkedAllRead: { listed: Schema.Array(Schema.Struct(Item)) },
+  OpenedMenu: { id: Schema.String },
+  ClosedMenu: {},
+  ClickedWindow: { projectId: Schema.String, threadId: Schema.String },
   ClickedLater: { ...Item, later: Schema.Boolean },
   Dismissed: Item,
   PickedTab: { tab: Schema.Literals(["open", "history"]) },
@@ -69,27 +75,24 @@ const InboxMessage = UiSchema.TaggedEnum({
   Failed: { id: Schema.String, error: Schema.String },
 });
 
-const InboxEvents = UiSchema.TaggedEnum({
-  /** Show this thread beside the list. */
-  Beside: { projectId: Schema.String, threadId: Schema.String, changes: Schema.Boolean },
-});
-
 type Msg = typeof InboxMessage.Type;
 
 type H = Html.H<Msg>;
+
+/** What `error` and `answered` know "Mark all as read" by. */
+const ALL_READ = "unread:";
 
 const Answer = Schema.Struct({ ...Item, at: Schema.Number });
 
 /** An answer takes a moment to reach the thread. Until then the item must not come back. */
 const ANSWER_MS = 30_000;
 
-const failure = (error: Error) =>
-  error instanceof Invalid ? error.message : "Could not send the answer. Try again.";
+const failure = (error: Error, words: string) => (error instanceof Invalid ? error.message : words);
 
-const settled = (id: string) =>
+const settled = (id: string, words = "Could not send the answer. Try again.") =>
   Command.match({
     onSuccess: () => InboxMessage.Saved(),
-    onFailure: (error: Error) => InboxMessage.Failed({ id, error: failure(error) }),
+    onFailure: (error: Error) => InboxMessage.Failed({ id, error: failure(error, words) }),
   });
 
 const button = (h: H, label: string, message: Msg, says = "") =>
@@ -115,30 +118,12 @@ const hrefOf = (item: InboxItem) => {
   return item.url ?? AppRoute.Projects.href();
 };
 
-/** Beside the list where there is room; else the link works as any other. */
-const opensThread =
-  (projectId: string, threadId: string, changes = false) =>
-  (press: Html.PointerPayload) =>
-    press.meta ||
-    press.ctrl ||
-    press.shift ||
-    press.alt ||
-    !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
-      ? undefined
-      : InboxMessage.Opened({ projectId, threadId, changes });
-
-const opens = (item: InboxItem, changes = false) =>
-  item.threadId === null || item.kind === "signin" || item.kind === "edit"
-    ? () => undefined
-    : opensThread(item.projectId, item.threadId, changes);
-
-/** The thread can be open beside the list already: then a press goes to its end, or to its diff. */
+/** A press opens the thread in its project, at its end or with its diff. */
 const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
   h.a
     .key(changes ? "changes" : "open")
     .class("button button-small")
     .attr("href", changes ? `${hrefOf(item)}${CHANGES_HASH}` : hrefOf(item))
-    .on("click", opens(item, changes), { preventDefault: true })
     .children(label);
 
 /** The answers to a call from a server that did not write them. */
@@ -309,6 +294,81 @@ const lead = (h: H, item: Pick<InboxItem, "kind"> | null, project: Project | und
 const pastHref = (item: InboxItem) =>
   item.threadId === null ? hrefOf(item) : threadHref(item, item.threadId);
 
+/** An unread answer goes from the list at once too, when the person marks it. */
+const unreadKey = ({ at, threadId }: { readonly at: number; readonly threadId: string }) => ({
+  id: `${ALL_READ}${threadId}`,
+  version: String(at),
+});
+
+/** The unread answer of an item, if it has one. An older deployment does not say when it came. */
+const unreadOf = ({ threadId, unread, unreadAt }: InboxItem) =>
+  unread === true && unreadAt !== undefined && threadId !== null
+    ? { threadId, at: unreadAt }
+    : null;
+
+/** The menu of a row: a right click, the Menu key, or a long press opens it. */
+interface MenuRow {
+  readonly value: string;
+  readonly label: string;
+  readonly message: Msg;
+}
+
+const windowRow = (projectId: string, threadId: string): MenuRow => ({
+  value: "window",
+  label: "Open in new window",
+  message: InboxMessage.ClickedWindow({ projectId, threadId }),
+});
+
+const readRow = (unread: { readonly at: number; readonly threadId: string }): MenuRow => ({
+  value: "read",
+  label: "Mark as read",
+  message: InboxMessage.MarkedRead({ ...unreadKey(unread), ...unread }),
+});
+
+const itemMenu = (item: InboxItem): ReadonlyArray<MenuRow> => {
+  const { id, projectId, threadId, version } = item;
+  const unread = unreadOf(item);
+
+  return [
+    ...(threadId === null || item.kind === "signin" ? [] : [windowRow(projectId, threadId)]),
+    ...(unread === null ? [] : [readRow(unread)]),
+    {
+      value: "later",
+      label: item.later ? "Put back" : "Later",
+      message: InboxMessage.ClickedLater({ id, version, later: !item.later }),
+    },
+    // As in `putAway`.
+    ...(item.later || item.kind === "edit"
+      ? []
+      : [{ value: "dismiss", label: "Dismiss", message: InboxMessage.Dismissed({ id, version }) }]),
+  ];
+};
+
+const ROW_ID = "inbox-row-";
+
+const menuPanel = (h: H, menu: ContextMenuParts, rows: ReadonlyArray<MenuRow>) => [
+  menu.backdrop(h.div).class("dropdown-scrim"),
+  menu
+    .positioner(h.div)
+    .class("dropdown-layer")
+    .children(
+      menu
+        .popup(h.div)
+        .class("dropdown-panel thread-context-menu")
+        .children(
+          menu.mounted
+            ? rows.map(({ label, value }) =>
+                menu
+                  .item({ element: h.div, value })
+                  .key(value)
+                  .class("model-menu-row dropdown-row")
+                  .children(h.span.class("model-menu-name").children(label)),
+              )
+            : null,
+        ),
+    ),
+];
+
 /** Out of the list with no answer. */
 const putAway = (h: H, item: InboxItem) => {
   const { id, version } = item;
@@ -349,7 +409,8 @@ const row = (
   h: H,
   item: InboxItem,
   project: Project | undefined,
-  shown: { readonly open: boolean; readonly error: string | null; readonly now: number },
+  menu: ContextMenuParts,
+  shown: { readonly unread: boolean; readonly error: string | null; readonly now: number },
 ) => {
   const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
   const actions = item.later && item.dismissed === undefined ? [] : actionsOf(h, item);
@@ -358,61 +419,65 @@ const row = (
   // A chat has one name: it is the title already.
   const from = place === "" || place === item.title ? "" : `${place} · `;
 
-  return h.li
-    .key(id)
-    .class("inbox-item", shown.open && "inbox-open", actions.length > 2 && "inbox-wide")
-    .children(
-      lead(h, item, project),
-      h.div.class("inbox-text").children(
-        h.div.class("inbox-head").children(
-          h.a
-            .class("inbox-title")
-            .attr("href", hrefOf(item))
-            .attr("aria-current", shown.open ? "true" : undefined)
-            .on("click", opens(item), { preventDefault: true })
-            .children(item.title),
-          h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
-          item.unread === true ? unreadDot(h) : null,
-        ),
-        item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
-        item.text === null
-          ? null
-          : h.p.class("inbox-reason", item.ask?.whole === true && "inbox-note").children(item.text),
-        item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
-        ...(item.ask === null ? [] : askBody(h, item.ask)),
-        item.change === null
-          ? null
-          : changeLine(h, item.asks === undefined ? item.change : { ...item.change, status: "" }),
-        item.dismissed === undefined
-          ? null
-          : h.p.class("inbox-how").children(`You dismissed it. ${item.dismissed.says}`),
-        shown.error === null
-          ? null
-          : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
-      ),
-      h.div.class("inbox-actions").children(putAway(h, item), actions),
-    );
+  return (
+    menu
+      .trigger(h.div.attr("id", `${ROW_ID}${id}`))
+      // The link inside takes the focus.
+      .attr("tabindex", "-1")
+      .class("inbox-item", actions.length > 2 && "inbox-wide")
+      .children(
+        lead(h, item, project),
+        h.div
+          .class("inbox-text")
+          .children(
+            h.div
+              .class("inbox-head")
+              .children(
+                h.a.class("inbox-title").attr("href", hrefOf(item)).children(item.title),
+                h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
+                shown.unread ? unreadDot(h) : null,
+              ),
+            item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
+            item.text === null
+              ? null
+              : h.p
+                  .class("inbox-reason", item.ask?.whole === true && "inbox-note")
+                  .children(item.text),
+            item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
+            ...(item.ask === null ? [] : askBody(h, item.ask)),
+            item.change === null
+              ? null
+              : changeLine(
+                  h,
+                  item.asks === undefined ? item.change : { ...item.change, status: "" },
+                ),
+            item.dismissed === undefined
+              ? null
+              : h.p.class("inbox-how").children(`You dismissed it. ${item.dismissed.says}`),
+            shown.error === null
+              ? null
+              : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
+          ),
+        h.div.class("inbox-actions").children(putAway(h, item), actions),
+      )
+  );
 };
-
-/** An unread answer goes from the list at once too, when the person marks it. */
-const unreadKey = ({ at, threadId }: InboxUnread) => ({
-  id: `unread:${threadId}`,
-  version: String(at),
-});
 
 /** An answer to read. It asks for nothing, so its one button only takes it away. */
 const unreadRow = (
   h: H,
   unread: InboxUnread,
   project: Project | undefined,
-  shown: { readonly open: boolean; readonly error: string | null; readonly now: number },
+  menu: ContextMenuParts,
+  shown: { readonly error: string | null; readonly now: number },
 ) => {
   const { at, projectId, text, threadId, title } = unread;
   const key = unreadKey(unread);
 
-  return h.li
-    .key(key.id)
-    .class("inbox-item", shown.open && "inbox-open")
+  return menu
+    .trigger(h.div.attr("id", `${ROW_ID}${key.id}`))
+    .attr("tabindex", "-1")
+    .class("inbox-item")
     .children(
       lead(h, null, project),
       h.div.class("inbox-text").children(
@@ -420,8 +485,6 @@ const unreadRow = (
           h.a
             .class("inbox-title")
             .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
-            .attr("aria-current", shown.open ? "true" : undefined)
-            .on("click", opensThread(projectId, threadId), { preventDefault: true })
             .children(title),
           h.span
             .class("inbox-from")
@@ -450,7 +513,7 @@ const pastRow = (
   h: H,
   { endedAt, how, id, item }: InboxPast,
   project: Project | undefined,
-  shown: { readonly open: boolean; readonly now: number },
+  shown: { readonly now: number },
 ) => {
   const place = item.projectId === GENERAL_SCOPE ? "All projects" : (project?.name ?? "");
   const from = place === "" || place === item.title ? "" : `${place} · `;
@@ -460,30 +523,28 @@ const pastRow = (
 
   return h.li
     .key(id)
-    .class("inbox-item", shown.open && "inbox-open")
+    .class("inbox-item")
     .children(
       lead(h, item, project),
-      h.div.class("inbox-text").children(
-        h.div.class("inbox-head").children(
-          h.a
-            .class("inbox-title")
-            .attr("href", pastHref(item))
-            .attr("aria-current", shown.open ? "true" : undefined)
-            .on("click", opens(item), { preventDefault: true })
-            .children(item.title),
-          h.span.class("inbox-from").children(`${from}${ago(endedAt, shown.now)}`),
+      h.div
+        .class("inbox-text")
+        .children(
+          h.div
+            .class("inbox-head")
+            .children(
+              h.a.class("inbox-title").attr("href", pastHref(item)).children(item.title),
+              h.span.class("inbox-from").children(`${from}${ago(endedAt, shown.now)}`),
+            ),
+          about === null ? null : h.p.class("inbox-reason").children(about),
+          detail === null ? null : h.pre.class("inbox-detail inbox-past").children(detail),
+          item.change === null ? null : changeLine(h, { ...item.change, status: "" }),
+          h.p.class("inbox-how").children(how),
         ),
-        about === null ? null : h.p.class("inbox-reason").children(about),
-        detail === null ? null : h.pre.class("inbox-detail inbox-past").children(detail),
-        item.change === null ? null : changeLine(h, { ...item.change, status: "" }),
-        h.p.class("inbox-how").children(how),
-      ),
       h.div.class("inbox-actions").children(
         h.a
           .key("open")
           .class("button button-small")
           .attr("href", changes ? `${pastHref(item)}${CHANGES_HASH}` : pastHref(item))
-          .on("click", opens(item, changes), { preventDefault: true })
           .children(PAST_OPENS[item.kind] ?? "Open the thread"),
       ),
     );
@@ -529,19 +590,16 @@ const gone = (
 
 export const InboxPage = Html.component({
   name: "InboxPage",
-  props: Schema.Struct({
-    /** The thread that is open beside the list. */
-    threadId: Schema.NullOr(Schema.String),
-  }),
   model: Schema.Struct({
     answered: Schema.Array(Answer),
     tab: Schema.Literals(["open", "history"]),
     suggested: Schema.Boolean,
     later: Schema.Boolean,
     error: Schema.NullOr(Schema.Struct({ id: Schema.String, text: Schema.String })),
+    /** The row of the context menu. It stays while the menu goes away. */
+    menu: Schema.NullOr(Schema.Struct({ id: Schema.String, open: Schema.Boolean })),
   }),
   message: InboxMessage,
-  events: InboxEvents,
   queries: {
     inbox: { query: GetInbox, args: () => ({}) },
     projects: { query: ListProjects, args: () => ({}) },
@@ -558,10 +616,9 @@ export const InboxPage = Html.component({
       suggested: false,
       later: false,
       error: null,
+      menu: null,
     }),
     update: {
-      Opened: ($, { changes, projectId, threadId }) =>
-        $.emit(InboxEvents.Beside({ projectId, threadId, changes })),
       Answered: ($, { answer, id, inputId, threadId, version }) =>
         $.evolve(gone($.model.answered, { id, version })).run(
           AnswerMcpInput.make({
@@ -610,6 +667,24 @@ export const InboxPage = Html.component({
         $.evolve(gone($.model.answered, { id, version })).run(
           ReadThread.make({ threadId: ThreadId.make(threadId), read: at }).pipe(settled(id)),
         ),
+      MarkedAllRead: ($, { listed }) =>
+        $.evolve({
+          answered: listed.reduce(
+            (answered, one) => gone(answered, one).answered,
+            $.model.answered,
+          ),
+          error: null,
+        }).run(
+          ReadAllThreads.make({}).pipe(settled(ALL_READ, "Could not mark all as read. Try again.")),
+        ),
+      OpenedMenu: ($, { id }) => $.evolve({ menu: { id, open: true } }),
+      ClosedMenu: ($) => $.evolve({ menu: (menu) => menu && { ...menu, open: false } }),
+      ClickedWindow: ($, { projectId, threadId }) =>
+        $.run(
+          OpenWindow.make({
+            href: AppRoute.Thread.href({ params: { projectId, threadId } }),
+          }).pipe(Command.asNoop),
+        ),
       ClickedLater: ($, { id, later, version }) =>
         $.evolve({ error: null }).run(SetInboxLater.make({ id, version, later }).pipe(settled(id))),
       Dismissed: ($, { id, version }) =>
@@ -622,7 +697,9 @@ export const InboxPage = Html.component({
       Saved: ($) => $.model,
       Failed: ($, { error, id }) =>
         $.evolve({
-          answered: $.model.answered.filter((item) => item.id !== id),
+          answered: $.model.answered.filter((item) =>
+            id === ALL_READ ? !item.id.startsWith(ALL_READ) : item.id !== id,
+          ),
           error: { id, text: error },
         }),
     },
@@ -636,16 +713,48 @@ export const InboxPage = Html.component({
         ),
       );
 
-      const list = (items: ReadonlyArray<InboxItem>) =>
+      const stays = ({ id, version }: { readonly id: string; readonly version: string }) =>
+        !model.answered.some(
+          (done) => done.id === id && done.version === version && now - done.at < ANSWER_MS,
+        );
+
+      const isNew = (item: InboxItem) => {
+        const unread = unreadOf(item);
+
+        return item.unread === true && (unread === null || stays(unreadKey(unread)));
+      };
+
+      const list = (items: ReadonlyArray<InboxItem>, menu: ContextMenuParts) =>
         h.ul.class("inbox-list").children(
           items.map((item) =>
-            row(h, item, projects.get(item.projectId), {
-              open: item.threadId !== null && item.threadId === h.props.threadId,
-              error: model.error?.id === item.id ? model.error.text : null,
-              now,
-            }),
+            h.li.key(item.id).children(
+              row(h, item, projects.get(item.projectId), menu, {
+                unread: isNew(item),
+                error:
+                  model.error !== null &&
+                  (model.error.id === item.id || model.error.id === `${ALL_READ}${item.threadId}`)
+                    ? model.error.text
+                    : null,
+                now,
+              }),
+            ),
           ),
         );
+
+      const inboxNow = AsyncResult.getOrElse(inbox, () => null);
+      const listed = (inboxNow?.items ?? []).filter(stays);
+      const unread = (inboxNow?.unread ?? []).filter((one) => stays(unreadKey(one)));
+      const isAnyNew = unread.length > 0 || listed.some(isNew);
+
+      const menuItem = listed.find(({ id }) => id === model.menu?.id);
+      const menuUnread = unread.find((one) => unreadKey(one).id === model.menu?.id);
+
+      const menuRows =
+        menuItem !== undefined
+          ? itemMenu(isNew(menuItem) ? menuItem : { ...menuItem, unread: false })
+          : menuUnread !== undefined
+            ? [windowRow(menuUnread.projectId, menuUnread.threadId), readRow(menuUnread)]
+            : [];
 
       const folded = (
         key: string,
@@ -653,6 +762,7 @@ export const InboxPage = Html.component({
         items: ReadonlyArray<InboxItem>,
         open: boolean,
         message: Msg,
+        menu: ContextMenuParts,
       ) =>
         items.length === 0
           ? null
@@ -666,137 +776,163 @@ export const InboxPage = Html.component({
                   `${title} · ${items.length}`,
                   icon(h, open ? "chevronDown" : "chevronRight", 14),
                 ),
-              open ? list(items) : null,
+              open ? list(items, menu) : null,
             );
 
-      const body = AsyncResult.match(inbox, {
-        onInitial: () => h.p.class("muted").children("Loading"),
-        onFailure: () => h.p.class("muted").children("The inbox could not be loaded."),
-        onSuccess: ({ value }) => {
-          const stays = ({ id, version }: { readonly id: string; readonly version: string }) =>
-            !model.answered.some(
-              (done) => done.id === id && done.version === version && now - done.at < ANSWER_MS,
-            );
+      const body = (menu: ContextMenuParts) =>
+        AsyncResult.match(inbox, {
+          onInitial: () => h.p.class("muted").children("Loading"),
+          onFailure: () => h.p.class("muted").children("The inbox could not be loaded."),
+          onSuccess: ({ value }) => {
+            const inGroup = (name: InboxGroup) =>
+              listed.filter((item) => item.group === name && !item.later);
 
-          const items = value.items.filter(stays);
-          const unread = (value.unread ?? []).filter((one) => stays(unreadKey(one)));
+            if (model.tab === "history") {
+              const dismissed = listed
+                .filter((item) => item.dismissed !== undefined)
+                .toSorted((a, b) => (b.dismissed?.at ?? 0) - (a.dismissed?.at ?? 0));
 
-          const inGroup = (name: InboxGroup) =>
-            items.filter((item) => item.group === name && !item.later);
+              return h.div.class("inbox-groups").children(
+                dismissed.length === 0
+                  ? null
+                  : h.section
+                      .key("dismissed")
+                      .children(
+                        h.h2
+                          .class("inbox-label")
+                          .children(`Dismissed, still open · ${dismissed.length}`),
+                        list(dismissed, menu),
+                      ),
+                AsyncResult.match(h.queries.history, {
+                  onInitial: () => h.p.class("muted").children("Loading"),
+                  onFailure: () => h.p.class("muted").children("The history could not be loaded."),
+                  onSuccess: ({ value: past }) =>
+                    past.items.length === 0
+                      ? dismissed.length === 0
+                        ? h.div
+                            .class("inbox-none")
+                            .children(
+                              h.h2.children("No history yet"),
+                              h.p.children(
+                                "What you answer, merge or dismiss shows up here, and what ends without you.",
+                              ),
+                            )
+                        : null
+                      : h.section
+                          .key("past")
+                          .children(
+                            h.h2.class("inbox-label").children("Done"),
+                            h.ul
+                              .class("inbox-list")
+                              .children(
+                                past.items.map((one) =>
+                                  pastRow(h, one, projects.get(one.item.projectId), { now }),
+                                ),
+                              ),
+                          ),
+                }),
+              );
+            }
 
-          if (model.tab === "history") {
-            const dismissed = items
-              .filter((item) => item.dismissed !== undefined)
-              .toSorted((a, b) => (b.dismissed?.at ?? 0) - (a.dismissed?.at ?? 0));
+            const main = (["waiting", "review"] as const).flatMap((name) => {
+              const found = inGroup(name);
+
+              return found.length === 0
+                ? []
+                : [
+                    h.section
+                      .key(name)
+                      .children(
+                        h.h2.class("inbox-label").children(`${groupTitle[name]} · ${found.length}`),
+                        list(found, menu),
+                      ),
+                  ];
+            });
 
             return h.div.class("inbox-groups").children(
-              dismissed.length === 0
+              main.length === 0 && unread.length === 0 ? nothing(h, value) : main,
+              unread.length === 0
                 ? null
-                : h.section
-                    .key("dismissed")
-                    .children(
-                      h.h2
-                        .class("inbox-label")
-                        .children(`Dismissed, still open · ${dismissed.length}`),
-                      list(dismissed),
-                    ),
-              AsyncResult.match(h.queries.history, {
-                onInitial: () => h.p.class("muted").children("Loading"),
-                onFailure: () => h.p.class("muted").children("The history could not be loaded."),
-                onSuccess: ({ value: past }) =>
-                  past.items.length === 0
-                    ? dismissed.length === 0
-                      ? h.div
-                          .class("inbox-none")
-                          .children(
-                            h.h2.children("No history yet"),
-                            h.p.children(
-                              "What you answer, merge or dismiss shows up here, and what ends without you.",
-                            ),
-                          )
-                      : null
-                    : h.section.key("past").children(
-                        h.h2.class("inbox-label").children("Done"),
-                        h.ul.class("inbox-list").children(
-                          past.items.map((one) =>
-                            pastRow(h, one, projects.get(one.item.projectId), {
-                              open:
-                                one.item.threadId !== null &&
-                                one.item.threadId === h.props.threadId,
-                              now,
-                            }),
-                          ),
+                : h.section.key("unread").children(
+                    h.h2.class("inbox-label").children(`Unread messages · ${unread.length}`),
+                    h.ul.class("inbox-list").children(
+                      unread.map((one) =>
+                        h.li.key(one.threadId).children(
+                          unreadRow(h, one, projects.get(one.projectId), menu, {
+                            error: model.error?.id === unreadKey(one).id ? model.error.text : null,
+                            now,
+                          }),
                         ),
                       ),
-              }),
-            );
-          }
-
-          const main = (["waiting", "review"] as const).flatMap((name) => {
-            const found = inGroup(name);
-
-            return found.length === 0
-              ? []
-              : [
-                  h.section
-                    .key(name)
-                    .children(
-                      h.h2.class("inbox-label").children(`${groupTitle[name]} · ${found.length}`),
-                      list(found),
-                    ),
-                ];
-          });
-
-          return h.div.class("inbox-groups").children(
-            main.length === 0 && unread.length === 0 ? nothing(h, value) : main,
-            unread.length === 0
-              ? null
-              : h.section.key("unread").children(
-                  h.h2.class("inbox-label").children(`Unread messages · ${unread.length}`),
-                  h.ul.class("inbox-list").children(
-                    unread.map((one) =>
-                      unreadRow(h, one, projects.get(one.projectId), {
-                        open: one.threadId === h.props.threadId,
-                        error: model.error?.id === unreadKey(one).id ? model.error.text : null,
-                        now,
-                      }),
                     ),
                   ),
-                ),
-            folded(
-              "suggested",
-              groupTitle.suggested,
-              inGroup("suggested"),
-              model.suggested,
-              InboxMessage.ToggledSuggested(),
-            ),
-            folded(
-              "later",
-              "Later",
-              items.filter((item) => item.later && item.dismissed === undefined),
-              model.later,
-              InboxMessage.ToggledLater(),
-            ),
-          );
-        },
-      });
+              folded(
+                "suggested",
+                groupTitle.suggested,
+                inGroup("suggested"),
+                model.suggested,
+                InboxMessage.ToggledSuggested(),
+                menu,
+              ),
+              folded(
+                "later",
+                "Later",
+                listed.filter((item) => item.later && item.dismissed === undefined),
+                model.later,
+                InboxMessage.ToggledLater(),
+                menu,
+              ),
+            );
+          },
+        });
 
       return h.section.class("inbox").children(
         h.div.class("inbox-page").children(
           h.div.class("inbox-top").children(
             h.h1.class("page-title").children("Inbox"),
-            segments(
-              h,
-              "Show",
-              [
-                ["open", "Open"],
-                ["history", "History"],
-              ],
-              model.tab,
-              (tab) => InboxMessage.PickedTab({ tab }),
+            h.div.class("inbox-tools").children(
+              isAnyNew
+                ? button(
+                    h,
+                    "Mark all as read",
+                    InboxMessage.MarkedAllRead({
+                      listed: [...unread, ...listed.flatMap((item) => unreadOf(item) ?? [])].map(
+                        unreadKey,
+                      ),
+                    }),
+                    "The answers in all threads of all projects",
+                  )
+                : null,
+              segments(
+                h,
+                "Show",
+                [
+                  ["open", "Open"],
+                  ["history", "History"],
+                ],
+                model.tab,
+                (tab) => InboxMessage.PickedTab({ tab }),
+              ),
             ),
           ),
-          body,
+          model.error?.id === ALL_READ
+            ? h.p.class("save-notice bad").attr("role", "alert").children(model.error.text)
+            : null,
+          ContextMenu(h, {
+            key: "inbox-menu",
+            props: { open: menuRows.length > 0 && model.menu?.open === true, items: menuRows },
+            onEmit: {
+              RequestedOpen: ({ triggerId }) =>
+                triggerId?.startsWith(ROW_ID) === true
+                  ? InboxMessage.OpenedMenu({ id: triggerId.slice(ROW_ID.length) })
+                  : undefined,
+              RequestedClose: () => InboxMessage.ClosedMenu(),
+              Picked: ({ value }) => menuRows.find((one) => one.value === value)?.message,
+              Highlighted: () => undefined,
+              Settled: () => undefined,
+            },
+            view: (menu) => h.div.children(body(menu), menuPanel(h, menu, menuRows)),
+          }),
         ),
       );
     },
@@ -810,6 +946,7 @@ export const InboxPage = Html.component({
       AnswerApproval.layer,
       QueueMerge.layer,
       ReadThread.layer,
+      ReadAllThreads.layer,
       AnswerBrokenMerge.layer,
       DecideAgentEdit.layer,
       SetInboxLater.layer,

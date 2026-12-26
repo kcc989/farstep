@@ -110,7 +110,13 @@ import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { PreviewKey } from "@farstep/contract/Cloudflare";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { PROJECT_SERVER, type Remembered } from "./lib/ProjectMcp.ts";
-import { defaultsOf, subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
+import {
+  defaultsOf,
+  MERGES_SECTION,
+  mergesPrompt,
+  subjectOf,
+  SUBJECTS,
+} from "./lib/ProjectRules.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as McpConnections from "./lib/McpConnections.ts";
@@ -1431,6 +1437,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const role = kind === "orchestrator" ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE;
 
+          const { grant, rules } = yield* merges.policy;
+
           // What changes from message to message comes last: a provider's cache keeps the rest.
           const sections: ReadonlyArray<Prompt.Section> = [
             { key: "role", text: `# Your role\n${role}` },
@@ -1451,6 +1459,7 @@ This project is shared, so it has no general memory: use only the project scope,
               key: "reviews",
               text: repos === "" ? "" : ReviewAgents.guide(yield* reviews.agents),
             },
+            { key: MERGES_SECTION, text: repos === "" ? "" : mergesPrompt(rules, grant) },
             ...(models === null ? [] : [{ key: "models", text: ThreadSetup.modelGuide(models) }]),
             ...art.guide,
             ...mem,
@@ -3080,6 +3089,29 @@ This project is shared, so it has no general memory: use only the project scope,
             .pipe(Effect.orDie),
       });
 
+      /** The open threads hear at once what allows a merge now, also one that works. */
+      const tellMerges = Effect.gen(function* () {
+        if ((yield* info).repositories.length === 0) return;
+
+        const { grant, rules } = yield* merges.policy;
+        const text = mergesPrompt(rules, grant);
+
+        yield* Effect.forEach(
+          (yield* summaries).filter(({ state }) => state !== "Resolved"),
+          ({ id }) =>
+            threads
+              .getByName(id)
+              .mergesChanged(text)
+              .pipe(
+                // Its next message brings it too.
+                Effect.catchCause((cause) =>
+                  Effect.logWarning(`thread ${id} did not hear of the merge rule`, cause),
+                ),
+              ),
+          { concurrency: 8, discard: true },
+        );
+      });
+
       newsRunner.run = news.look;
       mergeNews.stopped = news.stopped;
       mergeNews.merged = news.merged;
@@ -3664,10 +3696,16 @@ This project is shared, so it has no general memory: use only the project scope,
         merges: () => merges.state,
 
         saveMergeRule: (repository: string | null, rule: MergeRule | null) =>
-          Effect.andThen(steered(SUBJECTS.merge), merges.saveRule(repository, rule)),
+          steered(SUBJECTS.merge).pipe(
+            Effect.andThen(merges.saveRule(repository, rule)),
+            Effect.andThen(tellMerges),
+          ),
 
         grantMerges: (grant: MergeGrant | null) =>
-          Effect.andThen(steered(SUBJECTS.grant), merges.giveGrant(grant)),
+          steered(SUBJECTS.grant).pipe(
+            Effect.andThen(merges.giveGrant(grant)),
+            Effect.andThen(tellMerges),
+          ),
 
         /** When the setting that a card's input is about last changed; 0 when never. */
         steeredAt: (input: string) => {

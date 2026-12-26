@@ -243,7 +243,7 @@ changes merge by themselves, with a button that ends it, and a change has Merge
 `parity/flows/merging.json` (on `--scene general`, 1280x1000, with `FARSTEP_DEV_MERGE=auto`) is its scripted
 check; it presses that button. `--scene chat` and `--scene change` render the rest.
 
-The widths of the sidebar, the side panel and a thread beside the page can be dragged
+The widths of the sidebar and the side panel (a thread in its place has the same width) can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
 A page of an agent beside a chat has a button for full screen (`page::in_full`, `--scene document-full`):
 it takes the place of both sides, and the sidebar stays.

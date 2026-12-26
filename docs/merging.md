@@ -123,6 +123,19 @@ asks for another end.
 save (`alsoAsk` in `lib/ProjectRules.ts`), as the button **Ask me each time** does. After any other
 change of the project's rule, the agent hears which repositories keep a rule of their own.
 
+## What the agents know
+
+The prompt of each thread and of the project chat has the rule and the grant, with its end (`# Merges`,
+`mergesPrompt` in `lib/ProjectRules.ts`). Before, only `settings_read` had them, so a thread asked for a
+yes that the owner had given in the project chat.
+
+When the rule or the grant changes, the project tells each open thread (`mergesChanged`). A worker in a
+turn hears it after its next step, where its provider can take a message then. The others hear it ahead
+of their next message. The section names the end of a grant, so nothing is sent when it ends by itself.
+
+`change_read` says for one open change whether it needs the owner's yes. The section cannot know that,
+because it depends on the files of the change.
+
 ## The queue
 
 `lib/MergeQueue.ts` runs in the `Project` object. It gives a change a ticket, and the change's thread
