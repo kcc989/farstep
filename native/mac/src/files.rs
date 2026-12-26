@@ -12,6 +12,8 @@ use crate::generated::num::Num;
 pub const MAX_ATTACHMENTS: usize = 10;
 /// One file may be at most this large (`MAX_ATTACHMENT_BYTES`).
 pub const MAX_ATTACHMENT_BYTES: u64 = 30_000_000;
+/// Text pasted in the message box that is longer than this becomes a file (`PASTED_TEXT_LIMIT`).
+pub const PASTED_TEXT_LIMIT: usize = 4000;
 /// Types shown as thumbnails (`IMAGE_TYPES`).
 pub const IMAGE_TYPES: [&str; 4] = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
@@ -83,6 +85,25 @@ pub fn stage(paths: &[PathBuf], already: usize, now_ms: f64) -> (Vec<Staged>, Op
         kept.push(file);
     }
     (kept, error)
+}
+
+/// "Pasted text.txt", then "Pasted text 2.txt": two pastes on one message stay apart.
+fn pasted_name(waiting: &[Staged]) -> String {
+    let taken = |name: &String| waiting.iter().any(|file| file.name == *name);
+    let first = "Pasted text.txt".to_owned();
+    if !taken(&first) {
+        return first;
+    }
+    (2..).map(|count| format!("Pasted text {count}.txt")).find(|name| !taken(name)).unwrap_or(first)
+}
+
+/// Keeps a long pasted text as a file on this Mac, in a folder of its own.
+pub fn write_pasted(text: &str, waiting: &[Staged], now_ms: f64) -> std::io::Result<PathBuf> {
+    let folder = std::env::temp_dir().join(format!("farstep-pasted-{}-{}", std::process::id(), now_ms as u64));
+    std::fs::create_dir_all(&folder)?;
+    let path = folder.join(pasted_name(waiting));
+    std::fs::write(&path, text)?;
+    Ok(path)
 }
 
 /// A file name safe for a storage path and a shell (`safeFileName`).

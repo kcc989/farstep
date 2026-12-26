@@ -1610,6 +1610,20 @@ pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     s.send_error = error;
 }
 
+/// Takes a long pasted text as a file (`filesOfPaste`). False: the text goes in the box, because it
+/// is short, it is part of a `!` command, which takes no files, or there is no room for a file.
+pub fn stage_pasted(s: &mut State, text: &str) -> bool {
+    if text.encode_utf16().count() <= crate::files::PASTED_TEXT_LIMIT
+        || s.draft.text.trim_start().starts_with('!')
+        || s.staged.len() >= crate::files::MAX_ATTACHMENTS
+    {
+        return false;
+    }
+    let Ok(path) = crate::files::write_pasted(text, &s.staged, now_ms()) else { return false };
+    stage_files(s, &[path]);
+    true
+}
+
 /// Opens the system file dialog for the composer's + button.
 pub fn pick_files(s: &mut State, tx: &mut rune::Tx) {
     let right = s.right;

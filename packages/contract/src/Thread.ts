@@ -613,6 +613,9 @@ export const MAX_ATTACHMENTS = 10;
 /** One attachment may be at most this large. */
 export const MAX_ATTACHMENT_BYTES = 30_000_000;
 
+/** Text pasted in the message box that is longer than this becomes a file on the message. */
+export const PASTED_TEXT_LIMIT = 4000;
+
 /** Image types models take as image input. Larger images go as a file path instead. */
 export const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 

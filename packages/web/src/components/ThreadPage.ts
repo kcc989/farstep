@@ -117,6 +117,7 @@ import {
 import { FocusField } from "./Focus.ts";
 import { Answering, keepAnswering, keepDraft, readAnswering, readDraft } from "../client/Drafts.ts";
 import {
+  filesOfPaste,
   SendWithFiles,
   StagedFile,
   stagedAgain,
@@ -6152,10 +6153,17 @@ export const ThreadPageNoDeps = Html.component({
                                       )
                                       .on(
                                         "paste",
-                                        ({ files }) =>
-                                          files.length > 0
+                                        (pasted) => {
+                                          const files = filesOfPaste(
+                                            pasted,
+                                            model.draft,
+                                            model.files,
+                                          );
+
+                                          return files.length > 0
                                             ? ThreadPageMessage.AddedFiles({ files })
-                                            : undefined,
+                                            : undefined;
+                                        },
                                         { preventDefault: true },
                                       )
                                       .on(

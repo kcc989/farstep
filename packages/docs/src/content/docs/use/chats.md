@@ -20,6 +20,8 @@ For work on a codebase, make a [project](/start/first-project/) instead. It can 
 
 Press an image or a file in the message box or in the chat to open it over the app. From there you can download a file that was sent. A PDF opens in a new tab, or in Quick Look in the Mac app.
 
+When you paste more than 4,000 characters, the text becomes a file on the message, and the box stays free for your own words. Shorter text goes in the box. So does a paste after `!`, because a command takes no files.
+
 A new chat gets its `@` list, and the commands below, with its first message.
 
 Voice input uses your OpenRouter key. Without one, the microphone uses your browser's own dictation, where the browser has it.
