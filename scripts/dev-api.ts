@@ -4117,6 +4117,7 @@ const devRuns = (found: string): NonNullable<Review["runs"]> => [
     label: "4 passed",
     result: "passed",
     startedAt: now - 180 * MINUTE,
+    endedAt: now - 173 * MINUTE,
   },
   {
     change: "https://github.com/kcc989/farstep/pull/12",
@@ -4124,6 +4125,7 @@ const devRuns = (found: string): NonNullable<Review["runs"]> => [
     label: found,
     result: "failed",
     startedAt: now - 45 * MINUTE,
+    endedAt: now - 38.2 * MINUTE,
   },
   {
     change: "https://github.com/kcc989/farstep/pull/12",
@@ -4131,6 +4133,7 @@ const devRuns = (found: string): NonNullable<Review["runs"]> => [
     label: "Stopped for newer work",
     result: "partial",
     startedAt: now - 25 * MINUTE,
+    endedAt: now - 22.6 * MINUTE,
   },
 ];
 
@@ -4228,7 +4231,8 @@ let devReviews: ReadonlyArray<Review> = [
         result: "failed",
         notes:
           'I imported a file with one line: "Milk, eggs",buy today. Expected the title Milk, eggs. The list shows the title "Milk and the text eggs", buy today.',
-        output: '$ bun src/main.ts\n"Milk  | eggs", buy today\n1 notes',
+        output:
+          '$ bun src/main.ts\n"Milk  | eggs", buy today\n1 notes\n{"notes":1,"state":"done","at":"b7d3e9f","first":{"title":"Milk","text":"eggs"},"file":"/workspace/field-notes/fixtures/import/quoted-title-with-a-comma.csv","skipped":0}',
         shots: [],
       },
       {

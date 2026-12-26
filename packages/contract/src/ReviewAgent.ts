@@ -170,6 +170,8 @@ export const ReviewRun = Schema.Struct({
   /** passed: all was good. failed: it found a problem. partial: something is open or did not run. */
   result: Schema.Literals(["passed", "failed", "partial"]),
   startedAt: Schema.Number,
+  /** Missing: not known, as for runs from before this was kept. */
+  endedAt: Schema.optionalKey(Schema.Number),
 });
 
 export type ReviewRun = typeof ReviewRun.Type;
@@ -325,12 +327,16 @@ export const runOf = (review: Review, now: number): ReviewRun | null => {
   // The findings and the proof of a run with no result are those of the run before it.
   const failed = (review.state === "done" || review.failing === true) && openProblems(review) > 0;
 
+  // A run that still goes on ends now, for the next one. When a lost run ended, nobody knows.
+  const endedAt = isRunning(review, now) ? now : review.endedAt;
+
   return {
     ...(review.change === undefined ? undefined : { change: review.change }),
     head: review.head,
     label: isRunning(review, now) ? "Stopped for newer work" : reviewLabel(review, now),
     result: failed ? "failed" : good ? "passed" : "partial",
     startedAt: review.startedAt,
+    ...(endedAt === null ? undefined : { endedAt }),
   };
 };
 

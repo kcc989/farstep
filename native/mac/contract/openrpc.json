@@ -28614,6 +28614,21 @@
                           ]
                         }
                       ]
+                    },
+                    "endedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
+                        }
+                      ]
                     }
                   },
                   "required": [
@@ -29064,6 +29079,21 @@
                     ]
                   },
                   "startedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "endedAt": {
                     "anyOf": [
                       {
                         "type": "number"

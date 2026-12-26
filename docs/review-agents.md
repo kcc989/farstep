@@ -117,7 +117,8 @@ goes to `earlier` of its summary, with how it ended (`replacedBy` in the contrac
 this look for theirs on the Git host once, by the name of their branch (`findingEarlier` in `Thread.ts`).
 
 A review is one record for each agent and repository, about the newest run. Before the next run starts,
-that run goes to `runs` in short: the commit, how it ended and the change that it read (`runOf`, `isAbout`).
+that run goes to `runs` in short: the commit, how it ended, when it started and ended, and the change that
+it read (`runOf`, `isAbout`). Runs from before `endedAt` was kept show no duration.
 The newest 30 stay. The scenarios of one change do not go over to the next change.
 
 The tab Pull requests shows a card for each change that the thread works on, then the earlier ones, each

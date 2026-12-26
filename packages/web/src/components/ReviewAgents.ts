@@ -38,7 +38,8 @@ import { SendWithFiles } from "../client/Attachments.ts";
 import { AppRoute, runHash } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { messageAttachments } from "./Attachments.ts";
-import { ago } from "../ui/View.ts";
+import { workingTime } from "./PendingChat.ts";
+import { ago, duration } from "../ui/View.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
@@ -243,8 +244,8 @@ const RUNS_SHOWN = 3;
 const RUN_ICON = { passed: "check", failed: "failed", partial: "info" } as const;
 
 /**
- * Runs that ended, one line for each: the commit, how it ended and when it started. A press shows
- * the run in the reviewer's chat.
+ * Runs that ended, one line for each: the commit, how it ended, how long it took and when it
+ * started. A press shows the run in the reviewer's chat.
  */
 export const runRows = <M>(
   h: Html.H<M>,
@@ -271,7 +272,14 @@ export const runRows = <M>(
             h.span.class("past-run-commit").children(run.head.slice(0, 7)),
             h.span.class("past-run-label").children(run.label),
             h.span.class("spacer"),
-            h.span.class("past-run-time").children(`${ago(run.startedAt, now)} ago`),
+            h.span
+              .class("past-run-time")
+              .children(
+                [
+                  ...(run.endedAt === undefined ? [] : [duration(run.endedAt - run.startedAt)]),
+                  `${ago(run.startedAt, now)} ago`,
+                ].join(" · "),
+              ),
           ),
       ),
     ),
@@ -299,6 +307,24 @@ const verifyButton = (h: H, text: string) =>
     "A separate agent runs the newest commit and uses it like a person",
     Message.ClickedVerify(),
   );
+
+/** How long the run has gone on, or how long it took. A skipped or lost one has no time. */
+const runTime = (h: H, review: Review, now: number) => {
+  const running = isRunning(review, now);
+
+  if (!running && (review.state === "skipped" || review.endedAt === null)) return null;
+
+  return h.span
+    .key("time")
+    .class("review-agent-time")
+    .attr("title", running ? "How long this run has gone on" : "How long this run took")
+    .children(
+      "· ",
+      running || review.endedAt === null
+        ? workingTime(h, review.startedAt)
+        : duration(review.endedAt - review.startedAt),
+    );
+};
 
 /**
  * One review: a line with its result. Folded, it shows only what stops the merge: failed scenarios
@@ -373,6 +399,7 @@ const reviewBlock = (
             .children(review.head.slice(0, 7)),
           h.span.class("spacer"),
           h.span.class("review-agent-state").children(reviewLabel(review, now)),
+          runTime(h, review, now),
           icon(h, "chevronRight", 12, 2),
         ),
       old

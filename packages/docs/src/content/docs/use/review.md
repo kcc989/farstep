@@ -29,7 +29,7 @@ The thread of a review agent is read only: you see each step and the result. **S
 
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
-When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, the button of the change over the message box says so when a problem is open. Press it to open the tab.
+When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked and how long the run took. While a run goes on, its time counts up there. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, the button of the change over the message box says so when a problem is open. Press it to open the tab.
 
 A thread that opened several pull requests shows all of them on that tab. The ones that were merged or closed before are at the end, each with its own runs.
 
