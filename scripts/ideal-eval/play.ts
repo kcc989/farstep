@@ -78,7 +78,7 @@ const ROOT = join(import.meta.dirname, "../..");
 
 const SERVERS = ["memory", "project"];
 
-/** As in the adapter (`END_TURN` in adapter/Cli.ts), with a copy of the script. */
+/** As in the adapter (`HOOKS` in adapter/Cli.ts), with a copy of the script. */
 const endTurn = (command: string) =>
   JSON.stringify({
     hooks: {

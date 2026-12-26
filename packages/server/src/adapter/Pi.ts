@@ -855,11 +855,16 @@ const codingTools = (
       replay: "safe",
       execute: async (args, api, context) =>
         guarded(host, api, context, "edit", JSON.stringify(args), async () => {
-          const result = await shell(
-            WorkspaceTools.writeScript(args.path, Base64.encode(args.content)),
+          const { exitCode, output } = await shell(
+            WorkspaceTools.thenTypeErrors(
+              args.path,
+              WorkspaceTools.writeScript(args.path, Base64.encode(args.content)),
+            ),
           );
 
-          return result.exitCode === 0 ? text("written") : failedWhen(true, text(result.output));
+          return exitCode === 0
+            ? text(`written\n${output}`.trimEnd())
+            : failedWhen(true, text(output));
         }),
     }),
     defineTool({
@@ -875,11 +880,14 @@ const codingTools = (
       execute: async (args, api, context) =>
         guarded(host, api, context, "edit", JSON.stringify(args), async () => {
           const result = await shell(
-            WorkspaceTools.editScript(
+            WorkspaceTools.thenTypeErrors(
               args.path,
-              args.old_text,
-              args.new_text,
-              args.replace_all === true,
+              WorkspaceTools.editScript(
+                args.path,
+                args.old_text,
+                args.new_text,
+                args.replace_all === true,
+              ),
             ),
           );
 

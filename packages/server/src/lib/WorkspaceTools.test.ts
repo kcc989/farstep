@@ -3,7 +3,13 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { commandScript, commandText, editScript, endCommandScript } from "./WorkspaceTools.ts";
+import {
+  commandScript,
+  commandText,
+  editScript,
+  endCommandScript,
+  thenTypeErrors,
+} from "./WorkspaceTools.ts";
 
 /** As `Box.sh` runs a script. */
 const sh = (script: string) => {
@@ -75,5 +81,15 @@ describe("an edit", () => {
     });
     expect(sh(editScript(path, "a", "c", true)).output).toBe("Changed 2 places.\n");
     expect(readFileSync(path, "utf8")).toBe("c\nb\nc\n");
+  });
+});
+
+describe("the check of types after a change", () => {
+  it("leaves a failed change failed, and never fails a good one", () => {
+    const path = fileWith("const a = 1;\n");
+    const change = (from: string) => sh(thenTypeErrors(path, editScript(path, from, "2", false)));
+
+    expect(change("3").exitCode).toBe(1);
+    expect(change("1")).toEqual({ exitCode: 0, output: "Changed 1 place.\n" });
   });
 });

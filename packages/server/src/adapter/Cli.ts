@@ -829,10 +829,13 @@ interface CliSpec {
 }
 
 /**
- * Ends the turn after the call that the agent makes last (workspace/bin/end-turn), in place of
- * one more model call with nothing left to say. An image from before the script goes on as before.
+ * Farstep's own hooks. A workspace from before a script goes on as before.
+ *
+ * `end-turn` ends the turn after the call that the agent makes last, in place of one more model
+ * call with nothing left to say. `type-errors` tells the agent the type errors of a file that it
+ * just changed.
  */
-const END_TURN = JSON.stringify({
+const HOOKS = JSON.stringify({
   hooks: {
     PostToolUse: [
       {
@@ -843,6 +846,16 @@ const END_TURN = JSON.stringify({
             type: "command",
             command: "[ ! -x /opt/farstep/bin/end-turn ] || /opt/farstep/bin/end-turn",
             timeout: 5,
+          },
+        ],
+      },
+      {
+        matcher: "Edit|Write|MultiEdit",
+        hooks: [
+          {
+            type: "command",
+            command: "[ ! -x /opt/farstep/bin/type-errors ] || /opt/farstep/bin/type-errors --hook",
+            timeout: 15,
           },
         ],
       },
@@ -862,7 +875,7 @@ const claudeFlags = ({
   kind,
   runs,
 }: Omit<CommandInput, "prompt" | "sessionId" | "at">) => [
-  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", END_TURN]),
+  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", HOOKS]),
   "--output-format",
   "stream-json",
   "--verbose",

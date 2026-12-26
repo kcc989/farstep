@@ -11,6 +11,7 @@ import INSTALL_BROWSER from "../../workspace/bin/install-browser?raw";
 import READ_TURN from "../../workspace/bin/read-turn?raw";
 import STOP_TURN from "../../workspace/bin/stop-turn?raw";
 import TURN from "../../workspace/bin/turn?raw";
+import TYPE_ERRORS from "../../workspace/bin/type-errors?raw";
 // oxlint-disable-next-line import/default -- `?raw` gives the text of the file as the default.
 import BROWSERD from "../../workspace/browser/browserd.mjs?raw";
 
@@ -26,6 +27,7 @@ export const TOOLS = {
   "bin/read-turn": READ_TURN,
   "bin/stop-turn": STOP_TURN,
   "bin/turn": TURN,
+  "bin/type-errors": TYPE_ERRORS,
   "browser/browserd.mjs": BROWSERD,
 } as const;
 

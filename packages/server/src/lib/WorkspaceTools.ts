@@ -214,6 +214,22 @@ export const globScript = (glob: string, path: string) =>
     `find . \\( -name .git -o -name node_modules \\) -prune -o -type f -print | sed 's|^\\./||' | grep -E -e ${quote(`^${globPattern(glob)}$`)} | LC_ALL=C sort | sed "s|^|$PWD/|" | head -500`,
   ].join("\n");
 
+const TYPE_ERRORS = "/opt/farstep/bin/type-errors";
+
+/**
+ * The script of a change, and then the type errors of a TypeScript file (workspace/bin/type-errors).
+ * They come below what the change says, and never make it fail.
+ */
+export const thenTypeErrors = (path: string, script: string) =>
+  /\.[cm]?tsx?$/.test(path)
+    ? [
+        "(",
+        script,
+        ") || exit $?",
+        `[ ! -x ${TYPE_ERRORS} ] || ${TYPE_ERRORS} ${quote(path)} || true`,
+      ].join("\n")
+    : script;
+
 /** Write a file from base64, so any character goes through the shell. */
 export const writeScript = (path: string, base64: string) =>
   [
