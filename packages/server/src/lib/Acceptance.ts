@@ -448,21 +448,17 @@ export const withEarlier = (
   head: string,
 ): ReadonlyArray<Proof> => [
   ...now,
-  ...before
-    .filter(
-      (item) =>
-        item.source === "task" &&
-        item.result === "passed" &&
-        !now.some((next) => next.id === item.id),
-    )
-    .map((item) =>
-      item.notes.startsWith(NOT_AGAIN)
-        ? item
-        : {
-            ...item,
-            notes: `${NOT_AGAIN}it passed at ${head.slice(0, 7)}, and the newer commits do not reach it.\n\n${item.notes}`,
-          },
-    ),
+  ...before.flatMap((item) => {
+    if (item.source !== "task" || item.result !== "passed") return [];
+
+    if (now.some((next) => next.id === item.id)) return [];
+
+    if (item.notes.startsWith(NOT_AGAIN)) return [item];
+
+    const notes = `${NOT_AGAIN}it passed at ${head.slice(0, 7)}, and the newer commits do not reach it.\n\n${item.notes}`;
+
+    return [{ ...item, notes }];
+  }),
 ];
 
 /* ---------- What the verifier is told ---------- */

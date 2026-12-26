@@ -269,6 +269,8 @@ minutes and the longest 33. The model had about 20% of that time, and commands h
 - A project that compiles for minutes can build ahead with `.farstep/prebuild.sh`
   ([ready workspace](architecture.md#ready-workspace)). The verifier then builds only what changed. For
   the Mac app of this repository that is seconds in place of 6 minutes (2026-12-26).
+- A trial of these rules on change 375, with the builds and the browser in place, took 3.5 minutes for the web
+  app and the Mac app (2026-12-26, one run by a subagent, not on a deployment).
 - It gives commands a time limit. In two rounds one command took 7 and 11 minutes, with the same load
   all the time, as one that hangs.
 
