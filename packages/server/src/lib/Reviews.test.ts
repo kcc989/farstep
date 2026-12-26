@@ -80,6 +80,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   let sending: Effect.Effect<void, never, RuntimeContext> = Effect.void;
   let made = 0;
   let later: string | null = null;
+  let shots: ReadonlyArray<string> = [];
+  const hurried: Array<string> = [];
+  /** The problem of each review that ended. */
+  const finished: Array<string | null> = [];
 
   const kv: Deps["kv"] = {
     get: <S extends { readonly Type: unknown }>(_schema: S, key: string) =>
@@ -113,10 +117,11 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     noProblems: () => Effect.void,
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
-    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later }),
+    askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later, shots }),
     filesOf: () => Effect.sync(() => files),
-    finished: () => Effect.void,
-    trialOver: (text) => Effect.sync(() => void told.push(text)),
+    finished: (review) => Effect.sync(() => void finished.push(review.problem)),
+    hurry: (id) => Effect.sync(() => void hurried.push(id)),
+    needsProof: () => Effect.succeed(false),
     erase: (id) => Effect.sync(() => void erased.push(id)),
     stop: (id) => Effect.suspend(() => (ended.push(id), stopping)),
     later: () => Effect.sync(() => void (looks += 1)),
@@ -207,6 +212,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     later = text;
   };
 
+  const showPicture = () => {
+    shots = ["attachments/thr_author/new count.png"];
+  };
+
   const whileSending = (effect: typeof sending) => {
     sending = effect;
   };
@@ -231,6 +240,9 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     whileStopping,
     whileSending,
     askMore,
+    showPicture,
+    hurried,
+    finished,
   };
 };
 
@@ -384,6 +396,92 @@ it("stops the verifier when its change merges, and only that one", async () => {
   await run(flow.reviews.reviewerChanged({ ...reviewer, state: "Working" }));
   await run(flow.reviews.reviewerChanged({ ...reviewer, updatedAt: 2 }));
   expect(await flow.list()).toMatchObject([stopped, { state: "running" }]);
+});
+
+it("ends a run of the verifier that takes too long, first with a word", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    const flow = await project(VERIFIER);
+    const advance = () => run(flow.reviews.advance(author));
+
+    await flow.push("a".repeat(40), "p1");
+    // Nobody else wakes it.
+    expect(flow.retries).toEqual([Acceptance.RUN_MS]);
+
+    // The author works on: its verifier has the same limit.
+    flow.be("Working");
+    vi.advanceTimersByTime(Acceptance.RUN_MS);
+    await advance();
+    await advance();
+    expect(flow.hurried).toEqual(["thr_reviewer1"]);
+    expect(flow.retries.at(-1)).toBe(Acceptance.LAST_MS);
+    expect(flow.ended).toEqual([]);
+
+    vi.advanceTimersByTime(Acceptance.LAST_MS);
+    await advance();
+    expect(flow.ended).toEqual(["thr_reviewer1"]);
+    expect(await flow.list()).toMatchObject([{ state: "failed", problem: Acceptance.OVERTIME }]);
+    // A merge that waits for it hears of the end.
+    expect(flow.finished).toEqual([Acceptance.OVERTIME]);
+
+    flow.be("Idle");
+    await advance();
+    expect(flow.sent).toHaveLength(1);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+/** A first run of a change to these files, and whether it may leave the app off. */
+const first = async (files: ReadonlyArray<string>, picture = true) => {
+  const flow = await project(VERIFIER);
+
+  flow.touch(files);
+
+  if (picture) flow.showPicture();
+
+  await flow.push("a".repeat(40), "p1");
+
+  return flow;
+};
+
+it("lets the verifier leave the app off only for a small change that it did not run before", async () => {
+  const small = { summary: "Green now.", findings: [], notRun: true };
+
+  for (const [files, picture] of [
+    [["src/list.css"], false],
+    [["src/SignIn.ts"], true],
+    [["src/list.css", "src/lib/MergeQueue.ts"], true],
+    [["src/theme.css"], true],
+    [["package.json"], true],
+  ] as const) {
+    const flow = await first(files, picture);
+
+    expect([files, flow.sent[0]?.includes("app_not_run")]).toEqual([files, false]);
+    expect(await flow.answer(small)).toContain("full check");
+  }
+
+  const flow = await first(["src/list.css"]);
+  const head = "a".repeat(40);
+
+  expect(flow.sent[0]).toContain("/files/attachments/thr_author/new%20count.png");
+  expect(await flow.answer(small)).toBeNull();
+  expect(await flow.list()).toMatchObject([{ state: "skipped", problem: Acceptance.SMALL }]);
+  // It holds up no merge, and is no proof.
+  expect(await run(flow.reviews.standing(author, "notes"))).toMatchObject({
+    running: false,
+    problem: null,
+    proved: false,
+  });
+  expect(proofState(await flow.list(), { repository: "notes", head }, Date.now())).toBe("none");
+
+  // A person who asks gets the full check, and so does the fix after it.
+  await run(flow.reviews.startNow(author, VERIFIER.id));
+  expect(flow.sent[1]).not.toContain("app_not_run");
+  await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
+  await flow.push("b".repeat(40), "p2");
+  expect(flow.sent[2]).not.toContain("app_not_run");
 });
 
 it("stops after three rounds and tells the owner once", async () => {

@@ -75,7 +75,13 @@ It is on for every project and runs on each change. It does not run when a chang
 
 **You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, ask in the project chat, such as "to run the app, use `bun dev`". What you say there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 
-**A trial of shorter checks.** For the first 20 suitable changes of a project, the verifier also tries a short plan before its usual check: what must be true now, and the quickest way to see each point. Only the usual check counts, and these runs take longer. The summary on the change's card says what the plan found and what it missed. After the 20 changes the project chat tells you the result. To see how it stands before that, ask in the project chat.
+**Small changes take less time.** Farstep looks at each change and decides how much to check:
+
+- Only documents, tests or settings of tools: nothing runs.
+- A small change to how one thing looks or reads: the verifier reads the change and looks at the pictures that its agent took. The card then says **Small visual change, app not run**. To run the app too, open that line and press **Check that it works**.
+- All other changes: the verifier runs the app.
+
+A check has 15 minutes. Then the verifier gives the result that it has, and says what it did not get to. If it gives no result, Farstep stops it a few minutes later.
 
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 

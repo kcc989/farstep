@@ -7,7 +7,6 @@ import { type Proof, VERIFIER } from "@farstep/contract/ReviewAgent";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "../../packages/server/src/lib/Acceptance.ts";
 import { quote } from "../../packages/server/src/lib/Box.ts";
-import * as CheckPlan from "../../packages/server/src/lib/CheckPlan.ts";
 import * as Prompts from "../../packages/server/src/lib/Prompt.ts";
 import * as ReviewAgents from "../../packages/server/src/lib/ReviewAgents.ts";
 import * as WorkspaceTools from "../../packages/server/src/lib/WorkspaceTools.ts";
@@ -21,8 +20,6 @@ const CHROME = process.env["FARSTEP_CHROME"] ?? "/opt/pw-browsers/chromium";
 
 export interface Outcome {
   readonly proof: ReadonlyArray<Proof> | null;
-  /** The check plan before the wide run, when the run has one. */
-  readonly plan: CheckPlan.Kept;
   readonly steps: number;
   readonly seconds: number;
   readonly usd: number;
@@ -207,12 +204,6 @@ const TOOLS: ReadonlyArray<Tool> = [
   },
 ];
 
-/** The two more that it gets when it tries a check plan. */
-const PLAN_TOOLS: ReadonlyArray<Tool> = CheckPlan.TOOLS.map((tool) => ({
-  ...tool,
-  inputSchema: Schema.decodeUnknownSync(Schema.Json)(tool.inputSchema),
-}));
-
 const Bash = Schema.fromJsonString(
   Schema.Struct({ command: Schema.String, timeout_seconds: Schema.optional(Schema.Number) }),
 );
@@ -225,7 +216,7 @@ export const Read = Schema.fromJsonString(
   }),
 );
 
-export const run = async (item: Case, wanted: string, withPlan = false): Promise<Outcome> => {
+export const run = async (item: Case, wanted: string): Promise<Outcome> => {
   const folder = mkdtempSync(join(tmpdir(), "verify-eval-"));
   const head = prepare(item, folder);
   const { sh, stop } = await machine(folder);
@@ -243,18 +234,9 @@ export const run = async (item: Case, wanted: string, withPlan = false): Promise
   const lines: Array<string> = [];
   let usd = 0;
   let steps = 0;
-  let plan = CheckPlan.fresh("run");
-
-  /** Keep what came of a call about the plan, and give what the verifier reads. */
-  const planned = ({ kept, problem }: CheckPlan.Step) => {
-    plan = kept;
-
-    return problem ?? "It is taken. Go on.";
-  };
 
   const end = (proof: Outcome["proof"]): Outcome => ({
     proof,
-    plan,
     steps,
     usd,
     seconds: (Date.now() - started) / 1000,
@@ -311,7 +293,6 @@ export const run = async (item: Case, wanted: string, withPlan = false): Promise
       submitted: false,
       gaveUp: false,
       starts: 1,
-      plan: withPlan,
     };
 
     const request = ReviewAgents.runRequest(stored, {
@@ -322,6 +303,7 @@ export const run = async (item: Case, wanted: string, withPlan = false): Promise
       answer: null,
       previous: null,
       cutShort: false,
+      shots: [],
     });
 
     const system = Prompts.render(
@@ -343,12 +325,7 @@ export const run = async (item: Case, wanted: string, withPlan = false): Promise
     while (steps < MAX_STEPS) {
       steps += 1;
 
-      const reply = await ask(
-        model,
-        messages,
-        withPlan ? [...TOOLS, ...PLAN_TOOLS] : TOOLS,
-        session,
-      );
+      const reply = await ask(model, messages, TOOLS, session);
 
       usd += reply.usd;
       messages.push({
@@ -405,9 +382,7 @@ export const run = async (item: Case, wanted: string, withPlan = false): Promise
               input,
             );
 
-            const problem =
-              (withPlan ? CheckPlan.proofProblem(plan, given) : null) ??
-              Acceptance.submissionProblem(scenarios, given, facts.files);
+            const problem = Acceptance.submissionProblem(scenarios, given, facts.files);
 
             if (problem === null) {
               lines.push(`## Result\n~~~json\n${JSON.stringify(given, null, 2)}\n~~~`);
@@ -416,14 +391,6 @@ export const run = async (item: Case, wanted: string, withPlan = false): Promise
             }
 
             answer = problem;
-          } else if (withPlan && name === CheckPlan.PLAN_TOOL) {
-            const given = Schema.decodeUnknownSync(Schema.fromJsonString(CheckPlan.Plan))(input);
-
-            answer = planned(CheckPlan.takePlan(plan, given, facts.files, null));
-          } else if (withPlan && name === CheckPlan.RESULT_TOOL) {
-            const given = Schema.decodeUnknownSync(Schema.fromJsonString(CheckPlan.Results))(input);
-
-            answer = planned(CheckPlan.takeResults(plan, given, Date.now()));
           } else answer = `There is no tool ${name}.`;
         } catch (error) {
           answer = `Not accepted: ${String(error)}`;

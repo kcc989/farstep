@@ -147,6 +147,25 @@ export const install = (places: ReadonlyArray<WorkTree.Place>) =>
     ),
   ].join("\n");
 
+/** A script of the repository, for a build that takes minutes. It runs only here. */
+const PREBUILD = ".farstep/prebuild.sh";
+
+/** From the start until all of them end: `Ready.ts` gives up a little after it, and saves nothing then. */
+const PREBUILD_UNTIL = 9 * 60;
+
+/**
+ * Shell: run what the repositories want built ahead, in the time that the setup left. What a build
+ * did until its time was over stays, and one that fails takes nothing away.
+ */
+const prebuild = (places: ReadonlyArray<WorkTree.Place>) =>
+  places.map((place) =>
+    [
+      `( cd ${WorkTree.pathOf(place)} && [ -f ${PREBUILD} ] || exit 0`,
+      `left=$(( ${PREBUILD_UNTIL} - $(date +%s) + ready_from )); [ "$left" -gt 0 ] || exit 0`,
+      `timeout -k 10 "$left" bash ${PREBUILD} </dev/null >/dev/null ) || true`,
+    ].join("\n"),
+  );
+
 /** Shell: the whole build, in an empty container. Fails when no thread could use the result. */
 export const build = ({ repositories, setup }: Spec) => {
   const places = WorkTree.placesOf(repositories);
@@ -158,11 +177,13 @@ export const build = ({ repositories, setup }: Spec) => {
 
   return [
     "set -e",
+    "ready_from=$(date +%s)",
     "mkdir -p /workspace /var/farstep",
     // A thread clones by itself what is not here, and says so when it cannot.
     ...others.map((place) => `( ${WorkTree.cloneDefault(place)} ) || true`),
     `{ ${WorkTree.cloneDefault(first)}; } || exit 1`,
     ...(script.length > 0 ? script : [install(places), "rm -rf /root/.npm/_cacache"]),
+    ...prebuild(places),
     // A thread changes the branch next. What git ignores stays: that is what was installed.
     ...places.map(
       (place) =>

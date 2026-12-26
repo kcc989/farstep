@@ -2617,7 +2617,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           setupNamed: (wanted) => project.setupNamed(wanted),
           saveDefaults: (next) => project.update(next),
           runNotes: project.runNotes(),
-          checkPlanTrial: project.checkPlanTrial(),
           saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
           learning: project.learning(),
           setLearning: (on) => project.setLearning(on),
@@ -2713,13 +2712,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
             remember: (asked) => project.remember(threadId, asked),
             history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
-            submitPlan: (plan) => stub.takePlan(plan),
-            submitPlanResults: (results) => stub.takePlanResults(results),
             submitProof: (given) =>
               Effect.gen(function* () {
                 const wanted = yield* stub.proofFor(given);
 
                 if (!wanted.ok) return wanted.problem;
+
+                if (Acceptance.isNotRun(given))
+                  return yield* project.submitReview(threadId, {
+                    summary: `${given.summary.trim()}\n\n${given.app_not_run ?? ""}`,
+                    findings: [],
+                    notRun: true,
+                  });
 
                 const proof: Array<Proof> = [];
 
@@ -2742,7 +2746,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   findings: [],
                   proof,
                   howToRun: given.how_to_run ?? "",
-                  plan: wanted.plan,
                 });
 
                 if (refused === null && wanted.newSkill && info.kind !== "conversation")

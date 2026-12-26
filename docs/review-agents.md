@@ -258,6 +258,13 @@ minutes and the longest 33. The model had about 20% of that time, and commands h
 - The code before the change, in `/tmp/before`, stays for the next round with what was built there.
 - A turn that another `Thread` object takes over, which happens after about 15 minutes, goes on in
   the workspace as it is. The commit is shown once for each turn (`showReviewed` in `Thread.ts`).
+- A run has 15 minutes (`RUN_MS`). Then its turn ends, and it gets one more to give what it has
+  (`hurryText`): what it did not get to is `blocked`. After 4 minutes more with no result, Farstep ends the
+  run (`keepTime` in `lib/Reviews.ts`), and the card says so. The time counts from the start of the review,
+  with the start of the workspace.
+- A project that compiles for minutes can build ahead with `.farstep/prebuild.sh`
+  ([ready workspace](architecture.md#ready-workspace)). The verifier then builds only what changed. For
+  the Mac app of this repository that is seconds in place of 6 minutes (2026-12-26).
 - It gives commands a time limit. In two rounds one command took 7 and 11 minutes, with the same load
   all the time, as one that hangs.
 
@@ -297,51 +304,37 @@ proportion.
 
 It runs on the model of the project's threads. Pick another one in its settings.
 
-## The check plan
+## How much it checks
 
-The wide run above does the same for a new label and for a new editor. A check plan fits the change:
-the verifier lists what must be true now (claims), and for each claim the cheapest check that would
-show it if it were false. That is one test, one command, one picture or the steps of a person.
+Farstep picks one of three levels for each commit. The author has no say in it, there is no setting, and
+in doubt the app runs.
 
-It is **on trial** (`lib/CheckPlan.ts`). In each project, 20 changes get both: first the plan, then
-the wide run as always, in the same turn. Only the wide run is the proof, so a poor plan harms nothing.
-A run of these changes takes longer.
+| Level           | When                                                          | What the card says                 |
+| --------------- | ------------------------------------------------------------- | ---------------------------------- |
+| Nothing         | Only documents, tests or settings of tools (`nothingToRun`)   | "Skipped: nothing to run"          |
+| Read the change | A small change to how one thing looks or reads, on one screen | "Small visual change, app not run" |
+| Full            | All others                                                    | How many scenarios passed          |
 
-**Which changes.** The first run of a change, when Farstep starts it. A run for a fix, one that a person
-or an agent asked for, and these changes get the wide run only (`wideOnly`):
+**Who decides the middle level.** Two must agree. The server looks at the paths and the size
+(`mayBeSmall` in `lib/Acceptance.ts`): at most 12 files and 120 lines, and no path about sign-in,
+permissions, secrets, payments, merges, stored data, the contract, dependencies or shared styles. Paths
+cannot tell a new word from a new condition, so the verifier reads the diff and the author's pictures
+(`shotsIn`) before it starts anything. When all points of `smallText` are true, it gives `app_not_run` in
+place of scenarios. The server refuses that when it did not allow it.
 
-- A path that has to do with sign-in, permissions, secrets, payments, merges, stored data or dependencies.
-- More than 40 files, or files that Farstep could not read.
+**When the app always runs.**
 
-**What Farstep refuses.** `plan_submit` takes the plan and `plan_result` its results. A plan is refused when
+- A person pressed **Check that it works**, or an agent called `change_review`.
+- The verifier ran an earlier commit of this change, so its scenarios need a result.
+- The author showed no picture.
+- The merge rule needs proof. A change that was only read has none (`proofState` says `none`).
 
-- a changed file is in no claim (documents, tests and settings of tools do not count),
-- a file of a page has only claims about rules, or
-- the check cannot show the claim: what a person sees needs a picture or the steps, and what a person
-  does needs the steps or a command.
+A review of this level ends as `skipped`, as the ones that never started. It holds up no merge.
 
-A result needs output or a picture. A test that passed counts only with the output of how it fails on
-the code before the change. A claim that failed must come back in the wide run with the same id. After 4
-refused calls the plan is left out, so that it never holds up the wide run.
-
-**The comparison.** The project keeps for each change what the plan found, what only the wide run found,
-and the time of both (`check-plan-trial` in `lib/Reviews.ts`). The summary of the run has one sentence
-about it. `settings_read` in the project chat shows the numbers at any time. After change 20 the plan
-stops, and the project chat tells the owner the result. If the plan should replace the wide run then, that
-is a change of the code.
-
-**System One.** A small model (Clef 2, `lib/SystemOne.ts`) gets one question for each claim: if this claim
-were false, would its check show it? The trial only keeps the answer. Nothing depends on it, because
-nobody has tested the model on code yet. It goes when the trial ends.
-
-**What the numbers do not say.** One agent plays both parts, so what it saw in the plan can help the wide
-run, and the wide run starts with an app that already runs. Thus its time looks shorter than it is
-alone. Twenty changes show a plan that often misses faults. They do not show that it never does.
-
-`scripts/verify-eval.ts --plan` plays both parts on the changes with planted faults, and counts what the
-plan alone found and refused. Four of them were played on 2026-12-25, with Claude in place of the project's
-model: the plan found both faults and refused neither of the two right changes. That shows that an agent
-can follow the plan, not how often a plan misses something.
+**The short check plan is gone.** In December 2026 the verifier first played a short plan and then its
+usual check, to compare the two. After 14 changes the plans had taken 104 minutes and the usual checks 74
+minutes more. The plans missed a failure in 2 changes and found one in 4. So the plan did not replace the
+usual check, and doing both made each run longer.
 
 ## Merge
 
@@ -370,10 +363,10 @@ then stops, and an agent that reads goes on. If that one finds a serious problem
 
 - Only changes of Farstep threads. Pull requests that other people open are not reviewed.
 - There is no GitHub check, and findings are not on their lines in the pull request.
-- A review that has no result after an hour counts as lost and holds nothing up.
+- A review that has no result after an hour counts as lost and holds nothing up. The verifier ends sooner.
 - Reviews use the project's model and credentials, so each commit of a change costs tokens.
   Runs of a reviewer are in the project's spend.
 
 Code: `packages/contract/src/ReviewAgent.ts`, `packages/server/src/lib/Acceptance.ts`, `packages/server/src/lib/ReviewAgents.ts`,
-`packages/server/src/lib/CheckPlan.ts`, `packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
+`packages/server/src/lib/Reviews.ts`, `packages/web/src/components/ReviewAgents.ts`,
 `native/mac/src/reviews.rs` and `native/mac/src/ui/reviews.rs`.

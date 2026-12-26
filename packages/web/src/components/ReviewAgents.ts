@@ -447,7 +447,10 @@ const reviewBlock = (
             !at.again
               ? null
               : review.agentId === VERIFIER.id
-                ? verifyButton(h, "Check again")
+                ? verifyButton(
+                    h,
+                    review.state === "skipped" ? "Check that it works" : "Check again",
+                  )
                 : reviewButton(h, "Review again"),
             !unfolded || closed.length === 0
               ? null
