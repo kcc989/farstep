@@ -480,9 +480,6 @@ export const make = (deps: Deps) => {
       // "Merge now" ends the wait for the reviews, so its words go too.
       const note = before?.note === AFTER_REVIEWS ? undefined : before?.note;
 
-      // An agent can ask for a merge that runs by itself. What allowed that one still counts.
-      const runs = before !== null && before.ticket !== null && byItself(before.allowed);
-
       const item: Item = {
         id,
         threadId: thread.id,
@@ -490,7 +487,7 @@ export const make = (deps: Deps) => {
         repository: change.repository,
         state: before?.state ?? "waiting",
         note: note ?? (afterReviews ? AFTER_REVIEWS : "Waits for its place"),
-        allowed: runs && byItself(allowed) ? before.allowed : allowed,
+        allowed,
         at: before?.at ?? deps.now(),
         ticket: before?.ticket ?? null,
         startedAt: before?.startedAt ?? 0,

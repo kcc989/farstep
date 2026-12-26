@@ -335,10 +335,6 @@ it("stops a merge that is not ready when its grant ends", async () => {
   await flow.finish("b", "h2");
   expect(flow.tickets.map(({ thread }) => thread)).toEqual(["a", "b"]);
 
-  // An agent asks for the merge that runs. The grant still allows it.
-  await run(flow.queue.queue(ThreadId.make("a"), null, MergeAllowed.cases.Rule.make({})));
-  expect(await may()).toBeNull();
-
   flow.pass(60_000);
   expect(await may()).not.toBeNull();
   expect((await flow.state()).held).toHaveLength(1);
