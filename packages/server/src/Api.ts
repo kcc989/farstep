@@ -2040,7 +2040,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         }
 
         const headers = new Headers(request.headers);
-        let body: BodyInit | null = request.body;
+        // Undefined: the request's own. A check can clone the request, which gives it a new body.
+        let body: BodyInit | undefined;
         let download = false;
 
         for (const name of HOP_HEADERS) headers.delete(name);
