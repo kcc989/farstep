@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "../../packages/server/src/lib/AgentEdits.ts";
+import { ARTIFACTS_SERVER } from "../../packages/server/src/lib/Artifacts.ts";
+import * as ArtifactsMcp from "../../packages/server/src/lib/ArtifactsMcp.ts";
 import * as History from "../../packages/server/src/lib/History.ts";
 import * as Learn from "../../packages/server/src/lib/Learn.ts";
 import * as Memory from "../../packages/server/src/lib/Memory.ts";
@@ -16,7 +18,8 @@ import * as Report from "../../packages/server/src/lib/Report.ts";
 import {
   forwardedText,
   noteProblem,
-  ROUTE_LIMIT,
+  routeLimit,
+  routesFull,
   threadPage,
 } from "../../packages/server/src/lib/Routing.ts";
 import { CARD } from "../route-eval/merging.ts";
@@ -296,13 +299,13 @@ const HANDOFFS = new Set(["start_thread", "message_thread"]);
 const handedOff = (turn: Turn) =>
   turn.calls.filter(({ isError, name }) => HANDOFFS.has(name) && !isError).length;
 
-const TOO_MANY = `one message may start or continue ${ROUTE_LIMIT} threads, which is the limit.`;
-
 type Text = (key: string) => string;
 
 /** What a thread gets with this call. A string is why the call fails. */
 const given = (turn: Turn, text: Text, own: string) => {
-  if (handedOff(turn) >= ROUTE_LIMIT) return { problem: TOO_MANY };
+  const limit = routeLimit(turn.words !== "");
+
+  if (handedOff(turn) >= limit) return { problem: routesFull(limit) };
 
   if (turn.kind === "worker")
     return text(own) === "" ? { problem: `Give ${own}.` } : { message: text(own) };
@@ -638,7 +641,9 @@ export const answer = async (
   const result =
     server === PROJECT_SERVER
       ? await projectTool(world, turn, name, args)
-      : memoryTool(world, name, (key) => String(args[key] ?? ""));
+      : server === ARTIFACTS_SERVER
+        ? ok("Saved as version 1. The owner has a card that opens it.")
+        : memoryTool(world, name, (key) => String(args[key] ?? ""));
 
   turn.calls.push({ name, args, ...result });
 
@@ -651,6 +656,8 @@ export const listOf = (server: string, turn: Turn) =>
     server,
     server === PROJECT_SERVER
       ? toolsFor({ threadId: turn.self ?? "chat", kind: turn.kind })
-      : MemoryMcp.TOOLS,
+      : server === ARTIFACTS_SERVER
+        ? ArtifactsMcp.TOOLS.filter(({ name }) => name === "document_write")
+        : MemoryMcp.TOOLS,
     turn.kind,
   );

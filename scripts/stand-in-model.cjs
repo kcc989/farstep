@@ -4,7 +4,8 @@
 // "LEAVE <seconds>" leaves a command in the background, and "HOLD <seconds>" waits for one. "SAY <word>" gets the answer ANSWER-<word>.
 // "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
 // "TYPES" writes TypeScript files with an error, and says of which ones the agent heard and how much memory was left.
-// "HAND <word>" starts four threads: one gets an error of the model, two wait, and one fills its context.
+// "HAND four" starts four threads: one gets an error of the model, two wait, and one fills its context.
+// "HAND <number>" starts that many threads, which all wait.
 "use strict";
 
 const http = process.getBuiltinModule("node:http");
@@ -36,6 +37,11 @@ const FULL = 352_000;
 
 const PARTS = ["CRASH one", "WAIT two", "WAIT three", "FULL four"];
 
+const partsOf = (word) =>
+  /^\d+$/.test(word)
+    ? Array.from({ length: Number(word) }, (_, index) => `WAIT part${index + 1}`)
+    : PARTS;
+
 /** What the threads of "HAND" do, or null. */
 const inThread = (heard, asked) => {
   const has = (word) => JSON.stringify(asked.messages).includes(word);
@@ -58,7 +64,9 @@ const inThread = (heard, asked) => {
   const [, does, word] = [...heard.matchAll(/\b(HAND|WAIT|FULL|NEXT) (\w+)/g)].at(-1) ?? [];
 
   if (does === "HAND")
-    return PARTS.map((note) => tool("mcp__project__start_thread", { title: `Do ${note}`, note }));
+    return partsOf(word).map((note) =>
+      tool("mcp__project__start_thread", { title: `Do ${note}`, note }),
+    );
 
   if (does === "WAIT") return [bash(`sleep 25; echo WAITED-${word}`, false)];
 

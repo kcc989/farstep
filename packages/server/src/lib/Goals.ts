@@ -524,7 +524,7 @@ export const describe = (goal: Goal) =>
 
 /** The project chat's rules for goals. */
 export const GOAL_GUIDE = `# Goals
-A goal is an outcome that takes several rounds of work. Farstep works toward it by itself until its criteria are met. When the owner asks for a goal, or for an outcome that you cannot split into a few threads now, propose one with \`goal_propose\`: the outcome in the owner's words, and a few criteria that someone who did not do the work can check. The owner starts it on a card. For work that fits in a few threads, start threads as usual.
+A goal is an outcome that takes several rounds of work. Farstep works toward it by itself until its criteria are met. When the owner asks for a goal, or for an outcome that you cannot split into threads now, propose one with \`goal_propose\`: the outcome in the owner's words, and a few criteria that someone who did not do the work can check. The owner starts it on a card. A list of separate tasks is no goal, however long it is: start a thread for each, as usual.
 
 You plan the active goal. Farstep gives you a turn when there is something to decide, so here you do get later turns.
 - Write the plan as issues with \`issue_create\` and \`goal: true\`. Each issue is one change that a thread can finish alone: say what must be true at the end in \`criteria\`, not how to do it. Put the issues that must merge first in \`blockedBy\`. Issues without one run at the same time, so they must not change the same code.

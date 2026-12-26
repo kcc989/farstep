@@ -49,6 +49,7 @@ import {
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
 import { Task } from "./fix/rules.ts";
+import { ROUTE_LIMIT } from "../packages/server/src/lib/Routing.ts";
 import { isTestApi, SeedProject } from "./test-stage.ts";
 import { smokeVerdict, type SmokeRun } from "./smoke.ts";
 import { type Answer, placeTokens, SECRETS } from "./vault-tokens.ts";
@@ -1167,10 +1168,40 @@ const program = Effect.gen(function* () {
         told: notices.some((text) => text.includes("context was full")),
       };
 
-      console.log(JSON.stringify(checks));
+      // A long list: all start at once, and the limit holds back only what is past it.
+      const many = yield* standInProject("many");
 
-      if (!Object.values(checks).every(Boolean)) {
-        for (const { id } of threads)
+      yield* send(many.orchestratorId, `A long list of tasks. HAND ${ROUTE_LIMIT + 1}`);
+
+      const sentAt = Date.now();
+      let list = yield* workers(many.id);
+      let peak = 0;
+
+      const doneIn = (items: typeof list) =>
+        items.filter(({ report }) => report?.summary.includes("ENDED-part") === true).length;
+
+      while (Date.now() - sentAt < 8 * MINUTE && doneIn(list) < ROUTE_LIMIT) {
+        yield* Effect.sleep("3 seconds");
+        list = yield* workers(many.id);
+
+        const working = list.filter(({ state }) => state === "Working").length;
+
+        peak = Math.max(peak, working);
+        console.log(
+          `many: ${Math.round((Date.now() - sentAt) / 1000)}s started=${list.length} working=${working} done=${doneIn(list)}`,
+        );
+      }
+
+      const allChecks = {
+        ...checks,
+        manyStarted: list.length === ROUTE_LIMIT,
+        manyDone: doneIn(list) === ROUTE_LIMIT,
+      };
+
+      console.log(JSON.stringify({ ...allChecks, peak }));
+
+      if (!Object.values(allChecks).every(Boolean)) {
+        for (const { id } of [...threads, ...list])
           for (const entry of yield* transcript(id))
             console.log(`  ${JSON.stringify(entry).slice(0, 600)}`);
 
