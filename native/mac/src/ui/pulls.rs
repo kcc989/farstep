@@ -92,12 +92,17 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
         Some("github.com") => "GitHub",
         name => name.unwrap_or("the Git host"),
     };
-    let link = label(format!("View on {name}"), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
-    row().w_full().justify_center().child(link.key(s.at(&format!("pr-link-{url}"))).on_press(
-        move |_: &mut State, tx: &mut Tx| {
-            eprintln!("TEMP opens {host} {:?}", tx.open_url_redacted(&host));
-        },
-    ))
+    let line = row()
+        .w_full()
+        .gap(8.0)
+        .items_center()
+        .child(label(format!("View on {name}"), sans(13.0, 19.5, 500.0), p.ink.c()).truncate())
+        .child(el().grow(1.0))
+        .child(icon(&icons::EXTERNAL_W2, 13.0, p.ink3.c()));
+    // The whole row is the link, with the space above its words.
+    reviews::part(p).child(line).key(s.at(&format!("pr-link-{url}"))).on_press(move |_: &mut State, tx: &mut Tx| {
+        let _ = tx.open_url_redacted(&host);
+    })
 }
 
 /// Who or what allowed the merge of a change, and how the default branch is after it (`mergedLine`).
