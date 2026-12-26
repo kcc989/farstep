@@ -3386,6 +3386,17 @@ pub fn try_again(s: &mut State) {
     });
 }
 
+/// Gives another model the turn that ended with an error.
+pub fn go_on_with(s: &mut State, model: ModelChoice) {
+    let Some(thread_id) = thread_on_show(s) else { return };
+    report(s, "Could not continue with that model. Check the connection.", move |client| {
+        // The turn runs on the model that the thread has, so it waits for the new one.
+        let payload = SetThreadModelPayload { thread_id: thread_id.clone(), model: Some(model) };
+        client.call::<SetThreadModel>(&payload).map_err(|_| ())?;
+        client.call::<ResumeThread>(&ResumeThreadPayload { thread_id }).map_err(|_| ()).map(|()| None)
+    });
+}
+
 /// Resolves the thread on show, or opens it again.
 pub fn resolve_thread(s: &mut State, resolved: bool) {
     let Some(thread_id) = crate::reviews::subject_id(s) else { return };

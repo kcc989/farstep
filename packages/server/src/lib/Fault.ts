@@ -81,6 +81,7 @@ export const ended = (error: string): Fault => {
     hint: readable ? sentence(error) : "Try again, or choose another model.",
     detail: readable ? null : cut(error),
     retry: true,
+    otherModel: true,
   };
 };
 
@@ -98,10 +99,11 @@ export const LIMIT_TITLE = "The usage limit of the plan is reached";
 export const limited = (error: string, resetsAt: number | null, goesOn: boolean): Fault => ({
   title: LIMIT_TITLE,
   hint: goesOn
-    ? "The agent goes on by itself when the limit resets. To go on sooner, choose another model and try again."
+    ? "The agent goes on by itself when the limit resets. To go on sooner, choose another model."
     : "Try again when the limit resets, or choose another model.",
   detail: cut(error),
   retry: true,
+  otherModel: true,
   ...(resetsAt === null ? undefined : { resetsAt }),
 });
 
@@ -111,6 +113,7 @@ export const NO_REPLY: Fault = {
   hint: "Try again, or choose another model.",
   detail: null,
   retry: true,
+  otherModel: true,
 };
 
 /** Part of the workspace is not as the project wants it. The agent works on without it. */

@@ -1620,6 +1620,13 @@ button.side-row {
   overflow-wrap: anywhere;
 }
 
+.fault-actions {
+  display: flex;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  gap: 8px;
+}
+
 .working-line {
   display: flex;
   height: 24px;

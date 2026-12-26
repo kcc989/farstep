@@ -981,6 +981,8 @@ pub struct Fault {
     pub retry: bool,
     #[serde(rename = "resetsAt", default, skip_serializing_if = "Option::is_none")]
     pub resets_at: Option<Num>,
+    #[serde(rename = "otherModel", default, skip_serializing_if = "Option::is_none")]
+    pub other_model: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

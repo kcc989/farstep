@@ -504,6 +504,8 @@ export const Fault = Schema.Struct({
   retry: Schema.Boolean,
   /** When the usage limit that stopped the agent resets, in Unix milliseconds. */
   resetsAt: Schema.optionalKey(Schema.Number),
+  /** The model or its plan failed: another model can go on, so the card offers the others. */
+  otherModel: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Fault = typeof Fault.Type;

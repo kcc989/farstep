@@ -23,7 +23,7 @@ const FULL_PERCENT = 99;
 const NOT_ONE = /not your usage limit/i;
 
 const USED_UP =
-  /usage[ _]limit|\b(?:hit|reached) your (?:[\w-]+ )?limit|\b(?:5-hour|session|weekly|opus|sonnet) limit reached/i;
+  /usage[ _]limit|\b(?:hit|reached) your (?:[\w-]+ )?limit|\b(?:5-hour|session|weekly|opus|sonnet) limit reached|\bindividual quota reached/i;
 
 export const isUsageLimit = (error: string) => USED_UP.test(error) && !NOT_ONE.test(error);
 
@@ -41,6 +41,17 @@ const namedIn = (error: string) => {
   return /\bweekly\b/i.test(error) ? "Weekly" : null;
 };
 
+/** Antigravity: "Resets in 3h41m2s." */
+const resetsIn = (error: string) => {
+  const [, days = 0, hours = 0, minutes = 0, seconds = 0] =
+    /resets in (?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?/i.exec(error) ?? [];
+
+  return (
+    ((Number(days) * 24 + Number(hours)) * 60 + Number(minutes)) * MINUTE_MS +
+    Number(seconds) * 1000
+  );
+};
+
 /** When the plan can be used again, or null when nobody said it. */
 export const resetOf = (
   error: string,
@@ -53,7 +64,7 @@ export const resetOf = (
   // Claude Code: "usage limit reached|1766600000". ChatGPT: "Try again in ~95 min."
   const stamp = Number(/\|(\d{10})\b/.exec(error)?.[1] ?? 0) * 1000;
   const minutes = Number(/try again in ~?(\d+) min/i.exec(error)?.[1] ?? 0);
-  const said = stamp > 0 ? stamp : now + minutes * MINUTE_MS;
+  const said = stamp > 0 ? stamp : now + (minutes * MINUTE_MS || resetsIn(error));
 
   if (inTime(said)) return said;
 

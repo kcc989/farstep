@@ -37,7 +37,7 @@ An agent's tools for these actions ask you each time:
 
 ## After a usage limit
 
-When the limit of your plan stops an agent, the thread shows when the limit resets. The agent then goes on by itself. To go on sooner, choose another model and press **Try again**.
+When the limit of your plan stops an agent, the thread shows when the limit resets. The agent then goes on by itself. To go on sooner, press **Continue with another model** and pick one. The work goes on at once with that model.
 
 Turn off **Go on after a usage limit** if you want to start the work again yourself. It is in the tools button of a chat, for that chat.
 
