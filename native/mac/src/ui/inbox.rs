@@ -18,6 +18,7 @@ use crate::inbox::{self, Put};
 use crate::layer::is_chat;
 use crate::plugins::Part;
 use crate::theme::{mono, sans};
+use crate::web::one_line;
 
 /// The narrowest list that has the answers beside the question.
 const WIDE: f32 = 560.0;
@@ -238,7 +239,11 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
     let head = head(s, p, item, project, item.at.0).children((item.unread == Some(true)).then(|| unread_dot(p)));
     let ask = item.ask.as_ref();
     // All of a question shows when it can be answered here.
-    let lines = if ask.is_some_and(|ask| ask.whole) { usize::MAX } else { 3 };
+    let whole = ask.is_some_and(|ask| ask.whole);
+    let about = item.text.as_ref().map(|words| match whole {
+        true => text(words, p.ink2.c()),
+        false => text(&one_line(words), p.ink2.c()).max_lines(3),
+    });
     let card = ask.and_then(|ask| ask.card.as_ref());
     let detail = ask.and_then(detail_of);
     let detail = detail.zip(ask).map(|(detail, ask)| (detail, is_whole(ask))).map(|(detail, whole)| {
@@ -261,7 +266,7 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, op
         .gap(3.0)
         .child(head)
         .children(item.asks.as_ref().map(|words| text(words, p.ink.c())))
-        .children(item.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(lines)))
+        .children(about)
         .children(item.note.as_ref().map(|words| text(words, p.ink2.c())))
         .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| {
             let words = if card.is_some() { format!("Auto mode stopped this. {reason}") } else { reason.clone() };
@@ -339,7 +344,7 @@ fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
         .min_w(0.0)
         .gap(3.0)
         .child(head(s, p, item, project, past.ended_at.0))
-        .children(about.map(|words| text(words, p.ink2.c()).max_lines(3)))
+        .children(about.map(|words| text(&one_line(words), p.ink2.c()).max_lines(3)))
         .children(detail)
         .children(item.change.clone().map(|mut change| {
             change.status.clear();
@@ -468,7 +473,7 @@ fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
         .min_w(0.0)
         .gap(3.0)
         .child(headline(s, p, &one.title, project, false, one.at.0).child(unread_dot(p)))
-        .children(one.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(3)))
+        .children(one.text.as_ref().map(|words| text(&one_line(words), p.ink2.c()).max_lines(3)))
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())));
     let main = row().w_full().gap(14.0).items_start().child(place_mark(p, project)).child(words);
     let (thread_id, at) = (one.thread_id.clone(), one.at);

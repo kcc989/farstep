@@ -1,3 +1,3 @@
-Fixed: No more gaps in the list of threads in the Mac app
+Fixed: No more gaps in the lists of threads and unread messages in the Mac app
 
-A thread whose last answer has several paragraphs now takes one line for it, like the others.
+An answer with several paragraphs now shows as running text in the Threads tab and in the Inbox.
