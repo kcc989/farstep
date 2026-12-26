@@ -26,8 +26,11 @@ export const graphqlQuery = (request: globalThis.Request, url: URL) =>
 export interface GuardedRequest {
   /** Why the request may not go on, or null. */
   readonly problem: string | null;
-  /** The body to send on, because the start of a push has to be read. */
-  readonly body: BodyInit | null;
+  /**
+   * The body to send on when the start of a push had to be read. Else undefined: send
+   * `request.body`, and take it only then, because a clone makes the one of before unusable.
+   */
+  readonly body: BodyInit | undefined;
   /** It is one of Farstep's own steps: the chat's controls are not about it. */
   readonly own: boolean;
   /** It may change workflow files. */
@@ -46,12 +49,10 @@ export const guard = (
   repositories: ReadonlyArray<Repository>,
 ) =>
   Effect.gen(function* (): Effect.fn.Return<GuardedRequest> {
-    const body: BodyInit | null = request.body;
+    if (caller === null) return { problem: null, body: undefined, own: true, workflows: true };
 
-    if (caller === null) return { problem: null, body, own: true, workflows: true };
-
-    const agents = { body, own: false, workflows: false };
-    const unread = { ...agents, problem: "The push could not be read.", body: null };
+    const agents = { body: undefined, own: false, workflows: false };
+    const unread = { ...agents, problem: "The push could not be read." };
 
     const branches = new Map(
       repositories.flatMap((repo) =>

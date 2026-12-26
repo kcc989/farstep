@@ -299,7 +299,8 @@ export const MergeButton = Html.component({
       const chip = h.props.chip === true;
       const canPress = chip ? item === undefined && isReady : item !== undefined || isReady;
 
-      if (!canPress && (!chip || model.error === null)) return h.span.class("merge-none");
+      // What went wrong stays, also when the merge goes on and there is nothing to press.
+      if (!canPress && model.error === null) return h.span.class("merge-none");
 
       const busy = h.isRunning(QueueMerge) || h.isRunning(LandThread);
 
