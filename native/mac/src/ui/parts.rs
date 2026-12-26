@@ -406,7 +406,10 @@ pub fn save_actions(s: &State, p: &Palette, changed: bool, save: fn(&mut State))
     row()
         .gap(8.0)
         .items_center()
-        .children(notice.map(|(text, ink)| label(text, sans(tokens::TYPE_META, 18.75, 400.0), ink).pr(4.0)))
+        .children(
+            notice
+                .map(|(text, ink)| label(text, sans(tokens::TYPE_META, 18.75, 400.0), ink).pr(4.0).key("form-notice")),
+        )
         .child(press(button_of("Discard", false).key("form-discard"), changed && !runs, discard_form))
         .child(press(button_of(if runs { "Saving" } else { "Save" }, true).key("form-save"), changed && !runs, save))
 }

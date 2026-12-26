@@ -3,7 +3,7 @@
 use rune::{Color, El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::look::project_icon;
-use super::parts::{icon, label, link, state_glyph};
+use super::parts::{dot, icon, label, link, state_glyph};
 use crate::app::{Route, State};
 use crate::generated::contract::{Credential, CredentialStatus, Project, ThreadState, UpdateState};
 use crate::generated::icons;
@@ -190,7 +190,11 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     let open = Route::Project(project.id.clone());
     let selected = s.route.project_id() == Some(project.id.as_str());
     let draft = crate::drafts::waits(app, &open).then(|| meta("Draft", p.side_ink3.c()));
-    let mark = row_mark(p, project);
+    // The chat on show is read a moment after its answer comes. A project has its threads for this.
+    let unread = is_chat(project)
+        && !selected
+        && crate::inbox::unread(s).iter().any(|one| one.thread_id == project.orchestrator_id);
+    let mark = row_mark(p, project).or_else(|| unread.then(|| dot(p.signal.c()).help("Unread")));
     let trailing =
         (draft.is_some() || mark.is_some()).then(|| row().gap(8.0).items_center().children(draft).children(mark));
     // A chat is its name alone: the same mark on every row says nothing.

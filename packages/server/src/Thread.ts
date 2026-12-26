@@ -3723,6 +3723,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (!(yield* stands(turn))) return;
 
+          // The project chat repeats what its threads report, and those have the mark themselves.
+          if (!isProjectChat(current) && answer.trim() !== "")
+            yield* setSummary({ unread: Date.now() });
+
           // The answer is out: the chat is idle before anything learns from the turn.
           yield* setState("Idle");
 

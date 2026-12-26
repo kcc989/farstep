@@ -1,5 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
-import { inboxCount, unreadCount } from "@farstep/contract/Inbox";
+import { type Inbox, inboxCount, unreadCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -224,9 +224,16 @@ const projectRow = (
   project: Project,
   at: { readonly projectId: string | null; readonly section: Section },
   ui: RowUi,
+  inbox: Inbox | null | undefined,
 ) => {
   const chat = project.kind === "conversation";
   const selected = project.id === at.projectId;
+
+  // The chat on show is read a moment after its answer comes. A project has its threads for this.
+  const unread =
+    chat &&
+    !selected &&
+    inbox?.unread?.some(({ threadId }) => threadId === project.orchestratorId) === true;
 
   if (ui.renaming?.id === project.id)
     return h.form
@@ -278,7 +285,10 @@ const projectRow = (
                 .attr("title", "Shared with people")
                 .children(icon(h, "people", 13)),
           draft ? h.span.class("side-meta").children("Draft") : null,
-          rowMark(h, project),
+          rowMark(h, project) ??
+            (unread
+              ? h.span.class("dot-signal").attr("role", "img").attr("aria-label", "Unread")
+              : null),
         ),
       h.button
         .class("side-more")
@@ -595,12 +605,12 @@ export const SidebarNoDeps = Html.component({
           group(
             h,
             "Pinned",
-            pinned.map((project) => projectRow(h, project, h.props, model)),
+            pinned.map((project) => projectRow(h, project, h.props, model, inbox)),
           ),
           group(
             h,
             "Recents",
-            recents.map((project) => projectRow(h, project, h.props, model)),
+            recents.map((project) => projectRow(h, project, h.props, model, inbox)),
           ),
           model.error === null
             ? null

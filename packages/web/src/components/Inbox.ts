@@ -474,6 +474,9 @@ const unreadRow = (
   const { at, projectId, text, threadId, title } = unread;
   const key = unreadKey(unread);
 
+  // A chat has one name: it is the title already.
+  const from = project === undefined || project.name === title ? "" : `${project.name} · `;
+
   return menu
     .trigger(h.div.attr("id", `${ROW_ID}${key.id}`))
     .attr("tabindex", "-1")
@@ -486,9 +489,7 @@ const unreadRow = (
             .class("inbox-title")
             .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
             .children(title),
-          h.span
-            .class("inbox-from")
-            .children(`${project === undefined ? "" : `${project.name} · `}${ago(at, shown.now)}`),
+          h.span.class("inbox-from").children(`${from}${ago(at, shown.now)}`),
           unreadDot(h),
         ),
         text === null ? null : h.p.class("inbox-reason").children(text),

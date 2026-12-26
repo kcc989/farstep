@@ -61,7 +61,9 @@ file is silent, the Claude Code Projects design applies.
   message of a person, or their press to merge or resolve it. It is one mark for all people of a shared
   project. It is apart from the group (`isUnread`): a thread for review or one that asks something shows
   the mark on its row. One that needs nothing is under "Unread messages" in the Threads panel, also when
-  it is Resolved because its change merged by itself.
+  it is Resolved because its change merged by itself. The end of a turn of a chat with no project sets it
+  too: the sidebar finds that chat in the inbox's `unread`, and shows a blue dot on its row. A project's
+  own chat has no mark, because it repeats what its threads report.
 - The Threads panel has each thread once, whatever number of pull requests it has. How a change was
   merged (`MergeRecord`) is on its card in the thread's Pull requests tab (`recordOf`). Only a merge
   that broke the default branch has a row of its own, because it waits for the person.

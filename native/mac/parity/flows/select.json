@@ -4,5 +4,6 @@
   { "t": 1.5, "type": "key", "name": "Down" },
   { "t": 1.8, "type": "key", "name": "Enter" },
   { "t": 2.2, "type": "tap", "key": "form-save" },
-  { "t": 4.0, "type": "mark", "name": "end" }
+  { "t": 2.6, "type": "tap", "key": "form-notice", "wait_s": 15 },
+  { "t": 3.0, "type": "mark", "name": "end" }
 ]
