@@ -211,7 +211,7 @@ fn check_list(s: &State, p: &Palette, change: &ThreadChange, checks: &[CheckLine
     let shown = checks.iter().filter(failed).chain(checks.iter().filter(|check| unfolded && !failed(check)));
     let bad = state == CheckState::Failure;
     let glyph = check_glyph(p, state, &icons::FAILED_W2);
-    let head = reviews::fold_line(s, p, glyph, "Checks", None, &says, bad, others.then_some(id.as_str()));
+    let head = reviews::fold_line(s, p, glyph, "Checks", None, &says, None, bad, others.then_some(id.as_str()));
     Some(reviews::part(p).child(head).children((bad || unfolded).then(|| check_rows(p, shown))))
 }
 

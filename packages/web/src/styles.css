@@ -13431,6 +13431,13 @@ button.ask-choice:hover {
   white-space: nowrap;
 }
 
+.review-agent-time {
+  flex: none;
+  margin-left: -4px;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
 .review-agent-note {
   margin: 0;
   color: var(--ink-2);
@@ -13551,6 +13558,7 @@ button.ask-choice:hover {
   margin: 0;
   background: var(--sunken);
   font: var(--text-micro)/1.5 var(--font-mono);
+  overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 

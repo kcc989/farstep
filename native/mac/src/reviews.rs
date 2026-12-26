@@ -3,7 +3,7 @@
 
 use crate::app::{Route, State, Update, entry_at, now_ms, run_jobs};
 use crate::generated::contract::{
-    Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Proof,
+    Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Num, Proof,
     ProofResult, Review, ReviewAgent, ReviewComment, ReviewRun, ReviewRunResult, ReviewState, SendMessage, SendReview,
     SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
     StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
@@ -11,6 +11,7 @@ use crate::generated::contract::{
 use crate::integrations::error_text;
 use crate::reveal::steady_id;
 use crate::rpc::Client;
+use crate::web::duration;
 
 /// A review that runs longer than this was lost (`REVIEW_LOST_MS`).
 const LOST_MS: f64 = 3_600_000.0;
@@ -180,6 +181,12 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
 }
 
+/// How long the run has gone on, or how long it took (`runTime`). A skipped or lost one has no time.
+pub fn run_time(review: &Review, now: f64) -> Option<String> {
+    let end = if is_running(review, now) { Some(now) } else { review.ended_at.map(|end| end.0) };
+    end.filter(|_| review.state != ReviewState::Skipped).map(|end| duration(end - review.started_at.0))
+}
+
 /// What stays of a review when its next run starts (`runOf`). `None`: it did not run.
 fn run_of(review: &Review, now: f64) -> Option<ReviewRun> {
     let done = review.state == ReviewState::Done;
@@ -198,6 +205,8 @@ fn run_of(review: &Review, now: f64) -> Option<ReviewRun> {
         label: if stopped { "Stopped for newer work".into() } else { state_text(review, now) },
         result,
         started_at: review.started_at,
+        // A run that still goes on ends now, for the next one. When a lost run ended, nobody knows.
+        ended_at: if stopped { Some(Num(now)) } else { review.ended_at },
     })
 }
 

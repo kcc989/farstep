@@ -2272,7 +2272,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     // The times in the list of what runs in the background count up, also when the agent rests.
-    let ticks = ((working || s.background_open) && thread_on_show(s).is_some()) || crate::first::waits(s);
+    // So does the time of a review on the card of its change.
+    let reviewed = s.data.reviews.iter().any(|review| crate::reviews::is_running(review, now_ms()));
+    let ticks = ((working || reviewed || s.background_open) && thread_on_show(s).is_some()) || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;

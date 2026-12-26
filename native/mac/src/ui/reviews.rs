@@ -13,10 +13,13 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::reviews::{self, RunAt, VERIFIER};
 use crate::theme::{mono, sans};
+use crate::web::duration;
 
 /// `.review-agent-note`.
 fn note(text: &str, danger: bool, p: &Palette) -> El {
-    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wrap()
+    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() })
+        .wrap_anywhere()
+        .w_full()
 }
 
 /// `.finding-detail`: what goes wrong, and what the owner can do.
@@ -31,7 +34,7 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
     };
     let why = finding.note.as_ref().map(|why| {
         let word = if finding.status == FindingStatus::Fixed { "Fixed" } else { "Dismissed" };
-        label(format!("{word}: {why}"), small, p.ink3.c()).wrap()
+        label(format!("{word}: {why}"), small, p.ink3.c()).wrap_anywhere().w_full()
     });
     let actions = match finding.status {
         FindingStatus::Open => {
@@ -53,7 +56,7 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
         .pb(8.0)
         .pl(56.0)
         .gap(8.0)
-        .child(label(&finding.explanation, small, p.ink.c()).wrap())
+        .child(label(&finding.explanation, small, p.ink.c()).wrap_anywhere().w_full())
         .children(why)
         .children(actions)
 }
@@ -93,7 +96,9 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
                 .min_w(0.0)
                 .gap(2.0)
                 .child(
-                    label(&finding.title, sans(13.0, 18.2, 500.0), if closed { p.ink3.c() } else { p.ink.c() }).wrap(),
+                    label(&finding.title, sans(13.0, 18.2, 500.0), if closed { p.ink3.c() } else { p.ink.c() })
+                        .wrap_anywhere()
+                        .w_full(),
                 )
                 .child(
                     label(format!("{file}:{}", finding.line.0), mono(tokens::TYPE_MICRO, 16.0, 400.0), p.ink3.c())
@@ -110,9 +115,13 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
 /// What the verifier did and saw for one scenario.
 fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
+    // A long word, as one line of JSON is, breaks inside the box.
     let output = (!item.output.is_empty()).then(|| {
         el().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_CONTROL).fill(p.sunken.c()).child(
-            label(&item.output, mono(tokens::TYPE_MICRO, 16.5, 400.0), p.ink.c()).wrap_anywhere().selectable(true),
+            label(&item.output, mono(tokens::TYPE_MICRO, 16.5, 400.0), p.ink.c())
+                .wrap_anywhere()
+                .w_full()
+                .selectable(true),
         )
     });
     let source = match item.source {
@@ -138,8 +147,8 @@ fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
         .pb(8.0)
         .pl(56.0)
         .gap(8.0)
-        .child(label(&item.text, small, p.ink3.c()).wrap())
-        .child(label(&item.notes, small, p.ink.c()).wrap())
+        .child(label(&item.text, small, p.ink3.c()).wrap_anywhere().w_full())
+        .child(label(&item.notes, small, p.ink.c()).wrap_anywhere().w_full())
         .children(shared_files(s, p, &item.shots))
         .children(output)
         .child(label(source, small, p.ink3.c()).wrap())
@@ -163,7 +172,9 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(el().w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 17.409, 600.0), ink)))
-        .child(label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(
+            label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap_anywhere().grow(1.0).flex_basis(0.0).min_w(0.0),
+        )
         .on_press(move |s: &mut State| {
             s.reviews.notice = None;
             s.reviews.expanded = if s.reviews.expanded.as_ref() == Some(&key) { None } else { Some(key.clone()) };
@@ -185,8 +196,8 @@ fn commit_mark(p: &Palette, commit: &str) -> El {
 /// How many earlier runs a line shows before a press opens it.
 const RUNS_SHOWN: usize = 3;
 
-/// `.past-runs`: runs that ended, one line for each: the commit, how it ended and when it started. A
-/// press shows the run in the reviewer's chat.
+/// `.past-runs`: runs that ended, one line for each: the commit, how it ended, how long it took and
+/// when it started. A press shows the run in the reviewer's chat.
 fn past_runs(s: &State, p: &Palette, project_id: &str, review: &Review, runs: &[ReviewRun]) -> El {
     let right = s.right;
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -197,6 +208,7 @@ fn past_runs(s: &State, p: &Palette, project_id: &str, review: &Review, runs: &[
             ReviewRunResult::Partial => (&icons::INFO_W2, p.ink2.c()),
         };
         let at = run.started_at.0;
+        let started = format!("{} ago", ago(at, s.now));
         let before = review.runs.as_deref().unwrap_or_default();
         let place = before.iter().position(|other| other.started_at == run.started_at).unwrap_or(before.len());
         let (project_id, reviewer_id) = (project_id.to_owned(), review.reviewer_id.clone());
@@ -216,7 +228,14 @@ fn past_runs(s: &State, p: &Palette, project_id: &str, review: &Review, runs: &[
             .child(commit_mark(p, &run.head))
             .child(label(&run.label, small, ink).shrink().min_w(0.0).truncate())
             .child(el().grow(1.0))
-            .child(label(format!("{} ago", ago(run.started_at.0, s.now)), small, p.ink3.c()))
+            .child(label(
+                match run.ended_at {
+                    Some(end) => format!("{} · {started}", duration(end.0 - at)),
+                    None => started,
+                },
+                small,
+                p.ink3.c(),
+            ))
     }))
 }
 
@@ -232,7 +251,7 @@ pub fn checked_by(s: &State, p: &Palette, thread: &ThreadSummary, change: &Threa
 }
 
 /// `.fold-line`: a glyph, a name and its result. With an `id` it opens, and its mark turns.
-/// `commit`: the one that the result is about.
+/// `commit`: the one that the result is about. `time`: how long the work took.
 #[allow(clippy::too_many_arguments)]
 pub fn fold_line(
     s: &State,
@@ -241,10 +260,12 @@ pub fn fold_line(
     name: &str,
     commit: Option<&str>,
     says: &str,
+    time: Option<String>,
     bad: bool,
     id: Option<&str>,
 ) -> El {
     let ink = if bad { p.danger.c() } else { p.ink3.c() };
+    let small = sans(tokens::TYPE_META, 18.75, 400.0);
     let line = row()
         .w_full()
         .gap(8.0)
@@ -253,7 +274,8 @@ pub fn fold_line(
         .child(label(name, sans(13.0, 19.5, 500.0), p.ink.c()).truncate())
         .children(commit.map(|commit| commit_mark(p, commit)))
         .child(el().grow(1.0))
-        .child(label(says, sans(tokens::TYPE_META, 18.75, 400.0), ink).shrink().min_w(0.0).truncate());
+        .child(label(says, small, ink).shrink().min_w(0.0).truncate())
+        .children(time.map(|time| label(format!("· {time}"), small, p.ink3.c()).ml(-4.0)));
     let Some(id) = id else { return line };
     let mark = if s.reviews.is_unfolded(id) { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
     let owned = id.to_owned();
@@ -304,7 +326,8 @@ fn review_block(
         icon(&icons::INFO_W2, 13.0, p.ink2.c())
     };
     let says = reviews::state_text(review, s.now);
-    let head = fold_line(s, p, glyph, &review.agent_name, Some(&review.head), &says, bad, Some(&review.id));
+    let time = reviews::run_time(review, s.now);
+    let head = fold_line(s, p, glyph, &review.agent_name, Some(&review.head), &says, time, bad, Some(&review.id));
     let words = match review.state {
         ReviewState::Failed => review.problem.as_deref(),
         ReviewState::Done | ReviewState::Skipped if unfolded => {

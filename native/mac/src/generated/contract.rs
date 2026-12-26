@@ -2351,6 +2351,8 @@ pub struct ReviewRun {
     pub result: ReviewRunResult,
     #[serde(rename = "startedAt")]
     pub started_at: Num,
+    #[serde(rename = "endedAt", default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
