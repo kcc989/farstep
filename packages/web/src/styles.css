@@ -3722,6 +3722,50 @@ textarea:focus,
   font-weight: 500;
 }
 
+.setting > .bad {
+  margin: 0;
+}
+
+.host-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.host-chips .chip {
+  max-width: 100%;
+  padding-right: 4px;
+}
+
+.chip-remove {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: var(--pill);
+  background: transparent;
+  color: var(--ink-3);
+  place-items: center;
+}
+
+.chip-remove:hover {
+  background: var(--sunken);
+  color: var(--ink);
+}
+
+.host-add {
+  display: flex;
+  width: 100%;
+  gap: 8px;
+}
+
+.host-add .button {
+  flex: none;
+}
+
 /* MCP */
 
 .mcp-row {

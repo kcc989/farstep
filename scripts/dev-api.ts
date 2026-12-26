@@ -84,7 +84,7 @@ import {
   knownModels,
   type ModelSettings,
 } from "@farstep/contract/Credential";
-import type { Environment } from "@farstep/contract/Environment";
+import { type Environment, parseEnv } from "@farstep/contract/Environment";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
 import {
   AuthSessionId,
@@ -6065,7 +6065,11 @@ const handlers = Api.toLayer({
     webPages,
     ...rest
   }) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
+      const problems = parseEnv(rest.envVars).errors;
+
+      if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
+
       const environment: Environment = {
         id: key ?? EnvironmentId.make(id("env")),
         image: "farstep/workspace",
