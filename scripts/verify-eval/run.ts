@@ -297,6 +297,7 @@ export const run = async (item: Case, wanted: string): Promise<Outcome> => {
       submitted: false,
       gaveUp: false,
       starts: 1,
+      maySkip: true,
     };
 
     const request = ReviewAgents.runRequest(stored, {

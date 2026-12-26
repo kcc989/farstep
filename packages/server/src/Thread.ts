@@ -8197,12 +8197,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (problem !== null) return proofRefused(problem);
 
-            // With an earlier result, only new work from elsewhere may leave the app off.
+            const nothingNew = target.passed !== undefined && Acceptance.onlyFromBase(facts);
+
+            // Where the verifier has no choice, only new work from elsewhere may leave the app off.
             if (
-              target.passed !== undefined &&
+              target.maySkip !== true &&
+              !nothingNew &&
               "result" in given &&
-              Acceptance.isNotRun(given.result) &&
-              !Acceptance.onlyFromBase(facts)
+              Acceptance.isNotRun(given.result)
             )
               return proofRefused(Acceptance.MUST_RUN);
 
@@ -8219,6 +8221,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   repository: target.repository.slug,
                   /** The project does not say yet how to run it. */
                   newSkill: !facts.skill,
+                  /** The author did nothing new that runs since the last result. */
+                  nothingNew,
                 }
               : proofRefused(
                   `The checkout is not at ${target.head}. Go back to that commit and play the scenarios there.`,

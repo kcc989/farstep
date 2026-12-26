@@ -6,6 +6,7 @@ import {
   proofState,
   REVIEW_PRESETS,
   type ReviewAgent,
+  reviewLabel,
   VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { type ThreadSummary } from "@farstep/contract/Thread";
@@ -91,6 +92,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   let made = 0;
   let later: string | null = null;
   let shots: ReadonlyArray<string> = [];
+  /** The merge rule of the repository needs proof. */
+  let proofNeeded = false;
   const hurried: Array<string> = [];
   /** The problem of each review that ended. */
   const finished: Array<string | null> = [];
@@ -137,7 +140,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
       }),
     finished: (review) => Effect.sync(() => void finished.push(review.problem)),
     hurry: (id) => Effect.sync(() => void hurried.push(id)),
-    needsProof: () => Effect.succeed(false),
+    needsProof: () => Effect.sync(() => proofNeeded),
     erase: (id) => Effect.sync(() => void erased.push(id)),
     stop: (id) => Effect.suspend(() => (ended.push(id), stopping)),
     later: () => Effect.sync(() => void (looks += 1)),
@@ -237,6 +240,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     shots = ["attachments/thr_author/new count.png"];
   };
 
+  const needProof = () => {
+    proofNeeded = true;
+  };
+
   const whileSending = (effect: typeof sending) => {
     sending = effect;
   };
@@ -264,6 +271,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     whileSending,
     askMore,
     showPicture,
+    needProof,
     hurried,
     finished,
   };
@@ -456,56 +464,64 @@ it("ends a run of the verifier that takes too long, first with a word", async ()
   }
 });
 
-/** A first run of a change to these files, and whether it may leave the app off. */
-const first = async (files: ReadonlyArray<string>, picture = true) => {
+it("lets the verifier choose a smaller check, which is never proof", async () => {
   const flow = await project(VERIFIER);
+  const less = { summary: "Fine.", findings: [], notRun: true };
 
-  flow.touch(files);
+  const now = async (head: string) => {
+    const all = await flow.list();
 
-  if (picture) flow.showPicture();
+    return [
+      all.map((review) => reviewLabel(review, Date.now())).join(),
+      proofState(all, { repository: "notes", head }, Date.now()),
+    ];
+  };
 
-  await flow.push("a".repeat(40), "p1");
-
-  return flow;
-};
-
-it("lets the verifier leave the app off only for a small change that it did not run before", async () => {
-  const small = { summary: "Green now.", findings: [], notRun: true };
-
-  for (const [files, picture] of [
-    [["src/list.css"], false],
-    [["src/SignIn.ts"], true],
-    [["src/list.css", "src/lib/MergeQueue.ts"], true],
-    [["src/theme.css"], true],
-    [["package.json"], true],
-  ] as const) {
-    const flow = await first(files, picture);
-
-    expect([files, flow.sent[0]?.includes("app_not_run")]).toEqual([files, false]);
-    expect(await flow.answer(small)).toContain("app to run");
-  }
-
-  const flow = await first(["src/list.css"]);
-  const head = "a".repeat(40);
-
+  // The paths do not decide it.
+  flow.touch(["src/SignIn.ts", "package.json"]);
+  flow.showPicture();
+  await flow.push(at("a"), "p1");
+  expect(flow.sent[0]).toContain("app_not_run");
   expect(flow.sent[0]).toContain("/files/attachments/thr_author/new%20count.png");
-  expect(await flow.answer(small)).toBeNull();
-  expect(await flow.list()).toMatchObject([{ state: "skipped", problem: Acceptance.SMALL }]);
-  // It holds up no merge, and is no proof.
+  expect(await flow.answer(less)).toBeNull();
+  expect(await now(at("a"))).toEqual(["Change read, app not run", "none"]);
+  // It holds up no merge.
   expect(await run(flow.reviews.standing(author, "notes"))).toMatchObject({
     running: false,
     problem: null,
     proved: false,
   });
-  expect(proofState(await flow.list(), { repository: "notes", head }, Date.now())).toBe("none");
 
-  // A person who asks gets the full check, and so does the fix after it.
+  flow.bring(["src/b.ts"]);
+  await flow.push(at("b"), "p2");
+  await flow.answer({ ...less, proof: [own("own-1"), own("own-2")] });
+  expect(await now(at("b"))).toEqual(["2 passed, app not run", "none"]);
+
+  // The first run of the app is about the whole change, so nothing of the smaller check stays.
+  await flow.push(at("c"), "p3");
+  expect(flow.sent[2]).toContain("check the whole change");
+  expect(await flow.answer(resultOf(own("own-1")))).toContain("own-2");
+  await flow.answer(resultOf(own("own-1"), own("own-2", { result: "failed" })));
+
+  // A failure needs a new result, also in a smaller check.
+  await flow.push(at("d"), "p4");
+  expect(await flow.answer(less)).toContain("own-2");
+  await flow.answer(resultOf(own("own-2")));
+  expect(await now(at("d"))).toEqual(["2 passed", "passed"]);
+
+  await flow.push(at("e"), "p5");
+  await flow.answer({ ...less, proof: [own("own-3")] });
+  expect(await now(at("e"))).toEqual(["3 passed, app not run again", "none"]);
+
+  // A person who asks gets the app, and so does a merge that needs proof.
   await run(flow.reviews.startNow(author, VERIFIER.id));
-  expect(flow.sent[1]).not.toContain("app_not_run");
-  await flow.answer({ summary: "", findings: [], proof: [played({ result: "failed" })] });
-  await flow.push("b".repeat(40), "p2");
-  expect(flow.sent[2]).not.toContain("pictures that the author took");
-  expect(await flow.answer(small)).toContain("app to run");
+  expect(flow.sent.at(-1)).not.toContain("app_not_run");
+  expect(await flow.answer(less)).toContain("app to run");
+  await flow.answer(resultOf(own("own-1"), own("own-2"), own("own-3")));
+  expect(await now(at("e"))).toEqual(["3 passed", "passed"]);
+  flow.needProof();
+  await flow.push(at("f"), "p6");
+  expect(await flow.answer(less)).toContain("app to run");
 });
 
 it("stops after three rounds and tells the owner once", async () => {
@@ -646,7 +662,9 @@ it("runs again only for what is new since the last result", async () => {
   expect(flow.sent[1]).toContain("since-main.diff");
   // Compared with the commit that really ran.
   expect(flow.compared.at(-1)).toBe("ac");
-  expect(await flow.answer({ summary: "No reach.", findings: [], notRun: true })).toBeNull();
+  expect(
+    await flow.answer({ summary: "No reach.", findings: [], notRun: true, nothingNew: true }),
+  ).toBeNull();
   expect(await state(at("c"))).toBe("passed");
   expect((await flow.list())[0]).toMatchObject({
     state: "done",
@@ -669,7 +687,7 @@ it("runs again only for what is new since the last result", async () => {
   flow.bring(["README.md"]);
   await flow.push(at("e"), "p5");
   expect(flow.sent).toHaveLength(4);
-  expect(await flow.answer({ summary: "", findings: [], notRun: true })).toContain("app to run");
+  expect(await flow.answer({ summary: "", findings: [], notRun: true })).toContain("own-2");
   expect(await flow.answer(resultOf(own("own-1")))).toContain("own-2");
   await flow.answer(resultOf(own("own-2")));
   expect(await state(at("e"))).toBe("passed");
@@ -926,6 +944,15 @@ it("leaves out only checks of a long list, with a reason, and none that failed b
   expect(problem(8, given(8))).toContain("Leave nothing out");
   expect(problem(9, { ...given(9), left_out: { ids: ["new/new"], why: "No." } })).toContain("adds");
   expect(Acceptance.summaryOf(longList(9), given(9))).toContain("8 of 10 acceptance checks");
+
+  // A smaller check plays only the one that the change adds, and says what it left out.
+  const off = { summary: "Fine.", app_not_run: "One command shows it.", scenarios: [] };
+
+  expect(problem(2, off)).toContain("new/new");
+  expect(problem(2, { ...off, scenarios: [seen("new/new")] })).toBeNull();
+  expect(Acceptance.summaryOf(longList(2), { ...off, scenarios: [seen("new/new")] })).toContain(
+    "2 of 3 acceptance checks",
+  );
 
   const failed = Acceptance.proofOf(longList(9), { ...seen("app/c1"), result: "failed" }, []);
 

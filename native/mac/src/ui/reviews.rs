@@ -386,8 +386,9 @@ fn review_block(
     });
     let restart = (again && (unfolded || old || lost)).then(|| {
         if review.agent_id == VERIFIER {
-            // Nothing ran yet, so there is nothing to do again.
-            let text = if review.state == ReviewState::Skipped { "Check that it works" } else { "Check again" };
+            // The app did not run yet, so there is nothing to do again.
+            let first = review.state == ReviewState::Skipped || review.no_app.is_some();
+            let text = if first { "Check that it works" } else { "Check again" };
             start_button(s, p, text, "verify-start", Some(VERIFIER))
         } else {
             start_button(s, p, "Review again", "review-start", None)

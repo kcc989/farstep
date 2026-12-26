@@ -2335,6 +2335,14 @@ pub struct Proof {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReviewNoApp {
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "newest")]
+    Newest,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReviewRunResult {
     #[serde(rename = "passed")]
     Passed,
@@ -2381,6 +2389,8 @@ pub struct Review {
     pub proof_head: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failing: Option<bool>,
+    #[serde(rename = "noApp", default, skip_serializing_if = "Option::is_none")]
+    pub no_app: Option<ReviewNoApp>,
     pub rounds: Num,
     #[serde(rename = "startedAt")]
     pub started_at: Num,

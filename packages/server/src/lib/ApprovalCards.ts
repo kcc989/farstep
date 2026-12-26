@@ -571,7 +571,13 @@ const reviewFact = (review: Review, commit: string, now: number): AskFact => {
     (review.proof ?? []).every((item) => item.result === "passed");
 
   return passed
-    ? fact(null, `${agentName} passed`, "good")
+    ? fact(
+        null,
+        review.noApp === undefined
+          ? `${agentName} passed`
+          : `${agentName}: ${reviewLabel(review, now)}`,
+        "good",
+      )
     : fact(null, `${agentName}: ${reviewLabel(review, now)}`);
 };
 

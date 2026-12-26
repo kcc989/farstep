@@ -69,17 +69,21 @@ The page uses the same model as the thread. If you do not want these pages, say 
 
 ## Check that a change works
 
-The **Verifier** runs a change instead of reading it. It is a separate agent: it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
+The **Verifier** checks that a change works. It is a separate agent. When the change needs it, it starts your app at the exact commit, uses it like a person would, tries to break what changed, and shows what passed, what failed and what it could not run, with screenshots or output.
 
 It is on for every project and runs on each change. It does not run when a change touches only documents or tests. Press **Check that it works** on a change's card to run it anyway. To turn it off, say so in the project chat. The button then goes away too, and **Project settings > General** has a button to turn it on again.
 
 **You do not have to set it up.** The verifier finds out how to build and start your project, and keeps notes for the next check. To read or change them, ask in the project chat, such as "to run the app, use `bun dev`". What you say there stays as it is. After its first good check it also asks if it may save the notes as a skill named `verify`, so that every agent can run your project. If you have a skill with that name in `.claude/skills/`, the verifier follows it.
 
-**Small changes take less time.** Farstep looks at each change and decides how much to check:
+**The verifier decides how much to check.** It reads each change first and takes the smallest check that would show a fault. The agent that made the change has no say in it.
 
-- Only documents, tests or settings of tools: nothing runs.
-- A small change to how one thing looks or reads: the verifier reads the change and looks at the pictures that its agent took. The card then says **Small visual change, app not run**. To run the app too, open that line and press **Check that it works**.
-- All other changes: the verifier runs the app.
+- It only reads the change, when a run would show nothing more. The card says **Change read, app not run**.
+- It runs one test, one command or one request, when that shows all that can go wrong. The card says, for example, **2 passed, app not run**.
+- It runs the app for all other changes. The card says, for example, **4 passed**.
+
+Open the verifier's line on the card to see what it ran, what it did not run, and why. To run the app too, press **Check that it works** there. When only documents, tests or settings of tools are different, nothing runs.
+
+If your merge rule needs proof from the verifier, it always runs the app.
 
 A check has 5 minutes. Then the verifier gives the result that it has, and says what it did not get to. If it gives no result, Farstep stops it 2 minutes later.
 
@@ -92,8 +96,8 @@ A failed scenario goes back to the thread by itself, for up to 3 rounds, also wh
 **After a new commit**, Farstep looks at all that is new since the last check, from the thread and from the default branch:
 
 - If only documents or tests are new, the result stays and nothing runs again. The result says which commit was checked.
-- If newer work from the default branch came in, the verifier reads it. It starts the app only when that work can affect your change.
-- If the thread changed something that runs, the verifier checks what failed before and what the new part can affect. The rest keeps its result, marked "Not played again".
+- If newer work from the default branch came in, the verifier reads it. It checks again only when that work can affect your change.
+- If the thread changed something that runs, the verifier checks what failed before and what the new part can affect. If the app does not run for the new part, the card says, for example, **4 passed, app not run again**. The rest keeps its result, marked "Not played again".
 
 To check everything again, open the verifier's line on the card and press **Check again**.
 

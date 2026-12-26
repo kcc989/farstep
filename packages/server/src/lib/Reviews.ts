@@ -176,7 +176,6 @@ const withoutOwn = ({
   retry: _retry,
   full: _full,
   maySkip: _maySkip,
-  notRun: _notRun,
   hurried: _hurried,
   ranAt,
   narrow: _narrow,
@@ -343,7 +342,7 @@ export const make = (deps: Deps) => {
     repository: Repository,
     before: ReviewAgents.Stored | null,
     byOwner: boolean,
-    /** The files that the change touches. Null: not read, or somebody asked for this run. */
+    /** The files that the change touches. Null: not read, or a person asked for this run. */
     files: ReadonlyArray<string> | null,
   ) =>
     Effect.gen(function* () {
@@ -374,6 +373,9 @@ export const make = (deps: Deps) => {
           : retry.previous;
 
       const full = files === null || (retry !== null && before?.full === true);
+
+      // How much to check is the verifier's choice. A merge that needs proof gets it only from the app.
+      const maySkip = isVerifier(agent) && !full && !(yield* deps.needsProof(change.repository));
 
       // The same start again is no run of its own.
       const ended =
@@ -406,6 +408,7 @@ export const make = (deps: Deps) => {
         ...(change.key === "" ? undefined : { change: change.key }),
         ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
         ...(full ? { full } : undefined),
+        ...(maySkip ? { maySkip } : undefined),
       };
 
       // The last proof stays on show until this run gives its own. That of another change does not.
@@ -418,7 +421,11 @@ export const make = (deps: Deps) => {
               proofHead: ReviewAgents.seen(result).proofHead ?? result.head,
               ...(previous === null ? undefined : { ranAt: previous }),
               ...(partial ? { partial } : undefined),
-              ...(full || partial ? undefined : { narrow: true }),
+              ...(result.noApp === undefined ? undefined : { noApp: result.noApp }),
+              // The first run of the app is about the whole change.
+              ...(full || partial || (!maySkip && result.noApp !== undefined)
+                ? undefined
+                : { narrow: true }),
             };
 
       yield* save(stored);
@@ -444,27 +451,11 @@ export const make = (deps: Deps) => {
           cutShort: instead,
         };
 
-        // With no picture of the author, only a run shows how the change looks. A change that ran
-        // before runs again, because its scenarios need a result.
-        const maySkip =
-          isVerifier(agent) &&
-          !full &&
-          stored.proof === undefined &&
-          round.shots.length > 0 &&
-          Acceptance.mayBeSmall(files, change.lines) &&
-          !(yield* deps.needsProof(change.repository));
-
         const text = isVerifier(agent)
-          ? ReviewAgents.runRequest(
-              { ...stored, maySkip },
-              round,
-              yield* notesOf(change.repository),
-            )
+          ? ReviewAgents.runRequest(stored, round, yield* notesOf(change.repository))
           : ReviewAgents.request(stored, round);
 
         if (yield* gone) return;
-
-        if (maySkip) yield* save({ ...stored, maySkip });
 
         // Before the message: a run that nobody ends holds up the merge.
         if (isVerifier(agent)) yield* deps.retry(stored, Acceptance.RUN_MS);
@@ -480,9 +471,13 @@ export const make = (deps: Deps) => {
             head: change.head,
             previous,
             runs: isVerifier(agent),
+            // After smaller checks only, a run of the app plays the whole list.
             ...(stored.narrow === true
-              ? { passed: Acceptance.passedIn(stored.proof ?? []) }
+              ? {
+                  passed: stored.noApp === "change" ? [] : Acceptance.passedIn(stored.proof ?? []),
+                }
               : undefined),
+            ...(maySkip ? { maySkip } : undefined),
           },
           text,
           `review:${stored.id}:${stored.starts}`,
@@ -687,7 +682,7 @@ export const make = (deps: Deps) => {
           const reason = again ? null : yield* leftOut(agent, slug, files, asked);
 
           if (reason === null)
-            yield* start(agent, author, change, repository, stored, false, asked ? null : files);
+            yield* start(agent, author, change, repository, stored, false, files);
           else yield* skip(agent, author, change, reason);
         }
       }
@@ -1152,7 +1147,9 @@ export const make = (deps: Deps) => {
             .pipe(Effect.catchCause((cause) => Effect.logWarning("review not shown", cause)))
         );
 
-        if (result.proof !== undefined) yield* learn(stored.repository, result);
+        // A smaller check says nothing about how the app runs.
+        if (result.proof !== undefined && result.notRun !== true)
+          yield* learn(stored.repository, result);
 
         yield* deps
           .finished(publicOf(next))
