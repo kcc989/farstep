@@ -8878,6 +8878,9 @@
                         "shell": {
                           "type": "boolean"
                         },
+                        "note": {
+                          "type": "boolean"
+                        },
                         "reactions": {
                           "type": "array",
                           "items": {
@@ -11776,6 +11779,9 @@
                             "shell": {
                               "type": "boolean"
                             },
+                            "note": {
+                              "type": "boolean"
+                            },
                             "reactions": {
                               "type": "array",
                               "items": {
@@ -14669,6 +14675,9 @@
                             }
                           },
                           "shell": {
+                            "type": "boolean"
+                          },
+                          "note": {
                             "type": "boolean"
                           },
                           "reactions": {

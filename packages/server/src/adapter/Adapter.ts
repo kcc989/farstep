@@ -17,7 +17,8 @@ export const AgentEvent = Schema.TaggedUnion({
   TextDelta: { text: Schema.String },
   /** The agent writes a page now, in a tool call that is not whole yet. Null: no longer. */
   Making: { title: Schema.NullOr(Schema.String) },
-  Text: { text: Schema.String },
+  /** `note`: words for the person on the way to the next step, not an answer. */
+  Text: { text: Schema.String, note: Schema.optionalKey(Schema.Boolean) },
   Thinking: { text: Schema.String },
   ToolCall: {
     callId: Schema.String,

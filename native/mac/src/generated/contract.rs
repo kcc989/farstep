@@ -1053,6 +1053,8 @@ pub enum Entry {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         shell: Option<bool>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        note: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },
     #[serde(rename = "Thinking")]

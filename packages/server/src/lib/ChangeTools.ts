@@ -683,7 +683,7 @@ const stopMerge = (deps: Deps, target: Target) =>
 
     return taken === 0
       ? fail(
-          `${refOf(target)} is not in the merge queue, and no card asks for its merge. If it is still open, nothing merges it.`,
+          `${refOf(target)} is not in the merge queue, and no card asks for its merge. The rule for merges, or a permission for a time, can still merge it when it is ready: settings_read says what holds now.`,
         )
       : ok(
           `${refOf(target)} does not merge now: it is out of the merge queue, and no card asks for it. It merges only when the owner asks again.`,

@@ -25,6 +25,7 @@ import {
 import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
 import {
   GRANT_TOOL,
+  grantHolds,
   grantProblem,
   type GrantRequest,
   type MergeGrant,
@@ -670,12 +671,16 @@ const listRuns = (runs: ReadonlyArray<AutomationRun>) =>
         )
         .join("\n");
 
+/** That changes merge now whatever the rule says. */
+const grantText = ({ allPaths, until }: Pick<MergeGrant, "until" | "allPaths">) =>
+  `Until ${new Date(until).toISOString()} finished changes still merge without a question${allPaths ? ", also when the rule asks because of their files" : ""}, because the owner allowed that for a time. When they want that to stop, also for one change that they want to look at first, call ${GRANT_TOOL} with end.`;
+
 const readSettings = (deps: Deps) =>
   Effect.gen(function* () {
     const project = yield* deps.project;
     const environment = yield* deps.environment;
     const place = yield* deps.place;
-    const { rules } = yield* deps.merges;
+    const { grant, rules } = yield* deps.merges;
     const trial = yield* deps.checkPlanTrial;
 
     const about = [
@@ -689,6 +694,7 @@ const readSettings = (deps: Deps) =>
         runNotes: yield* deps.runNotes,
         learning: yield* deps.learning,
       }),
+      ...(grantHolds(grant, Date.now()) ? [grantText(grant)] : []),
       ...(trial === "" ? [] : [trial]),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
@@ -851,11 +857,7 @@ const setRule = (deps: Deps, args: ProjectRules.MergeArgs, reason: string) =>
             [
               "Saved. It holds from now on.",
               ...ProjectRules.ownRulesLeft(rules, next),
-              ...(grant === null
-                ? []
-                : [
-                    `Until ${new Date(grant.until).toISOString()} finished changes still merge without a question, because the owner allowed that for a time. When they want that to stop too, call ${GRANT_TOOL} with end.`,
-                  ]),
+              ...(grant === null ? [] : [grantText(grant)]),
             ].join("\n"),
           ),
         ),

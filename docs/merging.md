@@ -14,7 +14,7 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 - An agent asks with `merge_grant` for a grant, and with `settings_update` for a change of the rule
   or the merge method. The owner's own words ("free to merge for the next 6 hours") are enough, see
   [Words for a grant or a rule](#words-for-a-grant-or-a-rule). Else the person answers a card, and
-  "allow in this chat" is not offered. An agent ends a grant with no question: that only makes
+  "allow in this chat" is not offered. `settings_read` says when a grant holds. An agent ends a grant with no question: that only makes
   merges ask again.
 - The owner's own words in a chat ("merge it when it passes") allow a merge too, see
   [Words and cards](#words-and-cards). The server checks them; an agent cannot say yes for the owner.

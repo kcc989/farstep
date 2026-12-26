@@ -2630,6 +2630,7 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
         at: Num(now_ms()),
         text: delta.to_string(),
         attachments: None,
+        note: None,
         reactions: None,
         shell: None,
     });

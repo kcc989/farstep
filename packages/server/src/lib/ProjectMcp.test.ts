@@ -8,7 +8,12 @@ import {
   ProjectId,
   ThreadId,
 } from "@farstep/contract/Ids";
-import { DEFAULT_MERGE_RULES, MergeAllowed, type MergeRules } from "@farstep/contract/Merge";
+import {
+  DEFAULT_MERGE_RULES,
+  MergeAllowed,
+  type MergeGrant,
+  type MergeRules,
+} from "@farstep/contract/Merge";
 import { type Review, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -142,7 +147,7 @@ const RUNNING: Review = {
 
 const setup = (
   /** `afterReviews`: when the owner chose to merge after the reviews. */
-  caller: Caller & { readonly afterReviews?: number },
+  caller: Caller & { readonly afterReviews?: number; readonly grant?: MergeGrant },
   off = false,
   words: string | null = null,
   problem = "The merge rule asks each time.",
@@ -310,7 +315,7 @@ const setup = (
         instructions: "",
         repositories: [{ slug: "acme/app", defaultBranch: "main" }],
       }),
-      merges: Effect.succeed({ rules, grant: null }),
+      merges: Effect.succeed({ rules, grant: caller.grant ?? null }),
       saveRule: (next) => Effect.sync(() => void acts.push(`rule ${JSON.stringify(next)}`)),
       saveMergeMethod: (next) => Effect.sync(() => void acts.push(`method ${next}`)),
       reviewAgents: Effect.succeed([VERIFIER, ...REVIEW_PRESETS]),
@@ -615,6 +620,24 @@ it("shows names of variables and secrets, never a value", async () => {
   expect(text).toContain("MODE");
   expect(text).toContain("STRIPE_KEY for api.stripe.com");
   expect(text).not.toContain("quiet-value");
+});
+
+it("says that finished changes merge while the owner allows it for a time", async () => {
+  const until = Date.now() + 3_600_000;
+  const grant = { until, allPaths: false, by: null, at: 0 };
+  const on = setup({ threadId: "thr_chat", kind: "orchestrator", grant });
+
+  expect((await on.call("settings_read")).text).toContain(
+    `Until ${new Date(until).toISOString()} finished changes still merge`,
+  );
+
+  const over = setup({
+    threadId: "thr_chat",
+    kind: "orchestrator",
+    grant: { ...grant, until: 1 },
+  });
+
+  expect((await over.call("settings_read")).text).not.toContain("still merge");
 });
 
 it("adds variables whose values read back as they were", () => {

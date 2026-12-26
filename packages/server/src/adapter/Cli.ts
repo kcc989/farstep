@@ -575,7 +575,13 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         } else if (block.type === "thinking" && block.thinking !== undefined) {
           if (parent !== null) continue;
 
-          events.push(AgentEvent.cases.Thinking.make({ text: block.thinking }));
+          // Claude Code asks for `display: "updates"`: a block with text is what the model writes
+          // to the person between two steps. Its reasoning comes as a block with no text.
+          events.push(
+            block.thinking.trim() === ""
+              ? AgentEvent.cases.Thinking.make({ text: "" })
+              : AgentEvent.cases.Text.make({ text: block.thinking, note: true }),
+          );
         } else if (block.type === "tool_use") {
           events.push(
             AgentEvent.cases.ToolCall.make({
@@ -831,7 +837,7 @@ const END_TURN = JSON.stringify({
     PostToolUse: [
       {
         matcher:
-          "mcp__project__(work_report|start_thread|message_thread|thread_start|thread_message)",
+          "mcp__project__(work_report|stay_quiet|start_thread|message_thread|thread_start|thread_message)",
         hooks: [
           {
             type: "command",

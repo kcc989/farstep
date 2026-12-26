@@ -28,6 +28,15 @@ change gets ready), a thread that somebody stopped, a thread that works again, a
 open goal, which has a planner of its own (`goals.md`). One end of theirs is news all the same: a
 finished change that waits for the owner's merge, because only the owner moves it on.
 
+## Silence
+
+The owner can say that they want to hear only what needs them. The agent then ends such a turn with
+the tool `stay_quiet`, and the chat shows nothing of the turn. A tool and not an empty answer: Claude Code asks a
+model that wrote nothing for an answer once more, and the owner got a "✓". The tool ends the turn
+(`lib/EndTurn.ts`). A project with Stop hooks or plugins of its own keeps the usual end, so there the
+model can still add a word. In a turn with a message from a person the tool does not count: with no
+words, the chat shows that the model did not reply.
+
 ## Limits
 
 News can start work, and that work ends in news. So there are at most 12 such turns in an hour (the
