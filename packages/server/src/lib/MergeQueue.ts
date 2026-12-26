@@ -894,6 +894,9 @@ export const make = (deps: Deps) => {
       return merges;
     }),
 
+    /** What allows a merge now, whatever the change. */
+    policy: Effect.all({ rules, grant }),
+
     ruleOf: (repository: string) => Effect.map(rules, (all) => mergeRuleOf(all, repository)),
 
     saveRule: (repository: string | null, rule: MergeRule | null) =>
