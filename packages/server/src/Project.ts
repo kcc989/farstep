@@ -307,11 +307,11 @@ const skillsPrompt = (custom: ProjectCustomization) => {
 /** The text of a pinned file, kept here so a prompt never waits on storage. */
 const PinnedText = Schema.Struct({ text: Schema.String });
 
-/** Where a thread's turns wait to be learned from. */
-/** All of it: what the project chat decided long ago is only here. */
+/** All of it: older versions also kept here what the project chat decided long ago. */
 const ownIndex = (index: string | null) =>
   Memory.renderIndex("Project memory", index, Memory.MEMORY_FILE_LIMIT);
 
+/** Where a thread's turns wait to be learned from. */
 const lessonsKey = (threadId: string) => `lessons:${threadId}`;
 
 const PINNED_PROMPT_LIMIT = 48_000;
@@ -1082,6 +1082,19 @@ This project is shared, so it has no general memory: use only the project scope,
         ),
       );
 
+      /** What the project chat noted for itself, from turns that left its context. */
+      const chatNotes = Effect.gen(function* () {
+        const notes = yield* MemoryRepo.readOne(memoryRepos, (yield* info).id, Memory.CHAT_NOTES);
+
+        return Memory.renderNotes(notes);
+      }).pipe(
+        Effect.catch(() =>
+          Effect.succeed(
+            `# Your notes\n(${Memory.CHAT_NOTES} could not be read now: use the memory tools.)`,
+          ),
+        ),
+      );
+
       const files = kv
         .list(ProjectFile, "file:")
         .pipe(Effect.map((rows) => rows.map(([, file]) => file)));
@@ -1328,6 +1341,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const [
             environment,
             remembered,
+            notes,
             preferences,
             fast,
             art,
@@ -1346,6 +1360,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 ? Effect.succeed(null)
                 : owner.environment(project.environmentId),
               memoryPrompt,
+              kind === "orchestrator" ? chatNotes : Effect.succeed(""),
               owner.preferences(),
               owner.fastDecisions(),
               artifactPrompt,
@@ -1368,7 +1383,7 @@ This project is shared, so it has no general memory: use only the project scope,
             { concurrency: "unbounded" },
           );
 
-          const mem = remembered.map((section) => ({
+          const mem = [...remembered, { key: "memory-chat", text: notes }].map((section) => ({
             ...section,
             text: Memory.withoutEnded(section.text, new Date(), person?.timeZone ?? null),
           }));
@@ -2591,7 +2606,7 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       /** Saves the decisions of turns that leave the project chat's context. False: some are not saved. */
-      const keepDecisions = (threadId: string, turns: string, person: boolean) =>
+      const keepDecisions = (threadId: string, turns: string) =>
         Effect.gen(function* () {
           const thread = (yield* summaries).find(({ id }) => id === threadId);
 
@@ -2610,11 +2625,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (found === null) return false;
 
-            const saved = yield* saveFound(
-              repo,
-              thread,
-              Learn.placed(found.changes, [{ asked: "", person: person ? "yes" : "", answer: "" }]),
-            );
+            const saved = yield* saveFound(repo, thread, found.changes);
 
             full = saved.full;
 
@@ -2734,11 +2745,8 @@ This project is shared, so it has no general memory: use only the project scope,
         if (found === null) return null;
 
         // Read before this pass writes: a line it adds now was not said before.
-        const repeats = exchanges.some((item) => item.person.trim() !== "")
-          ? Learn.repeatsIn(known, found.again, thread.id)
-          : [];
-
-        const { lessons } = yield* saveFound(repo, thread, Learn.placed(found.changes, exchanges));
+        const repeats = Learn.repeatsIn(known, found.again, thread.id);
+        const { lessons } = yield* saveFound(repo, thread, found.changes);
 
         return { lessons, repeats };
       });

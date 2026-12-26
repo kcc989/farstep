@@ -213,10 +213,12 @@ newest turn always stays. Both numbers are settings ([self-host.md](self-host.md
 estimate (`tokensOf`). Antigravity takes the whole prompt as one argument, at most 128 KiB, so there
 the numbers are 20,000 and 10,000.
 
-Before a cut, a small model saves the decisions and reasons of those turns to memory
-(`keepDecisions` in `Project.ts`, `keepPromptOf` in `lib/Learn.ts`), in parts of 20,000 tokens. When it
-fails, or would leave out a line, nothing is cut: the chat says so once, and the next turn tries
-again. This also runs with "Learn from threads" off. A cut runs after a turn when nothing waits, so
+Before a cut, a small model saves the decisions and reasons of those turns to `project-chat.md` in
+project memory (`keepDecisions` in `Project.ts`, `keepPromptOf` in `lib/Learn.ts`), in parts of 20,000
+tokens. Only the prompt of the project chat carries that file: these are its notes for itself, and most
+are no rule for other agents. A rule for all of them it saves with `remember`, when the owner says it.
+When the file is full, the model names another one, and the index points to it. When the save fails, or
+would leave out a line, nothing is cut: the chat says so once, and the next turn tries again. This also runs with "Learn from threads" off. A cut runs after a turn when nothing waits, so
 that the next message does not wait for it.
 
 Each turn goes to Claude Code as a block of its own (`recentParts` in `lib/Recent.ts`), and `chat-turn`
@@ -672,10 +674,11 @@ so the clients show history and restore any version. A new repository is seeded 
 the memory stored in Durable Objects before this design.
 
 **Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
-on it. Each finished turn waits in the `Project` object. When no turn of the thread ended for
-5 minutes (30 at most), a small model reads the new turns next to the memory files and names
-the few lines worth keeping; usually there are none. Farstep checks the lines (path, length,
-secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
+on it. Each finished turn in which a person wrote waits in the `Project` object. Other turns are not
+read: the text that Farstep sends after a review was once saved as a wish of the owner. When no such
+turn of the thread ended for 5 minutes (30 at most), a small model reads the new ones next to the
+memory files and names the few lines worth keeping; usually there are none. Farstep checks the lines
+(path, length, secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
 and thread. The owner's rules (corrections, decisions, preferences) go in `MEMORY.md` itself, under
 "Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
 seldom opens another file for a rule. A rule with an end starts with it ("Until 2026-12-29: ..."), and
@@ -691,8 +694,8 @@ the pass names that line. Farstep checks that it is there, and proposes it as a 
 project's instructions: a card with Apply and Dismiss (`proposeRules` in `Project.ts`). A rule
 is proposed once.
 
-There are two passes. The project pass reads whole turns. The general pass reads only what a
-person wrote in the thread, never answers, tool output or tasks from other threads, so text
+There are two passes. The project pass reads what a person wrote in the thread and the agent's
+answers. The general pass reads only what the person wrote, never answers or tool output, so text
 from outside cannot reach general memory through it. That is why its lines need no approval.
 A shared project has no general pass, and a chat outside a project has no project pass.
 
@@ -700,8 +703,8 @@ Agents use memory on demand through the built-in `memory` MCP server, served by 
 `mcp.farstep.internal/memory` (Mode B) and the same gateway loopback (Mode A). Tools:
 `memory_view`, `memory_search`, `memory_recall`, `memory_create`, `memory_str_replace`,
 `memory_append`, `memory_delete`, `memory_history`. The prompt carries only a memory guide
-and the two `MEMORY.md` indexes. The project chat saves with `remember`, so there the tools that add or
-change a line load on search.
+and the two `MEMORY.md` indexes, and for the project chat also `project-chat.md`. The project chat
+saves with `remember`, so there the tools that add or change a line load on search.
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait

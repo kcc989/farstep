@@ -3485,7 +3485,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (UpcallBody.guards.Keep(body))
           return HttpServerResponse.text(
-            (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
+            (yield* project.keepDecisions(body.threadId, body.turns)) ? KEPT : "",
           );
 
         if (UpcallBody.guards.Related(body))
@@ -3520,7 +3520,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) =>
             project.learnTurn(value.threadId, {
-              asked: value.user,
               person: value.person,
               answer: value.assistant,
             }),
