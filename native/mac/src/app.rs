@@ -1823,6 +1823,9 @@ fn poll_sides(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         Some(_) => crate::beside::close(s),
         None => {}
     }
+    if changed {
+        crate::beside::close_own_chat(s);
+    }
     changed
 }
 

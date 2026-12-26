@@ -121,7 +121,7 @@ pub fn open(s: &mut State, project_id: String, thread_id: String) {
             s.panel_full = false;
         }
         // The project's own chat, or a conversation, is the page itself.
-        if s.data.projects.iter().any(|project| project.orchestrator_id == thread_id) {
+        if is_own_chat(s, &thread_id) {
             close(s);
             return;
         }
@@ -137,6 +137,23 @@ pub fn open(s: &mut State, project_id: String, thread_id: String) {
         }
         on_side(s, true, |s| navigate(s, Route::Thread(project_id, thread_id)));
     });
+}
+
+fn is_own_chat(s: &State, thread_id: &str) -> bool {
+    s.data.projects.iter().any(|project| project.orchestrator_id == thread_id)
+}
+
+/// A link that started the app can open a project's own chat beside itself, before the projects are
+/// known. Closes it once they are.
+pub fn close_own_chat(s: &mut State) {
+    let page = s.side(false);
+    let own = match page.beside.as_deref() {
+        Some(State { route: Route::Thread(_, thread_id), .. }) => is_own_chat(page, thread_id),
+        _ => false,
+    };
+    if own {
+        close(s);
+    }
 }
 
 /// Goes from a thread to one that belongs to it, or back, on the thread's own side: the chat beside

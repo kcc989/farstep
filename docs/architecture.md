@@ -99,8 +99,10 @@ permission, and it does not count as a no of the person. A new kind of question 
   history and no Later. A thread that has an item is not in that list: the item says `unread`. The gray
   number beside the blue one counts both. Older apps do not see them.
 - Each item says what the person can do (`asks`), and has a button that does it or that goes to the
-  place. A press opens the thread anew at its end, with the message box ready, also when it is
-  open beside the list already.
+  place. A press opens the thread in its project, at its end, with the message box ready.
+- A thread shows in one way, wherever it is opened (a list, the inbox, a notification, a search, an
+  address): in the side panel of its project's chat. Full screen makes that panel wider. A window with no
+  room for two shows the thread without the chat, and **Open in new window** shows it alone.
 - A thread whose last turn failed has **Try again** (`retry` on its summary). One at a usage limit has not:
   the same turn fails again.
 - An approval or a question has its buttons in the inbox only when all of it can be read there

@@ -58,7 +58,7 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem) {
 /// The button that opens an item. An older server does not say what it opens.
 fn open_button(p: &Palette, item: &InboxItem, words: &str) -> El {
     let words = item.opens.as_deref().unwrap_or(words);
-    act(p, item, ("open", words, false), move |s, tx, item| open(s, tx, item))
+    act(p, item, ("open", words, false), open)
 }
 
 /// One button of an item. Its key is the item's with `name`.
@@ -111,7 +111,7 @@ fn actions(p: &Palette, item: &InboxItem) -> Vec<El> {
     match item.kind {
         InboxKind::Ask => item.ask.as_ref().map(|ask| ask_actions(p, item, ask)).unwrap_or_default(),
         InboxKind::Signin => {
-            vec![act(p, item, ("open", "Sign in", true), move |s, tx, item| open(s, tx, item))]
+            vec![act(p, item, ("open", "Sign in", true), open)]
         }
         InboxKind::Stopped => {
             let again = (item.retry == Some(true))
@@ -129,8 +129,7 @@ fn actions(p: &Palette, item: &InboxItem) -> Vec<El> {
             });
             // Something is wrong with it, and the agent corrects it.
             let wrong = item.change.as_ref().is_some_and(|change| change.tone == Some(InboxChangeTone::Danger));
-            let reply = wrong
-                .then(|| act(p, item, ("reply", "Reply in the thread", false), move |s, tx, item| open(s, tx, item)));
+            let reply = wrong.then(|| act(p, item, ("reply", "Reply in the thread", false), open));
             [see].into_iter().chain(reply).chain(merge).collect()
         }
         InboxKind::Reminder => {

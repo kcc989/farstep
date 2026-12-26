@@ -49,9 +49,9 @@ const FLOWS = {
   // A new secret, a variable and a host that is only typed are saved, and the script goes away.
   environment: { scene: "environment", shows: '"Saved"', size: "1280x1500" },
   inbox: { scene: "home", shows: "Later · 1" },
-  // The thread is open beside the list already, farther up: the button goes to the question.
+  // The thread was open before and read farther up: the button goes to the question.
   "inbox-command": { scene: "home", shows: "Allow commands like this", size: "1440x1000" },
-  // The thread is open beside the list already, and changed two repositories.
+  // The thread was open before, and changed two repositories.
   "inbox-several": { scene: "home", shows: "Pull request #18 · kcc989/farstep" },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   // The app's own menus: of a right click in the message box, then of a project, worked by keys.
