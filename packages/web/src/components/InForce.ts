@@ -97,9 +97,22 @@ const automationText = (automation: Automation, now: number) => {
     .join(" · ");
 };
 
-/** Agents that run though a new project has them off, or the Verifier when it is off. */
+/** Agents that run though a new project has them off, the Verifier when it is off, and all from files. */
 const unusual = (agents: ReadonlyArray<ReviewAgent>) =>
-  agents.filter((agent) => agent.enabled !== isVerifier(agent));
+  agents.filter((agent) => agent.file !== undefined || agent.enabled !== isVerifier(agent));
+
+const agentText = ({ enabled, file, paths, problem }: ReviewAgent) => {
+  const what =
+    paths.length === 0 ? "Reviews every change." : `Reviews changes in ${paths.join(", ")}.`;
+
+  if (file === undefined) return enabled ? what : "Off. No agent tries out your changes.";
+
+  if (!enabled) return `Off. From ${file}.`;
+
+  return problem === undefined
+    ? `${what} From ${file}.`
+    : `${file} cannot be used, so changes wait for you. ${problem}`;
+};
 
 const none = (record: Controls["skill"] | Controls["rules"]) =>
   Object.fromEntries(Object.keys(record ?? {}).map((key) => [key, null]));
@@ -272,11 +285,7 @@ export const InForce = Html.component({
                   {
                     key: agent.id,
                     label: agent.name,
-                    text: !agent.enabled
-                      ? "Off. No agent tries out your changes."
-                      : agent.paths.length === 0
-                        ? "Reviews every change."
-                        : `Reviews changes in ${agent.paths.join(", ")}.`,
+                    text: agentText(agent),
                   },
                   button(
                     agent.enabled ? "Turn off" : "Turn on",

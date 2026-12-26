@@ -1,6 +1,8 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import { type Repository } from "@farstep/contract/Project";
 import {
+  canRun,
+  covers,
   failedProof,
   type Finding,
   isRunning,
@@ -12,7 +14,6 @@ import {
   openProblems,
   type Proof,
   proofState,
-  REVIEW_PRESETS,
   type Review,
   ReviewAgent,
   RUN_NOTES_LIMIT,
@@ -21,6 +22,7 @@ import {
   VERIFIER,
   wasBy,
 } from "@farstep/contract/ReviewAgent";
+import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
 import type { Run } from "@farstep/contract/Run";
 import {
   type Attachment,
@@ -33,6 +35,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
+import type * as AgentFiles from "./AgentFiles.ts";
 import type * as Kv from "./Kv.ts";
 import * as ReviewAgents from "./ReviewAgents.ts";
 
@@ -47,6 +50,8 @@ export interface Deps {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
   readonly thread: (id: ThreadId) => Effect.Effect<ThreadSummary | null, never, RuntimeContext>;
   readonly repositories: Effect.Effect<ReadonlyArray<Repository>, never, RuntimeContext>;
+  /** The agents that the repositories bring with them. */
+  readonly files: AgentFiles.AgentFiles;
   readonly newThreadId: () => ThreadId;
   /** Make the reviewer's thread, or find it. */
   readonly open: (
@@ -105,6 +110,7 @@ export interface Deps {
   readonly hurry: (
     reviewer: ThreadId,
     requestId: string,
+    limit: ReviewAgents.TimeLimit,
   ) => Effect.Effect<void, never, RuntimeContext>;
   /** Changes to this repository merge by a rule that needs the verifier to run each one. */
   readonly needsProof: (repository: string) => Effect.Effect<boolean, never, RuntimeContext>;
@@ -214,14 +220,46 @@ const foundNotice = (names: string, count: number) =>
 
 const folderOf = (repository: Repository) => repository.slug.split("/").at(-1) ?? "repo";
 
+const agentsFor = (list: ReadonlyArray<ReviewAgent>, slug: string) =>
+  list.filter((agent) => covers(agent, slug));
+
 export const make = (deps: Deps) => {
   const { kv } = deps;
 
-  const agents = kv.get(Agents, AGENTS).pipe(
+  /** The agents in the project's settings. */
+  const own = kv.get(Agents, AGENTS).pipe(
     Effect.map(Option.getOrElse((): ReadonlyArray<ReviewAgent> => REVIEW_PRESETS)),
     // A list that was saved before there was a verifier has none.
     Effect.map((list) => (list.some(isVerifier) ? list.map(turnedOn) : [VERIFIER, ...list])),
   );
+
+  const withFiles = (list: ReadonlyArray<ReviewAgent>) =>
+    deps.files.list.pipe(
+      Effect.map((files) => {
+        const names = new Set(list.map(({ name }) => name.toLowerCase()));
+
+        return [
+          ...list,
+          // The project chat finds an agent by its name, so each has one of its own.
+          ...files.map((agent) => {
+            const name = [agent.name, `${agent.name} (${agent.file})`].find(
+              (item) => !names.has(item.toLowerCase()),
+            );
+
+            const given = name ?? `${agent.name} (${agent.repository} ${agent.file})`;
+
+            names.add(given.toLowerCase());
+
+            return { ...agent, name: given };
+          }),
+        ];
+      }),
+    );
+
+  const agents = Effect.flatMap(own, withFiles);
+
+  /** The same, with the files as they are now. */
+  const agentsNow = Effect.andThen(deps.files.refresh, agents);
 
   const notesOf = (repository: string) =>
     kv.get(StoredNotes, notesKey(repository)).pipe(Effect.map(Option.getOrNull));
@@ -314,26 +352,26 @@ export const make = (deps: Deps) => {
     end(stored, "Stopped, because the change was merged.");
 
   /**
-   * A run of the verifier has a limit: first it must give what it has, and when it does not, it
-   * ends. The merge waits for this run, and so does the owner.
+   * A run with a limit first must give what it has, and when it does not, it ends. The merge waits
+   * for this run, and so does the owner.
    */
-  const keepTime = (stored: ReviewAgents.Stored) =>
+  const keepTime = (stored: ReviewAgents.Stored, limit: ReviewAgents.TimeLimit) =>
     Effect.gen(function* () {
       const ranFor = Date.now() - stored.startedAt;
 
-      if (ranFor >= Acceptance.RUN_MS + Acceptance.LAST_MS) {
-        const ended = yield* end(stored, Acceptance.OVERTIME);
+      if (ranFor >= limit.runMs + Acceptance.LAST_MS) {
+        const ended = yield* end(stored, limit.overtime);
 
         return yield* deps.finished(publicOf(ended));
       }
 
-      if (ranFor < Acceptance.RUN_MS || stored.hurried === true) return;
+      if (ranFor < limit.runMs || stored.hurried === true) return;
 
       yield* save({ ...stored, hurried: true });
-      yield* deps.retry(stored, Acceptance.RUN_MS + Acceptance.LAST_MS - ranFor);
+      yield* deps.retry(stored, limit.runMs + Acceptance.LAST_MS - ranFor);
       yield* deps
-        .hurry(stored.reviewerId, `review:${stored.id}:${stored.starts}:hurry`)
-        .pipe(Effect.catchCause((cause) => Effect.logWarning("verifier not hurried", cause)));
+        .hurry(stored.reviewerId, `review:${stored.id}:${stored.starts}:hurry`, limit)
+        .pipe(Effect.catchCause((cause) => Effect.logWarning("reviewer not hurried", cause)));
     });
 
   /** Start a round. The record says "running" before any other object is asked. */
@@ -458,12 +496,19 @@ export const make = (deps: Deps) => {
 
         const text = isVerifier(agent)
           ? ReviewAgents.runRequest(stored, round, yield* notesOf(change.repository))
-          : ReviewAgents.request(stored, round);
+          : ReviewAgents.request(
+              stored,
+              round,
+              agent,
+              agent.shell === true ? yield* notesOf(change.repository) : null,
+            );
 
         if (yield* gone) return;
 
         // Before the message: a run that nobody ends holds up the merge.
-        if (isVerifier(agent)) yield* deps.retry(stored, Acceptance.RUN_MS);
+        const limit = ReviewAgents.limitOf(agent);
+
+        if (limit !== null) yield* deps.retry(stored, limit.runMs);
 
         yield* deps.send(
           reviewerId,
@@ -476,6 +521,7 @@ export const make = (deps: Deps) => {
             head: change.head,
             previous,
             runs: isVerifier(agent),
+            ...(agent.shell === true ? { shell: true } : undefined),
             // After smaller checks only, a run of the app plays the whole list.
             ...(stored.narrow === true
               ? {
@@ -751,7 +797,7 @@ export const make = (deps: Deps) => {
   /** Take the next step of every agent on each of one thread's changes. */
   const advance = (threadId: ThreadId) =>
     Effect.gen(function* () {
-      const list = yield* agents;
+      const list = yield* agentsNow;
       const first = yield* deps.thread(threadId);
 
       if (first === null) return;
@@ -768,21 +814,25 @@ export const make = (deps: Deps) => {
         )
           yield* endMerged(stored);
 
-      for (const stored of yield* storedOf(threadId))
+      for (const stored of yield* storedOf(threadId)) {
+        const agent = list.find((item) => item.id === stored.agentId);
+        const limit = agent === undefined ? null : ReviewAgents.limitOf(agent);
+
         if (
-          stored.agentId === VERIFIER.id &&
+          limit !== null &&
           stored.state === "running" &&
           !stored.submitted &&
           ReviewAgents.retryOf(stored) === null
         )
-          yield* keepTime(stored);
+          yield* keepTime(stored, limit);
+      }
 
       // Nothing starts these again: the change is closed, or their agent is off now.
       for (const stored of yield* storedOf(threadId))
         if (
           ReviewAgents.retryOf(stored) !== null &&
           (first.state === "Resolved" ||
-            !list.some((agent) => agent.id === stored.agentId && agent.enabled) ||
+            !list.some((agent) => agent.id === stored.agentId && canRun(agent)) ||
             !ReviewAgents.changesToReview(first).some(
               (change) => change.repository === stored.repository,
             ))
@@ -798,7 +848,7 @@ export const make = (deps: Deps) => {
 
       yield* Effect.forEach(
         ReviewAgents.changesToReview(first),
-        (change) => startDue(list, threadId, change, asked),
+        (change) => startDue(agentsFor(list, change.repository), threadId, change, asked),
         { discard: true },
       );
 
@@ -867,11 +917,36 @@ export const make = (deps: Deps) => {
   return {
     agents,
 
-    /** Add an agent, or replace the one with its id. Null: there are too many. */
+    /** For the owner, who may have merged a file just now. */
+    agentsNow,
+
+    /**
+     * Add an agent, or replace the one with its id. Null: there are too many. One that a file makes
+     * can only be turned off and on here.
+     */
     saveAgent: (agent: ReviewAgent) =>
       Effect.gen(function* () {
-        const before = yield* agents;
-        const { kind: _kind, otherVendor, ...rest } = agent;
+        if ((yield* deps.files.list).some(({ id }) => id === agent.id)) {
+          yield* deps.files.turn(agent.id, agent.enabled);
+
+          return yield* agents;
+        }
+
+        const before = yield* own;
+
+        // The settings give nobody a shell: only a file does, which came in with a merge.
+        const {
+          kind: _kind,
+          file: _file,
+          minutes: _minutes,
+          modelName: _modelName,
+          problem: _problem,
+          repository: _repository,
+          shell: _shell,
+          otherVendor,
+          ...rest
+        } = agent;
+
         const old = before.find((item) => item.id === agent.id);
 
         // A client that does not know the field leaves it out, and a picked model ends it.
@@ -896,16 +971,16 @@ export const make = (deps: Deps) => {
 
         yield* kv.put(Agents, AGENTS, after);
 
-        return after;
+        return yield* withFiles(after);
       }),
 
     deleteAgent: (id: string) =>
       Effect.gen(function* () {
-        const after = (yield* agents).filter((agent) => agent.id !== id || isVerifier(agent));
+        const after = (yield* own).filter((agent) => agent.id !== id || isVerifier(agent));
 
         yield* kv.put(Agents, AGENTS, after);
 
-        return after;
+        return yield* withFiles(after);
       }),
 
     /** What is known about running each repository of the project. */
@@ -993,7 +1068,9 @@ export const make = (deps: Deps) => {
           .filter((stored) => stored.repository.toLowerCase() === repository.toLowerCase())
           .map(ReviewAgents.seen);
 
-        const steps = (yield* agents).map((agent) =>
+        const list = agentsFor(yield* agentsNow, repository);
+
+        const steps = list.map((agent) =>
           ReviewAgents.next(
             agent,
             all.find((stored) => stored.agentId === agent.id) ?? null,
@@ -1022,7 +1099,13 @@ export const make = (deps: Deps) => {
               ? `The verifier saw this fail: ${failedProof(wrong)[0]?.title ?? ""}`
               : `A review found a problem of high severity: ${openHigh(wrong)[0]?.title ?? ""}`;
 
-        if (running) return { running, problem: null, finding, proved: false };
+        if (running) {
+          // An agent that came after the thread's last turn: nothing else would start it.
+          if (steps.includes("start") && !all.some((stored) => isRunning(stored, now)))
+            yield* deps.later(threadId);
+
+          return { running, problem: null, finding, proved: false };
+        }
 
         if (finding !== null) return { running, problem: finding, finding, proved: false };
 
@@ -1030,10 +1113,18 @@ export const make = (deps: Deps) => {
           (stored) => stored.state === "failed" || stored.state === "running",
         );
 
+        // Without this, one wrong letter in a file would take its check away.
+        const broken = list.find((agent) => agent.enabled && agent.problem !== undefined);
+
         return {
           running,
           finding,
-          problem: failed === undefined ? null : `The review "${failed.agentName}" did not finish.`,
+          problem:
+            failed !== undefined
+              ? `The review "${failed.agentName}" did not finish.`
+              : broken === undefined
+                ? null
+                : `The agent file ${broken.file} cannot be used: ${broken.problem}`,
           proved: proofState(all, change, now) === "passed",
         };
       }),
@@ -1051,9 +1142,9 @@ export const make = (deps: Deps) => {
         if (author === null || changes.length === 0)
           return "This thread has no open change to review yet.";
 
-        const wanted = (yield* agents).filter(
+        const wanted = (yield* agentsNow).filter(
           (agent) =>
-            agent.enabled && (agentId === null ? !isVerifier(agent) : agent.id === agentId),
+            canRun(agent) && (agentId === null ? !isVerifier(agent) : agent.id === agentId),
         );
 
         if (wanted.length === 0)
@@ -1064,7 +1155,7 @@ export const make = (deps: Deps) => {
 
           if (repository === null) return `${change.repository} is not in this project any more.`;
 
-          for (const agent of wanted) {
+          for (const agent of agentsFor(wanted, change.repository)) {
             const stored = yield* reviewOf(threadId, agent.id, change.repository);
 
             if (stored === null || !isRunning(stored, Date.now()))
@@ -1082,7 +1173,7 @@ export const make = (deps: Deps) => {
     request: (threadId: ThreadId): Effect.Effect<Requested, never, RuntimeContext> =>
       Effect.gen(function* () {
         const author = yield* deps.thread(threadId);
-        const on = (yield* agents).filter((agent) => agent.enabled);
+        const on = (yield* agents).filter(canRun);
 
         if (on.length === 0) return no("This project has no review agent on, so no review runs.");
 
@@ -1309,6 +1400,7 @@ export const make = (deps: Deps) => {
           head: stored.head,
           previous: null,
           runs: isVerifier(agent),
+          ...(agent.shell === true ? { shell: true } : undefined),
         };
 
         return { agent, target };

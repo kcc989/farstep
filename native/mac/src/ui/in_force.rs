@@ -31,14 +31,25 @@ fn line(p: &Palette, name: Option<&str>, text: String, side: impl IntoIterator<I
     row().w_full().gap(16.0).items_center().child(words).children(side)
 }
 
-fn reviewer(s: &State, p: &Palette, agent: &ReviewAgent) -> El {
-    let text = if !agent.enabled {
-        "Off. No agent tries out your changes.".to_owned()
-    } else if agent.paths.is_empty() {
+fn reviewer_text(agent: &ReviewAgent) -> String {
+    let what = if agent.paths.is_empty() {
         "Reviews every change.".to_owned()
     } else {
         format!("Reviews changes in {}.", agent.paths.join(", "))
     };
+    match (&agent.file, agent.enabled, &agent.problem) {
+        (None, true, _) => what,
+        (None, false, _) => "Off. No agent tries out your changes.".to_owned(),
+        (Some(file), false, _) => format!("Off. From {file}."),
+        (Some(file), true, None) => format!("{what} From {file}."),
+        (Some(file), true, Some(problem)) => {
+            format!("{file} cannot be used, so changes wait for you. {problem}")
+        }
+    }
+}
+
+fn reviewer(s: &State, p: &Palette, agent: &ReviewAgent) -> El {
+    let text = reviewer_text(agent);
     let act = if agent.enabled { "Turn off" } else { "Turn on" };
     let flipped = agent.clone();
     let turn = waits_while(s.in_force.busy, button(p, act, false, 36.0))

@@ -11,6 +11,7 @@
  * CI. Each result is a file in test-results/review-eval/. A run that exists is not done again, and
  * its cost counts for the limit. A person reads the findings: no model judges them here.
  */
+import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
 import {
   existsSync,
   mkdirSync,
@@ -23,7 +24,6 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ThreadId } from "@farstep/contract/Ids";
-import { REVIEW_PRESETS } from "@farstep/contract/ReviewAgent";
 import * as Schema from "effect/Schema";
 import { quote } from "../packages/server/src/lib/Box.ts";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";

@@ -1,3 +1,4 @@
+import { inFile, sameButOn } from "@farstep/contract/AgentFile";
 import {
   type AgentEdit,
   type AgentEditAction,
@@ -2632,7 +2633,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           merges: project.merges(),
           saveRule: ({ repository, rule }) => project.saveMergeRule(repository, rule),
           saveMergeMethod: (mergeMethod) => project.update({ mergeMethod }),
-          reviewAgents: project.reviewAgents(),
+          reviewAgents: project.reviewAgents(true),
           saveReviewAgent: (agent) => project.saveReviewAgent(agent),
           deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
           modelNamed: (name) => project.modelNamed(name),
@@ -6193,7 +6194,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListReviewAgents: (payload) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.reviewAgents()),
+              Effect.flatMap((stub) => stub.reviewAgents(true)),
               asApiError,
             ),
 
@@ -6209,6 +6210,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "The agent's id is not valid." });
 
               const known = (yield* stub.reviewAgents()).find(({ id }) => id === payload.agent.id);
+
+              if (known?.file !== undefined && !sameButOn(known, payload.agent))
+                return yield* new Invalid({ message: inFile(known.file) });
 
               yield* onlyOwnThings([payload.agent.model], null, [known?.model]);
 

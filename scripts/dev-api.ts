@@ -8,6 +8,7 @@
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
+import { agentOfFile, REVIEW_PRESETS } from "@farstep/contract/AgentFile";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
@@ -23,7 +24,6 @@ import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
 import {
   type Review,
-  REVIEW_PRESETS,
   type RunNotes,
   type ReviewAgent,
   VERIFIER,
@@ -3968,9 +3968,22 @@ let devPreviewKeys: ReadonlyArray<PreviewKey> = [
 /** `FARSTEP_DEV_HOLDS=1`: a review, deploys and an effort that a person asked for in the chat. */
 const devHolds = process.env["FARSTEP_DEV_HOLDS"] === "1";
 
-let devReviewAgents: ReadonlyArray<ReviewAgent> = [VERIFIER, ...REVIEW_PRESETS].map((agent) =>
-  devHolds && agent.id === "security" ? { ...agent, enabled: true } : agent,
-);
+let devReviewAgents: ReadonlyArray<ReviewAgent> = [
+  ...[VERIFIER, ...REVIEW_PRESETS].map((agent) =>
+    devHolds && agent.id === "security" ? { ...agent, enabled: true } : agent,
+  ),
+  ...(devHolds
+    ? [
+        [
+          "keyboard",
+          "---\nname: Keyboard\npaths: [web/**]\ntools: [read, shell]\n---\nUse each page.",
+        ],
+        ["wording", "---\npath: web/**\n---\nRead each text."],
+      ].map(([name = "", text = ""]) =>
+        agentOfFile("kcc989/farstep", `.farstep/agents/${name}.md`, text),
+      )
+    : []),
+];
 
 if (devHolds) {
   const [first] = projects;

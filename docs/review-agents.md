@@ -28,6 +28,27 @@ open problems, or "In review". It opens that tab. A new fact about a change goes
 chip of its own: the row had up to five, and the owner found it too busy. The tab of a reviewer opens
 its thread.
 
+## Agents as files
+
+A file `.farstep/agents/<name>.md` makes an agent (`parseAgentFile` in `packages/contract/src/AgentFile.ts`).
+It is one more source for the same engine: `Reviews.make` adds the agents of the files to the ones in the
+project's settings, and all that follows (rounds, findings, `standing`) is the same. The three agents
+that read are written in this format too. The keys are in the docs for users (`use/review.md`).
+
+- **Where they are read.** `lib/AgentFiles.ts` keeps the texts in the project. The project chat's
+  thread reads them (`agentFiles` in `Thread.ts`), because a thread holds the access to the Git host.
+  It looks before a review and before a merge, at most once a minute, and at the default branch only.
+- **It only gets stricter.** A host that does not answer leaves the last files in place. A 404 is an
+  empty folder only when the repository itself answers. A file with a mistake holds merges, and an
+  unknown key is a mistake: `path` for `paths` would change what is covered. Only a person turns an agent
+  off, and that is all that the settings keep of it (`agent-files-off`).
+- **A shell** (`tools: [read, shell]`, `hasShell`) gives the workspace, the setup and the controls of the
+  verifier, but the result is `review_submit`. Such an agent looks again after newer work of the base came in,
+  because what it ran is about one exact commit.
+- **Time.** `limitOf` in `lib/ReviewAgents.ts` is for the verifier, each agent with a shell, and each with `minutes`.
+- **An open change** waits for an agent that came with a later merge: `standing` starts it.
+- `on` takes only `change.opened` and `change.updated` together. Other events have automations.
+
 ## What the thread's agent knows and can do
 
 The prompt of the project chat and of each thread says which review agents are on
@@ -176,8 +197,9 @@ report, which can say why a finding is wrong. The verifier's first run has no re
 
 The code is not trusted: it can hold text that tries to steer the reviewer. So:
 
-- It has read tools only (the verifier also has a shell): no shell, no edits, no web.
-- It gets no project secrets and no environment variables. `Egress` refuses a push and every
+- It has read tools only: no shell, no edits, no web. The verifier has a shell, and so does an agent
+  whose file asks for one.
+- It gets no project secrets. Only one with a shell gets the environment variables. `Egress` refuses a push and every
   change on GitHub. In the Antigravity CLI, a hook refuses the tools that are off
   ([auto mode](auto-mode.md)). That page also says how the verifier's shell is checked.
 - It does not load `.claude` settings or MCP servers of the repository.

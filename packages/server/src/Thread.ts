@@ -138,11 +138,13 @@ import { allAfter } from "./lib/Replay.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import { AGENT_DIR } from "@farstep/contract/AgentFile";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
+import * as AgentFiles from "./lib/AgentFiles.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
 import * as Turns from "./lib/Turns.ts";
@@ -522,7 +524,7 @@ const refsOf = (summary: ThreadSummary) =>
   });
 
 /** The verifier: the reviewer that has a shell and runs the change. */
-const runsChange = (current: Meta) => current.context?.review?.runs === true;
+const runsChange = (current: Meta) => ReviewAgents.hasShell(current.context?.review);
 
 export const ThreadInit = Schema.Struct({
   id: ThreadId,
@@ -8935,6 +8937,37 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           hostOf("system", repo)
             .files(repo.slug, repo.defaultBranch)
             .pipe(Effect.catch(() => Effect.succeed(null))),
+
+        /**
+         * The agent files on a repository's default branch. The project asks, not an agent, so the
+         * chat's controls do not count. Null: they cannot be read now.
+         */
+        agentFiles: (repo: Repository, known: ReadonlyArray<AgentFiles.AgentText>) =>
+          Effect.gen(function* () {
+            if (isStored(repo)) {
+              const source = CodeSource.stored(openFiles, repo.slug);
+
+              return yield* AgentFiles.readAll(
+                source.tree.pipe(Effect.map(({ files }) => files.filter(({ link }) => !link))),
+                ({ hash }) =>
+                  source.blob(hash).pipe(Effect.map((bytes) => new TextDecoder().decode(bytes))),
+                known,
+              );
+            }
+
+            const host = hostOf("system", repo);
+
+            return yield* AgentFiles.readAll(
+              host.folder(repo.slug, "HEAD", AGENT_DIR),
+              ({ path }) => host.text(repo.slug, "HEAD", path),
+              known,
+            );
+          }).pipe(
+            Effect.timeout("20 seconds"),
+            Effect.catchCause((cause) =>
+              Effect.as(Effect.logWarning(`agent files of ${repo.slug} not read`, cause), null),
+            ),
+          ),
 
         /** The text of a file on the default branch of a GitHub repository; null: it cannot be read. */
         textOf: (repo: Repository, path: string) =>

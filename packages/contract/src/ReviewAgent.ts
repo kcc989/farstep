@@ -40,45 +40,23 @@ export const ReviewAgent = Schema.Struct({
    * sign-in has one. Missing: no. Older clients save without it, and the server keeps it then.
    */
   otherVendor: Schema.optionalKey(Schema.Boolean),
+  /** It may run commands. Missing: it only reads. The verifier always may. */
+  shell: Schema.optionalKey(Schema.Boolean),
+  /** How long one run may take. */
+  minutes: Schema.optionalKey(Schema.Number),
+  /** The file in `repository` that makes this agent (AgentFile.ts). Missing: it is in the settings. */
+  file: Schema.optionalKey(Schema.String),
+  /** It looks only at changes of this repository. Missing: at those of all. */
+  repository: Schema.optionalKey(Schema.String),
+  /** The model that its file names. With no sign-in for it, the model of the project's threads. */
+  modelName: Schema.optionalKey(Schema.String),
+  /** Why its file cannot be used. Changes wait for the owner until the file is right. */
+  problem: Schema.optionalKey(Schema.String),
 });
 
 export type ReviewAgent = typeof ReviewAgent.Type;
 
 export const CODE_REVIEW = "code-review";
-
-/** The agents a project starts with, all off: a review costs tokens on each change. The owner's edits replace them. */
-export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = [
-  {
-    id: CODE_REVIEW,
-    name: "Code review",
-    instructions:
-      "Find bugs that this change adds: wrong logic, missing error handling where an error can really happen, races, lost data, broken callers of changed code, and work that the task asked for but the change does not do. Report style only when a rule of the repository asks for it.",
-    enabled: false,
-    fix: true,
-    paths: [],
-    model: null,
-  },
-  {
-    id: "slop",
-    name: "Slop",
-    instructions:
-      "Find code that does not need to be there: copies of a helper that the repository already has, layers with one use, checks for cases that cannot occur, dead code, comments that repeat the code, tests that check nothing, and changes that the task did not ask for. Name the shorter form. Use high severity only for code that will clearly cause harm if it stays.",
-    enabled: false,
-    fix: true,
-    paths: [],
-    model: null,
-  },
-  {
-    id: "security",
-    name: "Security",
-    instructions:
-      "Find security faults that this change adds and that a real attacker could use: missing access checks, injection, secrets in code or logs, unsafe handling of input from outside, and weak use of cryptography. For each one, say who the attacker is and what they get.",
-    enabled: false,
-    fix: true,
-    paths: [],
-    model: null,
-  },
-];
 
 /** Acceptance checks: Markdown files on the default branch, one scenario for each `##` heading. */
 export const ACCEPTANCE_DIR = ".farstep/acceptance";
@@ -114,6 +92,14 @@ export type RunNotes = typeof RunNotes.Type;
 export const RUN_NOTES_LIMIT = 6000;
 
 export const isVerifier = (agent: Pick<ReviewAgent, "kind">) => agent.kind === "verify";
+
+/** Whether it looks at changes: it is on, and its file can be used. */
+export const canRun = (agent: Pick<ReviewAgent, "enabled" | "problem">) =>
+  agent.enabled && agent.problem === undefined;
+
+/** Whether it looks at the changes of this repository. */
+export const covers = (agent: Pick<ReviewAgent, "repository">, slug: string) =>
+  agent.repository === undefined || agent.repository.toLowerCase() === slug.toLowerCase();
 
 export const Severity = Schema.Literals(["high", "medium", "low"]);
 

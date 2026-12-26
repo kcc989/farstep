@@ -258,6 +258,19 @@ const LATER = new Set([
 
 const LOOKS = 5;
 
+const LINK_MODE = "120000";
+
+const FolderRows = Schema.fromJsonString(
+  Schema.Array(
+    Schema.Struct({
+      id: Schema.String,
+      type: Schema.String,
+      path: Schema.String,
+      mode: Schema.String,
+    }),
+  ),
+);
+
 const root = (slug: string) => `/projects/${encodeURIComponent(slug)}`;
 
 const at = (slug: string, number: number) => `${root(slug)}/merge_requests/${number}`;
@@ -558,6 +571,43 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
         50,
         10,
       ).pipe(Effect.map((tree) => Diff.filesOfTree({ tree }))),
+
+    folder: (slug, ref, path) =>
+      Effect.gen(function* () {
+        const where = `${root(slug)}/repository/tree?path=${encodeURIComponent(path)}&ref=${encodeURIComponent(ref)}&per_page=${PAGE}`;
+        const answer = yield* call("GET", where, null);
+
+        // The same answer as for a project that this caller cannot see, which is no empty folder.
+        if (answer.status === 404) {
+          yield* ask(Schema.Struct({ id: Schema.Number }), "GET", root(slug));
+
+          return [];
+        }
+
+        if (answer.status !== 200) return yield* new HostRefused({ message: problemOf(answer) });
+
+        const found = yield* Schema.decodeUnknownEffect(FolderRows)(answer.text).pipe(
+          Effect.mapError(() => new HostRefused({ message: `${path} is not a folder.` })),
+        );
+
+        // A link has the type "blob" too.
+        return found.flatMap((row) =>
+          row.type === "blob" && row.mode !== LINK_MODE ? [{ path: row.path, hash: row.id }] : [],
+        );
+      }),
+
+    text: (slug, ref, path) =>
+      call(
+        "GET",
+        `${root(slug)}/repository/files/${encodeURIComponent(path)}/raw?ref=${encodeURIComponent(ref)}`,
+        null,
+      ).pipe(
+        Effect.flatMap((answer) =>
+          answer.status === 200
+            ? Effect.succeed(answer.text)
+            : Effect.fail(new HostRefused({ message: problemOf(answer) })),
+        ),
+      ),
 
     ci,
 
