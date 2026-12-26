@@ -179,7 +179,6 @@ import {
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
 import * as CheckPlan from "./lib/CheckPlan.ts";
-import * as Checkpoints from "./lib/Checkpoints.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
@@ -206,7 +205,7 @@ import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
-import { aroundMessage, CARRY_LIMIT, carried, conversationLines, recentOf } from "./lib/Recent.ts";
+import { aroundMessage, carried, conversationLines, earlierText, recentOf } from "./lib/Recent.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as PullNews from "./lib/PullNews.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -623,18 +622,20 @@ const forkable = (entry: Entry) =>
 const READ_PAGE = 200;
 const READ_PAGES = 10;
 
-/** The earlier conversation as text for a new provider session, such as after a rewind or a fork. */
+/**
+ * The earlier conversation as text for a new provider session, such as after a rewind or a fork.
+ * A worker gets the same text whatever the cause (lib/Handover.ts).
+ */
 export const carryOf = (
   entries: ReadonlyArray<Entry>,
   why: "rewound" | "rewoundFiles" | "forked" | "switched" | "restarted",
-  /** A worker's checkpoint goes with it, in the same allowance (lib/Checkpoints.ts). */
   kind: ThreadKind,
 ) => {
-  const body = carried(entries, kind === "worker" ? Checkpoints.CONVERSATION_LIMIT : CARRY_LIMIT);
+  if (kind === "worker") return Handover.carryOf(entries);
 
-  if (body === "") return "";
+  const body = carried(entries);
 
-  return `${Checkpoints.CARRY_OPEN}${CARRY_HEADS[why]}\n\n${body}\n</earlier-conversation>\n\n`;
+  return body === "" ? "" : earlierText(CARRY_HEADS[why], body);
 };
 
 /** For a session that goes on in a copy: it has the conversation, and not what happened to it. */
@@ -1807,27 +1808,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           });
         });
 
-      const checkpoints = Checkpoints.make({
-        kv,
-        now: meta.pipe(
-          Effect.map(({ generation = 0, seq, summary }) => ({
-            threadId: summary.id,
-            generation,
-            seq,
-          })),
-        ),
-        entries: (after, upTo) => entriesBetween(after, upTo),
-        files: Effect.suspend(() => filesNow),
-      });
-
       /** The conversation before the message `text` of the turn that starts, as text for a new session. */
       const saidBefore = (text: string, why: "restarted") =>
         Effect.gen(function* () {
           const { seq, summary } = yield* meta;
           const { before } = aroundMessage(yield* entriesUpTo(seq), text);
-          const carry = carryOf(before, why, summary.kind);
 
-          return summary.kind === "worker" ? yield* checkpoints.into(carry, text) : carry;
+          return carryOf(before, why, summary.kind);
+        });
+
+      /** The conversation without the message of the turn that starts: the model gets that as its prompt. */
+      const saidBeside = (current: Meta, next: Queued) =>
+        Effect.map(entriesUpTo(current.seq), (said) => {
+          // One that waited is not in there yet.
+          if (next.waiting === true) return said;
+
+          const { after, before } = aroundMessage(said, next.text);
+
+          return [...before, ...after];
         });
 
       /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
@@ -3518,24 +3516,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
-      /** The next turn of this worker starts a new session, from its goal and its last report. */
-      const handOver = (
-        report: WorkerReport | null,
-        left: string,
-        next: ReadonlyArray<Queued> = [],
-      ) =>
+      /** This worker answers `next` in a new session. */
+      const handOver = (next: Queued) =>
         Effect.gen(function* () {
-          const goal = Handover.goalOf(yield* entriesBetween(0, 50));
-          const memory = yield* relatedMemory(goal);
-          const { context: _full, ...summary } = (yield* meta).summary;
-          const current = withoutSession(yield* meta);
+          const current = yield* meta;
+          const said = yield* saidBeside(current, next);
+          const memory = yield* relatedMemory(Handover.goalOf(said));
+          const now = yield* meta;
+
+          // The owner rewound the thread meanwhile: what was read is not its conversation any more.
+          if (now.generation !== current.generation) return;
+
+          const { context: _full, ...summary } = now.summary;
 
           yield* saveMeta({
-            ...current,
+            ...withoutSession(now),
             summary,
-            queue: [...next, ...current.queue],
-            generation: (current.generation ?? 0) + 1,
-            carry: Handover.carryOf({ goal, memory, report, left }),
+            generation: (now.generation ?? 0) + 1,
+            carry: `${Handover.carryOf(said)}${memory}`,
           });
           yield* noted(Handover.NOTICE);
         });
@@ -3731,27 +3729,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Semaphore.withPermit(filesLock),
         );
 
-      /** The files as they are now, or null when the workspace does not run or does not answer. */
-      const filesNow = Effect.gen(function* () {
-        const current = yield* meta;
-        const { branch } = current.summary;
-
-        if (branch === null || !(yield* box.running)) return null;
-
-        const found: Array<WorkTree.Files> = [];
-
-        for (const place of placesIn(current)) {
-          const { exitCode, output } = yield* shIn(WorkTree.files(place, branch));
-          const files = WorkTree.filesOf(place.repo.slug, output);
-
-          if (exitCode !== 0) return null;
-
-          if (files !== null) found.push(files);
-        }
-
-        return found;
-      }).pipe(Semaphore.withPermit(filesLock), Effect.orDie);
-
       /**
        * The files from before the owner message `from`. Null when they are not known, as for a
        * message that joined a turn in the middle of its work.
@@ -3921,40 +3898,28 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Run the current turn to its end, or resume it after a crash. */
-      const runTurn = (taken: Turn) =>
+      const runTurn = (turn: Turn) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const shell = shellIn(current, taken);
+          const shell = shellIn(current, turn);
 
-          if (shell !== null) return yield* runShell(taken, shell);
+          if (shell !== null) return yield* runShell(turn, shell);
 
-          if (isProjectChat(current) && compactCommand(taken.text) !== null) {
+          if (isProjectChat(current) && compactCommand(turn.text) !== null) {
             yield* append(Entry.cases.Assistant.make({ id: "", at: 0, text: NOTHING_TO_COMPACT }));
 
             return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
-          const fresh = startsFresh(current, taken);
-          const ahead = fresh ? yield* aheadOf(taken) : "";
+          const fresh = startsFresh(current, turn);
+          const ahead = fresh ? yield* aheadOf(turn) : "";
 
           // Read before the session, which starts the workspace again. A turn also comes again
           // after an error or a deploy, with the workspace still up.
           const boxStopped =
-            taken.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
+            turn.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
 
           const { session, provider, promptKey } = yield* sessionFor(current);
-
-          // After the session, which starts the workspace of a CLI: the checkpoint says if the last
-          // checks still count. It starts none itself, so it never holds a turn for a setup.
-          const turn =
-            taken.attempt === 0 &&
-            current.summary.kind === "worker" &&
-            Checkpoints.lacksCheckpoint(taken.prefix)
-              ? {
-                  ...taken,
-                  prefix: yield* checkpoints.into(taken.prefix, taken.text),
-                }
-              : taken;
 
           active = session;
 
@@ -4141,10 +4106,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
 
-          // Before the work is pushed: that can merge the newest base, which no check here has seen.
-          if (current.summary.kind === "worker" && (yield* stands(turn)))
-            yield* checkpoints.refresh(turn.attempt === 0 ? startSeq : null);
-
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
           if (keeps && !failed && (yield* stands(turn))) {
@@ -4225,11 +4186,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           const handed = yield* reportedIn((yield* meta).turn ?? turn);
-          const left = handed?.left?.trim() ?? "";
 
+          // The next turn starts a new session only if the context is full then. The agent's own
+          // program can have made room since the request, and a second summary would only lose more.
           if (
             handed !== null &&
-            left !== "" &&
+            (handed.left?.trim() ?? "") !== "" &&
             !failed &&
             (yield* state.storage.get<string>(FULL_TOLD).pipe(Effect.orDie)) === turn.requestId
           ) {
@@ -4240,13 +4202,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (!(yield* stands(turn))) return;
 
-            return yield* handOver(Report.reportOf(handed, ""), left, [
-              {
-                requestId: `full:next:${crypto.randomUUID()}`,
-                source: "tool-result",
-                text: Handover.GO_ON,
-              },
-            ]);
+            const after = yield* meta;
+
+            yield* saveMeta({
+              ...after,
+              queue: [
+                {
+                  requestId: `full:next:${crypto.randomUUID()}`,
+                  source: "tool-result",
+                  text: Handover.GO_ON,
+                },
+                ...after.queue,
+              ],
+            });
+
+            return;
           }
 
           // What it waits for starts its next turn: a thread, checks, or a command in the background.
@@ -4617,7 +4587,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             current.copies !== true &&
             Handover.isFull(current.summary.context, choiceOf(current)?.model ?? "")
           ) {
-            yield* handOver(current.summary.report, "");
+            yield* handOver(next);
 
             return true;
           } else {
@@ -4661,25 +4631,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               knows = !lost;
 
               if (next.again !== undefined && !lost) turn = { ...turn, prefix: next.again.prefix };
-              else if (lost) {
-                const said = yield* entriesUpTo(current.seq);
-
-                // The message of this turn is in the transcript already; the model gets it as the prompt.
-                // One that waited is not in there yet.
-                const around =
-                  next.waiting === true
-                    ? { before: said, after: [] }
-                    : aroundMessage(said, next.text);
-
+              else if (lost)
                 turn = {
                   ...turn,
                   prefix: carryOf(
-                    [...around.before, ...around.after],
+                    yield* saidBeside(current, next),
                     "switched",
                     current.summary.kind,
                   ),
                 };
-              }
             }
 
             if (

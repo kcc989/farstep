@@ -152,23 +152,17 @@ const fitted = (
   return written({ ...saying, tail: rest }, (words) => cut(words, room));
 };
 
-/** One message as `carried` writes it, without its reactions, in at most about `limit` characters. */
-export const messageLine = (entry: Entry, limit = Number.POSITIVE_INFINITY) => {
-  const saying = sayingOf(entry);
+const asks = ({ entry }: Item) => Entry.guards.User(entry) && Speaker.isRequest(entry);
 
-  if (saying === null) return "";
-
-  const room = Math.max(MIN_WORDS, limit - saying.head.length - saying.tail.length);
-
-  return written(saying, (words) => abbreviated(words, room));
-};
+/** What a person told the agent: a request, or the answer to a question on a card. */
+const isTold = (item: Item) =>
+  asks(item) || (Entry.guards.User(item.entry) && item.entry.relayed === "answer");
 
 /**
  * Where the last and the first request of a person are. When no person wrote, it is the
  * message that started the thread, whoever sent it.
  */
 const requestsIn = (items: ReadonlyArray<Item>) => {
-  const asks = ({ entry }: Item) => Entry.guards.User(entry) && Speaker.isRequest(entry);
   const first = items.findIndex(asks);
 
   return first < 0 ? [originOf(items)] : [items.findLastIndex(asks), first];
@@ -253,6 +247,12 @@ export const recentParts = (turns: ReadonlyArray<ReadonlyArray<Entry>>) => {
 /** How much of an earlier conversation a new session gets, in characters (about 15K tokens). */
 export const CARRY_LIMIT = 60_000;
 
+/** How the text of an earlier conversation starts. */
+export const CARRY_OPEN = "<earlier-conversation>";
+
+export const earlierText = (head: string, body: string) =>
+  `${CARRY_OPEN}\n${head}\n\n${body}\n</earlier-conversation>\n\n`;
+
 /** The most of one entry when not all fits, so that one pasted log does not take all the room. */
 const ENTRY_SHARE = 1 / 6;
 
@@ -261,9 +261,9 @@ const isStep = (entry: Entry) => Entry.guards.ToolCall(entry) || Entry.guards.To
 /**
  * The conversation for a session that has not seen it. All of it when it fits. Else what the
  * work cannot go on without comes first: the last and the first request of a person, the last
- * answer, the last result, the message that started the thread and the last update. Then the
- * messages from the newest back, and then the tool steps. A line stands where something is
- * left out.
+ * answer, the last result, the message that started the thread and the last update. Then what
+ * people said, in at most half of the room that is left, the messages from the newest back, and
+ * the tool steps. A line stands where something is left out.
  */
 export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
   const lastResult = entries.findLast(Entry.guards.ToolResult);
@@ -310,6 +310,10 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
   }
 
   const newestFirst = [...items.entries()].toReversed();
+  const half = room / 2;
+
+  for (const [at, item] of newestFirst)
+    if (isTold(item) && (room <= half || !keep(at, item))) break;
 
   for (const steps of [false, true])
     for (const [at, item] of newestFirst)
@@ -340,4 +344,4 @@ export const carried = (entries: ReadonlyArray<Entry>, limit = CARRY_LIMIT) => {
 };
 
 const CARRY_HEAD =
-  "The conversation is too long to give in full. You have the first and the last request, the newest messages and the last result. For a message that is left out, read this thread with the tool `thread_read` of the `project` server, when you have it.";
+  "The conversation is too long to give in full. You have the first request, the newest requests and messages, and the last result. For a message that is left out, read this thread with the tool `thread_read` of the `project` server, when you have it.";

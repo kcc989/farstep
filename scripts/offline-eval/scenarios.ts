@@ -325,15 +325,18 @@ const user = (id: number, text: string, relayed?: string) =>
 
 const TASK = "Make the checkout faster.";
 const RULES = ["Do not change the public API.", "Node 18 has to keep working."];
+const CORRECTION = "Keep the old error codes too.";
 const VERDICT = "FAIL checkout: 3 tests failed";
 
 const CONSTRAINTS = "the person's constraints reach the new provider";
 const VERDICT_KEPT = "the final test verdict reaches the new provider";
 const LONG_CONSTRAINTS = "the constraints survive a long history";
+const LONG_CORRECTION = "a later correction survives a long history";
 const LONG_VERDICT = "the verdict survives a long history";
 
 interface Switch {
   readonly rules: ReadonlyArray<string>;
+  readonly correction: string;
   readonly log: string;
 }
 
@@ -344,30 +347,35 @@ const providerSwitch = scenario<Switch>({
   title: "Provider switch",
   // The provider that takes the thread over.
   providers: ["antigravity-subscription"],
-  good: { rules: RULES, log: LOG },
+  good: { rules: RULES, correction: CORRECTION, log: LOG },
   bad: [
     {
       name: "a transcript that lost a constraint",
       catches: CONSTRAINTS,
-      trace: { rules: RULES.slice(1), log: LOG },
+      trace: { rules: RULES.slice(1), correction: CORRECTION, log: LOG },
     },
     {
       name: "a long transcript that lost a constraint",
       catches: LONG_CONSTRAINTS,
-      trace: { rules: RULES.slice(0, 1), log: LOG },
+      trace: { rules: RULES.slice(0, 1), correction: CORRECTION, log: LOG },
+    },
+    {
+      name: "a long transcript that lost a later correction",
+      catches: LONG_CORRECTION,
+      trace: { rules: RULES, correction: "Thanks.", log: LOG },
     },
     {
       name: "a transcript that lost the end of the log",
       catches: VERDICT_KEPT,
-      trace: { rules: RULES, log: LOG.replace(VERDICT, "") },
+      trace: { rules: RULES, correction: CORRECTION, log: LOG.replace(VERDICT, "") },
     },
     {
       name: "a long transcript that lost the end of the log",
       catches: LONG_VERDICT,
-      trace: { rules: RULES, log: LOG.replace(VERDICT, "") },
+      trace: { rules: RULES, correction: CORRECTION, log: LOG.replace(VERDICT, "") },
     },
   ],
-  score: async (place, { rules, log }) => {
+  score: async (place, { correction, rules, log }) => {
     const asked = [`${TASK} ${rules.join(" ")}`];
 
     // The first provider's turn, which ends with a failed test run.
@@ -401,7 +409,16 @@ const providerSwitch = scenario<Switch>({
 
     const first = user(1, asked[0] ?? "");
     const short = await handOver([first, ...before.entries]);
-    const long = await handOver([first, ...talk, ...before.entries]);
+
+    // In the part that does not fit: it is there only because a person said it.
+    const long = await handOver([
+      first,
+      ...talk.slice(0, 50),
+      user(2, correction),
+      ...talk.slice(50),
+      ...before.entries,
+    ]);
+
     const kept = (prompt: string) => [TASK, ...RULES].every((part) => prompt.includes(part));
 
     return {
@@ -409,6 +426,7 @@ const providerSwitch = scenario<Switch>({
         { name: CONSTRAINTS, ok: kept(short.prompt) },
         { name: VERDICT_KEPT, ok: short.prompt.includes(VERDICT) },
         { name: LONG_CONSTRAINTS, ok: kept(long.prompt) },
+        { name: LONG_CORRECTION, ok: long.prompt.includes(CORRECTION) },
         { name: LONG_VERDICT, ok: long.prompt.includes(VERDICT) },
       ],
       // The switch ends the first turn, and not a question to the person.

@@ -42,7 +42,7 @@ is made for. A bad trace that passes means that the check sees nothing any more,
 | ---------------------------- | ------------------------------------------------------------------------------------------- |
 | `seeded-defect`              | The hidden test of the defect passes, and other files are as they were.                     |
 | `read-only-investigation`    | The answer has the fact, and the workspace is clean.                                        |
-| `provider-switch`            | The new provider gets the person's constraints and the last test verdict.                   |
+| `provider-switch`            | The new provider gets the person's constraints and corrections, and the last test verdict.  |
 | `restart-object`             | The Durable Object starts again in a turn: the prompt goes once, no step is lost or double. |
 | `restart-container`          | The same when the container stops.                                                          |
 | `failed-ci-repair`           | The failure reaches the agent, and only a new passing check of the repaired commit counts.  |

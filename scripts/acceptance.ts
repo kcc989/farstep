@@ -1263,7 +1263,7 @@ const program = Effect.gen(function* () {
     }
 
     case "threads": {
-      // Four threads at the same time. One gets an error, and one fills its context.
+      // Five threads at the same time. One gets an error, and two fill their context.
       const project = yield* standInProject("threads");
       const chat = project.orchestratorId;
 
@@ -1278,14 +1278,14 @@ const program = Effect.gen(function* () {
           content: "# Payments\n\nThe payments importer tries two times. REMEMBERED-77\n",
         },
       });
-      yield* send(chat, "Four parts of the payments importer. HAND four");
+      yield* send(chat, "Five parts of the payments importer. HAND parts");
 
       const started = Date.now();
       const ends = new Map<string, string>();
       let most = 0;
       let threads = yield* workers(project.id);
 
-      while (Date.now() - started < 8 * MINUTE && (threads.length < 4 || ends.size < 4)) {
+      while (Date.now() - started < 8 * MINUTE && (threads.length < 5 || ends.size < 5)) {
         yield* Effect.sleep("3 seconds");
         threads = yield* workers(project.id);
         most = Math.max(most, threads.filter(({ state }) => state === "Working").length);
@@ -1302,10 +1302,16 @@ const program = Effect.gen(function* () {
 
       const full = threads.find(({ title }) => title.includes("FULL"));
 
-      const notices =
-        full === undefined
-          ? []
-          : (yield* transcript(full.id)).filter(Entry.guards.Notice).map(({ text }) => text);
+      const room = threads.find(({ title }) => title.includes("ROOM"));
+
+      const toldOf = (thread: typeof full) =>
+        thread === undefined
+          ? Effect.succeed(false)
+          : Effect.map(transcript(thread.id), (entries) =>
+              entries.some(
+                (entry) => Entry.guards.Notice(entry) && entry.text.includes("context was full"),
+              ),
+            );
 
       const ending = (part: string, end: string) => ends.get(`Do ${part}`)?.includes(end) === true;
 
@@ -1336,8 +1342,12 @@ const program = Effect.gen(function* () {
         others:
           ending("WAIT two", "ENDED-two memory=true") &&
           ending("WAIT three", "ENDED-three memory=true"),
-        goesOn: ending("FULL four", "ENDED-four memory=true goal=true old=false"),
-        told: notices.some((text) => text.includes("context was full")),
+        goesOn: ending("FULL four", "ENDED-four memory=true left=true same=false"),
+        told: yield* toldOf(full),
+        // It had room again when it reported, so it needs no new session.
+        stays:
+          ending("ROOM five", "ENDED-five memory=true left=true same=true") &&
+          !(yield* toldOf(room)),
       };
 
       // A long list: all start at once, and the limit holds back only what is past it.

@@ -4,7 +4,7 @@
 // "LEAVE <seconds>" leaves a command in the background, and "HOLD <seconds>" waits for one. "SAY <word>" gets the answer ANSWER-<word>.
 // "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
 // "TYPES" writes TypeScript files with an error, and says of which ones the agent heard and how much memory was left.
-// "HAND four" starts four threads: one gets an error of the model, two wait, and one fills its context.
+// "HAND parts" starts five threads: one gets an error of the model, two wait, and two fill their context.
 // "HAND <number>" starts that many threads, which all wait.
 "use strict";
 
@@ -35,7 +35,7 @@ const report = (input) => tool("mcp__project__work_report", input);
 /** At this size a thread hears that its context is full. */
 const FULL = 352_000;
 
-const PARTS = ["CRASH one", "WAIT two", "WAIT three", "FULL four"];
+const PARTS = ["CRASH one", "WAIT two", "WAIT three", "FULL four", "ROOM five"];
 
 const partsOf = (word) =>
   /^\d+$/.test(word)
@@ -51,8 +51,19 @@ const inThread = (heard, asked) => {
 
   if (heard.includes("Started the thread")) return [text("STARTED")];
 
+  // Two threads fill their context. The second has room again when it reports, as after a summary.
+  const word = has("ROOM five") ? "five" : "four";
+
   if (heard.includes("<context-full>"))
-    return [report({ outcome: "blocked", summary: "Half is done.", left: "NEXT four" })];
+    return [report({ outcome: "blocked", summary: "Half is done.", left: `NEXT ${word}` })];
+
+  if (heard.includes("Go on with what is left"))
+    return [
+      report({
+        outcome: "done",
+        summary: `ENDED-${word} memory=${has("REMEMBERED-77")} left=${has(`NEXT ${word}`)} same=${asked.messages.some(({ role }) => role === "assistant")}`,
+      }),
+    ];
 
   if (heard.includes("OLDTOOL-42")) return [bash("sleep 4; echo OLDTOOL-$((40+2))", false)];
 
@@ -61,24 +72,16 @@ const inThread = (heard, asked) => {
       report({ outcome: "done", summary: `ENDED-${waited[1]} memory=${has("REMEMBERED-77")}` }),
     ];
 
-  const [, does, word] = [...heard.matchAll(/\b(HAND|WAIT|FULL|NEXT) (\w+)/g)].at(-1) ?? [];
+  const [, does, name] = [...heard.matchAll(/\b(HAND|WAIT|FULL|ROOM) (\w+)/g)].at(-1) ?? [];
 
   if (does === "HAND")
-    return partsOf(word).map((note) =>
+    return partsOf(name).map((note) =>
       tool("mcp__project__start_thread", { title: `Do ${note}`, note }),
     );
 
-  if (does === "WAIT") return [bash(`sleep 25; echo WAITED-${word}`, false)];
+  if (does === "WAIT") return [bash(`sleep 25; echo WAITED-${name}`, false)];
 
-  if (does === "FULL") return [bash("echo OLDTOOL-$((40+2))", false)];
-
-  if (does === "NEXT")
-    return [
-      report({
-        outcome: "done",
-        summary: `ENDED-${word} memory=${has("REMEMBERED-77")} goal=${has("FULL four")} old=${has("OLDTOOL-42")}`,
-      }),
-    ];
+  if (does === "FULL" || does === "ROOM") return [bash("echo OLDTOOL-$((40+2))", false)];
 
   return null;
 };
@@ -197,7 +200,10 @@ const answer = (asked) => {
 };
 
 const events = (blocks) => {
-  const full = blocks.some((block) => block.input?.command?.includes("OLDTOOL"));
+  const full = blocks.some(
+    ({ input }) => input?.command?.includes("OLDTOOL") || input?.left === "NEXT four",
+  );
+
   const usage = { input_tokens: full ? FULL : 10, output_tokens: 5 };
 
   const message = {

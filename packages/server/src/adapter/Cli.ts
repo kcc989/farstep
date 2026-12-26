@@ -2,7 +2,7 @@ import type { RuntimeContext } from "alchemy";
 import { CONTEXT_HOST } from "@farstep/contract/Project";
 import { compactCommand } from "@farstep/contract/Thread";
 import * as Abbreviate from "../lib/Abbreviate.ts";
-import { withoutParts } from "../lib/Recent.ts";
+import { CARRY_OPEN, withoutParts } from "../lib/Recent.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -27,9 +27,6 @@ import {
   type SessionContext,
   type TurnInput,
 } from "./Adapter.ts";
-
-/** How the text of an earlier conversation starts (Thread.carryOf). */
-export const CARRY_OPEN = "<earlier-conversation>";
 
 /** What the Thread DO gives a Mode B adapter: its container, its grant, its saved progress. */
 export interface CliHost {

@@ -169,7 +169,7 @@ long: Mode A at a budget from the model's window (`lib/ContextBudget.ts`), Claud
 The project chat never compacts, and a full thread starts a new session (both below). Another model on the same Claude subscription goes on with the same CLI
 conversation (`--resume` with the new `--model`); a change to another kind of account carries the
 conversation as text. When that text is too long, it has the first and the last request of a person,
-the last answer, the last result, the message that started the thread and then the newest messages
+the last answer, the last result, the message that started the thread, what people said and then the newest messages
 (`carried` in `lib/Recent.ts`). It says where something is left out, and the agent reads that with
 `thread_read`.
 
@@ -193,8 +193,8 @@ line names the file, but the file goes with the container, so nothing depends on
 keep only their start: the sources there decide which pages an agent may open. A result stored before
 this rule has lost its end, and the carried text says so.
 
-A worker's new session also gets a checkpoint: its last checks and whether they still count, its
-workspace, its open tasks and the files that it edited. See [checkpoints.md](checkpoints.md).
+A worker's new session gets one text, the same for every cause: what people asked, the end of the
+conversation and its last report. See [new-sessions.md](new-sessions.md).
 
 Usage limits: when a plan is used up, the turn ends with an error card that says when the limit
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
@@ -247,12 +247,12 @@ conversation. A shared project leaves general memory out.
 
 When its context is 75% full, or has 350,000 tokens, the agent gets a request in the middle of its turn to
 bring its step to a safe point and report (`lib/Handover.ts`). When the report says that work is left
-(`left` in `work_report`), the work is pushed and the thread goes on in a new session. That one gets the goal,
-the related notes, the last report and the checkpoint ([checkpoints.md](checkpoints.md)), and not the
-conversation. A thread that is full when its next message comes starts a new session in the same way. The
-thread shows a line about it.
+(`left` in `work_report`), the work is pushed and the thread goes on at once: in a new session if the
+context is still full, or in the same one if the agent's own program made room. A thread that is full when
+its next message comes starts a new session in the same way. That one gets the text of
+[new-sessions.md](new-sessions.md) and the related notes. The thread shows a line about it.
 
-Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity does not
+Compaction stays for an agent that does not follow the request, or not soon enough: its limit is higher. Antigravity does not
 say how full it is, so it compacts by itself. Reviewers and
 chats without a project do not change.
 
