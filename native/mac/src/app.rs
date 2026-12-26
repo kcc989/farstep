@@ -172,8 +172,6 @@ pub struct Data {
     pub all_threads: Vec<ThreadSummary>,
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
-    /// The project's goal, while its chat is on show.
-    pub goal: Option<crate::generated::contract::Goal>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: Vec<Entry>,
     /// The title of the page that the agent writes now: the answer shows none of it.
@@ -493,8 +491,6 @@ pub struct State {
     pub memory: crate::memory::Browser,
     /// The Context tab of the project chat.
     pub context: crate::context::Panel,
-    /// The card of the project's goal, over the message box of its chat.
-    pub goal: crate::goals::Card,
     pub principles: crate::principles::Panel,
     pub auto_notice: crate::auto_notice::Panel,
     /// The Issues tab of the project chat.
@@ -730,7 +726,6 @@ impl Default for State {
             cost: crate::cost::Panel::default(),
             memory: crate::memory::Browser::default(),
             context: crate::context::Panel::default(),
-            goal: crate::goals::Card::default(),
             principles: crate::principles::Panel::default(),
             auto_notice: crate::auto_notice::Panel::default(),
             issues: crate::issues::Panel::default(),
@@ -828,8 +823,6 @@ pub enum Update {
     Preview(String, crate::preview::News),
     /// What a job of this project's Context tab brought back.
     Context(String, crate::context::News),
-    /// What a job of the card of this project's goal brought back.
-    Goal(String, crate::goals::News),
     Principles(String, crate::principles::News),
     /// The Save of a project settings page ended.
     FormSaved(Result<(), RpcError>),
@@ -1075,7 +1068,6 @@ pub fn navigate(s: &mut State, route: Route) {
         s.edits = crate::edits::Page::default();
         s.memory = crate::memory::Browser::default();
         s.context = crate::context::Panel::default();
-        s.goal = crate::goals::Card::default();
         s.principles = crate::principles::Panel::default();
         s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
@@ -1310,11 +1302,6 @@ fn follow_rows(
                 && let Some(now) = crate::merging::list(&client, project_id)
             {
                 send(Update::Merges(project_id.clone(), crate::merging::News::Listed(now)));
-            }
-            if let Some(project_id) = &chat
-                && let Ok(goal) = crate::goals::read(&client, project_id)
-            {
-                send(Update::Goal(project_id.clone(), crate::goals::News::Read(goal)));
             }
             if let Some((project_id, thread_id)) = &shown {
                 let reviews = crate::reviews::list(&client, project_id, thread_id);
@@ -1864,11 +1851,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::context::take(s, &id, news);
             continue;
         }
-        if let Update::Goal(id, news) = update {
-            changed = true;
-            crate::goals::take(s, &id, news);
-            continue;
-        }
         if let Update::Principles(id, news) = update {
             changed = true;
             crate::principles::take(s, id, news);
@@ -2050,7 +2032,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::Card(..)
             | Update::InputFailed(..)
             | Update::Context(..)
-            | Update::Goal(..)
             | Update::Principles(..)
             | Update::FormSaved(..)
             | Update::AutoNotice(..)
@@ -2443,7 +2424,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             (threads, change_checks, change_reviews, checks.unwrap_or_default())
         });
         let merges = beside(scope, || project_id.and_then(|id| crate::merging::list(client, id)));
-        let goal = beside(scope, || chat.and_then(|id| crate::goals::read(client, id).ok().flatten()));
         let auto_notice = beside(scope, || chat.and_then(|id| crate::auto_notice::read(client, id)));
         let principles = beside(scope, || match route {
             Route::Project(id) | Route::ProjectSettings(id) => crate::principles::read(client, id),
@@ -2507,7 +2487,6 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             change_reviews,
             checks,
             merges: done(merges),
-            goal: done(goal),
             auto_notice: done(auto_notice),
             principles: done(principles),
             memory_files: project_memory.len(),

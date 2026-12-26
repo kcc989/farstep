@@ -2786,9 +2786,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             saveIssue: (number, draft) =>
               idOf(number).pipe(
                 Effect.flatMap((id) =>
-                  id === undefined
-                    ? Effect.succeed(null)
-                    : project.saveIssue(id, draft, threadId),
+                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft, threadId),
                 ),
               ),
             setIssueState: (number, state) =>

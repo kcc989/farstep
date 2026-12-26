@@ -158,11 +158,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
   )) as typeof import("../../packages/server/src/lib/AgentEdits.ts");
 
   // SAFETY: as above.
-  const Goals = (await at(
-    "lib/Goals.ts",
-  )) as typeof import("../../packages/server/src/lib/Goals.ts");
-
-  // SAFETY: as above.
   const Cards = (await at(
     "lib/Cards.ts",
   )) as typeof import("../../packages/server/src/lib/Cards.ts");
@@ -347,7 +342,6 @@ export const openFarstep = async ({ side, tree, dir, out, env, model, slug }: Op
           key: "role",
           text: `# Your role\n${orchestrator ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE}`,
         },
-        ...(orchestrator ? [{ key: "goals", text: Goals.GOAL_GUIDE }] : []),
         { key: "project", text: `# Project: ${slug.split("/").at(-1)}` },
         {
           key: "repositories",

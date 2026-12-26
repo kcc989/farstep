@@ -176,21 +176,6 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
     } else {
         label(&issue.body, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap()
     };
-    let criteria = issue.criteria.iter().flatten().find(|items| !items.is_empty()).map(|items| {
-        let line = |text: &str, ink| label(text, sans(tokens::TYPE_UI, 21.0, 400.0), ink).wrap();
-        let rows = items.iter().map(|item| line(&format!("•  {}", item.text), p.ink.c()));
-        col().w_full().gap(4.0).child(line("Done when", p.ink3.c())).children(rows)
-    });
-    let waits_for: Vec<String> = (issue.blocked_by.iter().flatten().flatten())
-        .filter(|number| {
-            let all = s.issues.issues.iter().flatten();
-            all.into_iter().any(|other| other.number == **number && other.state == IssueState::Open)
-        })
-        .map(|number| format!("#{}", number.0))
-        .collect();
-    let waits_for = (!waits_for.is_empty()).then(|| {
-        label(format!("Waits for {}.", waits_for.join(", ")), sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap()
-    });
     let link = thread.map(|thread| {
         let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
         row()
@@ -231,8 +216,6 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
         .pl(34.0)
         .gap(10.0)
         .child(body)
-        .children(criteria)
-        .children(waits_for)
         .children(link)
         .child(row().pt(4.0).gap(8.0).flex_wrap().children(start).child(state).child(edit).child(delete))
 }

@@ -767,9 +767,7 @@ export const make = (deps: Deps) => {
 
       // Nobody looked at this merge, and nobody has to look at its revert.
       const alone =
-        byItself(record.allowed) &&
-        !isRevert &&
-        Rule.open(rule, yield* grant, deps.now());
+        byItself(record.allowed) && !isRevert && Rule.open(rule, yield* grant, deps.now());
 
       if (alone) yield* revert(failed);
 
@@ -1424,8 +1422,7 @@ export const make = (deps: Deps) => {
         for (const item of here) {
           if (item.state !== "waiting") continue;
 
-          if (isBusy && byItself(item.allowed) && (yield* grant) === null)
-            continue;
+          if (isBusy && byItself(item.allowed) && (yield* grant) === null) continue;
 
           if (yield* next(item, broken, isBusy)) isBusy = true;
         }

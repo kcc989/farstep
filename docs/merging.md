@@ -34,10 +34,6 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 - A push that changes a file in `.github/workflows` waits for the owner's yes, for exactly that
   commit (see [github.md](github.md)).
 
-- On the card for a change of a [goal](goals.md#merges), a person can also allow the other merges of
-  that goal. It is a grant for the threads of the goal, with no end time: it holds while the goal is
-  active (`grantOf` in `lib/MergeQueue.ts`).
-
 ## The rule
 
 `MergeRule` in `packages/contract/src/Merge.ts`, for the project, and for a repository that has its

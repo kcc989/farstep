@@ -19,13 +19,7 @@ import {
   type EventDraft,
   OUTSIDE,
 } from "@farstep/contract/Automation";
-import {
-  AutomationId,
-  IssueId,
-  McpConnectionId,
-  ProjectId,
-  ThreadId,
-} from "@farstep/contract/Ids";
+import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   CONTEXT_HOST,
   activityOf,
@@ -2375,15 +2369,6 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const saveIssue = (issue: Issue) =>
         kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
-
-      const changeIssue = (id: IssueId, change: Partial<Issue>) =>
-        Effect.gen(function* () {
-          const issue = yield* issueOf(id);
-
-          return issue === null
-            ? null
-            : yield* saveIssue({ ...issue, ...change, updatedAt: Date.now() });
-        });
 
       /** A change of a thread merged. When all of them are, the issue it worked on is done. */
       const closeIssueOf = (threadId: ThreadId, url: string | null) =>

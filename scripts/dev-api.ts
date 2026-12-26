@@ -5197,9 +5197,6 @@ const handlers = Api.toLayer({
         }),
       );
 
-      if (threadId === "thr_land" && decision === "always" && goal !== null)
-        goal = { ...goal, merges: { by: null, at: Date.now() } };
-
       yield* setState(threadId, "Working");
     }),
   ListReviews: ({ threadId }) =>
@@ -5831,31 +5828,7 @@ const handlers = Api.toLayer({
 
       return principles;
     }),
-  GetGoal: (payload) => Effect.sync(() => (payload.projectId === projectId ? goalView() : null)),
-  SaveGoal: ({ goalId: given, start, ...draft }) =>
-    Effect.gen(function* () {
-      const clean = cleanGoal(draft);
-      const problem = goalProblem(clean);
-
-      if (problem !== null) return yield* new Invalid({ message: problem });
-
-      const saved =
-        given === null || goal === null
-          ? Goals.create(GoalId.make(id("goal")), projectId, clean, Date.now())
-          : Goals.edited(goal, clean);
-
-      goal = start && saved.state !== "active" ? Goals.started(saved) : saved;
-
-      const saw = goalView();
-
-      return saw ?? (yield* new NotFound({ what: "goal", id: goal.id }));
-    }),
-  ActOnGoal: ({ action }) =>
-    Effect.sync(() => {
-      if (goal !== null) goal = afterAction(goal, action);
-
-      return goalView();
-    }),
+  GetGoal: () => Effect.succeed(null),
   ListCredentials: (_, { headers }) =>
     Effect.succeed(callerId(headers) === "u1" ? credentials : []),
   ListTeamCredentials: () => Effect.succeed(teamCredentials),

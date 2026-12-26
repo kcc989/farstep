@@ -1,12 +1,6 @@
 import type { Issue } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
-import {
-  CredentialId,
-  EnvironmentId,
-  IssueId,
-  ProjectId,
-  ThreadId,
-} from "@farstep/contract/Ids";
+import { CredentialId, EnvironmentId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   DEFAULT_MERGE_RULES,
   MergeAllowed,
@@ -404,8 +398,7 @@ const setup = (
     githubRepos: ["acme/app"],
     github,
     startGithubIssue: (key, title) => Effect.succeed({ ok: true, id: key, title }),
-    saveIssue: (number, { criteria, ...draft }) =>
-      patch(number, criteria === undefined ? draft : { ...draft, criteria: withIds(criteria) }),
+    saveIssue: (number, draft) => patch(number, draft),
     setIssueState: (number, state) => patch(number, { state }),
     startIssue: () => Effect.succeed({ ok: true, id: "thr_new", title: "New" }),
   };

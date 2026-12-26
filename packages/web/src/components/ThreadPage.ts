@@ -141,7 +141,6 @@ import {
   pendingThread,
 } from "./PendingChat.ts";
 import { ArtifactPanel } from "./Artifact.ts";
-import { GoalCard } from "./Goal.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
@@ -5699,7 +5698,7 @@ export const ThreadPageNoDeps = Html.component({
                 ),
                 farstep: project?.sharing !== undefined,
               },
-              // The project chat plans a goal as issues. Another chat uses Claude Code's own command.
+              // The project chat gives a goal to a thread. Another chat uses Claude Code's own command.
               summary?.kind === "orchestrator" && project?.kind !== "conversation"
                 ? "Goal: "
                 : credential?.provider === "claude-subscription"
@@ -5949,16 +5948,6 @@ export const ThreadPageNoDeps = Html.component({
                         .children(
                           // A chat has cards of the full width here, and the arrow stands over them.
                           orchestrator ? jumpToLatest(h) : null,
-                          orchestrator && project !== null
-                            ? GoalCard(h, {
-                                key: `goal-${project.id}`,
-                                props: { projectId: project.id },
-                                onEmit: {
-                                  Opened: ({ threadId }) =>
-                                    ThreadPageMessage.OpenedThread({ threadId }),
-                                },
-                              })
-                            : null,
                           orchestrator && project !== null
                             ? AutoNoticeCard(h, {
                                 key: `auto-notice-${project.id}`,

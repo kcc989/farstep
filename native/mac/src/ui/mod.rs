@@ -19,7 +19,6 @@ mod explain;
 mod fast;
 mod flat;
 mod general;
-mod goals;
 mod home;
 mod in_force;
 mod inbox;

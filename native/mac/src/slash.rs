@@ -185,7 +185,7 @@ fn runs_claude_code(s: &State) -> bool {
 fn command_rows(s: &State, query: &str) -> Vec<Row> {
     let worker = matches!(s.route, Route::Thread(..));
     let chat = matches!(s.route, Route::Project(_)) && conversation_on_show(s).is_none();
-    // The project chat plans a goal as issues. Another chat uses Claude Code's own command.
+    // The project chat gives a goal to a thread. Another chat uses Claude Code's own command.
     let goal = if chat { "Goal: " } else { "/goal " };
     let has_goal = chat || runs_claude_code(s);
     let builtins = [

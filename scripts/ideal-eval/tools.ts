@@ -622,12 +622,6 @@ const projectTool = async (
 
     case "issue_list":
       return ok("No issues.");
-    case "goal_read":
-      return ok("The project has no goal.");
-    case "goal_propose":
-      cardFor(world, name, JSON.stringify(args));
-
-      return ok("The owner has the goal on a card, and starts it there.");
     default:
       return fail("This tool does not answer now.");
   }

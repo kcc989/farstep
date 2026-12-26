@@ -5344,15 +5344,6 @@ input.search-input:focus {
   overflow-wrap: anywhere;
 }
 
-.issue-criteria {
-  font-size: var(--text-ui);
-}
-
-.issue-criteria ul {
-  margin: 4px 0 0;
-  padding-left: 18px;
-}
-
 .issue-thread {
   display: inline-flex;
   min-width: 0;
