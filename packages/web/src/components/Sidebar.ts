@@ -1,5 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
-import { inboxCount } from "@farstep/contract/Inbox";
+import { inboxCount, unreadCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -573,7 +573,7 @@ export const SidebarNoDeps = Html.component({
           glyph: "inbox",
           active: section === "inbox",
           count: inboxCount(inbox?.items ?? []),
-          unread: inbox?.unread?.length ?? 0,
+          unread: inbox === null || inbox === undefined ? 0 : unreadCount(inbox),
         }),
         navRow(h, {
           href: AppRoute.Projects.href(),

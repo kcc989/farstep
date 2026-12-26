@@ -27,6 +27,7 @@ import * as Memory from "../packages/server/src/lib/Memory.ts";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
 import {
+  openThreads,
   ORCHESTRATOR_ROLE,
   RESOLVED_LISTED,
   threadList,
@@ -60,8 +61,10 @@ const out = flag("out", "");
 const resolvedListed = Number(flag("resolved-listed", String(RESOLVED_LISTED)));
 
 /** The list that the server puts in the prompt, over the threads of the eval. */
-const listOf = (threads: ReadonlyArray<ThreadFixture>) =>
-  threadList(summariesOf(threads), resolvedListed);
+const listOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<ThreadFixture>) =>
+  kind === "worker"
+    ? openThreads(summariesOf(threads))
+    : threadList(summariesOf(threads), resolvedListed);
 
 const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
@@ -96,7 +99,7 @@ const systemOf = (
           ]),
       {
         key: "threads",
-        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(threads)}`,
+        text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(kind, threads)}`,
         list: true,
       },
     ]),

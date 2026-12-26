@@ -32,7 +32,7 @@ import {
   type Merges,
 } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
-import { type McpEventType, MergeMethod, type Project } from "@farstep/contract/Project";
+import { type McpEventType, MergeMethod, modelOf, type Project } from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
 import type { ModelChoice } from "@farstep/contract/Credential";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
@@ -45,6 +45,7 @@ import { fail, ok, tool } from "./ChangeTools.ts";
 import { missingOf, type Place } from "./PreviewTools.ts";
 import * as ProjectRules from "./ProjectRules.ts";
 import { localTime, type Wanted } from "./SettingWords.ts";
+import type * as ThreadSetup from "./ThreadSetup.ts";
 
 /**
  * The tools of the `project` server that deal with time, the project's settings and the
@@ -93,7 +94,16 @@ export interface Deps {
     RuntimeContext
   >;
   readonly project: Effect.Effect<
-    Pick<Project, "name" | "instructions" | "repositories" | "mergeMethod">,
+    Pick<
+      Project,
+      | "name"
+      | "instructions"
+      | "repositories"
+      | "mergeMethod"
+      | "model"
+      | "orchestratorModel"
+      | "threadEffort"
+    >,
     never,
     RuntimeContext
   >;
@@ -112,6 +122,13 @@ export interface Deps {
   readonly deleteReviewAgent: (agent: ReviewAgent) => Effect.Effect<unknown, never, RuntimeContext>;
   /** The one model that a name means. A string is why there is none. */
   readonly modelNamed: (name: string) => Effect.Effect<ModelChoice | string, never, RuntimeContext>;
+  /** The model and effort that words mean for the threads. A string is why there are none. */
+  readonly setupNamed: (
+    wanted: ThreadSetup.Wanted,
+  ) => Effect.Effect<ThreadSetup.Setup | string, never, RuntimeContext>;
+  readonly saveDefaults: (
+    next: Pick<Project, "model" | "orchestratorModel" | "threadEffort">,
+  ) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly runNotes: Effect.Effect<ReadonlyArray<RunNotes>, never, RuntimeContext>;
   /** How the trial of the Verifier's check plan stands; empty when there is nothing to say. */
   readonly checkPlanTrial: Effect.Effect<string, never, RuntimeContext>;
@@ -367,7 +384,7 @@ export const CHAT_TOOLS = [
 export const PROJECT_TOOLS = [
   tool(
     "settings_read",
-    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, how to run the app, whether its memory learns from threads, whether it deploys to the connected Cloudflare account, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
+    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, how to run the app, whether its memory learns from threads, the default models and reasoning level, whether it deploys to the connected Cloudflare account, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
     {},
     [],
     true,
@@ -393,7 +410,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). These have no form in the settings, so the owner asks you for them. For deploys and the environment the owner gets a card with your reason. For the others, their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent, runNotes, learnFromThreads and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), the default model and reasoning level (defaults), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). Most have no form in the settings, so the owner asks you for them. For deploys and the environment the owner gets a card with your reason. For the others, their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent, runNotes, learnFromThreads, defaults and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -478,6 +495,7 @@ export const Args = Schema.Struct({
   reviewAgent: Schema.optional(ProjectRules.ReviewerArgs),
   runNotes: Schema.optional(ProjectRules.NotesArgs),
   learnFromThreads: Schema.optional(Schema.Boolean),
+  defaults: Schema.optional(ProjectRules.DefaultsArgs),
   name: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   hosts: Schema.optional(Schema.Array(Schema.String)),
@@ -693,6 +711,7 @@ const readSettings = (deps: Deps) =>
         reviewAgents: yield* deps.reviewAgents,
         runNotes: yield* deps.runNotes,
         learning: yield* deps.learning,
+        defaults: ProjectRules.defaultsOf(project),
       }),
       ...(grantHolds(grant, Date.now()) ? [grantText(grant)] : []),
       ...(trial === "" ? [] : [trial]),
@@ -939,6 +958,50 @@ const setLearning = (deps: Deps, on: boolean, reason: string) =>
     );
   });
 
+/** The model and effort that the project's agents run on from now on. */
+const setDefaults = (deps: Deps, args: ProjectRules.DefaultsArgs, reason: string) =>
+  Effect.gen(function* () {
+    const project = yield* deps.project;
+
+    const threads = yield* deps.setupNamed({
+      model: args.threadModel,
+      effort: args.threadEffort,
+    });
+
+    if (Schema.is(Schema.String)(threads)) return fail(threads);
+
+    const chat = args.chatModel === undefined ? null : yield* deps.modelNamed(args.chatModel);
+
+    if (Schema.is(Schema.String)(chat)) return fail(chat);
+
+    const asked = ProjectRules.askDefaults(
+      ProjectRules.defaultsOf(project),
+      {
+        ...(threads.model === null ? undefined : { threadModel: threads.model.model }),
+        ...(threads.effort === null ? undefined : { threadEffort: threads.effort }),
+        ...(chat === null ? undefined : { chatModel: chat.model }),
+      },
+      reason,
+    );
+
+    return yield* confirmed(deps, asked, () =>
+      deps
+        .saveDefaults({
+          model: threads.model ?? project.model,
+          // The chat follows the threads until it has its own, so it gets the one that it has now.
+          orchestratorModel: chat ?? modelOf(project, "orchestrator"),
+          threadEffort: threads.effort ?? project.threadEffort,
+        })
+        .pipe(
+          Effect.as(
+            ok(
+              "Saved. It holds from the next message. A thread with a choice of its own keeps it.",
+            ),
+          ),
+        ),
+    );
+  });
+
 const updateSettings = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const change = {
@@ -962,13 +1025,14 @@ const updateSettings = (deps: Deps, args: Args) =>
       args.reviewAgent,
       args.runNotes,
       args.learnFromThreads,
+      args.defaults,
     ].filter((value) => value !== undefined).length;
 
     if (none && alone === 0) return fail("Give at least one change.");
 
     if (alone > 1 || (!none && alone > 0))
       return fail(
-        "Change merge, mergeMethod, reviewAgent, runNotes, learnFromThreads and deploys each in a call of its own.",
+        "Change merge, mergeMethod, reviewAgent, runNotes, learnFromThreads, defaults and deploys each in a call of its own.",
       );
 
     const reason = reasonOf(args);
@@ -987,6 +1051,8 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     if (args.learnFromThreads !== undefined)
       return yield* setLearning(deps, args.learnFromThreads, reason);
+
+    if (args.defaults !== undefined) return yield* setDefaults(deps, args.defaults, reason);
 
     const environment = (yield* deps.environment) ?? deps.newEnvironment();
     const next = changed(environment, args);

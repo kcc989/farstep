@@ -14,7 +14,13 @@ import {
   QueuedMerge,
 } from "@farstep/contract/Merge";
 import type { DiffFile } from "@farstep/contract/Review";
-import { Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  Author,
+  changeKey,
+  changesOf,
+  sameRepo,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -480,9 +486,6 @@ export const make = (deps: Deps) => {
       // "Merge now" ends the wait for the reviews, so its words go too.
       const note = before?.note === AFTER_REVIEWS ? undefined : before?.note;
 
-      // An agent can ask for a merge that runs by itself. What allowed that one still counts.
-      const runs = before !== null && before.ticket !== null && byItself(before.allowed);
-
       const item: Item = {
         id,
         threadId: thread.id,
@@ -490,7 +493,7 @@ export const make = (deps: Deps) => {
         repository: change.repository,
         state: before?.state ?? "waiting",
         note: note ?? (afterReviews ? AFTER_REVIEWS : "Waits for its place"),
-        allowed: runs && byItself(allowed) ? before.allowed : allowed,
+        allowed,
         at: before?.at ?? deps.now(),
         ticket: before?.ticket ?? null,
         startedAt: before?.startedAt ?? 0,
@@ -532,8 +535,13 @@ export const make = (deps: Deps) => {
 
         const kept = yield* kv.get(HeldMerge, heldKey(id));
 
-        // A person decides about this commit already.
-        if (Option.isSome(kept) && kept.value.head === change.head) continue;
+        // A person decides about this commit already. One that was not done is done now.
+        if (
+          Option.isSome(kept) &&
+          kept.value.head === change.head &&
+          kept.value.reason !== Rule.NOT_DONE
+        )
+          continue;
 
         yield* add(thread, change, MergeAllowed.cases.Rule.make({}));
       }
@@ -619,6 +627,19 @@ export const make = (deps: Deps) => {
         if (!(yield* unchanged(item))) return false;
 
         if (question !== null) {
+          // A grant allows the finished change as it is now, so there is nothing to ask.
+          if (isDone(thread) && (yield* grantOf(thread.id)) !== null) {
+            yield* dropYes(item.id);
+            yield* save({
+              ...item,
+              allowed: MergeAllowed.cases.Rule.make({}),
+              asIs: false,
+              afterReviews: false,
+            });
+
+            return false;
+          }
+
           yield* hold(item, change.head, `It changed since your yes: ${question.reason}`);
 
           return false;
@@ -628,7 +649,7 @@ export const make = (deps: Deps) => {
       }
 
       if (byItself(item.allowed) && !isDone(thread)) {
-        yield* kv.remove(itemKey(item.id));
+        yield* hold(item, change.head, Rule.NOT_DONE);
 
         return false;
       }
@@ -911,9 +932,10 @@ export const make = (deps: Deps) => {
     /** Why neither the rule nor a grant lets this change in now; null when one does. */
     problemOf: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
       Effect.gen(function* () {
-        const change = changeOf(yield* deps.thread(threadId), repository);
+        const thread = yield* deps.thread(threadId);
+        const change = changeOf(thread, repository);
 
-        if (change === undefined) return "That thread has nothing to merge.";
+        if (thread === null || change === undefined) return "That thread has nothing to merge.";
 
         const files = yield* deps.filesOf(threadId, repository);
         const { proved } = yield* deps.reviews(threadId, repository);
@@ -928,9 +950,10 @@ export const make = (deps: Deps) => {
 
         if (verdict.allowed === null) return verdict.reason;
 
-        return MergeAllowed.guards.Rule(verdict.allowed) && rule.needsChecks && !hasChecks
-          ? "It has no checks, and the merge rule needs checks that pass."
-          : null;
+        if (MergeAllowed.guards.Rule(verdict.allowed) && rule.needsChecks && !hasChecks)
+          return "It has no checks, and the merge rule needs checks that pass.";
+
+        return isDone(thread) || thread.state === "Landing" ? null : Rule.NOT_DONE;
       }),
 
     /** Where the changes of a thread are: in the queue, or left to a person and why. */
@@ -1193,11 +1216,17 @@ export const make = (deps: Deps) => {
           if (Option.isNone(yield* kv.get(MergeRecord, recordKey(recordId)))) {
             const thread = yield* deps.thread(threadId);
 
+            const change =
+              thread === null
+                ? undefined
+                : changesOf(thread).find((one) => sameRepo(one.repository, repository));
+
             yield* saveRecord({
               id: recordId,
               threadId,
               title: thread?.title ?? item?.title ?? repository,
               repository,
+              ...(change !== undefined && { change: changeKey(change) }),
               commit: result.commit,
               allowed: item?.allowed ?? MergeAllowed.cases.Person.make({ by: null }),
               at: deps.now(),

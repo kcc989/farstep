@@ -2615,6 +2615,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           saveReviewAgent: (agent) => project.saveReviewAgent(agent),
           deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
           modelNamed: (name) => project.modelNamed(name),
+          setupNamed: (wanted) => project.setupNamed(wanted),
+          saveDefaults: (next) => project.update(next),
           runNotes: project.runNotes(),
           checkPlanTrial: project.checkPlanTrial(),
           saveRunNotes: (repository, text) => project.saveRunNotes(repository, text),
@@ -3483,7 +3485,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (UpcallBody.guards.Keep(body))
           return HttpServerResponse.text(
-            (yield* project.keepDecisions(body.threadId, body.turns, body.person)) ? KEPT : "",
+            (yield* project.keepDecisions(body.threadId, body.turns)) ? KEPT : "",
           );
 
         if (UpcallBody.guards.Related(body))
@@ -3517,7 +3519,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Routed: (value) => project.forgetRoutes(value.threadId, value.requestId),
           Turn: (value) =>
             project.learnTurn(value.threadId, {
-              asked: value.user,
               person: value.person,
               answer: value.assistant,
             }),
@@ -4978,7 +4979,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       return {
         items,
-        unread: Inbox.unreadOf(sources),
+        unread: Inbox.unreadOf(sources, items),
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
       };
@@ -4986,6 +4987,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** For the history of the caller's inbox. What they did holds, also when this fails. */
     const acted = (act: Inbox.Act) => owner().actedOnInbox(act).pipe(Effect.ignore);
+
+    /** A person who merges or resolves a thread needs no news of its last answer. */
+    const dealtWith = (stub: ReturnType<typeof threads.getByName>) =>
+      stub.markRead(Date.now()).pipe(Effect.ignore);
 
     const inboxHistory = Effect.gen(function* () {
       const [{ own, shared }, ended] = yield* Effect.all([openProjects, owner().inboxEnded()], {
@@ -5450,6 +5455,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(
+              Effect.tap(({ stub }) => (payload.resolved ? dealtWith(stub) : Effect.void)),
               Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
               Effect.tap(() =>
                 payload.resolved
@@ -5521,11 +5527,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           LandThread: (payload) =>
             Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+              const { stub: thread, summary } = yield* threadOf(payload.threadId);
               const stub = yield* projectOf(summary.projectId);
               const problem = yield* stub.pressMerge(summary.id, (yield* teamAuthor) ?? null);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
+
+              yield* dealtWith(thread);
             }),
 
           GetMerges: (payload) =>
@@ -5570,7 +5578,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           QueueMerge: (payload) =>
             Effect.gen(function* () {
-              const { summary } = yield* threadOf(payload.threadId);
+              const { stub: thread, summary } = yield* threadOf(payload.threadId);
               const stub = yield* projectOf(summary.projectId);
 
               if (payload.on) {
@@ -5585,6 +5593,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 if (problem !== null) return yield* new Invalid({ message: problem });
 
+                yield* dealtWith(thread);
                 yield* acted({ id: `thread:${summary.id}`, how: "You chose to merge it." });
               } else yield* stub.leaveQueue(summary.id);
 
@@ -6636,15 +6645,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             exec.waitUntil(refreshDefaultLists).pipe(Effect.andThen(modelSettings)),
 
           ListModelEfforts: () =>
-            modelSettings.pipe(
-              Effect.map((settings) =>
-                Provider.literals.flatMap((provider) =>
-                  knownModels(settings, provider).map((model) => ({
-                    provider,
-                    model,
-                    efforts: ModelEfforts.effortsOf(provider, model),
-                  })),
-                ),
+            Effect.all([modelSettings, owner().defaultLists()], { concurrency: 2 }).pipe(
+              Effect.map(([settings, lists]) =>
+                ModelEfforts.allLevels(lists, (provider) => knownModels(settings, provider)),
               ),
             ),
 

@@ -15,6 +15,9 @@ export interface Facts {
 export const NO_PROOF =
   'Nothing shows that it works yet, and the merge rule needs proof. Press "Check that it works" on the change. If the button is not there, ask in the project chat to turn on the Verifier.';
 
+/** A rule and a grant are about finished changes. The owner's own words can still merge this one. */
+export const NOT_DONE = "Its thread did not report it as done.";
+
 export type Verdict =
   | { readonly allowed: MergeAllowed; readonly reason?: undefined }
   | { readonly allowed: null; readonly reason: string };

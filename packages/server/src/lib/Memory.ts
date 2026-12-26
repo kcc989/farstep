@@ -6,12 +6,15 @@ import * as Schema from "effect/Schema";
  * owner and every project and chat sees it; project memory belongs to one project.
  * Both are git repositories of small Markdown files with `MEMORY.md` as the index.
  * Agents read and change them through the built-in `memory` MCP server; the prompt
- * carries only the two indexes.
+ * carries only the two indexes, and for the project chat its own notes.
  */
 
 export { isMemoryPath };
 
 export const MEMORY_INDEX = "MEMORY.md";
+
+/** What the project chat noted for itself from turns that left its context. Only its prompt has it. */
+export const CHAT_NOTES = "project-chat.md";
 
 /** The MCP server name of the built-in memory tools. Owners cannot name a connection this. */
 export const MEMORY_SERVER = "memory";
@@ -213,7 +216,8 @@ const RELATED = { files: 3, length: 4000 };
 
 /**
  * The files that a goal is about, best first. One word in common says too little: a line must have
- * two of them, or the file's name one. The index is left out, because every agent has it.
+ * two of them, or the file's name one. The index is left out, because every agent has it, and
+ * so are the notes of the project chat.
  */
 export const relatedTo = (
   notes: ReadonlyArray<{ readonly scope: MemoryScope; readonly files: ReadonlyArray<MemoryFile> }>,
@@ -223,7 +227,7 @@ export const relatedTo = (
 
   const files = notes.flatMap(({ files: all, scope }) =>
     all
-      .filter(({ path }) => path !== MEMORY_INDEX)
+      .filter(({ path }) => path !== MEMORY_INDEX && path !== CHAT_NOTES)
       .map((file) => {
         const lines = file.content.split("\n").map(
           (line) =>
@@ -277,6 +281,15 @@ export const renderIndex = (heading: string, index: string | null, limit = INDEX
 
   return `# ${heading} index (MEMORY.md)\n${body}`;
 };
+
+/** The project chat's own notes as a prompt section; empty when it has none. */
+export const renderNotes = (notes: string | null) =>
+  notes === null || notes.trim() === ""
+    ? ""
+    : `# Your notes (${CHAT_NOTES} in project memory)
+Farstep saved these from turns of this chat that you do not see any more. Other agents do not get them: tell a thread what it needs from here, and save a rule for every agent in ${MEMORY_INDEX}.
+
+${notes.trim()}`;
 
 /** The end of a rule, at the start of its line: "- Until 2026-12-29 10:00: ...". */
 const ENDS = /^\s*[-*]\s+Until (\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?:/i;

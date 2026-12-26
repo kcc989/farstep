@@ -8,13 +8,15 @@ use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
 
 use super::flat;
 use super::parts::{elevate, icon, label};
-use crate::app::{State, controls_target, effort_label, resolve_controls, save_controls};
+use crate::app::{State, conversation_on_show, effort_label, inherited_model, resolve_controls, save_controls};
 use crate::generated::color::{Rgba, Shadow};
 use crate::generated::contract::{
-    Controls, ControlsPatch, ControlsScope, ControlsView, CustomizationKind, Effort, McpConnectionStatus, ToolRule,
+    Controls, ControlsPatch, ControlsScope, ControlsView, CustomizationKind, Effort, McpConnectionStatus, ThreadKind,
+    ToolRule,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::models::level_of;
 use crate::select::Options;
 use crate::theme::{mono, sans};
 
@@ -42,7 +44,7 @@ fn rule_id(rule: ToolRule) -> &'static str {
     }
 }
 
-fn effort_id(effort: Effort) -> &'static str {
+pub fn effort_id(effort: Effort) -> &'static str {
     match effort {
         Effort::Off => "off",
         Effort::Low => "low",
@@ -61,14 +63,6 @@ fn source_of(view: &ControlsView, has: impl Fn(&Controls) -> bool) -> Option<Con
         Some(ControlsScope::Project)
     } else {
         has(&view.general).then_some(ControlsScope::General)
-    }
-}
-
-fn layer_of(view: &ControlsView, scope: ControlsScope) -> Option<&Controls> {
-    match scope {
-        ControlsScope::General => Some(&view.general),
-        ControlsScope::Project => view.project.as_ref(),
-        ControlsScope::Chat => view.chat.as_ref(),
     }
 }
 
@@ -243,44 +237,42 @@ pub fn control_facts(layer: &Controls) -> Vec<String> {
 
 fn pick_effort(s: &mut State, tx: &mut Tx) {
     let Some(view) = s.data.controls.as_ref() else { return };
-    let Some((scope, ..)) = controls_target(s) else { return };
-    let own = layer_of(view, scope).and_then(|layer| layer.effort);
-    let mut items = vec![("default".to_owned(), default_effort_text(view, scope))];
-    items.extend(EFFORTS.iter().map(|effort| (effort_id(*effort).to_owned(), effort_label(*effort).to_owned())));
-    let selected = own.map_or("default", effort_id);
+    let mut items = vec![("auto".to_owned(), "Auto".to_owned())];
+    items.extend(effort_items(&EFFORTS));
+    let selected = view.general.effort.map_or("auto", effort_id);
     crate::select::open(s, tx, "controls-effort", Options::new(items, selected), |s: &mut State, picked| {
         let mut patch = empty_patch();
-        patch.effort = Some(EFFORTS.into_iter().find(|effort| effort_id(*effort) == picked));
+        patch.effort = Some(effort_of(picked));
         save_controls(s, patch);
     });
 }
 
-/// The effort this chat's turns run with; nothing for the model's default.
-pub fn chat_effort(s: &State) -> Option<Effort> {
-    resolve_controls(s.data.controls.as_ref()?).effort
+/// The rows of a menu of efforts.
+pub fn effort_items(efforts: &[Effort]) -> impl Iterator<Item = (String, String)> {
+    efforts.iter().map(|effort| (effort_id(*effort).to_owned(), effort_label(*effort).to_owned()))
 }
 
-/// The efforts of the model menu below the message box; `None` is the default.
-pub fn chat_efforts() -> impl Iterator<Item = Option<Effort>> {
-    std::iter::once(None).chain(EFFORTS.into_iter().map(Some))
+/// The effort of a row's id.
+pub fn effort_of(id: &str) -> Option<Effort> {
+    EFFORTS.into_iter().find(|effort| effort_id(*effort) == id)
+}
+
+/// The effort that the chat on show runs at, and all that its model has. `None` in a project
+/// chat, where the model chooses it itself.
+pub fn chat_effort(s: &State) -> Option<(Effort, Vec<Effort>)> {
+    let thread = s.data.thread.as_ref()?;
+    if thread.kind == ThreadKind::Orchestrator && conversation_on_show(s).is_none() {
+        return None;
+    }
+    let choice = thread.model.as_ref().or(inherited_model(s))?;
+    level_of(s, choice, resolve_controls(s.data.controls.as_ref()?).effort)
 }
 
 /// Saves the effort picked for this chat.
-pub fn set_chat_effort(s: &mut State, effort: Option<Effort>) {
+pub fn set_chat_effort(s: &mut State, effort: Effort) {
     let mut patch = empty_patch();
-    patch.effort = Some(effort);
+    patch.effort = Some(Some(effort));
     save_controls(s, patch);
-}
-
-fn default_effort_text(view: &ControlsView, scope: ControlsScope) -> String {
-    let own = layer_of(view, scope).and_then(|layer| layer.effort);
-    match resolve_controls(view).effort {
-        Some(effort) if scope != ControlsScope::General && own.is_none() => {
-            format!("Default ({})", effort_label(effort))
-        }
-        _ if scope == ControlsScope::General => "Auto".into(),
-        _ => "Model default".into(),
-    }
 }
 
 /// Every control for the chat on show: `ControlsEditor`.
@@ -292,17 +284,6 @@ fn editor(s: &State, p: &Palette) -> El {
         Controls { effort: None, web_search: None, go_on: None, skills: None, skill: None, servers: None, rules: None };
     let own = view.chat.as_ref().unwrap_or(&empty);
     let effective = resolve_controls(view);
-
-    // Effort.
-    let effort_text = match own.effort {
-        Some(effort) => effort_label(effort).to_owned(),
-        None => default_effort_text(view, ControlsScope::Chat),
-    };
-    let effort = col()
-        .w_full()
-        .gap(8.0)
-        .child(section_head(p, "Effort", from_note(p, source_of(view, |l| l.effort.is_some()))))
-        .child(select(p, &effort_text, None).key("controls-effort").on_press(pick_effort));
 
     // Capabilities.
     let skills_on = effective.skills;
@@ -325,7 +306,7 @@ fn editor(s: &State, p: &Palette) -> El {
         }));
     let capabilities = col().w_full().gap(8.0).child(section_head(p, "Capabilities", None)).child(go_on).child(skills);
 
-    let mut sections = vec![effort, capabilities];
+    let mut sections = vec![capabilities];
 
     // One switch per project skill, under Skills.
     let skill_names = project_skills(s);
@@ -613,7 +594,7 @@ pub fn skill_switch(p: &Palette, switches: &Switches, name: &str) -> El {
 pub fn thinking(s: &State, p: &Palette) -> El {
     let effort = s.data.controls.as_ref().and_then(|view| view.general.effort);
     let sub = match effort {
-        None => "Each model uses its own default.",
+        None => "Each model thinks as long as its maker suggests.",
         Some(_) => "Longer is slower and uses more tokens.",
     };
     let pick = select(p, effort.map_or("Auto", effort_label), Some(130.0)).key("controls-effort").on_press(pick_effort);

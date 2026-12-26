@@ -22,7 +22,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import { expect, it } from "vitest";
 import * as GitHubHost from "./GitHubHost.ts";
 import { noChecks } from "./Checks.ts";
-import { NO_PROOF } from "./MergeRule.ts";
+import { NO_PROOF, NOT_DONE } from "./MergeRule.ts";
 import { changed } from "./OwnerTools.ts";
 import type { Place } from "./PreviewTools.ts";
 import { parseEnv } from "@farstep/contract/Environment";
@@ -144,6 +144,10 @@ const RUNNING: Review = {
   startedAt: Date.now(),
   endedAt: null,
 };
+
+const OPUS = { credentialId: CredentialId.make("cred_1"), model: "claude-opus-5-6" };
+
+const SONNET = { credentialId: CredentialId.make("cred_1"), model: "claude-sonnet-5-6" };
 
 const setup = (
   /** `afterReviews`: when the owner chose to merge after the reviews. */
@@ -320,6 +324,8 @@ const setup = (
         name: "App",
         instructions: "",
         repositories: [{ slug: "acme/app", defaultBranch: "main" }],
+        model: SONNET,
+        threadEffort: "low" as const,
       }),
       merges: Effect.succeed({ rules, grant: caller.grant ?? null }),
       saveRule: (next) => Effect.sync(() => void acts.push(`rule ${JSON.stringify(next)}`)),
@@ -335,11 +341,10 @@ const setup = (
       setDeploys: (on) => Effect.sync(() => void acts.push(`deploys ${on}`)),
       deleteReviewAgent: (gone) => Effect.sync(() => void acts.push(`remove ${gone.id}`)),
       modelNamed: (name) =>
-        Effect.succeed(
-          name === "opus"
-            ? { credentialId: CredentialId.make("cred_1"), model: "claude-opus-5-6" }
-            : `Not saved: no model fits "${name}".`,
-        ),
+        Effect.succeed(name === "opus" ? OPUS : `Not saved: no model fits "${name}".`),
+      setupNamed: ({ model, effort = null }) =>
+        Effect.succeed({ model: model === undefined ? null : OPUS, effort }),
+      saveDefaults: (next) => Effect.sync(() => void acts.push(`defaults ${JSON.stringify(next)}`)),
       checkPlanTrial: Effect.succeed(""),
       runNotes: Effect.succeed([
         { repository: "acme/app", text: "bun dev", byOwner: false, updatedAt: 0 },
@@ -616,6 +621,19 @@ it("waits for the reviews when the owner's words say so, also when an agent call
   expect(again.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
 });
 
+it("uses the owner's words for a thread that is not done while merges are allowed", async () => {
+  const caller: Caller = { threadId: "thr_a", kind: "worker" };
+  const said = setup(caller, false, "merge it please", NOT_DONE);
+
+  await said.call("change_merge", { change: "thr_pr" });
+  expect(said.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
+
+  const silent = setup(caller, false, null, NOT_DONE);
+
+  await silent.call("change_merge", { change: "thr_pr" });
+  expect([silent.approvals.length, silent.landed.length]).toEqual([1, 0]);
+});
+
 it("asks which change is meant when a thread has several", async () => {
   const { call } = setup({ threadId: "thr_a", kind: "worker" });
   const vague = await call("change_read", { change: "thr_two" });
@@ -740,6 +758,23 @@ it("needs no card for a merge permission or a rule that the owner asked for in w
 
   expect(await unclear.call("merge_grant", { until })).toMatchObject({ isError: true });
   expect(unclear.acts).toEqual([`ask ${JSON.stringify({ until, allPaths: false })}`]);
+});
+
+it("changes the default model and effort in words, and leaves the chat on its own model", async () => {
+  const caller = { threadId: "thr_a", kind: "orchestrator" } as const;
+  const { acts, call } = setup(caller, false, "set the default reasoning level to high");
+
+  const change = (defaults: Record<string, string>) =>
+    call("settings_update", { defaults, reason: "You asked." });
+
+  await change({ threadEffort: "high" });
+  await change({ threadModel: "opus" });
+
+  expect(acts).toEqual([
+    `defaults ${JSON.stringify({ model: SONNET, orchestratorModel: SONNET, threadEffort: "high" })}`,
+    `defaults ${JSON.stringify({ model: OPUS, orchestratorModel: SONNET, threadEffort: "low" })}`,
+  ]);
+  expect(await change({ chatModel: "none" })).toMatchObject({ isError: true });
 });
 
 it("ends the rule of each repository when the owner wants to be asked again", async () => {

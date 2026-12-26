@@ -172,6 +172,7 @@ export const play = async (model: Model, parts: Parts) => {
   const system = [
     `# Your role\n${Routing.ORCHESTRATOR_ROLE}`,
     Memory.renderIndex("Project memory", files.get(Memory.MEMORY_INDEX) ?? null),
+    Memory.renderNotes(files.get(Memory.CHAT_NOTES) ?? null),
   ].join("\n\n");
 
   const message = `${Turns.contextOf(recent, "(none yet)")}${QUESTION}`;

@@ -4,13 +4,7 @@ import { openChangeOf, storedCommits } from "@farstep/contract/ChangeStatus";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { isForReview, isUnread } from "@farstep/contract/Inbox";
 import { hasOpenChange } from "@farstep/contract/Issue";
-import {
-  allowedLabel,
-  EMPTY_MERGES,
-  isBroken,
-  type MergeRecord,
-  type Merges,
-} from "@farstep/contract/Merge";
+import { EMPTY_MERGES, isBroken, type MergeRecord, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import { isAside, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
@@ -51,13 +45,14 @@ import {
   threadMenuPanel,
   type ThreadMenuState,
 } from "../ui/ThreadMenu.ts";
-import { ago } from "../ui/View.ts";
+import { ago, unreadDot } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { mergeFailure } from "./Merging.ts";
 
 /**
- * The threads of a project by whose turn it is: the person's first. The merge queue has no list of
- * its own: what it does with a change stands on the row of the thread that made it.
+ * The threads of a project by whose turn it is: the person's first. Each thread is there once, also
+ * one with several pull requests. The merge queue has no list of its own: what it does with a change
+ * stands on the row of the thread that made it, and the merges are in the thread.
  */
 
 const Filter = Schema.Literals(["open", "waiting", "resolved"]);
@@ -65,10 +60,22 @@ const Filter = Schema.Literals(["open", "waiting", "resolved"]);
 type Filter = typeof Filter.Type;
 
 const filterLabel: Record<Filter, string> = {
-  open: "Open",
+  open: "All",
   waiting: "Needs you",
   resolved: "Resolved",
 };
+
+const Group = Schema.Literals([
+  "waiting",
+  "review",
+  "unread",
+  "working",
+  "idle",
+  "aside",
+  "resolved",
+]);
+
+type Group = typeof Group.Type;
 
 const Side = Schema.NullOr(Schema.Literals(["share", "remind"]));
 
@@ -76,8 +83,7 @@ const PanelMessage = UiSchema.TaggedEnum({
   ChangedQuery: { query: Schema.String },
   ToggledFilter: {},
   PickedFilter: { filter: Filter },
-  ToggledFold: { group: Schema.Literals(["idle", "aside"]), open: Schema.Boolean },
-  ToggledRecords: {},
+  ToggledFold: { group: Group, open: Schema.Boolean },
   ClickedThread: { threadId: Schema.String },
   ClickedPage: { artifactId: Schema.String, version: Schema.Number },
   Queued: { threadId: Schema.String, on: Schema.Boolean },
@@ -108,10 +114,6 @@ type Msg = typeof PanelMessage.Type;
 
 type H = Html.H<Msg>;
 
-const GROUPS = ["waiting", "review", "unread", "working", "idle", "aside"] as const;
-
-type Group = (typeof GROUPS)[number];
-
 const groupLabel: Record<Group, string> = {
   waiting: "Waiting on you",
   review: "Ready for review",
@@ -119,9 +121,13 @@ const groupLabel: Record<Group, string> = {
   working: "Working",
   idle: "Idle",
   aside: "Reminder set",
+  resolved: "Resolved",
 };
 
 const groupOf = (thread: ThreadSummary, queue: Merges["queue"]): Group => {
+  // One that closed when its change merged by itself can have an answer that nobody read.
+  if (thread.state === "Resolved") return isUnread(thread) ? "unread" : "resolved";
+
   if (isAside(thread)) return "aside";
 
   if (thread.state === "WaitingOnYou") return "waiting";
@@ -137,7 +143,7 @@ const groupOf = (thread: ThreadSummary, queue: Merges["queue"]): Group => {
   )
     return "working";
 
-  return isUnread(thread, queue) ? "unread" : "idle";
+  return isUnread(thread) ? "unread" : "idle";
 };
 
 /** Merges that broke the default branch, and no thread reverts them yet. */
@@ -150,15 +156,12 @@ const NEED_YOU: ReadonlySet<Group> = new Set(["waiting", "review"]);
 /** How many things in this project wait for the person: the rule of the inbox. */
 export const needYou = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =>
   threads.filter(
-    (thread) =>
-      thread.kind === "worker" &&
-      thread.state !== "Resolved" &&
-      NEED_YOU.has(groupOf(thread, merges.queue)),
+    (thread) => thread.kind === "worker" && NEED_YOU.has(groupOf(thread, merges.queue)),
   ).length + brokenOf(merges).length;
 
-/** How many answers in this project nobody has read. They ask for nothing. */
-export const unreadIn = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =>
-  threads.filter((thread) => thread.kind === "worker" && isUnread(thread, merges.queue)).length;
+/** How many answers in this project nobody has read, also of threads that need the person. */
+export const unreadIn = (threads: ReadonlyArray<ThreadSummary>) =>
+  threads.filter((thread) => thread.kind === "worker" && isUnread(thread)).length;
 
 const saved = Command.match({
   onSuccess: () => PanelMessage.Saved({ error: null }),
@@ -238,7 +241,7 @@ const lineOf = (thread: ThreadSummary, { held, queue }: Merges) => {
     queue.find((item) => item.threadId === thread.id)?.note ??
     held.find((item) => item.threadId === thread.id)?.reason ??
     thread.doing ??
-    (isUnread(thread, queue) ? thread.report?.summary : null) ??
+    (isUnread(thread) ? thread.report?.summary : null) ??
     null
   );
 };
@@ -309,7 +312,11 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
     menu
       .trigger(h.div.attr("id", `${ROW_ID}${thread.id}`))
       .key(thread.id)
-      .class("rail-thread", menuFor === thread.id && "rail-thread-on")
+      .class(
+        "rail-thread",
+        menuFor === thread.id && "rail-thread-on",
+        isUnread(thread) && "rail-thread-unread",
+      )
       // The link inside takes the focus.
       .attr("tabindex", "-1")
       .children(
@@ -340,6 +347,7 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
                       ? "Draft"
                       : ago(thread.updatedAt, now),
               ),
+            isUnread(thread) ? unreadDot(h) : null,
           ),
           line === null
             ? null
@@ -390,37 +398,6 @@ const brokenRow = (h: H, projectId: string, record: MergeRecord, now: number) =>
           ),
       ),
     );
-
-const AFTER: Record<MergeRecord["after"], string | null> = {
-  pending: "checks run",
-  passed: "checks passed",
-  failed: "checks failed",
-  unknown: null,
-};
-
-const recordRow = (h: H, projectId: string, record: MergeRecord, now: number) => {
-  const after = AFTER[record.after];
-
-  return h.div
-    .key(record.id)
-    .class("rail-thread")
-    .children(
-      h.span.class("rail-thread-glyph").children(icon(h, "check", 15, 2)),
-      h.div
-        .class("rail-thread-text")
-        .children(
-          h.div
-            .class("rail-thread-head")
-            .children(
-              threadLink(h, projectId, record.threadId, record.title),
-              h.span.class("rail-thread-meta").children(ago(record.at, now)),
-            ),
-          h.span
-            .class("rail-thread-change")
-            .children(`${allowedLabel(record.allowed)}${after === null ? "" : `, ${after}`}`),
-        ),
-    );
-};
 
 const newestFirst = (a: ThreadSummary, b: ThreadSummary) =>
   Number(b.starred === true) - Number(a.starred === true) || b.updatedAt - a.updatedAt;
@@ -479,13 +456,22 @@ const searchRow = (h: H, query: string, filter: Filter, menuOpen: boolean) =>
     ),
   );
 
-const fold = (h: H, label: string, open: boolean, message: Msg) =>
+/** `dot`: what is under a closed group that the person has to do or to read. */
+const fold = (h: H, label: string, open: boolean, dot: "action" | "unread" | null, message: Msg) =>
   h.button
     .class("rail-group-label rail-group-fold")
     .attr("type", "button")
     .attr("aria-expanded", open ? "true" : "false")
     .on("click", message)
-    .children(label, icon(h, open ? "chevronDown" : "chevronRight", 13));
+    .children(
+      label,
+      icon(h, open ? "chevronDown" : "chevronRight", 13),
+      open || dot === null
+        ? null
+        : dot === "unread"
+          ? unreadDot(h)
+          : h.span.class("unread-dot action").attr("role", "img").attr("aria-label", "Needs you"),
+    );
 
 export const ThreadsPanel = Html.component({
   name: "ThreadsPanel",
@@ -494,10 +480,8 @@ export const ThreadsPanel = Html.component({
     query: Schema.String,
     filter: Filter,
     menu: Schema.Boolean,
-    /** Null until the person folds or opens it: open when nothing else is there. */
-    idle: Schema.NullOr(Schema.Boolean),
-    aside: Schema.NullOr(Schema.Boolean),
-    records: Schema.Boolean,
+    /** The groups that the person folded or opened. */
+    folds: Schema.Array(Schema.Struct({ group: Group, open: Schema.Boolean })),
     error: Schema.NullOr(Schema.String),
     /** The thread of the context menu. It stays while the menu goes away. */
     context: Schema.NullOr(
@@ -561,9 +545,7 @@ export const ThreadsPanel = Html.component({
       query: "",
       filter: "open" as const,
       menu: false,
-      idle: null,
-      aside: null,
-      records: false,
+      folds: [],
       error: null,
       context: null,
       renaming: null,
@@ -573,8 +555,10 @@ export const ThreadsPanel = Html.component({
       ChangedQuery: ($, { query }) => $.evolve({ query }),
       ToggledFilter: ($) => $.evolve({ menu: (open) => !open }),
       PickedFilter: ($, { filter }) => $.evolve({ filter, menu: false }),
-      ToggledFold: ($, { group, open }) => $.evolve({ [group]: open }),
-      ToggledRecords: ($) => $.evolve({ records: (open) => !open }),
+      ToggledFold: ($, { group, open }) =>
+        $.evolve({
+          folds: (folds) => [...folds.filter((one) => one.group !== group), { group, open }],
+        }),
       ClickedThread: ($, { threadId }) =>
         $.emit(PanelEvents.Opened({ threadId: ThreadId.make(threadId) })),
       ClickedPage: ($, { artifactId, version }) =>
@@ -770,73 +754,50 @@ export const ThreadsPanel = Html.component({
         list.length === 0 ? none(empty) : h.div.class("rail-list").children(rows(list, menu));
 
       const groups = (menu: ContextMenuParts) => {
-        const inGroup = Map.groupBy(
-          sorted.filter((thread) => thread.state !== "Resolved"),
-          (thread) => groupOf(thread, merges.queue),
-        );
-
+        const inGroup = Map.groupBy(sorted, (thread) => groupOf(thread, merges.queue));
         const broken = brokenOf(merges);
 
         const names =
-          model.filter === "waiting" ? (["waiting", "review", "unread"] as const) : GROUPS;
+          model.filter === "waiting" ? (["waiting", "review", "unread"] as const) : Group.literals;
 
-        const parts = names.flatMap((name): ReadonlyArray<View.Content<Msg, never>> => {
+        const parts = names.flatMap((name, index): ReadonlyArray<View.Content<Msg, never>> => {
           const list = inGroup.get(name) ?? [];
           const extra = name === "waiting" ? broken : [];
           const total = list.length + extra.length;
 
           if (total === 0) return [];
 
-          const folds = name === "idle" || name === "aside";
-          const open = !folds || (model[name] ?? inGroup.size + broken.length === 1);
+          const isFirst =
+            broken.length === 0 && !names.slice(0, index).some((one) => inGroup.has(one));
+
+          // Threads at rest are closed at first, unless nothing is above them.
+          const rests = name === "resolved" || ((name === "idle" || name === "aside") && !isFirst);
+          const open = model.folds.find((one) => one.group === name)?.open ?? !rests;
           const label = `${groupLabel[name]} · ${total}`;
+
+          const dot = NEED_YOU.has(name) ? "action" : list.some(isUnread) ? "unread" : null;
 
           return [
             h.section
               .key(name)
               .class("rail-group")
               .children(
-                folds
-                  ? fold(h, label, open, PanelMessage.ToggledFold({ group: name, open: !open }))
-                  : h.h2.class("rail-group-label").children(label),
-                extra.map((record) => brokenRow(h, projectId, record, now)),
+                fold(h, label, open, dot, PanelMessage.ToggledFold({ group: name, open: !open })),
+                open ? extra.map((record) => brokenRow(h, projectId, record, now)) : null,
                 open ? rows(list, menu) : null,
               ),
           ];
         });
 
-        const { records } = merges;
-
-        if (parts.length === 0 && (records.length === 0 || model.filter === "waiting"))
-          return none(
-            model.filter === "waiting"
-              ? "Nothing needs you."
-              : threads.length > 0
-                ? "No open threads."
+        return parts.length === 0
+          ? none(
+              model.filter === "waiting"
+                ? "Nothing needs you."
                 : AsyncResult.isInitial(h.queries.threads)
                   ? "Loading"
                   : "No threads yet. Ask for some work and it shows up here.",
-          );
-
-        return h.div.class("rail-list").children(
-          parts,
-          records.length === 0 || model.filter === "waiting"
-            ? null
-            : h.section
-                .key("records")
-                .class("rail-group")
-                .children(
-                  fold(
-                    h,
-                    `Merged lately · ${records.length}`,
-                    model.records,
-                    PanelMessage.ToggledRecords(),
-                  ),
-                  model.records
-                    ? records.map((record) => recordRow(h, projectId, record, now))
-                    : null,
-                ),
-        );
+            )
+          : h.div.class("rail-list").children(parts);
       };
 
       return h.div.class("threads-panel").children(

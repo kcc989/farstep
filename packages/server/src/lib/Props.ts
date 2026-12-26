@@ -140,16 +140,10 @@ export const UpcallBody = Schema.TaggedUnion({
     threadId: Schema.String,
     requestId: Schema.String,
   },
-  /** A turn finished: its prompt and final answer, for memory to learn from. */
-  Turn: {
-    threadId: Schema.String,
-    user: Schema.String,
-    /** The part of `user` that a person wrote in this thread. */
-    person: Schema.String,
-    assistant: Schema.String,
-  },
+  /** A turn finished: what a person wrote in it and the final answer, for memory to learn from. */
+  Turn: { threadId: Schema.String, person: Schema.String, assistant: Schema.String },
   /** Save the decisions of these turns to project memory. The answer is `KEPT` when they are there. */
-  Keep: { threadId: Schema.String, turns: Schema.String, person: Schema.Boolean },
+  Keep: { threadId: Schema.String, turns: Schema.String },
   /** The notes in memory that a thread's goal is about. The answer is their text, or empty. */
   Related: { goal: Schema.String },
   /** A model call or CLI turn reported tokens and cost. */

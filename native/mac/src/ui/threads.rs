@@ -1,18 +1,19 @@
 //! The Threads panel (`ThreadsPanel.ts`): the threads of a project by whose turn it is, the
-//! person's first. The merge queue has no list of its own: what it does with a change stands on the
-//! row of the thread that made it.
+//! person's first. Each thread is there once, also one with several pull requests. The merge queue has
+//! no list of its own: what it does with a change stands on the row of the thread that made it, and
+//! the merges are in the thread.
 
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::flat;
-use super::merging::{allowed, waits};
-use super::parts::{button, icon, label, state_glyph};
+use super::merging::waits;
+use super::parts::{button, dot, icon, label, state_glyph, unread_dot};
 use crate::app::{Filter, Route, State, ago};
 use crate::beside::open_thread;
 use crate::changes;
 use crate::generated::contract::{
-    AnswerBrokenMergePayloadAnswer, ArtifactSummary, InboxChange, InboxChangeTone, MergeRecord, MergeRecordAfter,
-    QueuedMerge, QueuedMergeState, ThreadKind, ThreadState, ThreadSummary,
+    AnswerBrokenMergePayloadAnswer, ArtifactSummary, InboxChange, InboxChangeTone, MergeRecord, QueuedMerge,
+    QueuedMergeState, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -29,15 +30,18 @@ enum Group {
     Working,
     Idle,
     Aside,
+    Resolved,
 }
 
-const GROUPS: [(Group, &str); 6] = [
-    (Group::Waiting, "Waiting on you"),
-    (Group::Review, "Ready for review"),
-    (Group::Unread, "Unread messages"),
-    (Group::Working, "Working"),
-    (Group::Idle, "Idle"),
-    (Group::Aside, "Reminder set"),
+/// Each group, the key of its fold, and its name.
+const GROUPS: [(Group, &str, &str); 7] = [
+    (Group::Waiting, "threads-waiting", "Waiting on you"),
+    (Group::Review, "threads-review", "Ready for review"),
+    (Group::Unread, "threads-unread", "Unread messages"),
+    (Group::Working, "threads-working", "Working"),
+    (Group::Idle, "threads-idle", "Idle"),
+    (Group::Aside, "threads-aside", "Reminder set"),
+    (Group::Resolved, "threads-resolved", "Resolved"),
 ];
 
 fn queued<'a>(s: &'a State, thread: &ThreadSummary) -> Option<&'a QueuedMerge> {
@@ -46,13 +50,16 @@ fn queued<'a>(s: &'a State, thread: &ThreadSummary) -> Option<&'a QueuedMerge> {
 
 fn group_of(s: &State, thread: &ThreadSummary) -> Group {
     match thread.state {
+        // One that closed when its change merged by itself can have an answer that nobody read.
+        ThreadState::Resolved if changes::is_unread(thread) => Group::Unread,
+        ThreadState::Resolved => Group::Resolved,
         _ if is_aside(thread) => Group::Aside,
         ThreadState::WaitingOnYou => Group::Waiting,
         _ if changes::is_for_review(thread, s.data.merges.as_ref()) => Group::Review,
         _ if is_due(thread) => Group::Waiting,
         ThreadState::Working | ThreadState::Landing => Group::Working,
         _ if queued(s, thread).is_some() => Group::Working,
-        _ if changes::is_unread(thread, s.data.merges.as_ref()) => Group::Unread,
+        _ if changes::is_unread(thread) => Group::Unread,
         _ => Group::Idle,
     }
 }
@@ -72,19 +79,17 @@ fn workers(s: &State) -> Vec<&ThreadSummary> {
 
 /// How many things in this project wait for the person: the rule of the inbox (`needYou`).
 pub fn need_you(s: &State) -> usize {
-    let theirs = |thread: &&&ThreadSummary| {
-        thread.state != ThreadState::Resolved && matches!(group_of(s, thread), Group::Waiting | Group::Review)
-    };
+    let theirs = |thread: &&&ThreadSummary| matches!(group_of(s, thread), Group::Waiting | Group::Review);
     workers(s).iter().filter(theirs).count() + broken(s).len()
 }
 
-/// How many answers in this project nobody has read (`unreadIn`). They ask for nothing.
+/// How many answers in this project nobody has read, also of threads that need the person (`unreadIn`).
 pub fn unread_in(s: &State) -> usize {
-    workers(s).iter().filter(|thread| changes::is_unread(thread, s.data.merges.as_ref())).count()
+    workers(s).iter().filter(|thread| changes::is_unread(thread)).count()
 }
 
 const FILTERS: [(Filter, &str, &str); 3] = [
-    (Filter::Open, "open", "Open"),
+    (Filter::Open, "open", "All"),
     (Filter::Waiting, "waiting", "Needs you"),
     (Filter::Resolved, "resolved", "Resolved"),
 ];
@@ -185,6 +190,7 @@ struct Line<'a> {
     glyph: El,
     thread_id: &'a str,
     title: &'a str,
+    unread: bool,
     meta: Vec<El>,
     says: Option<String>,
     foot: Option<El>,
@@ -194,13 +200,15 @@ struct Line<'a> {
 fn line(s: &State, p: &Palette, room: bool, of: Line) -> El {
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
     let thread_id = of.thread_id.to_owned();
-    let title = label(of.title, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).grow(1.0).min_w(0.0).truncate();
+    let weight = if of.unread { 600.0 } else { 400.0 };
+    let title = label(of.title, sans(tokens::TYPE_UI, 21.0, weight), p.ink.c()).grow(1.0).min_w(0.0).truncate();
+    let mark = of.unread.then(|| unread_dot(p));
     let text = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(1.0)
-        .child(row().w_full().gap(8.0).items_center().child(title).children(of.meta))
+        .child(row().w_full().gap(8.0).items_center().child(title).children(of.meta).children(mark))
         .children(of.says.map(|says| small(&says, p.ink3.c()).truncate().help(says)))
         .children(of.foot);
     row()
@@ -241,7 +249,7 @@ fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
         .or_else(|| held().map(|held| held.reason.clone()))
         .or_else(|| thread.doing.clone())
         .or_else(|| {
-            let report = thread.report.as_ref().filter(|_| changes::is_unread(thread, s.data.merges.as_ref()))?;
+            let report = thread.report.as_ref().filter(|_| changes::is_unread(thread))?;
             Some(report.summary.clone())
         })
 }
@@ -353,7 +361,17 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El 
         s,
         p,
         room,
-        Line { key, glyph, thread_id: &thread.id, title: &thread.title, meta, says: says(s, thread), foot, act },
+        Line {
+            key,
+            glyph,
+            thread_id: &thread.id,
+            title: &thread.title,
+            unread: changes::is_unread(thread),
+            meta,
+            says: says(s, thread),
+            foot,
+            act,
+        },
     );
     // The row stays lit while its menu is open.
     let lit = s.thread_menu.as_ref().is_some_and(|menu| menu.thread_id == thread.id);
@@ -385,6 +403,7 @@ fn broken_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
             glyph: icon(&icons::FAILED_W2, 15.0, p.danger.c()),
             thread_id: &record.thread_id,
             title: &record.title,
+            unread: false,
             meta: vec![small(&ago(record.at.0, s.now), p.ink3.c())],
             says: Some(format!("{} failed after this merged. The queue waits.", record.repository)),
             foot: Some(answers),
@@ -393,61 +412,38 @@ fn broken_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
     )
 }
 
-fn record_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
-    let after = match record.after {
-        MergeRecordAfter::Pending => ", checks run",
-        MergeRecordAfter::Passed => ", checks passed",
-        MergeRecordAfter::Failed => ", checks failed",
-        MergeRecordAfter::Unknown => "",
-    };
-    line(
-        s,
-        p,
-        room,
-        Line {
-            key: format!("merged-{}", record.id),
-            glyph: icon(&icons::CHECK_W2, 15.0, p.ink2.c()),
-            thread_id: &record.thread_id,
-            title: &record.title,
-            meta: vec![small(&ago(record.at.0, s.now), p.ink3.c())],
-            says: Some(format!("{}{after}", allowed(&record.allowed))),
-            foot: None,
-            act: None,
-        },
-    )
-}
-
-/// `.rail-group-label`
-fn group_label(p: &Palette, text: String) -> El {
-    label(text, sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c())
-}
-
-/// A label that opens and closes what is under it.
-fn fold(p: &Palette, text: String, open: bool, key: &'static str, press: impl Fn(&mut State) + 'static) -> El {
+/// `.rail-group-fold`: a label that opens and closes what is under it. `mark`: what is under a closed
+/// group that the person has to do or to read.
+fn fold(p: &Palette, text: String, open: bool, key: &'static str, mark: Option<El>) -> El {
     let glyph = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
     row()
+        .w_full()
         .gap(5.0)
         .items_center()
-        .child(group_label(p, text))
+        .child(label(text, sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c()))
         .child(icon(glyph, 13.0, p.ink3.c()))
+        .child(row().grow(1.0))
+        .children(mark.filter(|_| !open))
         .key(key)
-        .on_press(press)
+        .on_press(move |s: &mut State| {
+            s.thread_folds.insert(key, !open);
+        })
 }
 
 fn section(head: El, rows: Vec<El>) -> El {
-    col().w_full().pt(12.0).child(row().px(10.0).pb(4.0).child(head)).children(rows)
+    col().w_full().pt(12.0).child(row().w_full().px(10.0).pb(4.0).child(head)).children(rows)
 }
 
-/// The groups that have something in them, and the last merges.
+/// The groups that have something in them.
 fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let broken = broken(s);
     let waiting_only = s.thread_filter == Filter::Waiting;
-    let open: Vec<_> = workers(s).into_iter().filter(|thread| thread.state != ThreadState::Resolved).collect();
+    let workers = workers(s);
     let of = |group: Group| -> Vec<&ThreadSummary> {
-        open.iter().copied().filter(|thread| group_of(s, thread) == group).collect()
+        workers.iter().copied().filter(|thread| group_of(s, thread) == group).collect()
     };
     let mut parts = Vec::new();
-    for (group, title) in GROUPS {
+    for (group, key, title) in GROUPS {
         if waiting_only && !matches!(group, Group::Waiting | Group::Review | Group::Unread) {
             continue;
         }
@@ -457,34 +453,22 @@ fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
         if total == 0 {
             continue;
         }
-        let text = format!("{title} · {total}");
-        // Open when nothing else is there.
-        let (shows, head) = match group {
-            Group::Idle => {
-                let shows = s.idle_open.unwrap_or(parts.is_empty());
-                (shows, fold(p, text, shows, "threads-idle", move |s| s.idle_open = Some(!shows)))
-            }
-            Group::Aside => {
-                let shows = s.aside_open.unwrap_or(parts.is_empty());
-                (shows, fold(p, text, shows, "threads-aside", move |s| s.aside_open = Some(!shows)))
-            }
-            _ => (true, group_label(p, text)),
+        let shows = s.thread_folds.get(key).copied().unwrap_or(match group {
+            // Threads at rest are closed at first, unless nothing is above them.
+            Group::Idle | Group::Aside => parts.is_empty(),
+            Group::Resolved => false,
+            _ => true,
+        });
+        let mark = match group {
+            Group::Waiting | Group::Review => Some(dot(p.signal.c())),
+            _ => threads.iter().any(|thread| changes::is_unread(thread)).then(|| unread_dot(p)),
         };
-        let mut rows: Vec<El> = extra.iter().map(|record| broken_row(s, p, record, room)).collect();
+        let mut rows = Vec::new();
         if shows {
+            rows.extend(extra.iter().map(|record| broken_row(s, p, record, room)));
             rows.extend(threads.into_iter().map(|thread| thread_row(s, p, thread, room)));
         }
-        parts.push(section(head, rows));
-    }
-    let records = s.data.merges.as_ref().map(|merges| merges.records.as_slice()).unwrap_or_default();
-    if !records.is_empty() && !waiting_only {
-        let shows = s.merging.records;
-        let head = fold(p, format!("Merged lately · {}", records.len()), shows, "merge-records", |s| {
-            s.merging.records = !s.merging.records;
-        });
-        let rows =
-            if shows { records.iter().map(|record| record_row(s, p, record, room)).collect() } else { Vec::new() };
-        parts.push(section(head, rows));
+        parts.push(section(fold(p, format!("{title} · {total}"), shows, key, mark), rows));
     }
     parts
 }

@@ -8,7 +8,7 @@ use crate::app::{inherited_model, new_chat_current, new_chat_options};
 use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
-use crate::generated::contract::{Attachment, Effort, Entry, EntryMessageDirection};
+use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ReplyTo, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -168,6 +168,16 @@ pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
         .children(time)
 }
 
+/// `.unread-dot`: gray is to read, blue is to do.
+pub fn dot(fill: Color) -> El {
+    el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill)
+}
+
+/// An answer that nobody has read yet (`unreadDot`).
+pub fn unread_dot(p: &Palette) -> El {
+    dot(p.ink3.c()).help("Unread")
+}
+
 /// The state glyph every view uses (`stateGlyph` in Icons.ts), 15px.
 pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) -> El {
     if sign_in {
@@ -257,8 +267,8 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
         Some(provider) => format!("{shown} · {provider}"),
         None => "Model and effort".to_owned(),
     };
-    let effort: Option<Effort> = chat_effort(s);
-    lit(picker_button(s, p, shown, effort.map(effort_label)), s, p, Place::Chat)
+    let effort = chat_effort(s).map(|(level, _)| effort_label(level));
+    lit(picker_button(s, p, shown, effort), s, p, Place::Chat)
         .help(&help)
         .on_press(|s: &mut State| toggle(s, Place::Chat))
 }
