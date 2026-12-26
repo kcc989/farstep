@@ -898,6 +898,8 @@ pub struct InboxHistory {
 pub struct WatchThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub beats: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1044,6 +1046,8 @@ pub enum Entry {
         forwarded: Option<Forwarded>,
         #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<ReplyTo>,
+        #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
+        request_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },
@@ -1218,6 +1222,8 @@ pub enum ThreadEvent {
     Summary { thread: ThreadSummary },
     #[serde(rename = "Rewound")]
     Rewound { from: String },
+    #[serde(rename = "Beat")]
+    Beat,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1243,6 +1249,12 @@ pub struct TranscribeSpeechPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TranscribeSpeechSuccess {
     pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StopThreadPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5144,8 +5156,6 @@ impl Rpc for TranscribeSpeech {
     type Success = TranscribeSpeechSuccess;
 }
 
-pub type StopThreadPayload = WatchThreadPayload;
-
 /// The `StopThread` RPC.
 pub struct StopThread;
 
@@ -5238,7 +5248,7 @@ impl Rpc for HideAttachments {
     type Success = ();
 }
 
-pub type DeleteThreadPayload = WatchThreadPayload;
+pub type DeleteThreadPayload = StopThreadPayload;
 
 /// The `DeleteThread` RPC.
 pub struct DeleteThread;
@@ -5249,7 +5259,7 @@ impl Rpc for DeleteThread {
     type Success = ();
 }
 
-pub type LandThreadPayload = WatchThreadPayload;
+pub type LandThreadPayload = StopThreadPayload;
 
 /// The `LandThread` RPC.
 pub struct LandThread;
@@ -5380,7 +5390,7 @@ pub struct StartDeployHelp;
 impl Rpc for StartDeployHelp {
     const TAG: &'static str = "StartDeployHelp";
     type Payload = StartDeployHelpPayload;
-    type Success = WatchThreadPayload;
+    type Success = StopThreadPayload;
 }
 
 pub type GetPreviewPayload = GetChangeDiffPayload;
@@ -5472,7 +5482,7 @@ impl Rpc for CancelPipeline {
     type Success = ();
 }
 
-pub type KillContainerPayload = WatchThreadPayload;
+pub type KillContainerPayload = StopThreadPayload;
 
 /// The `KillContainer` RPC.
 pub struct KillContainer;
@@ -5492,7 +5502,7 @@ impl Rpc for GetBrowser {
     type Success = BrowserState;
 }
 
-pub type StartBrowserPayload = WatchThreadPayload;
+pub type StartBrowserPayload = StopThreadPayload;
 
 /// The `StartBrowser` RPC.
 pub struct StartBrowser;
@@ -5530,7 +5540,7 @@ impl Rpc for SendBrowserInput {
     type Success = ();
 }
 
-pub type ResumeThreadPayload = WatchThreadPayload;
+pub type ResumeThreadPayload = StopThreadPayload;
 
 /// The `ResumeThread` RPC.
 pub struct ResumeThread;
@@ -5559,7 +5569,7 @@ impl Rpc for ProbeWork {
     type Success = ProbeWorkResult;
 }
 
-pub type ListPullRequestChecksPayload = WatchThreadPayload;
+pub type ListPullRequestChecksPayload = StopThreadPayload;
 
 /// The `ListPullRequestChecks` RPC.
 pub struct ListPullRequestChecks;
@@ -5588,7 +5598,7 @@ impl Rpc for SuggestNext {
     type Success = Option<String>;
 }
 
-pub type ListRepoFilesPayload = WatchThreadPayload;
+pub type ListRepoFilesPayload = StopThreadPayload;
 
 /// The `ListRepoFiles` RPC.
 pub struct ListRepoFiles;
@@ -5751,7 +5761,7 @@ impl Rpc for SetThreadModel {
     type Success = ();
 }
 
-pub type ShareThreadPayload = WatchThreadPayload;
+pub type ShareThreadPayload = StopThreadPayload;
 
 /// The `ShareThread` RPC.
 pub struct ShareThread;
@@ -5762,7 +5772,7 @@ impl Rpc for ShareThread {
     type Success = ThreadShare;
 }
 
-pub type GetThreadSharePayload = WatchThreadPayload;
+pub type GetThreadSharePayload = StopThreadPayload;
 
 /// The `GetThreadShare` RPC.
 pub struct GetThreadShare;
@@ -5773,7 +5783,7 @@ impl Rpc for GetThreadShare {
     type Success = Option<ThreadShare>;
 }
 
-pub type UnshareThreadPayload = WatchThreadPayload;
+pub type UnshareThreadPayload = StopThreadPayload;
 
 /// The `UnshareThread` RPC.
 pub struct UnshareThread;
@@ -6909,7 +6919,7 @@ impl Rpc for SendMcpAppMessage {
     type Success = ();
 }
 
-pub type ListMcpCatalogPayload = WatchThreadPayload;
+pub type ListMcpCatalogPayload = StopThreadPayload;
 
 /// The `ListMcpCatalog` RPC.
 pub struct ListMcpCatalog;

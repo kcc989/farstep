@@ -1,6 +1,7 @@
 import { AuthStep, Credential, Provider } from "@farstep/contract/Credential";
 import { AuthSessionId, CredentialId, ThreadId } from "@farstep/contract/Ids";
 import {
+  BEAT_EVERY_MS,
   Entry,
   Notification as NotificationSchema,
   ThreadEvent,
@@ -63,6 +64,7 @@ export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
 
   return ThreadEvent.match(event, {
     Summary: () => ({ view, draft: live.draft }),
+    Beat: () => live,
     Rewound: () => ({ view, draft: null }),
     Appended: ({ entry }) => ({
       view,
@@ -306,6 +308,7 @@ const sameReactions = (one: Entry, other: Entry) =>
 export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
   ThreadEvent.match(event, {
     Summary: ({ thread }) => ({ ...view, summary: thread }),
+    Beat: () => view,
     Appended: ({ entry }) => {
       if (view.making !== undefined && !Entry.guards.User(entry))
         return applyEvent({ ...view, making: undefined }, event);
@@ -325,6 +328,48 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
       return index === -1 ? view : { ...view, entries: view.entries.slice(0, index) };
     },
   });
+
+/** A connection with no event for this long is dead: two beats did not come. */
+export const SILENT_AFTER_MS = 2.5 * BEAT_EVERY_MS;
+
+/** When the last event of a connection came, and whether its server sends beats. */
+interface LastEvent {
+  at: number;
+  beats: boolean | null;
+}
+
+/**
+ * Fails when nothing comes any more, so that the caller connects again. A laptop that changes its
+ * network can hold a dead connection that never ends by itself. A server from before `Beat` sends
+ * none, so there only the wait for the first event has a limit.
+ */
+export const whileAlive = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
+  Stream.unwrap(
+    Effect.gen(function* () {
+      const last: LastEvent = {
+        at: yield* Clock.currentTimeMillis,
+        beats: null,
+      };
+
+      const silence = Effect.gen(function* () {
+        while (last.beats === false || (yield* Clock.currentTimeMillis) - last.at < SILENT_AFTER_MS)
+          yield* Effect.sleep(BEAT_EVERY_MS / 4);
+
+        return yield* Effect.fail("The connection is silent." as const);
+      });
+
+      return events.pipe(
+        Stream.tap((event) =>
+          Effect.map(Clock.currentTimeMillis, (now) => {
+            last.at = now;
+            last.beats ??= ThreadEvent.guards.Beat(event);
+          }),
+        ),
+        Stream.filter((event) => !ThreadEvent.guards.Beat(event)),
+        Stream.interruptWhen(silence),
+      );
+    }),
+  );
 
 /** How often new messages of the thread on show are kept. */
 const KEEP_EVERY = "2 seconds";
@@ -372,7 +417,8 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
             if (Option.isSome(kept) && kept.value.entries.length > 0)
               yield* client.WarmThread({ threadId }).pipe(Effect.ignore, Effect.forkScoped);
 
-            const events = UiRpc.wrapStream(client.WatchThread({ threadId })).pipe(
+            const events = UiRpc.wrapStream(client.WatchThread({ threadId, beats: true })).pipe(
+              whileAlive,
               Stream.tapError((error) =>
                 Predicate.isTagged(error, "NotFound") && owner !== null
                   ? Transcripts.forget(owner, threadId).pipe(Effect.andThen(Query.reconnecting))

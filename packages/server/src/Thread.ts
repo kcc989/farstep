@@ -42,6 +42,7 @@ import {
   Attachment,
   attachmentPath,
   type BackgroundTask,
+  BEAT_EVERY_MS,
   Forwarded,
   MAX_ATTACHMENTS,
   Author,
@@ -3424,6 +3425,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             at: 0,
             text: item.text,
             attachments: [...(item.attachments ?? [])],
+            requestId: item.requestId,
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
             ...Replies.kept(item.replyTo),
@@ -6565,6 +6567,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     at: 0,
                     text,
                     attachments: [...attachments],
+                    requestId,
                     ...Runs.authored(author),
                     ...passed,
                     ...relayedFrom(source, forwarded),
@@ -6631,6 +6634,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 at: 0,
                 text,
                 attachments: [...attachments],
+                requestId,
                 author,
                 ...Replies.kept(replyTo),
                 unanswered: true,
@@ -7407,7 +7411,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.map((entries) => entries.find(Entry.guards.User)?.text ?? null),
           ),
 
-        watch: (after: number) =>
+        /** With `beats`, it also says all the time that the connection is alive. */
+        watch: (after: number, beats: boolean) =>
           Stream.unwrap(
             Effect.gen(function* () {
               // Subscribe before the replay is read: an entry written between the read and the
@@ -7437,7 +7442,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               if ((yield* state.storage.get<boolean>(RESTED_KEY).pipe(Effect.orDie)) !== true)
                 yield* kickWarm;
 
+              const beat = ThreadEvent.cases.Beat.make({});
+
+              const news = beats
+                ? Stream.merge(
+                    Stream.fromSubscription(subscription),
+                    Stream.fromSchedule(Schedule.spaced(BEAT_EVERY_MS)).pipe(
+                      Stream.map(() => beat),
+                    ),
+                    { haltStrategy: "left" },
+                  )
+                : Stream.fromSubscription(subscription);
+
               const head = [
+                ...(beats ? [beat] : []),
                 ThreadEvent.cases.Summary.make({ thread: current.summary }),
                 ...(current.rewoundFrom === undefined
                   ? []
@@ -7453,7 +7471,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ),
                 ),
                 Stream.concat(Stream.fromIterable(draft)),
-                Stream.concat(Stream.fromSubscription(subscription)),
+                Stream.concat(news),
               );
             }),
           ),

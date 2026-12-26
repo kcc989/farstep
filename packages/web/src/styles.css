@@ -904,7 +904,7 @@ button.side-row {
 }
 
 /* The path needs the room of the thread's state here. The thread's own tabs show it. */
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .thread-title-block:has(+ .thread-leaf-sep) .pill {
     display: none;
   }
@@ -5009,13 +5009,22 @@ input.search-input:focus {
   --side-space: 0px;
 }
 
-/* The person's own width (client/Sizes.ts), or a third of the page. 360px stay for the chat. */
-.thread {
+/*
+ * The person's own width (client/Sizes.ts), or half of the page. 360px stay for the chat. A thread
+ * takes the panel's place with the same width, so nothing moves when it opens or closes.
+ */
+.thread,
+.beside {
   --panel-width: max(
     360px,
-    min(var(--panel-size, clamp(360px, 34vw, 480px)), 100vw - var(--side-space, 0px) - 360px)
+    min(
+      var(--panel-size, (100vw - var(--side-space, 0px)) / 2),
+      100vw - var(--side-space, 0px) - 360px
+    )
   );
+}
 
+.thread {
   position: relative;
 }
 
@@ -5068,7 +5077,7 @@ input.search-input:focus {
   display: none;
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .resizer-panel {
     display: none;
   }
@@ -5148,7 +5157,7 @@ input.search-input:focus {
   background: var(--ink-3);
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .panel-head:not(.rail-picked) {
     display: none;
   }
@@ -7053,7 +7062,7 @@ input.search-input:focus {
   }
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .rail {
     display: none;
   }
@@ -11680,7 +11689,7 @@ button.ask-choice:hover {
 }
 
 .sheet-split > .beside {
-  flex: 0 0 max(360px, min(var(--beside-size, 50%), 100% - 360px));
+  flex: 0 0 var(--panel-width);
 }
 
 /* The open thread stands where the panel was; its state shows in the thread itself. */
@@ -11786,7 +11795,7 @@ button.ask-choice:hover {
     top: 0;
     right: 0;
     display: flex;
-    width: max(360px, min(var(--beside-size, 50%), 100% - 360px));
+    width: var(--panel-width);
     height: var(--bar-height);
     border-bottom: 1px solid var(--bar-line);
     margin: 0;
@@ -11794,7 +11803,7 @@ button.ask-choice:hover {
 
   /* It is placed in the sheet too, and ends where the other side starts. */
   .sheet-split > .thread:has(.panel-head) > .drop-hint {
-    right: calc(max(360px, min(var(--beside-size, 50%), 100% - 360px)) + 6px);
+    right: calc(var(--panel-width) + 6px);
   }
 
   .sheet-split:has(.panel-head) .beside {
@@ -11808,6 +11817,28 @@ button.ask-choice:hover {
   .sheet-split:has(.panel-head) .beside-close {
     top: calc(var(--bar-height) + 4px);
   }
+}
+
+/* Full screen of the side panel, while a thread has its place: only the panel's bar stays of the chat. */
+.sheet-split > .panel-full {
+  flex: 0 0 0;
+}
+
+.sheet-split > .panel-full > :not(.thread-head) {
+  display: none;
+}
+
+.sheet-split > .panel-full ~ .beside {
+  flex: 1 1 0;
+  border-left: 0;
+}
+
+.sheet-split > .panel-full .panel-head {
+  width: 100%;
+}
+
+.sheet-split > .panel-full ~ .beside > .resizer-beside {
+  display: none;
 }
 
 /* An artifact in full screen: in place of its chat, and of another chat beside it. */
@@ -11872,7 +11903,7 @@ button.ask-choice:hover {
   box-shadow: var(--shadow-group);
 }
 
-@media (width <= 1180px) {
+@media (width < 1100px) {
   .thread:not(.details-open) .details-hide {
     display: none;
   }
@@ -11897,13 +11928,6 @@ button.ask-choice:hover {
 
   .thread-mobile-sub {
     white-space: nowrap;
-  }
-}
-
-/* On a touch screen, and on a narrow page, there is room for one. */
-@media (max-width: 1099px), (hover: none) {
-  .beside {
-    display: none;
   }
 }
 
@@ -12024,10 +12048,6 @@ button.ask-choice:hover {
   padding: 14px 12px;
   border-top: 1px solid var(--line);
   gap: 14px;
-}
-
-.inbox-item.inbox-open {
-  background: var(--sunken);
 }
 
 .inbox-item.inbox-wide {
@@ -12159,10 +12179,6 @@ button.ask-choice:hover {
   z-index: 1;
 }
 
-.inbox-open .inbox-detail {
-  background: var(--sheet);
-}
-
 .inbox-actions {
   display: flex;
   flex: none;
@@ -12266,21 +12282,6 @@ button.ask-choice:hover {
 
   .inbox-actions .button {
     height: 44px;
-  }
-}
-
-/* The list keeps a small part; the thread is what the person reads. */
-.sheet-split > .inbox {
-  flex: 1 1 0;
-}
-
-.sheet-split:has(> .inbox) > .beside {
-  flex-basis: max(360px, min(var(--beside-size, calc(100% - 400px)), 100% - 360px));
-}
-
-@media (max-width: 1099px), (hover: none) {
-  .sheet-split > .inbox {
-    flex-basis: 100%;
   }
 }
 

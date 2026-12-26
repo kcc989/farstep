@@ -146,6 +146,7 @@ mod tests {
                 unanswered: None,
                 forwarded: None,
                 reply_to: None,
+                request_id: None,
                 reactions: None,
                 relayed: None,
             },

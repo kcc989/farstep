@@ -59,6 +59,8 @@ pub struct Client {
     token: Option<String>,
     /// Its own connections; `None` for those of the whole app.
     agent: Option<ureq::Agent>,
+    /// How long a call may take. Without it, a call on a dead connection can wait for minutes.
+    limit: Option<Duration>,
     /// What the kept answers of this server and token go by (`cache.rs`).
     owner: String,
     reads: Reads,
@@ -135,7 +137,17 @@ impl Client {
     pub fn new(url: impl Into<String>, token: Option<String>) -> Self {
         let url = url.into().trim_end_matches('/').to_owned();
         let owner = crate::cache::owner_of(&url, token.as_deref());
-        Self { url, token, agent: None, owner, reads: Reads::Server }
+        Self { url, token, agent: None, limit: None, owner, reads: Reads::Server }
+    }
+
+    /// The same client on new connections: one that is open already can be dead.
+    pub fn fresh(self) -> Self {
+        Self { agent: Some(ureq::Agent::config_builder().http_status_as_error(false).build().into()), ..self }
+    }
+
+    /// The same client, whose calls fail after this long.
+    pub fn within(self, limit: Duration) -> Self {
+        Self { limit: Some(limit), ..self }
     }
 
     /// Whether it has a sign-in to send.
@@ -227,6 +239,9 @@ impl Client {
 
         let agent = self.agent.clone().unwrap_or_else(shared_agent);
         let mut builder = agent.post(format!("{}/rpc", self.url)).header("content-type", "application/ndjson");
+        if self.limit.is_some() {
+            builder = builder.config().timeout_global(self.limit).build();
+        }
         if let Some(token) = &self.token {
             builder = builder.header("authorization", format!("Bearer {token}"));
         }

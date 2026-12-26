@@ -10,9 +10,9 @@ use crate::app::{run_job, thread_on_show};
 use crate::beside::{go, on_side};
 use crate::generated::contract::{
     CompleteMcpArgument, CompleteMcpArgumentPayload, Customization, CustomizationKind, GetMcpPrompt,
-    GetMcpPromptPayload, GetProjectPayload, LandThread, ListFiles, ListMcpCatalog, ListRepoFiles, McpCatalog,
-    McpCatalogPrompts, McpCatalogPromptsArguments, McpCompletionRef, McpCompletionRefKind, Provider, ThreadKind,
-    WatchThreadPayload,
+    GetMcpPromptPayload, GetProjectPayload, LandThread, LandThreadPayload, ListFiles, ListMcpCatalog,
+    ListMcpCatalogPayload, ListRepoFiles, ListRepoFilesPayload, McpCatalog, McpCatalogPrompts,
+    McpCatalogPromptsArguments, McpCompletionRef, McpCompletionRefKind, Provider, ThreadKind,
 };
 
 /// What the lists hold for the chat on show.
@@ -315,7 +315,7 @@ pub fn pick(s: &mut State, tx: &mut Tx, pick: Pick) {
         Pick::Land => {
             let Some(thread_id) = thread_on_show(s) else { return };
             report(s, "Could not start the merge. Try again.", move |client| {
-                client.call::<LandThread>(&WatchThreadPayload { thread_id }).map(|_| None).map_err(|_| ())
+                client.call::<LandThread>(&LandThreadPayload { thread_id }).map(|_| None).map_err(|_| ())
             });
         }
         Pick::Context => {
@@ -411,7 +411,7 @@ pub fn track(s: &mut State) {
     let (Some(sign), Some(thread_id)) = (sign, thread_on_show(s)) else { return };
     if s.slash.catalog.is_none() {
         s.slash.catalog = Some(Vec::new());
-        let payload = WatchThreadPayload { thread_id: thread_id.clone() };
+        let payload = ListMcpCatalogPayload { thread_id: thread_id.clone() };
         run_job(s, move |client| Update::Catalog(client.call::<ListMcpCatalog>(&payload).unwrap_or_default()));
     }
     if sign == '@' && s.slash.paths.is_none() {
@@ -422,7 +422,7 @@ pub fn track(s: &mut State) {
             let repository = if chat {
                 Vec::new()
             } else {
-                client.call::<ListRepoFiles>(&WatchThreadPayload { thread_id }).unwrap_or_default()
+                client.call::<ListRepoFiles>(&ListRepoFilesPayload { thread_id }).unwrap_or_default()
             };
             let stored = client.call::<ListFiles>(&GetProjectPayload { project_id }).map(|found| found.files);
             let storage = stored.unwrap_or_default().into_iter().map(|file| file.path);

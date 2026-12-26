@@ -131,6 +131,7 @@ const program = Effect.gen(function* () {
               return text === "" ? Effect.void : line(text);
             },
             Delta: () => Effect.void,
+            Beat: () => Effect.void,
             Rewound: ({ from }) => line(`[rewound from entry ${from}]`),
             Summary: ({ thread }) => line(`[${thread.state}] ${thread.title}`),
           }),

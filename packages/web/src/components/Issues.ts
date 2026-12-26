@@ -32,14 +32,13 @@ const Message = UiSchema.TaggedEnum({
   ToggledClosed: {},
   Saved: { ok: Schema.Boolean, closeForm: Schema.Boolean },
   Started: { threadId: Schema.NullOr(Schema.String) },
-  ClickedThread: { threadId: Schema.String },
 });
 
 type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
 
-/** Opened: the owner picked a thread; the page shows it beside the chat. */
+/** Opened: a thread started on an issue; the page shows it. */
 const Events = UiSchema.TaggedEnum({ Opened: { threadId: Schema.String } });
 
 const Form = Schema.Struct({
@@ -59,23 +58,11 @@ const result = (closeForm: boolean) =>
     onFailure: () => Message.Saved({ ok: false, closeForm }),
   });
 
-/** A plain press opens the thread beside the chat, where there is room; else the link works. */
-const opens = (threadId: string) => (press: Html.PointerPayload) =>
-  press.meta ||
-  press.ctrl ||
-  press.shift ||
-  press.alt ||
-  !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
-    ? undefined
-    : Message.ClickedThread({ threadId });
-
 const threadLink = (h: H, thread: Pick<ThreadSummary, "id" | "projectId">) =>
-  h.a
-    .attr(
-      "href",
-      AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
-    )
-    .on("click", opens(thread.id), { preventDefault: true });
+  h.a.attr(
+    "href",
+    AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } }),
+  );
 
 const statusGlyph = (h: H, status: IssueStatus, thread: ThreadSummary | undefined) =>
   status === "Closed"
@@ -323,7 +310,6 @@ export const IssuesPanel = Html.component({
         threadId === null
           ? $.evolve({ notice: "Could not start the thread. Try again." })
           : $.emit(Events.Opened({ threadId })),
-      ClickedThread: ($, { threadId }) => $.emit(Events.Opened({ threadId })),
     },
     view: (h, model) => {
       const now = h.props.now;

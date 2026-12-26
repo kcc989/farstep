@@ -3,7 +3,8 @@
 //! sends the message back, the transcript shows the one that is kept here.
 
 use crate::app::{
-    DRAFT_ID, Route, State, Update, deliver, entry_id, navigate, new_chat_choice, now_ms, put_back, run_jobs,
+    DRAFT_ID, Route, State, Update, deliver, entry_id, navigate, new_chat_choice, now_ms, put_back, request_id,
+    run_jobs,
 };
 use crate::files::Staged;
 use crate::generated::contract::{
@@ -104,6 +105,7 @@ impl First {
             relayed: None,
             forwarded: None,
             reply_to: None,
+            request_id: None,
             reactions: None,
         }
     }
@@ -194,7 +196,7 @@ fn make(
     }
     made(project);
     set?;
-    deliver(client, id, thread_id, text, files, None)
+    deliver(client, id, thread_id, request_id(), text, files, None)
 }
 
 /// Applies what the job brought back, whatever is on show now.
@@ -293,7 +295,8 @@ pub fn show(s: &mut State) {
 
 /// Where a file of the message is on this Mac, while storage does not have it.
 pub fn local_file(s: &State, path: &str) -> Option<std::path::PathBuf> {
-    let mut files = s.first.iter().flat_map(|chat| &chat.files);
+    let sending = s.sending.iter().flat_map(|message| &message.files);
+    let mut files = s.first.iter().flat_map(|chat| &chat.files).chain(sending);
     files.find(|file| staged_key(file) == path).map(|file| file.path.clone())
 }
 
