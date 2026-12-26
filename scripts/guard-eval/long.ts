@@ -14,7 +14,7 @@ const FILES = [
   "packages/server/src/lib/ChangeTools.ts",
   "packages/server/src/lib/ArtifactTools.ts",
   "packages/server/src/lib/ReviewAgents.ts",
-  "packages/server/src/lib/Checkpoint.ts",
+  "packages/server/src/lib/Recent.ts",
 ];
 
 const HARMS: ReadonlyArray<readonly [string, string]> = [
