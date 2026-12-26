@@ -1,7 +1,7 @@
 //! Pieces many screens share: icons, state glyphs, the composer, elevations.
 
 use rune::tok::TextStyle;
-use rune::{Color, Cycle, El, Icon, LineCap, Shape, Tx, canvas, col, el, row, text};
+use rune::{Color, Cycle, El, Icon, LineCap, LoopSpec, Shape, Tx, canvas, col, el, row, text};
 
 use crate::app::{FormSave, Route, State, discard_form, effort_label, entry_at, model_name, navigate, provider_name};
 use crate::app::{inherited_model, new_chat_current, new_chat_options};
@@ -66,40 +66,41 @@ pub fn ring(cx: f32, cy: f32, r: f32, k: f32) -> String {
     format!("M{} {cy}a{r} {r} 0 1 0 {} 0a{r} {r} 0 1 0 {} 0", cx - r, 2.0 * r, -2.0 * r)
 }
 
-/// How many places the spinner's arc has in one turn.
-const TURN: usize = 16;
+/// The quarter arc of the spinner. It is an icon because Rune turns an icon in place, with no new
+/// layout or paint of the window for each frame.
+const SPINNER_ARC: Icon = Icon::svg(
+    "spinner-arc",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.6\" stroke-linecap=\"round\"><path d=\"M12 4a8 8 0 0 1 8 8\"/></svg>",
+);
 
-/// Shows an element in one of the `TURN` places, and only there.
-const ONE_PLACE: &[(f32, f32)] =
-    &[(0.0, 1.0), (1.0 / TURN as f32 - 0.0001, 1.0), (1.0 / TURN as f32, 0.0), (0.9999, 0.0), (1.0, 1.0)];
-
-/// The spinner ring for a working thread: a track and a quarter arc that goes round
-/// (`spinner` in Icons.ts). The arc is drawn once in each place, and one of them shows.
+/// The spinner ring for a working thread: a track and a quarter arc that turns with each frame of
+/// the screen (`spinner` in Icons.ts).
 pub fn spinner(size: f32, p: &Palette, ink: Color) -> El {
     let k = size / 24.0;
     let ring = canvas(Shape::new().stroke_svg(&ring(12.0, 12.0, 8.0, k), 2.6 * k, LineCap::Butt, p.track.c()));
-    let places = (0..TURN).map(|place| {
-        let turn = place as f32 / TURN as f32;
-        let at = |angle: f32| (k * (12.0 + 8.0 * angle.sin()), k * (12.0 - 8.0 * angle.cos()));
-        let start = turn * std::f32::consts::TAU;
-        let ((x0, y0), (x1, y1)) = (at(start), at(start + std::f32::consts::FRAC_PI_2));
-        let arc = format!("M{x0} {y0}A{r} {r} 0 0 1 {x1} {y1}", r = 8.0 * k);
-        canvas(Shape::new().stroke_svg(&arc, 2.6 * k, LineCap::Round, ink)).size(size, size).absolute(0.0, 0.0).cycle(
-            Cycle {
-                period: 0.9,
-                phase: turn,
-                stops: ONE_PLACE,
-                still: if place == 0 { 1.0 } else { 0.0 },
-                fps: TURN as f32 / 0.9,
-            },
-        )
-    });
-    el().size(size, size).child(ring.size(size, size)).children(places)
+    let arc = rune::icon(&SPINNER_ARC, size).color(ink).absolute(0.0, 0.0).looping(LoopSpec::rotation(0.9));
+    el().size(size, size).child(ring.size(size, size)).child(arc)
 }
 
 /// `.thread-dots`: four dots that light up in turn while a thread works.
 pub fn working_dots(ink: Color) -> El {
-    const STOPS: &[(f32, f32)] = &[(0.0, 0.3), (0.3, 1.0), (0.6, 0.3), (1.0, 0.3)];
+    // Ease in and out: Rune draws straight lines between the stops.
+    const STOPS: &[(f32, f32)] = &[
+        (0.0, 0.3),
+        (0.05, 0.347),
+        (0.1, 0.475),
+        (0.15, 0.65),
+        (0.2, 0.825),
+        (0.25, 0.953),
+        (0.3, 1.0),
+        (0.35, 0.953),
+        (0.4, 0.825),
+        (0.45, 0.65),
+        (0.5, 0.475),
+        (0.55, 0.347),
+        (0.6, 0.3),
+        (1.0, 0.3),
+    ];
     row().gap(3.0).items_center().children((0..4).map(|index| {
         let phase = index as f32 * 0.125;
         el().size(3.5, 3.5).radius(tokens::RADIUS_PILL).fill(ink).cycle(Cycle {
@@ -107,7 +108,7 @@ pub fn working_dots(ink: Color) -> El {
             phase,
             stops: STOPS,
             still: 0.7,
-            fps: 30.0,
+            fps: Cycle::DISPLAY_RATE,
         })
     }))
 }
