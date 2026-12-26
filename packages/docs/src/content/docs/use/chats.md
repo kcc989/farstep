@@ -83,6 +83,6 @@ You can also export the conversation as Markdown (with or without tool calls) or
 
 ## How much context is left
 
-The ring below the message box shows how full the model's context is. Press it for the numbers, and press **Compact** to summarize the earlier conversation. A project chat has no **Compact**: each message starts from memory and the recent turns.
+Press the ring below the message box to see how full the model's context is, and press **Compact** to summarize the earlier conversation. A project chat has no **Compact**: each message starts from memory and the recent turns.
 
 A thread of a project does not need this. When its context is nearly full, the agent reports what is done and what is left, and a new session goes on from the thread's goal and that report. (Not on Antigravity.)

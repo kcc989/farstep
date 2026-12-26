@@ -6233,6 +6233,7 @@ export const ThreadPageNoDeps = Html.component({
                                           context: summary.context ?? null,
                                           spend: summary.spend ?? null,
                                           credentialId: effective?.credentialId ?? null,
+                                          model: effective?.model ?? null,
                                           runsHref: runsHref(summary),
                                           compacts: !orchestrator,
                                         },

@@ -994,7 +994,7 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
         return models;
       });
 
-      const planUsage = (refresh: boolean) =>
+      const planUsage = (refresh: boolean, glance: boolean) =>
         Effect.gen(function* () {
           const current = yield* info;
 
@@ -1027,6 +1027,9 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
 
           if (!refresh && cached !== null && Date.now() - cached.checkedAt < usageFresh(provider))
             return result(cached, null);
+
+          // A chat that only stays open must not start a workspace every few minutes.
+          if (glance && provider === "antigravity-subscription") return result(cached, null);
 
           const fresh = readUsage(provider);
 
@@ -1263,7 +1266,7 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
         agyModels: () => readInBox(agyModels),
 
         /** How much of this plan is left. Cached for a few minutes unless refresh. */
-        planUsage: (refresh: boolean) => planUsage(refresh),
+        planUsage: (refresh: boolean, glance = false) => planUsage(refresh, glance),
 
         /**
          * An adapter saw the provider reject the credential it asked for at `since`. After a

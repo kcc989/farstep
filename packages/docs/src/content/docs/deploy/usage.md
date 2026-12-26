@@ -12,7 +12,7 @@ description: See what is left on each plan, what each thread cost, and what Clou
 
 For a subscription, the cost is what the same calls would cost on the API. It is not what you pay. Some providers report no cost, and those runs show none.
 
-The ring below a message box shows the current chat's context. Press it to see what is left on the plan too.
+The ring below a message box shows how much of the weekly limit is used, on the plan that the chat runs on. It turns red from 90%. Press it to see the plan's other limits, the chat's context and its cost. An API key has no weekly limit: the ring then shows the limit of the key, or how full the context is.
 
 ## Run history
 

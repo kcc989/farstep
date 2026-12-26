@@ -974,6 +974,8 @@ pub fn setup(s: &mut State, waker: Waker) {
 
 /// How often the sidebar's rows are read again.
 const ROWS_EVERY: Duration = Duration::from_secs(15);
+/// The limits of the plans are read again after this many reads of the rows: 5 minutes.
+const PLANS_EVERY: u32 = 20;
 
 /// The Save of a project settings page.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -1094,6 +1096,7 @@ pub fn navigate(s: &mut State, route: Route) {
     if route != s.route || !s.data.loaded {
         s.data.loaded = false;
         show_kept(&mut s.data, load(&client().kept(), &route, false));
+        s.data.plan_usage = s.data.plan_usage.take().or_else(|| glance_plan_usage(&client().kept()));
     }
     // Signed out: the page says how to sign in at once, not after the load.
     if crate::config::token().is_none() {
@@ -1248,7 +1251,11 @@ fn follow_rows(
     crate::config::spawn(move || {
         let client = client();
         let mut cut = false;
-        loop {
+        for round in 0_u32.. {
+            // The ring below the message box.
+            if (chat.is_some() || shown.is_some()) && round.is_multiple_of(PLANS_EVERY) {
+                send(Update::PlanUsage(glance_plan_usage(&client)));
+            }
             // The Threads panel shows the page that a thread made.
             if let Some(project_id) = &chat
                 && let Some(now) = crate::context::pages(&client, project_id)
@@ -1983,6 +1990,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Connected(..) | Update::Unsent(..) | Update::First(..) => {}
             Update::Loaded(data) => {
                 let before = std::mem::replace(&mut s.data, *data);
+                s.data.plan_usage = s.data.plan_usage.take().or(before.plan_usage);
                 // The messages, kept or already from the server, are not part of a load. Without
                 // the project, the person may not see them any more.
                 if s.data.project.is_some() {
@@ -2595,7 +2603,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         data_out.preferences = client.call::<GetPreferences>(&EmptyPayload {}).ok();
     }
     if *route == Route::Usage {
-        data_out.plan_usage = client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok();
+        let payload = ListPlanUsagePayload { refresh: false, glance: None };
+        data_out.plan_usage = client.call::<ListPlanUsage>(&payload).ok();
         data_out.usage = client.call::<ListUsage>(&EmptyPayload {}).ok();
     }
     data_out
@@ -3472,7 +3481,7 @@ pub fn refresh_plan_usage(s: &mut State) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        let plans = client().call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: true }).ok();
+        let plans = client().call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: true, glance: None }).ok();
         if sender.send((generation, Update::PlanUsage(plans))).is_ok()
             && let Some(wake) = &waker
         {
@@ -3483,7 +3492,15 @@ pub fn refresh_plan_usage(s: &mut State) {
 
 /// Reads what is left of the plans, for the usage panel; the last reading shows meanwhile.
 pub fn read_plan_usage(s: &mut State) {
-    run_job(s, |client| Update::PlanUsage(client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false }).ok()));
+    run_job(s, |client| {
+        let payload = ListPlanUsagePayload { refresh: false, glance: None };
+        Update::PlanUsage(client.call::<ListPlanUsage>(&payload).ok())
+    });
+}
+
+/// What is left of the plans, for the ring that is always on show: it starts no workspace.
+fn glance_plan_usage(client: &Client) -> Option<Vec<PlanUsage>> {
+    client.call::<ListPlanUsage>(&ListPlanUsagePayload { refresh: false, glance: Some(true) }).ok()
 }
 
 /// Every model Home's picker offers.

@@ -6619,13 +6619,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetPreferences: () => owner().preferences(),
 
-          ListPlanUsage: ({ refresh }) =>
+          ListPlanUsage: ({ refresh, glance }) =>
             Effect.gen(function* () {
               const ids = yield* owner().credentialIds();
 
               const usage = yield* Effect.forEach(
                 ids,
-                (id) => credentials.getByName(id).planUsage(refresh),
+                (id) => credentials.getByName(id).planUsage(refresh, glance ?? false),
                 { concurrency: 8 },
               );
 
