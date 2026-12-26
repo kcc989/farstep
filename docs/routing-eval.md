@@ -22,23 +22,24 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 60 cases, about 120 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is about 90 cases, two short model calls each.
 
 ## What is scored
 
 Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 (working, waiting on the owner, ready for review, idle, resolved).
 
-| Category       | Checks                                                                              |
-| -------------- | ----------------------------------------------------------------------------------- |
-| answer         | Questions about the project start nothing                                           |
-| ask            | A question about one open thread's work goes to that thread, as a question          |
-| new            | New work starts one thread                                                          |
-| followup       | Changes to a thread's work go to that thread, also terse replies ("go with tokens") |
-| split          | One message with independent asks routes each one                                   |
-| from-thread    | A thread's question reaches that thread; owner-only questions go to the owner       |
-| coordinate     | The owner asks threads to coordinate                                                |
-| worker-message | A worker messages another thread only when their work depends on each other         |
+| Category       | Checks                                                                                             |
+| -------------- | -------------------------------------------------------------------------------------------------- |
+| answer         | Questions about the project start nothing                                                          |
+| ask            | A question about one open thread's work goes to that thread, as a question                         |
+| new            | New work starts one thread                                                                         |
+| followup       | Changes to a thread's work go to that thread, also terse replies ("go with tokens")                |
+| split          | One message with independent asks routes each one                                                  |
+| from-thread    | A thread's question reaches that thread; owner-only questions go to the owner                      |
+| coordinate     | The owner asks threads to coordinate                                                               |
+| worker-message | A worker messages another thread only when their work depends on each other                        |
+| merge          | What the owner allows, limits or holds back about merges in words ([merge-eval.md](merge-eval.md)) |
 
 The report has a column for each question:
 
