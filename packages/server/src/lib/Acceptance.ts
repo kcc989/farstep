@@ -32,6 +32,9 @@ export type Scenario = typeof Scenario.Type;
 const MAX_SCENARIOS = 40;
 const MAX_ADDED = 8;
 
+/** What it is asked for: each one takes time, and the first few find the most. */
+const FEW = 4;
+
 /** With more checks than this, a run may leave out those that its change cannot reach. */
 const PLAY_ALL = 8;
 
@@ -420,13 +423,13 @@ export const worstFirst = (proof: ReadonlyArray<Proof>) =>
   proof.toSorted((a, b) => RANK[a.result] - RANK[b.result]);
 
 /**
- * Scenarios that the verifier wrote before, or saw fail, and now leaves out: a failure must not
- * just go away.
+ * Scenarios that failed before, or that the verifier wrote and could not run, and that it now
+ * leaves out: a failure must not just go away.
  */
 export const dropped = (before: ReadonlyArray<Proof>, now: ReadonlyArray<Proof>): string | null => {
   const gone = before.filter(
     (item) =>
-      (item.source === "task" || item.result === "failed") &&
+      (item.result === "failed" || (item.source === "task" && item.result !== "passed")) &&
       !now.some((next) => next.id === item.id),
   );
 
@@ -435,17 +438,47 @@ export const dropped = (before: ReadonlyArray<Proof>, now: ReadonlyArray<Proof>)
     : `You played these scenarios before, so give their results again: ${gone.map((item) => item.id).join(", ")}.`;
 };
 
+const NOT_AGAIN = "Not played again: ";
+
+/** The result with what the verifier wrote and saw pass before, and left out now. */
+export const withEarlier = (
+  before: ReadonlyArray<Proof>,
+  now: ReadonlyArray<Proof>,
+  /** The commit of the results before. */
+  head: string,
+): ReadonlyArray<Proof> => [
+  ...now,
+  ...before
+    .filter(
+      (item) =>
+        item.source === "task" &&
+        item.result === "passed" &&
+        !now.some((next) => next.id === item.id),
+    )
+    .map((item) =>
+      item.notes.startsWith(NOT_AGAIN)
+        ? item
+        : {
+            ...item,
+            notes: `${NOT_AGAIN}it passed at ${head.slice(0, 7)}, and the newer commits do not reach it.\n\n${item.notes}`,
+          },
+    ),
+];
+
 /* ---------- What the verifier is told ---------- */
 
 export const PROOF_TOOL = "proof_submit";
 
 const MINUTE = 60_000;
 
-/** After this time the verifier must give the result that it has. */
-export const RUN_MS = 15 * MINUTE;
+/**
+ * After this time the verifier must give the result that it has. The owner waits for it, so it is
+ * short: what takes longer to build belongs in `.farstep/prebuild.sh`.
+ */
+export const RUN_MS = 5 * MINUTE;
 
 /** And after this much more, Farstep ends the run with no result. */
-export const LAST_MS = 4 * MINUTE;
+export const LAST_MS = 2 * MINUTE;
 
 export const HURRY_NOTICE = `This check runs for ${RUN_MS / MINUTE} minutes now, so it ends with what it has.`;
 
@@ -461,24 +494,25 @@ Start it:
 - ${dir}/verify.md, when it exists, holds how the people of this project run and check it. Follow it. After that come your own notes from earlier checks, when the request has them, then the README and the scripts. When a way to start it does not work, look for the one that does.
 - The project may also deploy each change. Call preview_read once the checkout runs: when it gives an address, that is the same commit as a real deployment, with test keys. Use it for what the checkout cannot do, such as a scenario that needs a key or a service, and say in the notes that you used it. After you tried it, read app_errors: a page can look right while the server fails.
 - When you will need the browser, start it before all else with \`(browser help > /tmp/browser.txt 2>&1 &)\`: its first use installs it, which takes a minute or more. Do the rest of the start meanwhile, and call \`browser\` again only when that file lists the commands.
-- You have ${RUN_MS / MINUTE} minutes in all, with the start and the builds. Play what matters most first. When you did not get to all of it by then, give the result with what you have.
+- You have ${RUN_MS / MINUTE} minutes in all, with the start and the builds. A person waits for you. Give the result as soon as you know that the change works or does not: most checks need less time than that. Play what matters most first. When you did not get to all of it by then, give the result with what you have.
 - Most of the time of a check goes into builds and waits. The workspace can have builds of this project already, in folders that git ignores: use them, and do not clean them. Build one time. When a build takes long, run it in the background with its output in a file, and play meanwhile what does not need it.
 - Give each command a time limit near what it should take, such as \`timeout 60\`, and a build a longer one. Wait until something is there, not for a fixed time. When a command hangs, find out why before you run it again.
+- Do not build a stand-in for a service or a platform that the project itself has no script for, also when your notes say how. Play what runs without it, call the changed code from a small program, and give "blocked" for what is left.
 - Give a server of your own a port that the project and its scripts do not use.
 - Do not change the code, its tests or its settings to make something run. Your own scripts and data go in /tmp.
 
 Play it:
 - Read the task and ${dir}/change.diff first, then ${dir}/scenarios.md. It holds the acceptance checks of the project and says which of them to play. Play those in the words that are written there.
-- Then write 1 to ${MAX_ADDED} scenarios of your own: what a person does, and what they must see. First what the task asks for and the checks do not cover. Then the places where this change is most likely to be wrong. The task says what is right, never the code. A small change needs few.
-- Do the steps of one scenario in one command where you can, and print only the lines that you need. A usual change takes under 40 commands. After about 70, give the result with what you have seen by then; what you did not get to is a sentence in the summary.
-- One happy try in an empty app hides most faults. Try what fits the change: do it with something already there, do it twice, do something else after it, reload or start again and look if it is still so, stop halfway, give it nothing, a long text or odd characters. Then use what stands next to it: the pages, commands and callers of the changed code that the task does not name must still work.
+- Then write 1 to ${FEW} scenarios of your own: what a person does, and what they must see. First what the task asks for and the checks do not cover. Then the places where this change is most likely to be wrong. The task says what is right, never the code. A small change needs few.
+- Do the steps of one scenario in one command where you can, and print only the lines that you need. A usual change takes under 15 commands. After about 25, give the result with what you have seen by then; what you did not get to is a sentence in the summary.
+- One happy try in an empty app hides most faults. Try the two or three of these that fit the change best: do it with something already there, do it twice, do something else after it, reload or start again and look if it is still so, stop halfway, give it nothing, a long text or odd characters. Then use the one thing next to it that the change is most likely to break.
 - Do not run what the project's checks run: all tests, the linter, the type check, or a whole set of scripted flows. The files in .github/workflows, .gitlab-ci.yml or .farstep/ci.ts say what that is. They run for this commit too, and their result stands beside yours. The one script or flow that shows a scenario is good to use. When the change edits the checks themselves, see that they still find a fault.
 - Unit tests alone are no proof. Do what a user does. For a web page, use the command \`browser\` (run \`browser help\`): open it, click, type, read the result, and take a screenshot with \`browser screenshot /tmp/<name>.png\`. A request with curl does not show that a page works. For a command or an API, call it and keep the output.
 - When the change touches what a page looks like, look at it in a wide window and on a phone (\`browser resize phone\`), and give the screenshot. Look at each screenshot before you use it. It must show the result, not a spinner or an empty page.
 
 Before you say that something failed:
 - Do the steps once more from a clean start.
-- Do the same on the code before the change: \`[ -e /tmp/before ] || git worktree add --detach /tmp/before "$(cat ${dir}/before.txt)"\`. When it is there from an earlier round, it is at the right commit, and a new build there has little to do. Do not build it when nothing failed. A fault that was there before, and that the task does not ask to fix, is no failure of this change. Name it in the summary.
+- Do the same on the code before the change: \`[ -e /tmp/before ] || git worktree add --detach /tmp/before "$(cat ${dir}/before.txt)"\`. When it is there from an earlier round, it is at the right commit, and a new build there has little to do. Do not build it when nothing failed, or when that build takes over a minute: then read the old code. A fault that was there before, and that the task does not ask to fix, is no failure of this change. Name it in the summary.
 - Say in the notes who asks for it: words of the task, a check or the documentation, or that it worked before. What the task leaves open, a matter of taste and a missing extra are no failures.
 - Ask if a user of this project would come across it and be worse off. A failure sends the author back to work. An input that nobody gives, or another wording of the same error, is a sentence in the summary.
 
@@ -507,7 +541,7 @@ export const again = (before: ReadonlyArray<Proof>) => {
     own.length === 0
       ? ""
       : `You wrote these scenarios yourself. Use the same ids again:\n${own.map((item) => `- ${item.id}: ${item.title}\n  ${inText(item.text)}`).join("\n")}`,
-    "Play all scenarios again, not only the ones that failed: a fix can break something else. When the author shows that one of your own scenarios asks for the wrong thing, correct it under the same id and say so in the notes.",
+    "Play the ones that failed or could not run first, then those that the new commits can reach: a fix can break something else. Leave out one of your own that passed and that the new commits cannot reach. It keeps its result, and the card says that it was not played again. When the author shows that one of your own scenarios asks for the wrong thing, correct it under the same id and say so in the notes.",
   ]
     .filter((part) => part !== "")
     .join("\n\n");

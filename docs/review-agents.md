@@ -230,13 +230,13 @@ change cannot write to any of the three for its own check.
   in an earlier round, or one that the change adds.
 - `change`: new scenarios that the change adds. A scenario that the change edits or removes is
   played as the default branch has it, so an author cannot weaken its own judge.
-- `task`: up to 8 that the verifier writes from the task when the checks do not cover it. They
-  come back in every round. **Keep as an acceptance check** asks the thread to add one to the
+- `task`: those that the verifier writes from the task when the checks do not cover it. In later
+  rounds it plays them again when the new commits can reach them. **Keep as an acceptance check** asks the thread to add one to the
   repository.
 
 It writes them from the task and the diff: what is asked for, then where this change is most
-likely wrong. It does things twice, with odd input, after a reload, and uses what stands next to
-the change. Before it calls something failed it does it again, and does the same on the code before
+likely wrong. It does things twice, with odd input or after a reload, as fits the change, and uses the one
+thing next to it that is most likely to break. Before it calls something failed it does it again, and does the same on the code before
 the change. A fault that was there before goes in the summary and does not fail the change.
 
 **What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
@@ -244,7 +244,7 @@ blocked (it could not run, which is never a pass). The server refuses a result t
 
 - leaves out a scenario of the list, which the thread reads from git at the start of the turn
   and keeps outside the workspace,
-- leaves out a scenario that the verifier wrote in an earlier round,
+- leaves out a scenario that failed in an earlier round, or one of its own that could not run then,
 - says passed or failed with no output and no screenshot,
 - has no screenshot when the change touches files of a page, and does not say why, or
 - comes from a checkout that is at another commit.
@@ -258,10 +258,14 @@ minutes and the longest 33. The model had about 20% of that time, and commands h
 - The code before the change, in `/tmp/before`, stays for the next round with what was built there.
 - A turn that another `Thread` object takes over, which happens after about 15 minutes, goes on in
   the workspace as it is. The commit is shown once for each turn (`showReviewed` in `Thread.ts`).
-- A run has 15 minutes (`RUN_MS`). Then its turn ends, and it gets one more to give what it has
-  (`hurryText`): what it did not get to is `blocked`. After 4 minutes more with no result, Farstep ends the
+- A run has 5 minutes (`RUN_MS`). Then its turn ends, and it gets one more to give what it has
+  (`hurryText`): what it did not get to is `blocked`. After 2 minutes more with no result, Farstep ends the
   run (`keepTime` in `lib/Reviews.ts`), and the card says so. The time counts from the start of the review,
   with the start of the workspace.
+- It writes 1 to 4 scenarios (the server takes up to 8), and is told to stop after about 25 commands.
+- It builds no stand-in for a service or a platform. What needs one is `blocked`.
+- In a later round it plays what failed or could not run, and what the new commits can reach. One of its own
+  that passed and that it leaves out keeps its result, with "Not played again" in the notes (`withEarlier`).
 - A project that compiles for minutes can build ahead with `.farstep/prebuild.sh`
   ([ready workspace](architecture.md#ready-workspace)). The verifier then builds only what changed. For
   the Mac app of this repository that is seconds in place of 6 minutes (2026-12-26).

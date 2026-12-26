@@ -358,7 +358,13 @@ export const submit = (stored: Stored, given: Result): Stored => {
 
   return given.proof === undefined
     ? ended
-    : { ...ended, proof: Acceptance.worstFirst(given.proof), proofHead: stored.head };
+    : {
+        ...ended,
+        proof: Acceptance.worstFirst(
+          Acceptance.withEarlier(stored.proof ?? [], given.proof, stored.proofHead ?? stored.head),
+        ),
+        proofHead: stored.head,
+      };
 };
 
 const RESULT: Readonly<Record<Proof["result"], string>> = {

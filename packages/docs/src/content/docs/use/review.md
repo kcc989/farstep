@@ -81,7 +81,7 @@ It is on for every project and runs on each change. It does not run when a chang
 - A small change to how one thing looks or reads: the verifier reads the change and looks at the pictures that its agent took. The card then says **Small visual change, app not run**. To run the app too, open that line and press **Check that it works**.
 - All other changes: the verifier runs the app.
 
-A check has 15 minutes. Then the verifier gives the result that it has, and says what it did not get to. If it gives no result, Farstep stops it a few minutes later.
+A check has 5 minutes. Then the verifier gives the result that it has, and says what it did not get to. If it gives no result, Farstep stops it 2 minutes later.
 
 If three checks in a row can run nothing, the verifier stops and asks for your help. Say in the project chat what it needs.
 

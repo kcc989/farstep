@@ -589,6 +589,21 @@ it("ties proof to one commit and sends failed scenarios back", async () => {
   await flow.answer({ summary: "", findings: [], proof: [played()] });
   expect(await state(c)).toBe("passed");
   expect(await state(a)).toBe("old");
+
+  // One that passed may be left out. It stays, and says from which commit it is.
+  for (const [head, patch] of [
+    ["d".repeat(40), "p3"],
+    ["e".repeat(40), "p4"],
+  ] as const) {
+    await flow.push(head, patch);
+    expect(
+      await flow.answer({ summary: "", findings: [], proof: [played({ id: "own-2" })] }),
+    ).toBeNull();
+    expect((await flow.list())[0]?.proof).toMatchObject([
+      { id: "own-2", notes: "The list shows 3 rows." },
+      { id: "own-1", notes: expect.stringMatching(/^Not played again: it passed at ccccccc,/) },
+    ]);
+  }
 });
 
 it("keeps a proof for each repository of one thread", async () => {
