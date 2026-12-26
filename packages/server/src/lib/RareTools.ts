@@ -27,6 +27,8 @@ const RARE: Lists = new Map([
       "ci_start",
       "customize",
       "customize_read",
+      "extension_install",
+      "extension_remove",
       "issue_update",
       "merge_grant",
       "network_request",

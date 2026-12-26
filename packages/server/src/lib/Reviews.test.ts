@@ -122,6 +122,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     files: AgentFiles.make({
       kv,
       repositories: Effect.succeed([REPO]),
+      extensions: Effect.succeed([]),
       read: () => Effect.sync(() => agentTexts),
     }),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),

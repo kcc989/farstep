@@ -104,6 +104,7 @@ import * as AgentFiles from "./lib/AgentFiles.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Documents from "./lib/Documents.ts";
 import * as EventActions from "./lib/EventActions.ts";
+import * as Extensions from "./lib/Extensions.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
@@ -455,6 +456,16 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const owners = yield* Owner;
     const credentials = yield* Credential;
     const ci = yield* CiClient.make;
+
+    /** The actions on events of a CI file. Null: the Ci Worker cannot be asked now. */
+    const actionsOf = (source: string) =>
+      ci
+        .listeners(source)
+        .pipe(
+          Effect.catchCause((cause) =>
+            Effect.as(Effect.logWarning("actions of a CI file not read", cause), null),
+          ),
+        );
 
     /** Resume a thread that waits for a sign-in or for the spend limit, when that is over. */
     const resumeIn = ({ id, model, reauthUrl }: ThreadSummary) =>
@@ -1883,8 +1894,26 @@ This project is shared, so it has no general memory: use only the project scope,
             : kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
         );
 
+      const extensions = Extensions.make({
+        kv,
+        read: (source, ref) =>
+          info.pipe(
+            Effect.flatMap((project) =>
+              threads.getByName(project.orchestratorId).extensionFiles(source, ref),
+            ),
+            Effect.catchCause((cause) =>
+              Effect.as(
+                Effect.logWarning("extension not read", cause),
+                "The repository cannot be read now. Try again in a minute.",
+              ),
+            ),
+          ),
+        actions: actionsOf,
+      });
+
       const agentFiles = AgentFiles.make({
         kv,
+        extensions: extensions.list,
         repositories: info.pipe(Effect.map((project) => project.repositories)),
         read: (repository, known) =>
           info.pipe(
@@ -2399,17 +2428,9 @@ This project is shared, so it has no general memory: use only the project scope,
       const eventActions: EventActions.EventActions = EventActions.make({
         kv,
         now: () => Date.now(),
-        repositories: info.pipe(Effect.map((project) => project.repositories)),
         files: agentFiles,
         threads: summaries,
-        read: (source) =>
-          ci
-            .listeners(source)
-            .pipe(
-              Effect.catchCause((cause) =>
-                Effect.as(Effect.logWarning("actions of a CI file not read", cause), null),
-              ),
-            ),
+        read: actionsOf,
         run: (request) =>
           ci.react(request).pipe(
             Effect.retry({ times: 2, schedule: Schedule.spaced("2 seconds") }),
@@ -4643,6 +4664,19 @@ This project is shared, so it has no general memory: use only the project scope,
         automations: () => automations.list,
 
         /** What the project's own code says about the change whose newest commit this is. */
+        extensions: () =>
+          extensions.list.pipe(
+            Effect.map((all) => all.map(({ commit, source }) => ({ commit, source }))),
+          ),
+
+        lookAtExtension: (source: string, ref: string | null) => extensions.look(source, ref),
+
+        installExtension: (extension: Extensions.Extension) =>
+          Effect.andThen(extensions.install(extension), eventActions.refresh),
+
+        removeExtension: (source: string) =>
+          Effect.andThen(extensions.remove(source), eventActions.refresh),
+
         actionChecks: (repository: string, sha: string) => eventActions.checks(repository, sha),
 
         /** The connections whose events an automation can wait for. */

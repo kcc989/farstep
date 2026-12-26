@@ -2630,6 +2630,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
           timeZone: project.timeZoneOf(threadId),
           automations: project.automations(),
           feedbackAddress: project.feedbackAddress(),
+          extensions: project.extensions(),
+          lookAtExtension: (source, ref) => project.lookAtExtension(source, ref),
+          installExtension: (extension) => project.installExtension(extension),
+          removeExtension: (source) => project.removeExtension(source),
           saveAutomation: (id, draft) => project.agentAutomation(threadId, id, draft),
           setAutomation: (id, enabled) => project.agentSetAutomation(threadId, id, enabled),
           deleteAutomation: (id) => project.agentDeleteAutomation(threadId, id),
@@ -6284,7 +6288,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const known = (yield* stub.reviewAgents()).find(({ id }) => id === payload.agent.id);
 
               if (known?.file !== undefined && !sameButOn(known, payload.agent))
-                return yield* new Invalid({ message: inFile(known.file) });
+                return yield* new Invalid({ message: inFile(known) });
 
               yield* onlyOwnThings([payload.agent.model], null, [known?.model]);
 

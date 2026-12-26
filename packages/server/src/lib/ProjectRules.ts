@@ -461,7 +461,7 @@ export const askReviewer = (
     before?.file !== undefined &&
     [args.instructions, args.paths, args.fix, args.model].some((value) => value !== undefined)
   )
-    return inFile(before.file);
+    return inFile(before);
 
   const from: ReviewAgent = before ?? {
     id: newId(),
@@ -544,7 +544,7 @@ export const askRemoval = (
   if (next === undefined)
     return `No review agent has the name ${name}. There are: ${agents.map((agent) => agent.name).join(", ")}.`;
 
-  if (next.file !== undefined) return inFile(next.file);
+  if (next.file !== undefined) return inFile(next);
 
   if (next.id === VERIFIER_ID)
     return `${next.name} cannot be deleted. Give enabled false to turn it off.`;
@@ -716,7 +716,13 @@ export interface Now {
 const describeReviewer = (agent: ReviewAgent) =>
   [
     `- ${agent.name} (${agent.enabled ? "on" : "off"})`,
-    ...(agent.file === undefined ? [] : [`from the file ${agent.file} in ${agent.repository}`]),
+    ...(agent.file === undefined
+      ? []
+      : [
+          agent.repository === undefined
+            ? `from the file ${agent.file} of an extension`
+            : `from the file ${agent.file} in ${agent.repository}`,
+        ]),
     ...(agent.problem === undefined
       ? []
       : [`THE FILE CANNOT BE USED, so no change merges by itself: ${agent.problem}`]),

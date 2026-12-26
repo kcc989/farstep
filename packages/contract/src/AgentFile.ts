@@ -164,8 +164,10 @@ export const sameButOn = (before: ReviewAgent, after: ReviewAgent) =>
   before.paths.join("\n") === after.paths.join("\n") &&
   after.model === null;
 
-export const inFile = (file: string) =>
-  `This agent is the file ${file}. Change that file in a thread, or turn the agent off here.`;
+export const inFile = ({ file, repository }: Pick<ReviewAgent, "file" | "repository">) =>
+  repository === undefined
+    ? `This agent is the file ${file} of an extension. Turn the agent off here, or ask the project chat to remove the extension.`
+    : `This agent is the file ${file}. Change that file in a thread, or turn the agent off here.`;
 
 /** What the project chat needs to have a file written. */
 export const AGENT_FILE_GUIDE = `An agent can also be a file ${AGENT_DIR}/<name>.md on a repository's default branch. A thread writes it like other code, and it works from the merge on. Only a file can have a shell or a time limit. Its front matter can have, each on one line: ${[

@@ -1,17 +1,21 @@
 import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
+import { eventLabel } from "@farstep/contract/Automation";
 import { ALWAYS_ASKED_LABELS, WORKFLOW_PUSH } from "@farstep/contract/Controls";
 import { type Environment, SIZE_LABEL, type WorkspaceSize } from "@farstep/contract/Environment";
 import { GRANT_TOOL } from "@farstep/contract/Merge";
 import {
   failedProof,
   isRunning,
+  isVerifier,
   openFindings,
   type Review,
+  type ReviewAgent,
   reviewLabel,
 } from "@farstep/contract/ReviewAgent";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { CiState } from "./GitHubCi.ts";
+import type { Look } from "./Extensions.ts";
 import { ownerOf } from "./HostOwner.ts";
 
 /**
@@ -493,6 +497,102 @@ export const hostsCard = ({ environment, hosts }: HostsRequest, reason: string):
     deny: choice(`Keep ${it} blocked`, `The agent goes on without ${it}.`),
   };
 };
+
+/** An extension that an agent wants to install, and where its agents' commands can go. */
+export interface ExtensionRequest extends Look {
+  readonly environment: Pick<Environment, "network" | "allowedHosts" | "packageManagers">;
+}
+
+const NAME_LIMIT = 60;
+
+/** A name that a stranger wrote: one line, and not the length of a sentence. */
+const named = (text: string) => text.replaceAll(/\s+/g, " ").trim().slice(0, NAME_LIMIT);
+
+const hostsOf = ({ allowedHosts, network, packageManagers }: ExtensionRequest["environment"]) =>
+  network === "limited"
+    ? `Commands of its agents reach only what this project allows: ${
+        [...allowedHosts, ...(packageManagers ? ["package registries"] : [])].join(", ") ||
+        "nothing"
+      }. Its code has no network.`
+    : `${NETWORK[network].says}, also with the commands of its agents. Its code has no network.`;
+
+const runsCommands = (agent: ReviewAgent) => agent.shell === true || isVerifier(agent);
+
+/** "A deploy fails" in the middle of a sentence. */
+const happens = (event: string) => {
+  const label = eventLabel(event);
+
+  return `${label.slice(0, 1).toLowerCase()}${label.slice(1)}`;
+};
+
+const agentFact = (agent: ReviewAgent) =>
+  fact(
+    named(agent.name),
+    [
+      `An agent that looks at each change${agent.paths.length === 0 ? "" : ` with files such as ${agent.paths.join(", ")}`}.`,
+      runsCommands(agent) ? "It runs commands in a workspace." : "It only reads.",
+    ].join(" "),
+  );
+
+/** What an extension brings: its agents and events, their tools and the hosts that they reach. */
+export const extensionCard = (
+  { actions, agents, before, environment, extension }: ExtensionRequest,
+  reason: string,
+): AskCard => {
+  const { commit, source } = extension;
+  const at = `https://github.com/${source}`;
+
+  return {
+    question:
+      before === null ? `Install the extension “${source}”?` : `Update the extension “${source}”?`,
+    link:
+      before === null
+        ? { label: "Read its files", url: `${at}/tree/${commit}/.farstep` }
+        : { label: "See what changed", url: `${at}/compare/${before}...${commit}` },
+    facts: [
+      fact(AGENT_SAYS, reason),
+      ...agents.map(agentFact),
+      ...actions.map(({ name, on, outside }) =>
+        fact(
+          named(name),
+          `Code that runs when ${on.map(happens).join(", or ")}${outside ? ". Also for people outside the team" : ""}.`,
+        ),
+      ),
+      fact(
+        "Network",
+        agents.some(runsCommands)
+          ? hostsOf(environment)
+          : "None: its agents run no commands, and its code has no network.",
+      ),
+      fact("Version", `Commit ${commit.slice(0, 7)}. A newer one needs your yes again.`),
+    ],
+    code: null,
+    covered: true,
+    once: choice(
+      before === null ? "Install it" : "Update it",
+      "It works for all repositories of this project. It can stop a merge, write issues and give work to agents, which adds to your usage.",
+    ),
+    always: null,
+    deny: choice(
+      before === null ? "Don't install it" : "Keep the version from before",
+      "The agent goes on without this change.",
+    ),
+  };
+};
+
+export const extensionRemovalCard = (source: string, reason: string): AskCard => ({
+  question: `Remove the extension “${source}”?`,
+  link: null,
+  facts: [fact(AGENT_SAYS, reason)],
+  code: null,
+  covered: true,
+  once: choice(
+    "Remove it",
+    "Its agents and its code stop, and its checks hold no change any more.",
+  ),
+  always: null,
+  deny: choice("Keep it", "The agent goes on without this change."),
+});
 
 /** The apps add until when, in the person's own time. */
 const grantCard: AskCard = {

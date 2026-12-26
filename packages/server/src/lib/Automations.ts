@@ -286,7 +286,11 @@ const eventWords = (event: ProjectEvent) =>
 const TARGETS = { thread: "thread", chat: "chat", author: "same" } as const;
 
 const FROM_FILE =
-  "A file in the repository makes this automation. Change the file, not the automation.";
+  "A file in the repository or in an extension makes this automation. It can be turned off here. To change it, change the file, or remove the extension.";
+
+/** Names what a file's automation is from: a repository of the project, or an extension. */
+export const originOf = ({ extension, repository }: Pick<Automation, "extension" | "repository">) =>
+  (extension === undefined ? (repository ?? "") : `extension:${extension}`).toLowerCase();
 
 export const make = (deps: Deps) => {
   const { kv, now } = deps;
@@ -836,11 +840,11 @@ export const make = (deps: Deps) => {
         return null;
       }),
 
-    /** Make the automations of a repository's file these. One that was there keeps its switch and runs. */
-    ofFile: (repository: string, wanted: ReadonlyArray<Automation>) =>
+    /** Make the automations of one file these (`originOf`). One that was there keeps its switch and runs. */
+    ofFile: (origin: string, wanted: ReadonlyArray<Automation>) =>
       Effect.gen(function* () {
         const before = (yield* list).filter(
-          (item) => item.repository?.toLowerCase() === repository.toLowerCase(),
+          (item) => item.file !== undefined && originOf(item) === origin,
         );
 
         for (const { id } of before) if (!wanted.some((item) => item.id === id)) yield* drop(id);

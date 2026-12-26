@@ -40616,6 +40616,9 @@
                   },
                   "repository": {
                     "type": "string"
+                  },
+                  "extension": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -41424,6 +41427,9 @@
             },
             "repository": {
               "type": "string"
+            },
+            "extension": {
+              "type": "string"
             }
           },
           "required": [
@@ -41857,6 +41863,9 @@
             },
             "repository": {
               "type": "string"
+            },
+            "extension": {
+              "type": "string"
             }
           },
           "required": [
@@ -42175,6 +42184,9 @@
               "type": "string"
             },
             "repository": {
+              "type": "string"
+            },
+            "extension": {
               "type": "string"
             }
           },
