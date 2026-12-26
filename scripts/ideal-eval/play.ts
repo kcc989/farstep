@@ -8,6 +8,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "../../packages/server/src/lib/AgentEdits.ts";
 import { claudeArgs } from "../../packages/server/src/lib/Approvals.ts";
+import { ARTIFACT_PROMPT, ARTIFACTS_SERVER } from "../../packages/server/src/lib/Artifacts.ts";
 import { GOAL_GUIDE } from "../../packages/server/src/lib/Goals.ts";
 import * as Memory from "../../packages/server/src/lib/Memory.ts";
 import { newsText } from "../../packages/server/src/lib/News.ts";
@@ -66,6 +67,8 @@ export interface Result {
   readonly world: World;
   /** The worker's code. */
   readonly dir: string;
+  /** What a worker changed in it, as a diff. */
+  readonly change: string;
   readonly checks: ReadonlyArray<{
     readonly check: Check;
     readonly step: number;
@@ -76,7 +79,7 @@ export interface Result {
 
 const ROOT = join(import.meta.dirname, "../..");
 
-const SERVERS = ["memory", "project"];
+const SERVERS = ["memory", "project", ARTIFACTS_SERVER];
 
 /** As in the adapter (`END_TURN` in adapter/Cli.ts), with a copy of the script. */
 const endTurn = (command: string) =>
@@ -193,6 +196,12 @@ export const envOf = (home: string, port: number, now: number) => ({
   GIT_AUTHOR_EMAIL: "sam@example.com",
   GIT_COMMITTER_NAME: "Sam",
   GIT_COMMITTER_EMAIL: "sam@example.com",
+  // A story about how something looks needs a browser.
+  ...Object.fromEntries(
+    ["NODE_PATH", "PLAYWRIGHT_BROWSERS_PATH"].flatMap((name) =>
+      process.env[name] === undefined ? [] : [[name, process.env[name]]],
+    ),
+  ),
 });
 
 export interface Player {
@@ -234,6 +243,7 @@ const promptOf = (world: World, story: Story, model: string) => {
           text: Memory.renderIndex("Project memory", world.memory.get("MEMORY.md") ?? null),
         },
         { key: "customize", text: AgentEdits.GUIDE },
+        ...(orchestrator ? [] : [{ key: "artifacts", text: ARTIFACT_PROMPT }]),
         // The project chat gets the list ahead of its message (`contextOf`).
         ...(orchestrator
           ? []
@@ -272,7 +282,7 @@ export const play = async (story: Story, player: Player, id: string): Promise<Re
   writeFileSync(join(dir, ".github/workflows/ci.yml"), CI);
   // Outside this repository, whose package.json would make the script an ES module.
   cpSync(join(ROOT, "packages/server/workspace/bin/end-turn"), join(bin, "end-turn"));
-  story.code?.(dir);
+  await story.code?.(dir);
 
   const world = openWorld(story);
 
@@ -683,5 +693,9 @@ export const play = async (story: Story, player: Player, id: string): Promise<Re
     await server.stop(true);
   }
 
-  return { turns, world, dir, checks, usd };
+  const change = orchestrator
+    ? ""
+    : Bun.spawnSync(["sh", "-c", "git add -AN && git diff start"], { cwd: dir }).stdout.toString();
+
+  return { turns, world, dir, change, checks, usd };
 };

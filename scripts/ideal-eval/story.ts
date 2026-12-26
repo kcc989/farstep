@@ -60,7 +60,7 @@ export interface Story extends Setup {
   /** Default: the project chat. */
   readonly kind?: "worker";
   /** Changes the worker's code before the start. */
-  readonly code?: (dir: string) => void;
+  readonly code?: (dir: string) => void | Promise<void>;
   /** Changes its git repository after that: `main`, and the branch `work` that it is on. */
   readonly prepare?: (dir: string) => void;
   readonly steps: ReadonlyArray<Step>;
