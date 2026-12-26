@@ -11,12 +11,15 @@ import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { Extension } from "./Extensions.ts";
+import type { Host } from "./GitHost.ts";
 import type * as Kv from "./Kv.ts";
 
 /**
  * The agents that the files in `.farstep/agents` of a project's repositories make. The files are
  * read from the default branch only: a change must not write the check that it has to pass. The CI
- * file is read with them, for its actions on events (EventActions.ts).
+ * file is read with them, for its actions on events (EventActions.ts). An installed extension has
+ * the same files, at the commit that the owner said yes to (Extensions.ts).
  */
 
 export const AgentText = Schema.Struct({
@@ -88,9 +91,27 @@ export const readAll = <E, R>(
     });
   });
 
+/** The same for a repository on a Git host, at a branch or a commit. */
+export const readFrom = (
+  host: Pick<Host, "folder" | "text">,
+  slug: string,
+  ref: string,
+  known: ReadonlyArray<AgentText>,
+) =>
+  readAll(
+    Effect.forEach(
+      [AGENT_DIR, CI_FILE.slice(0, CI_FILE.lastIndexOf("/"))],
+      (path) => host.folder(slug, ref, path),
+      { concurrency: 2 },
+    ).pipe(Effect.map((folders) => folders.flat())),
+    ({ path }) => host.text(slug, ref, path),
+    known,
+  );
+
 export interface Deps {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put">;
   readonly repositories: Effect.Effect<ReadonlyArray<Repository>, never, RuntimeContext>;
+  readonly extensions: Effect.Effect<ReadonlyArray<Extension>, never, RuntimeContext>;
   /** The files as they are now. `known` need not be read again. Null: they cannot be read now. */
   readonly read: (
     repository: Repository,
@@ -98,7 +119,27 @@ export interface Deps {
   ) => Effect.Effect<ReadonlyArray<AgentText> | null, never, RuntimeContext>;
 }
 
-export const make = ({ kv, read, repositories }: Deps) => {
+/** The CI file of a repository or of an extension; `file` is null when it has none. */
+export interface CodeFile {
+  readonly repository: Repository | null;
+  readonly extension: string | null;
+  readonly file: AgentText | null;
+}
+
+const codeIn = (texts: ReadonlyArray<AgentText>) =>
+  texts.find(({ path }) => path === CI_FILE) ?? null;
+
+/** The agents of an extension. They look at the changes of every repository. */
+export const agentsOf = ({ files, source }: Extension) =>
+  files
+    .filter(({ path }) => isAgentFile(path))
+    .map(({ path, text }): ReviewAgent => {
+      const { repository: _, ...agent } = agentOfFile(`extension:${source}`, path, text);
+
+      return { ...agent, file: `${source}/${path}` };
+    });
+
+export const make = ({ extensions, kv, read, repositories }: Deps) => {
   const readAt = new Map<string, number>();
 
   const textsOf = (slug: string) =>
@@ -130,15 +171,34 @@ export const make = ({ kv, read, repositories }: Deps) => {
       ),
     );
 
-    return all.flat();
+    const added = (yield* extensions).flatMap(agentsOf);
+
+    return [
+      ...all.flat(),
+      ...added.map((agent) => ({ ...agent, enabled: !isOff.includes(agent.id) })),
+    ];
   });
 
   return {
     list,
 
-    /** The CI file of a repository as it was read last; null: it has none. */
-    code: (slug: string) =>
-      textsOf(slug).pipe(Effect.map((texts) => texts.find(({ path }) => path === CI_FILE) ?? null)),
+    /** The CI files as they were read last. */
+    codes: Effect.gen(function* () {
+      const own = yield* Effect.forEach(yield* repositories, (repository) =>
+        textsOf(repository.slug).pipe(
+          Effect.map((texts): CodeFile => ({ repository, extension: null, file: codeIn(texts) })),
+        ),
+      );
+
+      return [
+        ...own,
+        ...(yield* extensions).map(({ files, source }): CodeFile => ({
+          repository: null,
+          extension: source,
+          file: codeIn(files),
+        })),
+      ];
+    }),
 
     /**
      * Read the files again, at most once a minute. When a host does not answer, the files from

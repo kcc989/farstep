@@ -6,7 +6,6 @@ import {
 } from "@farstep/contract/Automation";
 import { CI_FILE, type Check } from "@farstep/contract/Checks";
 import { AutomationId, type ThreadId } from "@farstep/contract/Ids";
-import type { Repository } from "@farstep/contract/Project";
 import { changesOf, type ThreadChange, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
@@ -20,7 +19,9 @@ import {
   type RunAnswer,
 } from "./ActionCalls.ts";
 import type { RunRequest } from "./ActionCalls.ts";
-import type { AgentFiles } from "./AgentFiles.ts";
+import type { AgentFiles, CodeFile } from "./AgentFiles.ts";
+import { originOf } from "./Automations.ts";
+import { ACTIONS_LIMIT } from "./Extensions.ts";
 import type * as Kv from "./Kv.ts";
 
 /**
@@ -30,8 +31,6 @@ import type * as Kv from "./Kv.ts";
  *
  * A check only makes a merge stricter: a passed one says nothing, a failed or pending one holds it.
  */
-
-export const ACTIONS_LIMIT = 20;
 
 const NAME_LIMIT = 60;
 const TEXT_LIMIT = 4000;
@@ -67,8 +66,7 @@ export const ActionChecks = Schema.Array(ActionCheck);
 export interface Deps {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
   readonly now: () => number;
-  readonly repositories: Effect.Effect<ReadonlyArray<Repository>, never, RuntimeContext>;
-  readonly files: Pick<AgentFiles, "refresh" | "code">;
+  readonly files: Pick<AgentFiles, "refresh" | "codes">;
   readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   /** The events that the code listens to. Null: it cannot be asked now. */
   readonly read: (source: string) => Effect.Effect<ListAnswer | null, never, RuntimeContext>;
@@ -77,7 +75,7 @@ export interface Deps {
     readonly list: Effect.Effect<ReadonlyArray<Automation>, never, RuntimeContext>;
     /** Make the automations of one file these, and keep what the owner turned off. */
     readonly ofFile: (
-      repository: string,
+      origin: string,
       wanted: ReadonlyArray<Automation>,
     ) => Effect.Effect<void, never, RuntimeContext>;
     /** Run one for a commit that no event told it of. */
@@ -110,7 +108,22 @@ const openChange = (thread: ThreadSummary, repository: string) =>
 
 const doneKey = (line: string, action: string) => `action-done:${line}:${action}`;
 const checksKey = (line: string) => `action-check:${line}:`;
-const syncedKey = (slug: string) => `action-file:${slug.toLowerCase()}`;
+const syncedKey = (origin: string) => `action-file:${origin}`;
+
+const originOfCode = ({ extension, repository }: CodeFile) =>
+  originOf(extension === null ? { repository: repository?.slug ?? "" } : { extension });
+
+/** Where the owner finds the file. */
+const fileOf = ({ extension }: CodeFile) =>
+  extension === null ? CI_FILE : `${extension}/${CI_FILE}`;
+
+/** Two files can have an action of the same name, and each has checks of its own. */
+const nameOf = ({ extension, title }: Automation) =>
+  extension === undefined ? title : `${title} (${extension})`;
+
+/** The repository that an event is about, for the code of one automation. */
+const aboutOf = (automation: Automation, event: Pick<ProjectEvent, "facts">) =>
+  automation.repository ?? event.facts["repository"] ?? "";
 
 const STATE = { pending: "pending", passed: "success", failed: "failure" } as const;
 
@@ -118,20 +131,34 @@ export const make = (deps: Deps) => {
   const { kv } = deps;
   const askedAt = new Map<string, number>();
 
-  const problemOf = (repository: string) =>
-    kv
-      .get(Synced, syncedKey(repository))
-      .pipe(Effect.map((found) => Option.getOrNull(found)?.problem ?? null));
+  /** The files whose code hears of a repository, with what is wrong with each. */
+  const problemsOn = (repository: string) =>
+    Effect.gen(function* () {
+      const codes = (yield* deps.files.codes).filter(
+        (code) => code.repository === null || same(code.repository.slug, repository),
+      );
+
+      const all = yield* Effect.forEach(codes, (code) =>
+        kv.get(Synced, syncedKey(originOfCode(code))).pipe(
+          Effect.map((found) => ({
+            file: fileOf(code),
+            problem: Option.getOrNull(found)?.problem ?? null,
+          })),
+        ),
+      );
+
+      return all.filter(({ problem }) => problem !== null);
+    });
 
   const automationsOf = (
-    repository: Repository,
+    code: CodeFile,
     actions: ListAnswer["actions"],
   ): ReadonlyArray<Automation> =>
     actions.flatMap(({ name, on, outside }) =>
       on.map((event): Automation => ({
-        id: AutomationId.make(`code:${repository.slug.toLowerCase()}:${name}:${event}`),
+        id: AutomationId.make(`code:${originOfCode(code)}:${name}:${event}`),
         title: name,
-        prompt: `The action "${name}" of ${CI_FILE} in ${repository.slug}.`,
+        prompt: `The action "${name}" of ${fileOf(code)}${code.repository === null ? "" : ` in ${code.repository.slug}`}.`,
         on: Trigger.cases.Event.make({
           event,
           where: outside ? [{ fact: "from", like: "*" }] : [],
@@ -145,8 +172,9 @@ export const make = (deps: Deps) => {
         lastRunAt: null,
         lastThreadId: null,
         lastError: null,
-        file: CI_FILE,
-        repository: repository.slug,
+        file: fileOf(code),
+        ...(code.repository === null ? undefined : { repository: code.repository.slug }),
+        ...(code.extension === null ? undefined : { extension: code.extension }),
       })),
     );
 
@@ -154,9 +182,23 @@ export const make = (deps: Deps) => {
   const refresh = Effect.gen(function* () {
     yield* deps.files.refresh;
 
-    for (const repository of yield* deps.repositories) {
-      const file = yield* deps.files.code(repository.slug);
-      const before = Option.getOrNull(yield* kv.get(Synced, syncedKey(repository.slug)));
+    const codes = yield* deps.files.codes;
+    const origins = new Set(codes.map(originOfCode));
+
+    // The repository left the project, or the extension was removed.
+    for (const automation of yield* deps.automations.list) {
+      const origin = originOf(automation);
+
+      if (automation.file === undefined || origins.has(origin)) continue;
+
+      yield* deps.automations.ofFile(origin, []);
+      yield* kv.remove(syncedKey(origin));
+    }
+
+    for (const code of codes) {
+      const { file } = code;
+      const origin = originOfCode(code);
+      const before = Option.getOrNull(yield* kv.get(Synced, syncedKey(origin)));
       const hash = file?.hash ?? "";
 
       if (hash === (before?.hash ?? "")) continue;
@@ -178,9 +220,9 @@ export const make = (deps: Deps) => {
 
       // One wrong letter must not take the checks of the file away.
       if (problem === null)
-        yield* deps.automations.ofFile(repository.slug, automationsOf(repository, answer.actions));
+        yield* deps.automations.ofFile(origin, automationsOf(code, answer.actions));
 
-      yield* kv.put(Synced, syncedKey(repository.slug), { hash, problem });
+      yield* kv.put(Synced, syncedKey(origin), { hash, problem });
     }
   });
 
@@ -189,7 +231,9 @@ export const make = (deps: Deps) => {
       Effect.map((all) =>
         all.filter(
           (item) =>
-            item.enabled && item.repository !== undefined && same(item.repository, repository),
+            item.enabled &&
+            (item.extension !== undefined ||
+              (item.repository !== undefined && same(item.repository, repository))),
         ),
       ),
     );
@@ -197,15 +241,15 @@ export const make = (deps: Deps) => {
   /** All that the code says about an open change now, with what still has to run. */
   const checksOn = (thread: ThreadSummary, change: ThreadChange) =>
     Effect.gen(function* () {
-      const problem = yield* problemOf(change.repository);
       const on = yield* actionsOn(change.repository);
       const line = lineOf(change);
-      const names = new Set(on.map(({ title }) => title));
+      const names = new Set(on.map(nameOf));
 
-      const out: Array<ActionCheck> =
-        problem === null
-          ? []
-          : [{ name: CI_FILE, state: "failure", text: `${CI_FILE} cannot be used: ${problem}` }];
+      const out = (yield* problemsOn(change.repository)).map(({ file, problem }): ActionCheck => ({
+        name: file,
+        state: "failure",
+        text: `${file} cannot be used: ${problem}`,
+      }));
 
       for (const [, check] of yield* kv.list(StoredCheck, checksKey(line)))
         if (names.has(check.action))
@@ -213,7 +257,7 @@ export const make = (deps: Deps) => {
 
       for (const name of names) {
         const listens = on.filter(
-          (item) => item.title === name && FOR_COMMITS.includes(eventOf(item)),
+          (item) => nameOf(item) === name && FOR_COMMITS.includes(eventOf(item)),
         );
 
         const [first] = listens;
@@ -246,9 +290,10 @@ export const make = (deps: Deps) => {
     call: Extract<Call, { _tag: "Check" }>,
   ) =>
     Effect.gen(function* () {
-      const repository = automation.repository ?? "";
       const thread = (yield* deps.threads).find(({ id }) => id === event.threadId);
-      const change = thread === undefined ? undefined : openChange(thread, repository);
+
+      const change =
+        thread === undefined ? undefined : openChange(thread, aboutOf(automation, event));
 
       if (change === undefined) return "Only an open change of a thread can have a check.";
 
@@ -261,9 +306,11 @@ export const make = (deps: Deps) => {
 
       if (name === "") return "A check needs a name.";
 
-      yield* kv.put(StoredCheck, `${checksKey(lineOf(change))}${automation.title}:${name}`, {
-        action: automation.title,
-        name,
+      const { extension } = automation;
+
+      yield* kv.put(StoredCheck, `${checksKey(lineOf(change))}${nameOf(automation)}:${name}`, {
+        action: nameOf(automation),
+        name: extension === undefined ? name : `${name} (${extension})`,
         state: call.state,
         text: (call.text ?? "").slice(0, TEXT_LIMIT),
       });
@@ -287,16 +334,22 @@ export const make = (deps: Deps) => {
     /** Run the code of one automation. Null: this commit had its run already. */
     run: (automation: Automation, event: ProjectEvent) =>
       Effect.gen(function* () {
-        const slug = automation.repository ?? "";
-        const repository = (yield* deps.repositories).find((item) => same(item.slug, slug));
-        const file = yield* deps.files.code(slug);
+        const slug = aboutOf(automation, event);
+        const codes = yield* deps.files.codes;
+        const origin = originOf(automation);
+        const file = codes.find((code) => originOfCode(code) === origin)?.file ?? null;
 
-        if (repository === undefined || file === null || file.text === null) return null;
+        const repository =
+          codes.find((code) => same(code.repository?.slug ?? "", slug))?.repository ?? null;
+
+        // The code of an extension also hears of what is about no repository.
+        if (file === null || file.text === null || (repository === null && slug !== ""))
+          return null;
 
         const thread = (yield* deps.threads).find(({ id }) => id === event.threadId);
         const change = thread === undefined ? undefined : openChange(thread, slug);
         const forCommit = FOR_COMMITS.includes(event.name) && change !== undefined;
-        const key = forCommit ? doneKey(lineOf(change), automation.title) : "";
+        const key = forCommit ? doneKey(lineOf(change), nameOf(automation)) : "";
 
         if (forCommit) {
           const done = Option.getOrNull(yield* kv.get(Done, key));
@@ -314,8 +367,8 @@ export const make = (deps: Deps) => {
             url: event.url,
             thread: event.threadId,
             facts: event.facts,
-            repository: repository.slug,
-            defaultBranch: repository.defaultBranch,
+            repository: repository?.slug ?? "",
+            defaultBranch: repository?.defaultBranch ?? "",
           },
         });
 
@@ -340,14 +393,14 @@ export const make = (deps: Deps) => {
         const thread = (yield* deps.threads).find(({ id }) => id === event.threadId);
 
         const change =
-          thread === undefined ? undefined : openChange(thread, automation.repository ?? "");
+          thread === undefined ? undefined : openChange(thread, aboutOf(automation, event));
 
         if (thread === undefined || change === undefined) return;
 
         const commit = event.facts["commit"] ?? "";
 
         if (FOR_COMMITS.includes(event.name))
-          yield* kv.put(Done, doneKey(lineOf(change), automation.title), {
+          yield* kv.put(Done, doneKey(lineOf(change), nameOf(automation)), {
             sha: commit || (change.head ?? ""),
             error,
           });

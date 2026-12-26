@@ -39,9 +39,17 @@ import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { deploysCard, type HostsRequest, hostsCard, settingsCard } from "./ApprovalCards.ts";
+import {
+  deploysCard,
+  extensionCard,
+  extensionRemovalCard,
+  type HostsRequest,
+  hostsCard,
+  settingsCard,
+} from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { fail, ok, tool } from "./ChangeTools.ts";
+import { type Extension, EXTENSIONS_GUIDE, isSame, type Look, sourceOf } from "./Extensions.ts";
 import { missingOf, type Place } from "./PreviewTools.ts";
 import * as ProjectRules from "./ProjectRules.ts";
 import { localTime, type Wanted } from "./SettingWords.ts";
@@ -69,6 +77,21 @@ export interface Deps {
   readonly automations: Effect.Effect<ReadonlyArray<Automation>, never, RuntimeContext>;
   /** Where people send feedback about the product. Null: nowhere now. */
   readonly feedbackAddress: Effect.Effect<string | null, never, RuntimeContext>;
+  /** What is installed. */
+  readonly extensions: Effect.Effect<
+    ReadonlyArray<Pick<Extension, "source" | "commit">>,
+    never,
+    RuntimeContext
+  >;
+  /** A string is why it cannot be installed. */
+  readonly lookAtExtension: (
+    source: string,
+    ref: string | null,
+  ) => Effect.Effect<Look | string, never, RuntimeContext>;
+  readonly installExtension: (
+    extension: Extension,
+  ) => Effect.Effect<unknown, never, RuntimeContext>;
+  readonly removeExtension: (source: string) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Null: no such automation. A string is why not. */
   readonly saveAutomation: (
     id: AutomationId | null,
@@ -205,6 +228,10 @@ export const NETWORK_TOOL = "network_request";
 const HOSTS_LIMIT = 5;
 
 const REASON_LIMIT = 300;
+
+export const INSTALL_TOOL = "extension_install";
+
+export const UNINSTALL_TOOL = "extension_remove";
 
 export const REACT_TOOL = "react";
 
@@ -389,7 +416,7 @@ export const CHAT_TOOLS = [
 export const PROJECT_TOOLS = [
   tool(
     "settings_read",
-    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, how to run the app, whether its memory learns from threads, the default models and reasoning level, whether it deploys to the connected Cloudflare account, the address where people send feedback on the product, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
+    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, the installed extensions, how to run the app, whether its memory learns from threads, the default models and reasoning level, whether it deploys to the connected Cloudflare account, the address where people send feedback on the product, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
     {},
     [],
     true,
@@ -448,6 +475,34 @@ export const PROJECT_TOOLS = [
     false,
   ),
   tool(
+    INSTALL_TOOL,
+    "Install an extension in the project, or take a newer version of one: a repository on GitHub with agents and code on events, which then run for all repositories of the project. The owner gets a card with what it brings. Call it when the owner asked for it or agreed to it. Do not ask in words first.",
+    {
+      source: { type: "string", description: "owner/name on GitHub, or its address." },
+      ref: {
+        type: "string",
+        description:
+          "A branch, tag or commit. Without it, the newest commit of the default branch.",
+      },
+      reason: {
+        type: "string",
+        description: `For the owner: what gets better with it. One or two plain sentences, at most ${REASON_LIMIT} characters.`,
+      },
+    },
+    ["source", "reason"],
+    false,
+  ),
+  tool(
+    UNINSTALL_TOOL,
+    "Remove an installed extension with its agents and its code, when the owner asks for it or agreed. Their clear words in the chat are enough, and only when these are not clear do they get a card.",
+    {
+      source: { type: "string", description: "owner/name, as settings_read shows it." },
+      reason: text,
+    },
+    ["source", "reason"],
+    false,
+  ),
+  tool(
     "secret_request",
     "Ask the owner to add a secret to the environment. You never see its value: Farstep puts it on requests to its host.",
     {
@@ -503,6 +558,8 @@ export const Args = Schema.Struct({
   learnFromThreads: Schema.optional(Schema.Boolean),
   defaults: Schema.optional(ProjectRules.DefaultsArgs),
   name: Schema.optional(Schema.String),
+  source: Schema.optional(Schema.String),
+  ref: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
   hosts: Schema.optional(Schema.Array(Schema.String)),
   reason: Schema.optional(Schema.String),
@@ -615,7 +672,7 @@ const draftOf = (deps: Deps, args: Args, now: Automation | null, zone: string) =
   });
 
 const automationLine = (automation: Automation) =>
-  `"${automation.title}": ${describeTrigger(automation.on)}. ${automation.feedback === true ? "Take it as feedback" : TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}${automation.file === undefined ? "" : `, the code in ${automation.file} of ${automation.repository ?? ""}`}`;
+  `"${automation.title}": ${describeTrigger(automation.on)}. ${automation.feedback === true ? "Take it as feedback" : TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}${automation.file === undefined ? "" : `, the code in ${automation.file}${automation.repository === undefined ? "" : ` of ${automation.repository}`}`}`;
 
 const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
@@ -722,6 +779,16 @@ const readSettings = (deps: Deps) =>
       ...(grantHolds(grant, Date.now()) ? [ProjectRules.grantText(grant)] : []),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
+
+    const installed = yield* deps.extensions;
+
+    about.push(
+      [
+        EXTENSIONS_GUIDE,
+        ...installed.map(({ commit, source }) => `- ${source} at ${commit}`),
+        ...(installed.length === 0 ? ["None is installed."] : []),
+      ].join("\n"),
+    );
 
     const feedback = yield* deps.feedbackAddress;
 
@@ -1126,6 +1193,75 @@ const requestHosts = (deps: Deps, args: Args) =>
     return ok(`Allowed now, also for a workspace that runs: ${blocked.join(", ")}.`);
   });
 
+const installExtension = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const source = sourceOf(args.source ?? "");
+    const reason = reasonOf(args);
+
+    if (source === null) return fail("Give the source as owner/name of a repository on GitHub.");
+
+    if (reason === null) return fail(REASON_WANTED);
+
+    const look = yield* deps.lookAtExtension(source, args.ref?.trim() || null);
+
+    if (Schema.is(Schema.String)(look)) return fail(`Not installed. ${look}`);
+
+    const { before, extension } = look;
+
+    if (before === extension.commit)
+      return ok(`${extension.source} is installed at this commit already.`);
+
+    // The commit is what the yes is for: a newer one is another question.
+    const verdict = yield* deps.approve(
+      INSTALL_TOOL,
+      JSON.stringify({ source: extension.source, commit: extension.commit }),
+      extensionCard({ ...look, environment: (yield* deps.environment) ?? DEFAULT_POLICY }, reason),
+    );
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.installExtension(extension);
+
+    return ok(
+      `Installed ${extension.source} at ${extension.commit}. It works from now on. Its agents: ${look.agents.map(({ name }) => name).join(", ") || "none"}. Its actions: ${look.actions.map(({ name }) => name).join(", ") || "none"}.`,
+    );
+  });
+
+const removeExtension = (deps: Deps, args: Args) =>
+  Effect.gen(function* () {
+    const installed = yield* deps.extensions;
+    const wanted = sourceOf(args.source ?? "") ?? "";
+    const found = installed.find(({ source }) => isSame(source, wanted));
+    const reason = reasonOf(args);
+
+    if (found === undefined)
+      return fail(
+        `This extension is not installed. There are: ${installed.map(({ source }) => source).join(", ") || "none"}.`,
+      );
+
+    if (reason === null) return fail(REASON_WANTED);
+
+    const { source } = found;
+
+    const verdict = yield* agreed(
+      deps,
+      UNINSTALL_TOOL,
+      JSON.stringify({ source }),
+      {
+        what: "An extension whose agents and code run in the project. Without it, its checks hold no change any more",
+        before: { extension: source, installed: true },
+        after: { extension: source, installed: false },
+      },
+      extensionRemovalCard(source, reason),
+    );
+
+    if (!verdict.ok) return fail(verdict.message);
+
+    yield* deps.removeExtension(source);
+
+    return ok(`Removed ${source}.`);
+  });
+
 type GrantedTime = Pick<MergeGrant, "until" | "allPaths">;
 
 /** What the owner's words must ask for, for a grant with no card (also scripts/merge-eval.ts). */
@@ -1288,6 +1424,12 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
       case NETWORK_TOOL:
         return yield* requestHosts(deps, args);
+
+      case INSTALL_TOOL:
+        return yield* installExtension(deps, args);
+
+      case UNINSTALL_TOOL:
+        return yield* removeExtension(deps, args);
 
       case "secret_request":
         return yield* requestSecret(deps, args);

@@ -1875,6 +1875,41 @@ addAsking("thr_network", "Import the old invoices", "Import last year's invoices
   ),
 });
 
+const EXTENSION = {
+  source: "acme/release-checks",
+  commit: "7c1e0b52d9a84f63b0c5e2a917d3f68405be9a21",
+};
+
+// Only on request: one more thread that waits moves the others out of the scripts' view.
+if (process.env["FARSTEP_DEV_EXTENSION"] === "1")
+  addAsking("thr_extension", "Install the release checks", "Install acme/release-checks.", {
+    tool: "mcp__project__extension_install",
+    input: JSON.stringify(EXTENSION),
+    card: ApprovalCards.extensionCard(
+      {
+        extension: { ...EXTENSION, files: [] },
+        agents: [
+          [
+            "accessibility",
+            "---\nname: Accessibility\npaths: [web/**]\ntools: [read, shell]\n---\nUse it.",
+          ],
+          ["wording", "---\nname: Wording\n---\nRead each text."],
+        ].map(([name = "", text = ""]) => agentOfFile("", `.farstep/agents/${name}.md`, text)),
+        actions: [
+          { name: "release-note", on: ["change.opened", "change.updated"], outside: false },
+          { name: "tell-the-chat", on: ["deploy.failed"], outside: false },
+        ],
+        before: null,
+        environment: {
+          network: "limited",
+          packageManagers: true,
+          allowedHosts: ["api.stripe.com"],
+        },
+      },
+      "It checks that each change has a release note and that the pages work with a keyboard and a screen reader.",
+    ),
+  });
+
 const SETUP = {
   setupScript:
     '#!/bin/bash\n# Tools that this repository needs and the workspace image does not have.\ncd "$(git rev-parse --show-toplevel)" || exit 1\n\njs() {\n  npm i -g --no-audit --no-fund bun &&\n    bun install --frozen-lockfile\n}\n\nsound() {\n  apt-get update &&\n    apt-get install -y libasound2-dev pkg-config\n}\n\njs &\nsound &\nwait\n',

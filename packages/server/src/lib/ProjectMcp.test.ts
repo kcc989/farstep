@@ -292,6 +292,17 @@ const setup = (
     },
     owner: {
       feedbackAddress: Effect.succeed(null),
+      extensions: Effect.succeed([]),
+      lookAtExtension: (source, ref) =>
+        Effect.succeed({
+          extension: { source, commit: ref ?? "c1", files: [] },
+          agents: [],
+          actions: [{ name: "size", on: ["change.opened"], outside: false }],
+          before: null,
+        }),
+      installExtension: ({ commit, source }) =>
+        Effect.sync(() => void acts.push(`install ${source} ${commit}`)),
+      removeExtension: () => unused,
       now: () => 0,
       remind: () => unused,
       said: () => Effect.succeed(words),
@@ -687,6 +698,25 @@ it("asks once for all blocked hosts, and opens them only after a yes", async () 
   await call("network_request", { hosts });
   await call("network_request", { hosts: ["github.com"], reason: "yes" });
   expect(acts).toHaveLength(3);
+});
+
+it("installs an extension only after a yes to its commit", async () => {
+  const { acts, call } = setup({ threadId: "thr_a", kind: "orchestrator" });
+  const source = "https://github.com/acme/limits.git";
+  const input = '{"source":"acme/limits","commit":"c1"}';
+
+  await call("extension_install", { source, reason: "It holds large changes." });
+  await call("extension_install", { source: "https://acme.dev/limits", reason: "yes" });
+  expect(acts).toEqual([`ask ${input}`]);
+
+  await call("extension_install", { source, reason: "Now with a yes." });
+  await call("extension_install", { source, ref: "c2", reason: "A newer one." });
+
+  expect(acts.slice(1)).toEqual([
+    `ask ${input}`,
+    "install acme/limits c1",
+    'ask {"source":"acme/limits","commit":"c2"}',
+  ]);
 });
 
 it("saves a merge rule, a merge method and a reviewer only after a yes", async () => {

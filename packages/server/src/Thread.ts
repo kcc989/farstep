@@ -138,10 +138,9 @@ import { allAfter } from "./lib/Replay.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
-import { AGENT_DIR } from "@farstep/contract/AgentFile";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
-import { CI_FILE, CheckSummary } from "@farstep/contract/Checks";
+import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
@@ -152,6 +151,7 @@ import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as EventActions from "./lib/EventActions.ts";
+import * as Extensions from "./lib/Extensions.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
@@ -8971,23 +8971,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               );
             }
 
-            const host = hostOf("system", repo);
-
-            return yield* AgentFiles.readAll(
-              Effect.all(
-                [AGENT_DIR, CI_FILE.slice(0, CI_FILE.lastIndexOf("/"))].map((path) =>
-                  host.folder(repo.slug, "HEAD", path),
-                ),
-                { concurrency: 2 },
-              ).pipe(Effect.map((folders) => folders.flat())),
-              ({ path }) => host.text(repo.slug, "HEAD", path),
-              known,
-            );
+            return yield* AgentFiles.readFrom(hostOf("system", repo), repo.slug, "HEAD", known);
           }).pipe(
             Effect.timeout("20 seconds"),
             Effect.catchCause((cause) =>
               Effect.as(Effect.logWarning(`agent files of ${repo.slug} not read`, cause), null),
             ),
+          ),
+
+        /** The files of an extension at one commit (Extensions.ts). A string is why they cannot be read. */
+        extensionFiles: (source: string, ref: string | null) =>
+          Effect.gen(function* () {
+            const call = callAs("system", GITHUB);
+            const repositories = (yield* meta).context?.repositories ?? [];
+            const at = yield* Extensions.locate(call, source, ref, repositories);
+            const host = GitServers.hostOf(GITHUB, call);
+
+            return {
+              ...at,
+              files: yield* AgentFiles.readFrom(host, at.source, at.commit, []),
+            };
+          }).pipe(
+            Effect.timeout("20 seconds"),
+            Effect.catchTags({
+              HostRefused: ({ message }) => Effect.succeed(message),
+              TimeoutError: () => Effect.succeed("GitHub did not answer in time."),
+            }),
           ),
 
         /** The text of a file on the default branch of a GitHub repository; null: it cannot be read. */

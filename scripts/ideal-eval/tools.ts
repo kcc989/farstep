@@ -78,6 +78,10 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
   now: () => world.now,
   timeZone: Effect.succeed(ZONE),
   feedbackAddress: Effect.succeed(null),
+  extensions: Effect.succeed([]),
+  lookAtExtension: () => Effect.succeed("GitHub answered 404: Not Found"),
+  installExtension: () => Effect.void,
+  removeExtension: () => Effect.void,
   remind: (minutes, note) =>
     Effect.sync(() => {
       if (minutes < 5 || minutes > 43_200) return "Give 5 to 43200 minutes.";

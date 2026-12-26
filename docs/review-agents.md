@@ -54,6 +54,7 @@ agents that read are written in this format too. The keys are in the docs for us
   did not give. Only when the Verifier is off does the proof of a file count alone.
 - **Time.** `limitOf` in `lib/ReviewAgents.ts` is for each agent that gives a proof, has a shell or has `minutes`.
 - **An open change** waits for an agent that came with a later merge: `standing` starts it.
+- **From another repository**: [extensions.md](extensions.md).
 - `on` takes only `change.opened` and `change.updated` together. Other events have automations.
 
 ## What the thread's agent knows and can do

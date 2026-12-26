@@ -121,7 +121,8 @@ export const WORKFLOW_PUSH = "mcp__project__workflow_push";
 
 /**
  * Tools the owner is asked about each time, whatever the controls say: a merge, a time to
- * merge without a question, a change of the project's settings, and an address for its network access. There is no "allow in this chat" for them.
+ * merge without a question, a change of the project's settings, an address for its network access,
+ * and an extension. There is no "allow in this chat" for them.
  */
 export const ALWAYS_ASKED_LABELS = new Map([
   [WORKFLOW_PUSH, "Push a change to GitHub workflow files"],
@@ -129,6 +130,8 @@ export const ALWAYS_ASKED_LABELS = new Map([
   ["mcp__project__merge_grant", "Merge finished changes without asking"],
   ["mcp__project__settings_update", "Change the project's settings"],
   ["mcp__project__network_request", "Allow a blocked address"],
+  ["mcp__project__extension_install", "Install an extension"],
+  ["mcp__project__extension_remove", "Remove an extension"],
 ]);
 
 export const ALWAYS_ASKED: ReadonlyArray<string> = [...ALWAYS_ASKED_LABELS.keys()];

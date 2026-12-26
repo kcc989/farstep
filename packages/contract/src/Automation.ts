@@ -217,6 +217,8 @@ export const Automation = Schema.Struct({
   file: Schema.optionalKey(Schema.String),
   /** It hears only of events about this repository, and of those about none. */
   repository: Schema.optionalKey(Schema.String),
+  /** The installed extension that the file is from (`owner/name`). It hears of every repository. */
+  extension: Schema.optionalKey(Schema.String),
 });
 
 export type Automation = typeof Automation.Type;

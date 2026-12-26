@@ -70,6 +70,7 @@ const happened = (
 
 /** What `.farstep/ci.ts` says, and what its code answers. */
 interface CiFile {
+  extensions: ReadonlyArray<string>;
   hash: string;
   listed: ListAnswer;
   answer: RunAnswer | null;
@@ -222,6 +223,7 @@ const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map(
 
   const file: CiFile = {
     hash: "1",
+    extensions: [],
     listed: { actions: [], problem: null },
     answer: { calls: [], problem: null },
   };
@@ -229,10 +231,20 @@ const project = (threads: ReadonlyMap<string, Partial<ThreadSummary>> = new Map(
   const actions: EventActions.EventActions = EventActions.make({
     kv,
     now: () => clock,
-    repositories: Effect.succeed([{ slug: "shop", defaultBranch: "main" }]),
     files: {
       refresh: Effect.void,
-      code: () => Effect.succeed({ path: CI_FILE, hash: file.hash, text: "code" }),
+      codes: Effect.sync(() => [
+        {
+          repository: { slug: "shop", defaultBranch: "main" },
+          extension: null,
+          file: { path: CI_FILE, hash: file.hash, text: "code" },
+        },
+        ...file.extensions.map((extension) => ({
+          repository: null,
+          extension,
+          file: { path: CI_FILE, hash: "1", text: "more" },
+        })),
+      ]),
     },
     threads: Effect.sync(() => [...threads].map(([id, over]) => summaryOf(id, over))),
     read: () => Effect.sync(() => file.listed),
@@ -510,6 +522,22 @@ describe("automations", () => {
         await run(actions.checks("shop", "b")),
       ).state,
     ).toBe("none");
+
+    // An extension has a check of its own, also with the same names, and none after it is removed.
+    file.extensions = ["acme/limits"];
+    file.answer = {
+      calls: [Call.cases.Check.make({ name: "Size", state: "failed", text: "Not so." })],
+      problem: null,
+    };
+    expect((await standing()).running).toBe(true);
+    await work();
+    expect((await standing()).problem).toContain("Not so.");
+    expect((await run(actions.checks("shop", "b"))).map(({ name }) => name).toSorted()).toEqual([
+      "Size",
+      "Size (acme/limits)",
+    ]);
+    file.extensions = [];
+    expect(await standing()).toEqual({ running: false, problem: null });
 
     // Another repository's event is not for this file, and an agent cannot change what the file says.
     await emit(happened("issue.opened", "1", { facts: { repository: "site" } }));
