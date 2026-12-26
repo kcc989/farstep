@@ -54,6 +54,8 @@ pub struct Panel {
     pub open: Option<String>,
     /// The page was opened from the Context tab, so it needs no tab of its own.
     pub listed: bool,
+    /// The page beside a chat has the place of all chats.
+    pub full: bool,
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
@@ -607,6 +609,29 @@ pub fn show_listed(s: &mut State, artifact_id: String) {
     crate::review::close(s);
     s.page.open = Some(artifact_id);
     s.page.listed = true;
+    s.page.full = false;
+}
+
+/// The page that has the place of all chats. The diff and the browser stand over it.
+pub fn in_full(s: &State) -> Option<&str> {
+    s.page.open.as_deref().filter(|_| s.page.full && s.review.is_none() && s.browser.is_none())
+}
+
+pub fn toggle_full(s: &mut State, tx: &mut Tx) {
+    s.page.full = !s.page.full;
+    // A message box that is no longer on show must not take what the person types.
+    tx.blur();
+}
+
+/// Shows the chats again, whichever side the page belongs to. `true`: a page had their place.
+pub fn leave_full(s: &mut State) -> bool {
+    let mut left = false;
+    for right in [false, true] {
+        let side = s.side(right);
+        left |= in_full(side).is_some();
+        side.page.full = false;
+    }
+    left
 }
 
 /// Reads the page on show again.
@@ -620,6 +645,7 @@ pub fn read_again(s: &mut State) {
 pub fn close(s: &mut State) {
     s.page.open = None;
     s.page.listed = false;
+    s.page.full = false;
 }
 
 /// Asks the thread that made the page to correct it.

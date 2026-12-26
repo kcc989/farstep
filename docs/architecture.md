@@ -729,7 +729,7 @@ Recents and keep them out of the project lists.
 
 An artifact is a self-contained HTML page an agent makes: a report, chart,
 dashboard, calculator or prototype. It belongs to a project, keeps up to 50
-versions, opens in a panel beside the chat, and has its own link
+versions, opens in a panel beside the chat or in full screen in its place, and has its own link
 (`/p/<projectId>/a/<artifactId>`).
 
 - **Making one.** The built-in `artifacts` MCP server (`lib/ArtifactsMcp.ts`), which every

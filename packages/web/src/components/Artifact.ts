@@ -41,6 +41,7 @@ const Message = UiSchema.TaggedEnum({
   ClickedCopy: {},
   Copied: {},
   ClickedClose: {},
+  ClickedFull: {},
   /** Show the page as a tab in the project's side panel, or take the tab away. */
   ClickedTab: { on: Schema.Boolean, title: Schema.String, document: Schema.Boolean },
   ChangedTab: {},
@@ -61,7 +62,11 @@ const Message = UiSchema.TaggedEnum({
   SavedDocument: {},
 });
 
-const Events = UiSchema.TaggedEnum({ Closed: {} });
+const Events = UiSchema.TaggedEnum({
+  Closed: {},
+  /** Show the page in place of the chat, or the chat again. */
+  ToggledFull: {},
+});
 
 type Msg = typeof Message.Type;
 
@@ -305,6 +310,18 @@ const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: bo
     .children(icon(h, "pin", 16));
 };
 
+const fullButton = (h: H, full: boolean) => {
+  const label = full ? "Show the chat again" : "Full screen";
+
+  return h.button
+    .class("icon-button artifact-full", full && "artifact-full-on")
+    .attr("type", "button")
+    .attr("aria-label", label)
+    .attr("title", label)
+    .on("click", Message.ClickedFull())
+    .children(icon(h, full ? "shrink" : "expand", 16));
+};
+
 /** Light or dark when the owner picked one for the app; null follows the system. */
 const pickedTheme = () => {
   const picked = globalThis.document.documentElement.dataset["theme"];
@@ -347,6 +364,8 @@ export const ArtifactPanel = Html.component({
     standalone: Schema.Boolean,
     /** In the side panel as a tab: the tab names it, so its own bar is short. */
     tab: Schema.optional(Schema.Boolean),
+    /** In place of the chat that it was beside. */
+    full: Schema.optional(Schema.Boolean),
     /** Goes up when an agent of the chat beside it changed the page's data. */
     dataRevision: Schema.optional(Schema.Number),
   }),
@@ -429,6 +448,7 @@ export const ArtifactPanel = Html.component({
         ),
       SentFix: ($, { sent }) => $.evolve({ asked: sent ? "sent" : "failed" }),
       ClickedClose: ($) => $.emit(Events.Closed()),
+      ClickedFull: ($) => $.emit(Events.ToggledFull()),
       ClickedTab: ($, { on, title, document }) =>
         $.evolve({ tabFailed: false }).run(
           SetArtifactTab.make({
@@ -552,8 +572,11 @@ export const ArtifactPanel = Html.component({
                       .children(icon(h, "external", 16)),
                 h.props.standalone || h.props.tab === true
                   ? null
+                  : fullButton(h, h.props.full === true),
+                h.props.standalone || h.props.tab === true
+                  ? null
                   : h.button
-                      .class("icon-button")
+                      .class("icon-button artifact-close")
                       .attr("aria-label", "Close")
                       .on("click", Message.ClickedClose())
                       .children(icon(h, "close", 16)),

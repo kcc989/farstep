@@ -326,6 +326,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
   ClosedArtifact: {},
+  ToggledArtifactFull: {},
   /** Null: the only change of the thread, or its branch. */
   OpenedReview: {
     repository: Schema.NullOr(Schema.String),
@@ -4664,7 +4665,14 @@ export const ThreadPageNoDeps = Html.component({
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
     /** The artifact open in the panel beside the chat, or null. */
-    artifact: Schema.NullOr(Schema.Struct({ artifactId: Schema.String, version: Schema.Number })),
+    artifact: Schema.NullOr(
+      Schema.Struct({
+        artifactId: Schema.String,
+        version: Schema.Number,
+        /** In place of the chat, and of another chat beside it. */
+        full: Schema.Boolean,
+      }),
+    ),
     /** The review pane (the branch's diff) is open beside the chat. */
     review: Schema.Boolean,
     reviewOf: Schema.NullOr(Schema.String),
@@ -5470,8 +5478,10 @@ export const ThreadPageNoDeps = Html.component({
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
-      $.evolve({ artifact: { artifactId, version }, review: false }),
+      $.evolve({ artifact: { artifactId, version, full: false }, review: false }),
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
+    ToggledArtifactFull: ($) =>
+      $.evolve({ artifact: (open) => (open === null ? null : { ...open, full: !open.full }) }),
     OpenedReview: ($, { repository, change = null }) =>
       $.evolve({
         review: true,
@@ -5802,6 +5812,7 @@ export const ThreadPageNoDeps = Html.component({
           .class(
             "thread",
             panelShown && model.panelFull && "panel-full",
+            model.artifact?.full === true && "page-full",
             details !== null && (details ? "details-open" : "details-closed"),
             project !== null && !conversation && `project-tint hue-${hueOf(project)}`,
           )
@@ -6304,9 +6315,13 @@ export const ThreadPageNoDeps = Html.component({
                         artifactId: model.artifact.artifactId,
                         version: versionToOpen(value.entries, model.artifact),
                         standalone: false,
+                        full: model.artifact.full,
                         dataRevision: dataChanges(value.entries),
                       },
-                      onEmit: { Closed: () => ThreadPageMessage.ClosedArtifact() },
+                      onEmit: {
+                        Closed: () => ThreadPageMessage.ClosedArtifact(),
+                        ToggledFull: () => ThreadPageMessage.ToggledArtifactFull(),
+                      },
                     })
                   : model.review
                     ? ReviewPanel(h, {

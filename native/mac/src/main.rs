@@ -262,6 +262,12 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
         page::show_now(s, &app::client(), "sync-plan", None);
     }),
+    // The same document in full screen.
+    ("document-full", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        page::show_now(s, &app::client(), "sync-plan", None);
+        s.page.full = true;
+    }),
     ("document-tab", |s| {
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "sync-plan", None);

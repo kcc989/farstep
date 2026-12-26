@@ -378,7 +378,7 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
                 (None, Some(pane), _) => {
                     Some(super::workspace_browser::view(s, p, pane, super::review::width(room, alone)))
                 }
-                (None, None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id)),
+                (None, None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id, None)),
                 (None, None, None) => details.then(|| {
                     let rail = rail(s, p, project, thread);
                     if !over {
@@ -425,7 +425,7 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
                     .as_ref()
                     .map(|pane| super::workspace_browser::view(s, p, pane, super::review::width(room, alone))),
             )
-            .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id))),
+            .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id, None))),
     )
 }
 

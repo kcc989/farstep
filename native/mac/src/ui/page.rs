@@ -13,7 +13,8 @@ use crate::generated::tokens::{self, Palette};
 use crate::page::{self, Asked, Call};
 use crate::theme::{mono, sans};
 
-pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
+/// `full`: the page has the place of all chats, and its title starts this far from the left.
+pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option<f32>) -> El {
     let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let frame = s.page.frame.as_ref();
@@ -26,15 +27,22 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     // A page from the list, or beside a thread, has no tab that says its name.
     let named = !on || in_thread;
     let hint = if in_thread || in_chat { "Close" } else { "All pages" };
-    let back = named.then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
+    let back = (named && full.is_none())
+        .then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
+    // The bar of the project's side panel has this button for all its tabs.
+    let fill = (in_thread || in_chat).then(|| {
+        let (glyph, hint) =
+            if full.is_some() { (&icons::SHRINK, "Show the chat again") } else { (&icons::EXPAND, "Full screen") };
+        icon_button(p, glyph).help(hint).key("page-full").on_press(page::toggle_full)
+    });
     let title = view
         .filter(|_| named)
         .map(|view| label(&view.summary.title, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate());
     let name = view.map(|view| page::tab_name(&view.summary.title)).unwrap_or_default();
     let head = row()
         .w_full()
-        .h(40.0)
-        .pl(if named { 4.0 } else { 12.0 })
+        .h(if full.is_some() { tokens::BAR_HEIGHT } else { 40.0 })
+        .pl(full.unwrap_or(if named { 4.0 } else { 12.0 }))
         .pr(10.0)
         .gap(8.0)
         .items_center()
@@ -50,7 +58,8 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
                 .on_press(move |s: &mut State| {
                     page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
                 })
-        }));
+        }))
+        .children(fill);
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
         Some((_, Some(None))) => wait("This page could not be loaded."),
@@ -65,7 +74,7 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str) -> El {
     col()
         .w(width)
         .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+        .border_sides([0.0, 0.0, 0.0, if full.is_some() { 0.0 } else { 1.0 }], p.line.c())
         .border_layout()
         .child(head)
         .children(frame.and_then(|frame| Some(fault_bar(p, frame.fault.as_deref()?, frame.asked))))
