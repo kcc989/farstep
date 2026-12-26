@@ -29,6 +29,8 @@ struct Look<'a> {
     live: bool,
     /// Code blocks have a copy button; this is what was copied last.
     copied: Option<Option<&'a str>>,
+    /// A person typed it: a line break stays one.
+    typed: bool,
 }
 
 /// A block with the space it wants above and below it. Of two spaces that meet, the larger one
@@ -56,7 +58,8 @@ struct Inline {
 
 impl Inline {
     /// Takes an event that belongs in a line of text; the others come back.
-    fn take<'e>(&mut self, event: Event<'e>, p: &Palette) -> Option<Event<'e>> {
+    fn take<'e>(&mut self, event: Event<'e>, look: Look<'_>) -> Option<Event<'e>> {
+        let p = look.p;
         match event {
             Event::Start(Tag::Strong) => self.bold += 1,
             Event::End(TagEnd::Strong) => self.bold -= 1,
@@ -77,7 +80,7 @@ impl Inline {
             }
             Event::Text(text) => self.push(&text, p, false),
             Event::Code(text) => self.push_code(&text, p),
-            Event::SoftBreak => self.push(" ", p, false),
+            Event::SoftBreak => self.push(if look.typed { "\n" } else { " " }, p, false),
             Event::HardBreak => self.push("\n", p, false),
             Event::InlineHtml(html) => {
                 let line = html.starts_with("<br");
@@ -166,30 +169,36 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
 
 /// `prose` for a message in a chat: its code has a copy button.
 pub fn message_prose(s: &State, markdown: &str, p: &Palette) -> El {
-    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()) })
+    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()), typed: false })
+}
+
+/// `prose` for what a person wrote (`bubble`): in ink, and with the line breaks that they typed.
+pub fn typed_prose(s: &State, markdown: &str, p: &Palette) -> El {
+    let p = &Palette { prose: p.ink, ..*p };
+    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()), typed: true })
 }
 
 /// `prose` for an answer that is still being written (`liveProse`).
 pub fn live_prose(markdown: &str, p: &Palette) -> El {
-    view(&crate::reveal::steady_markdown(markdown), Look { p, size: SIZE, live: true, copied: None })
+    view(&crate::reveal::steady_markdown(markdown), Look { p, size: SIZE, live: true, copied: None, typed: false })
 }
 
 /// `prose` at another font size (`.mem-prose` is 15px).
 pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
-    view(markdown, Look { p, size, live: false, copied: None })
+    view(markdown, Look { p, size, live: false, copied: None, typed: false })
 }
 
 /// A whole file of code, colored by the language its name says.
 pub fn code(source: &str, name: &str, p: &Palette) -> El {
     let language = name.rsplit_once('.').map_or(name, |(_, extension)| extension).to_lowercase();
-    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None })
+    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None, typed: false })
 }
 
 fn view(markdown: &str, look: Look<'_>) -> El {
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     let (blocks, ends_with_list) = blocks_of(&mut Parser::new_ext(markdown, options), look);
     // A list keeps its last paragraph's margin at the end of the prose.
-    let rest = ends_with_list.then(|| el().h(look.size * 0.75));
+    let rest = (ends_with_list && !look.typed).then(|| el().h(look.size * 0.75));
     stack(blocks).children(rest)
 }
 
@@ -212,7 +221,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
     let mut inline = Inline::default();
     let mut ends_with_list = false;
     while let Some(event) = events.next() {
-        let Some(event) = inline.take(event, p) else { continue };
+        let Some(event) = inline.take(event, look) else { continue };
         if let Event::TaskListMarker(done) = event {
             inline.push(if done { "☑ " } else { "☐ " }, p, false);
             continue;
@@ -301,7 +310,7 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
     let mut rows: Vec<Vec<El>> = Vec::new();
     let mut inline = Inline::default();
     for event in events {
-        let Some(event) = inline.take(event, p) else { continue };
+        let Some(event) = inline.take(event, look) else { continue };
         match event {
             Event::Start(Tag::TableHead | Tag::TableRow) => rows.push(Vec::new()),
             Event::Start(Tag::TableCell) => inline = Inline::default(),
@@ -385,7 +394,7 @@ mod tests {
     use super::*;
 
     fn sheet(s: &State, live: bool) -> El {
-        let look = Look { p: &tokens::LIGHT, size: SIZE, live, copied: None };
+        let look = Look { p: &tokens::LIGHT, size: SIZE, live, copied: None, typed: false };
         col().w_full().child(view(&s.draft.text, look))
     }
 

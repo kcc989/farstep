@@ -809,6 +809,35 @@ export const Entry = Schema.TaggedUnion({
 
 export type Entry = typeof Entry.Type;
 
+/** The first message of a thread that the agent of another thread starts. `originOf` reads it. */
+export const taskFrom = (thread: Pick<ThreadSummary, "id" | "title">, task: string) =>
+  `Task from the thread "${thread.title}" (id ${thread.id}):\n\n${task}`;
+
+export interface Origin {
+  /** The thread whose agent wrote it; null for the project chat. */
+  readonly thread: Pick<ThreadSummary, "id" | "title"> | null;
+  /** The task, without the line that says who gives it. */
+  readonly text: string;
+}
+
+/** Which agent gave this task. Null for a person's words and for what Farstep writes itself. */
+export const originOf = ({
+  relayed,
+  text,
+}: Pick<typeof Entry.cases.User.Type, "relayed" | "text">): Origin | null => {
+  if (relayed === "route") return { thread: null, text };
+
+  // `relayed` is the server's word: a person can type the same line.
+  const [, title, id, task] =
+    relayed === undefined
+      ? []
+      : (/^Task from the thread "(.*?)" \(id (thr_\w+)\):\n\n([\s\S]*)$/.exec(text) ?? []);
+
+  return title === undefined || id === undefined || task === undefined
+    ? null
+    : { thread: { id: ThreadId.make(id), title }, text: task };
+};
+
 /** Live events on a thread stream: whole entries, partial text, and state. */
 export const ThreadEvent = Schema.TaggedUnion({
   /**

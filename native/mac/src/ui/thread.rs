@@ -13,7 +13,7 @@ use super::parts::{
     activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
     scrolling_field, shared_files, spinner, step_link, tool_button, user_message, waiting_messages,
 };
-use super::prose::{live_prose, message_prose};
+use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
 use super::steps::{self, Call, Results};
 use super::tasks::over_composer;
@@ -42,8 +42,8 @@ use crate::web::steps_live;
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
-    /// The last one: Farstep wrote it, and not a person.
-    User(&'a str, &'a [Attachment], Option<&'a Forwarded>, bool, Option<&'a ReplyTo>),
+    /// The fourth: where it came from, when a person did not write it.
+    User(&'a str, &'a [Attachment], Option<&'a Forwarded>, Option<&'a str>, Option<&'a ReplyTo>),
     Agent(&'a str, &'a [Attachment]),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
@@ -133,7 +133,7 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                     text,
                     attachments.as_deref().unwrap_or(&[]),
                     forwarded.as_ref(),
-                    relayed.is_some(),
+                    relayed.as_deref(),
                     reply_to.as_ref(),
                 ),
             )),
@@ -885,7 +885,20 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
             // Before reviewers were read only, a person could write to one: that is a message like any other.
-            Block::User(text, _, _, true, _) if read_only => brief_card(s, p, id, text),
+            Block::User(text, _, _, Some(_), _) if read_only => brief_card(s, p, id, text),
+            Block::User(text, _, _, relayed, _) if let Some(origin) = origin_of(relayed, text) => {
+                let tools = [
+                    turn_time(p, at_of(id)),
+                    reactions::button(s, p, id, reactions_of(id)),
+                    copy_button(s, p, id, origin.text),
+                ];
+                col()
+                    .w_full()
+                    .hover_group()
+                    .child(origin_card(s, p, &origin))
+                    .children(reactions::chips(s, p, id, reactions_of(id)).map(|chips| chips.self_end()))
+                    .child(turn_tools(false, tools).mt(0.0).pin(None, None, Some(0.0), Some(-28.0)))
+            }
             Block::User(text, attachments, forwarded, _, reply_to) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
@@ -1238,7 +1251,10 @@ pub fn start_edit(s: &mut State, tx: &mut Tx) -> bool {
         return false;
     }
     let last = s.data.entries.iter().rev().find_map(|entry| match entry {
-        Entry::User { id, text, .. } => Some((id.clone(), rune::TextEdit::new(text.clone()))),
+        // An agent's task is not the person's to edit.
+        Entry::User { id, text, relayed, .. } if origin_of(relayed.as_deref(), text).is_none() => {
+            Some((id.clone(), rune::TextEdit::new(text.clone())))
+        }
         _ => None,
     });
     s.editing = last;
@@ -1287,6 +1303,83 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
         .children(parts)
 }
 
+/// `Origin` in the contract: a task that another agent gave to this thread.
+struct Origin<'a> {
+    /// The id and the title of its thread; none for the project chat.
+    thread: Option<(&'a str, &'a str)>,
+    /// The task, without the line that says who gives it.
+    text: &'a str,
+}
+
+/// `originOf`: which agent gave this task. None for a person's words and for what Farstep writes.
+fn origin_of<'a>(relayed: Option<&str>, text: &'a str) -> Option<Origin<'a>> {
+    if relayed? == "route" {
+        return Some(Origin { thread: None, text });
+    }
+    let (title, rest) = text.strip_prefix("Task from the thread \"")?.split_once("\" (id thr_")?;
+    let (number, task) = rest.split_once("):\n\n")?;
+    if number.is_empty() || !number.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return None;
+    }
+    let start = text.len() - rest.len() - "thr_".len();
+    Some(Origin { thread: Some((&text[start..start + "thr_".len() + number.len()], title)), text: task })
+}
+
+/// The thread whose agent started this one, with the title that it has now (`starterOf`).
+fn starter_of(s: &State) -> Option<(&str, &str)> {
+    let (id, title) = s.data.entries.iter().find_map(|entry| match entry {
+        Entry::User { text, relayed, .. } => Some(origin_of(relayed.as_deref(), text).and_then(|origin| origin.thread)),
+        _ => None,
+    })??;
+    Some((id, title_now(s, id).unwrap_or(title)))
+}
+
+fn title_now<'a>(s: &'a State, id: &str) -> Option<&'a str> {
+    s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str())
+}
+
+/// `.thread-origin`: a card that starts with where the task is from.
+fn origin_card(s: &State, p: &Palette, origin: &Origin<'_>) -> El {
+    let project = s.route.project_id().unwrap_or_default().to_owned();
+    let (says, title, route) = match origin.thread {
+        Some((id, title)) => {
+            ("Started by the agent in", title_now(s, id).unwrap_or(title), Route::Thread(project, id.to_owned()))
+        }
+        None => ("From the agent in", "the project chat", Route::Project(project)),
+    };
+    let from = el()
+        .shrink()
+        .min_w(0.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .child(label(title, sans(tokens::TYPE_UI, 20.25, 500.0), p.ink.c()).shrink().truncate());
+    let head = row()
+        .w_full()
+        .pb(12.0)
+        .gap(8.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(icon(&icons::FORK_W2, 16.0, p.ink2.c()))
+        .child(
+            row()
+                .shrink()
+                .min_w(0.0)
+                .gap(4.0)
+                .child(label(says, sans(tokens::TYPE_UI, 20.25, 400.0), p.ink2.c()))
+                .child(link(from, route).key("origin")),
+        );
+    col()
+        .w_full()
+        .py(14.0)
+        .px(18.0)
+        .gap(12.0)
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(head)
+        .child(message_prose(s, origin.text, p))
+}
+
 /// `.msg-forwarded`: under a message that the project chat passed on. It opens to the chat's note.
 fn forwarded_line(s: &State, p: &Palette, id: &str, forwarded: &Forwarded) -> El {
     let from = label("Forwarded from project chat", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
@@ -1295,14 +1388,8 @@ fn forwarded_line(s: &State, p: &Palette, id: &str, forwarded: &Forwarded) -> El
     }
     let key = format!("forwarded-{id}");
     let open = s.step_open(&key);
-    let note = open.then(|| {
-        label(forwarded.note.clone(), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c())
-            .wrap_anywhere()
-            .align(rune::Align::End)
-            .shrink()
-            .min_w(0.0)
-            .selectable(true)
-    });
+    let note = open
+        .then(|| prose_sized(&forwarded.note, &Palette { prose: p.ink2, ..*p }, tokens::TYPE_META).shrink().min_w(0.0));
     col()
         .mt(6.0)
         .gap(4.0)
@@ -1341,7 +1428,14 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
     let own = thread.kind == ThreadKind::Worker;
     let facts = col()
         .child(el().mb(6.0).child(label("Thread", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c())))
-        .child(fact("Started by", project.to_owned()))
+        .child(match starter_of(s).filter(|_| own) {
+            Some((id, title)) => link(
+                fact("Started by", title.to_owned()),
+                Route::Thread(s.route.project_id().unwrap_or_default().to_owned(), id.to_owned()),
+            )
+            .key("started-by"),
+            None => fact("Started by", project.to_owned()),
+        })
         .child(fact("Model", model))
         .child(fact("Credential", credential))
         .children(own.then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))))

@@ -87,6 +87,7 @@ import {
   type ReplyTo,
   changesOf,
   sameRepo,
+  taskFrom,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Alchemy from "alchemy";
@@ -3148,12 +3149,18 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** A new worker thread for an issue, saved on the issue. */
-      const startIssueThread = (issue: Issue, author?: Author, chain?: ReadonlyArray<string>) =>
+      const startIssueThread = (
+        issue: Issue,
+        author?: Author,
+        chain?: ReadonlyArray<string>,
+        /** The thread whose agent starts it. */
+        by: ThreadSummary | null = null,
+      ) =>
         Effect.gen(function* () {
           // The old thread's id is in the request id: a second press starts no second thread.
           const summary = yield* startWorker(
             `#${issue.number} ${issue.title}`.slice(0, 200),
-            issueTask(issue),
+            by === null ? issueTask(issue) : taskFrom(by, issueTask(issue)),
             `issue:${issue.id}:${issue.threadId ?? "first"}`,
             "issue",
             [],
@@ -4471,7 +4478,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const summary = yield* startWorker(
               title,
-              `Task from the thread "${sender.title}" (id ${sender.id}):\n\n${task}`,
+              taskFrom(sender, task),
               requestId,
               "thread",
               [],
@@ -4541,7 +4548,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const summary = yield* startWorker(
               title,
-              task,
+              caller.sender.kind === "worker" ? taskFrom(caller.sender, task) : task,
               `${kept}:${last ?? "first"}`,
               "issue",
               [],
@@ -4594,7 +4601,12 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (full !== null) return { ok: false as const, reason: full };
 
-            const { summary } = yield* startIssueThread(issue, undefined, yield* chainNow(from));
+            const { summary } = yield* startIssueThread(
+              issue,
+              undefined,
+              yield* chainNow(from),
+              sender.kind === "worker" ? sender : null,
+            );
 
             return { ok: true as const, id: summary.id, title: summary.title };
           }),

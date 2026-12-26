@@ -60,7 +60,9 @@ import {
   type ReplyTo,
   snippetOf,
   WaitingMessage,
+  type Origin,
   autoFixes,
+  originOf,
   sameRepo,
   takesMessages,
 } from "@farstep/contract/Thread";
@@ -120,6 +122,7 @@ import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { firstRow, NearOldest } from "../client/Older.ts";
+import { bubble } from "./Bubble.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { tasksOf } from "../ui/Tasks.ts";
@@ -2193,8 +2196,35 @@ const briefCard = (h: H, id: string, text: string) => {
     );
 };
 
+/** A task that another agent gave to this thread: a card that starts with where it is from. */
+const originCard = (
+  h: H,
+  id: string,
+  projectId: string,
+  { text, thread }: Origin,
+  titleOf: (threadId: string) => string | undefined,
+) =>
+  h.div.class("thread-message thread-origin").children(
+    h.div.class("thread-message-head").children(
+      icon(h, "fork", 16, 2),
+      h.span.children(
+        thread === null ? "From the agent in " : "Started by the agent in ",
+        h.a
+          .class("routed-link")
+          .attr(
+            "href",
+            thread === null
+              ? AppRoute.Project.href({ params: { projectId } })
+              : AppRoute.Thread.href({ params: { projectId, threadId: thread.id } }),
+          )
+          .children(thread === null ? "the project chat" : (titleOf(thread.id) ?? thread.title)),
+      ),
+    ),
+    prose(h, id, text),
+  );
+
 /** Below a message that the project chat passed on: where it is from. It opens to the chat's note. */
-const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
+const forwardedLine = (h: H, id: string, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
     ? null
     : h.div
@@ -2208,7 +2238,9 @@ const forwardedLine = (h: H, forwarded: Forwarded | null | undefined) =>
                   h.summary
                     .class("steps-summary")
                     .children("Forwarded from project chat", icon(h, "chevronRight", 12, 2.4)),
-                  h.div.class("msg-forwarded-note").children(forwarded.note),
+                  h.div
+                    .class("msg-forwarded-note")
+                    .children(prose(h, `${id}-note`, forwarded.note)),
                 ),
         );
 
@@ -2259,22 +2291,24 @@ const turnTools = (
   last: boolean,
   again: boolean,
 ): Content | null => {
-  if (block.kind === "user")
-    return h.div
-      .class("turn-tools")
-      .children(
-        h.span.class("turn-time").children(clockTime(block.entry.at)),
-        ui.readOnly ? null : reactTool(h, ui, block.entry.id, block.entry.reactions),
-        copyTool(h, ui, block.entry.id, block.entry.text),
-        !ui.readOnly && isOwn(block.entry.author, ui.me)
-          ? turnTool(
-              h,
-              "pen",
-              "Edit",
-              ThreadPageMessage.StartedEdit({ entryId: block.entry.id, text: block.entry.text }),
-            )
-          : null,
-      );
+  if (block.kind === "user") {
+    const origin = originOf(block.entry);
+
+    return h.div.class("turn-tools").children(
+      h.span.class("turn-time").children(clockTime(block.entry.at)),
+      ui.readOnly ? null : reactTool(h, ui, block.entry.id, block.entry.reactions),
+      copyTool(h, ui, block.entry.id, origin?.text ?? block.entry.text),
+      // An agent's task is not the person's to edit.
+      !ui.readOnly && origin === null && isOwn(block.entry.author, ui.me)
+        ? turnTool(
+            h,
+            "pen",
+            "Edit",
+            ThreadPageMessage.StartedEdit({ entryId: block.entry.id, text: block.entry.text }),
+          )
+        : null,
+    );
+  }
 
   if (block.kind === "agent")
     return h.div
@@ -3244,6 +3278,17 @@ const detailsToggles = (h: H) =>
       .children(icon(h, "panelRight", 17));
   });
 
+/** The thread whose agent started this one, with the title that it has now. */
+const starterOf = (
+  entries: ReadonlyArray<Entry>,
+  threads: ReadonlyArray<ThreadSummary>,
+): Origin["thread"] => {
+  const first = entries.find(Entry.guards.User);
+  const thread = first === undefined ? null : (originOf(first)?.thread ?? null);
+
+  return threads.find(({ id }) => id === thread?.id) ?? thread;
+};
+
 /** The panel with the facts of a thread, also beside the chat of a reviewer. */
 const workerRail = (
   h: H,
@@ -3251,6 +3296,8 @@ const workerRail = (
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   now: number,
+  /** The thread whose agent started this one. */
+  starter: Origin["thread"] = null,
 ) => {
   const runsOn = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
   const credential = credentials.find((item) => item.id === runsOn?.credentialId);
@@ -3266,37 +3313,42 @@ const workerRail = (
           .on("click", ThreadPageMessage.OpenedReview({ repository: null }))
           .children("Review changes")
       : null,
-    h.section
-      .class("rail-section")
-      .children(
-        h.h2.class("rail-label").children("Thread"),
-        factRow(h, "Started by", project?.name ?? "Project chat"),
-        factRow(h, "Model", runsOn === null ? "Not chosen yet" : modelName(runsOn.model)),
-        factRow(
-          h,
-          "Credential",
-          credential === undefined ? "Not chosen yet" : providerName[credential.provider],
-        ),
-        summary.kind === "reviewer"
-          ? null
-          : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
-        factRow(
-          h,
-          "Container",
-          summary.state === "Working"
-            ? "Running"
-            : takesMessages(summary.kind)
-              ? "Asleep, resumes on reply"
-              : "Asleep",
-        ),
-        summary.kind === "reviewer"
-          ? null
-          : factRow(
-              h,
-              "Report",
-              summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
-            ),
+    h.section.class("rail-section").children(
+      h.h2.class("rail-label").children("Thread"),
+      starter === null
+        ? factRow(h, "Started by", project?.name ?? "Project chat")
+        : contextRow(
+            h,
+            AppRoute.Thread.href({
+              params: { projectId: summary.projectId, threadId: starter.id },
+            }),
+            "Started by",
+            starter.title,
+          ),
+      factRow(h, "Model", runsOn === null ? "Not chosen yet" : modelName(runsOn.model)),
+      factRow(
+        h,
+        "Credential",
+        credential === undefined ? "Not chosen yet" : providerName[credential.provider],
       ),
+      summary.kind === "reviewer" ? null : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+      factRow(
+        h,
+        "Container",
+        summary.state === "Working"
+          ? "Running"
+          : takesMessages(summary.kind)
+            ? "Asleep, resumes on reply"
+            : "Asleep",
+      ),
+      summary.kind === "reviewer"
+        ? null
+        : factRow(
+            h,
+            "Report",
+            summary.report === null ? "Not sent yet" : `Sent ${ago(summary.updatedAt, now)} ago`,
+          ),
+    ),
     h.section
       .class("rail-section")
       .children(
@@ -3827,6 +3879,8 @@ const transcript = (
       view.summary?.kind === "reviewer" &&
       block.entry.relayed !== undefined;
 
+    const origin = block.kind === "user" && !brief ? originOf(block.entry) : null;
+
     const body: TranscriptContent = (() => {
       switch (block.kind) {
         case "user":
@@ -3840,16 +3894,16 @@ const transcript = (
 
           if (brief) return briefCard(h, block.entry.id, block.entry.text);
 
+          if (origin !== null) return originCard(h, block.entry.id, projectId, origin, titleOf);
+
           return h.div
             .class("msg-user-body")
             .children(
               authorLine(h, block.entry.author, ui.me),
               answeredLine(h, block.entry.replyTo),
               messageAttachments(h, projectId, block.entry.attachments),
-              block.entry.text.trim() === ""
-                ? null
-                : h.div.class("bubble").children(block.entry.text),
-              forwardedLine(h, block.entry.forwarded),
+              block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
+              forwardedLine(h, block.entry.id, block.entry.forwarded),
               block.entry.unanswered === true && index === shown.length - 1
                 ? unansweredLine(h)
                 : null,
@@ -3970,7 +4024,7 @@ const transcript = (
         "block",
         `block-${block.kind}`,
         block.kind === "said" && "block-user",
-        brief && "block-brief",
+        (brief || origin !== null) && "block-brief",
         middle && "block-middle",
         ui.menu === `react:${blockKey(block)}` && "block-menu-open",
       )
@@ -4143,7 +4197,7 @@ const waitingMessages = (
             authorLine(h, message.author, me),
             answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
-            message.text.trim() === "" ? null : h.div.class("bubble").children(message.text),
+            message.text.trim() === "" ? null : bubble(h, message.requestId, message.text),
           ),
         h.div
           .class("waiting-actions")
@@ -4346,7 +4400,7 @@ const chatTranscript = (
             authorLine(h, item.author, ui.me),
             answeredLine(h, item.replyTo),
             messageAttachments(h, projectId, item.attachments),
-            item.text.trim() === "" ? null : h.div.class("bubble").children(item.text),
+            item.text.trim() === "" ? null : bubble(h, item.id, item.text),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
             reactionChips(h, item.id, item.reactions, ui.me),
           );
@@ -5131,7 +5185,7 @@ export const ThreadPageNoDeps = Html.component({
 
       const last = view?.entries
         .filter((entry) => Entry.guards.User(entry))
-        .findLast((entry) => isOwn(entry.author, me));
+        .findLast((entry) => originOf(entry) === null && isOwn(entry.author, me));
 
       return last === undefined
         ? $.model
@@ -6328,7 +6382,14 @@ export const ThreadPageNoDeps = Html.component({
                                 : railTab === "issues"
                                   ? issuesRail(h, h.props.projectId, model.railPicked, now)
                                   : threadsRail(h, h.props.projectId, model.railPicked, now)
-                          : workerRail(h, original ?? summary, project, credentials, now),
+                          : workerRail(
+                              h,
+                              original ?? summary,
+                              project,
+                              credentials,
+                              now,
+                              original === null ? starterOf(value.entries, threads) : null,
+                            ),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null

@@ -20,6 +20,7 @@ use crate::theme::{self, sans};
 use crate::ui::context::format_bytes;
 use crate::ui::controls::chat_effort;
 use crate::ui::look;
+use crate::ui::prose::typed_prose;
 use crate::web::duration;
 
 /// A menu over the app: files that are dragged over it go to the chat below.
@@ -541,9 +542,14 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
         })));
     }
     if !text.is_empty() {
-        body = body.child(el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(
-            label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true),
-        ));
+        let typed = text.trim_start();
+        // A command (`!ls *.ts`) shows as it was typed.
+        let words = if typed.starts_with('!') && !typed.starts_with("![") {
+            label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)
+        } else {
+            typed_prose(s, text, p)
+        };
+        body = body.child(el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(words));
     }
     row().w_full().justify_end().child(body)
 }

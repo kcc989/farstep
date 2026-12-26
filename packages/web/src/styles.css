@@ -1120,6 +1120,17 @@ button.side-row {
   text-align: left;
 }
 
+/* A sent message: Markdown, with the line breaks that the person typed (`white-space` above). */
+.bubble.prose {
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+/* The bubble has its own space at the end, also after a list. */
+.bubble.prose > :last-child > li:last-child > :last-child {
+  margin-bottom: 0;
+}
+
 /* Steps: "Searched the web, read a page", which opens to one row a step, each of which opens. */
 .steps summary,
 .step summary {
@@ -1678,7 +1689,24 @@ button.side-row {
   font-size: var(--text-prose);
 }
 
-/* The task of a reviewer, from Farstep. */
+/* A task from another agent: its head says where the thread comes from, so it stands out more. */
+.thread-origin {
+  gap: 12px;
+}
+
+.thread-origin .thread-message-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+  gap: 8px;
+}
+
+.thread-origin .thread-message-head svg {
+  flex: none;
+}
+
+/* The task of a reviewer, from Farstep, or of a thread that another agent started. */
 .block-brief {
   align-items: stretch;
 }
@@ -7855,9 +7883,13 @@ input.search-input:focus {
 
 .msg-forwarded-note {
   margin-top: 4px;
-  color: var(--ink-2);
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
+  text-align: left;
+}
+
+.msg-forwarded-note .prose {
+  color: var(--ink-2);
+  font-size: inherit;
 }
 
 .attach-item {
