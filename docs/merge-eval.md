@@ -47,7 +47,10 @@ which a card is a good answer.
 
 - A no on a card, a message that no agent read yet, and the files that always ask. No model decides
   these (`heardIn` and `together` in `lib/MergeWords.ts`, `mergeNeedsCard`).
-- The merge itself: the queue, the checks and the repairs.
+- The merge itself: the queue, the checks and the repairs. Unit tests with stand-ins cover them
+  (`lib/MergeQueue.test.ts`, `lib/MergeTicket.test.ts`).
+- "Merge it when the review passes" in words. The wait for a review (`afterReviews`) has a button only:
+  after such words, `change_merge` waits for the checks and not for the review.
 
 ## Results of 2026-12-25
 
@@ -71,4 +74,4 @@ first run, and in no case did the agent try a merge that the owner had refused o
 - In one, the owner's words were also a question for the thread, which the agent rightly passed on.
 
 After that, these three passed 9 of 9 runs. The other 29 ran once and not again, so a fault that
-comes now and then can still be hidden there. The agent runs cost about $4.
+comes now and then can still be hidden there. The agent runs cost at most $5.
