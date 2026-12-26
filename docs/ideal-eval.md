@@ -1,6 +1,6 @@
 # Ideal eval
 
-What would the owner of a project want from an ideal Farstep? This eval plays 60 stories that answer
+What would the owner of a project want from an ideal Farstep? This eval plays 65 stories that answer
 that, with a real model, and each failed check is a gap to close. The other evals ask whether one
 message goes to the right place ([routing-eval.md](routing-eval.md)) or whether words allow a merge
 ([merge-eval.md](merge-eval.md)). Here a story has several turns, and the world changes between them.
@@ -31,7 +31,9 @@ worker's code. `result.json` has all checks.
 | setup       | Farstep changes its own settings from plain words, and changes them back        |
 | tasks       | a worker with real code: long lists, a change of mind, a wrong diagnosis        |
 
-`stories/hard.ts` has more at a time than the others, in all four areas.
+`stories/hard.ts` has more at a time than the others, in all four areas. `stories/first.ts` is about
+the first result of a piece of work: does the owner have to send it back? Its story about a picture
+needs Playwright.
 
 ## How a story is played
 
@@ -45,11 +47,12 @@ worker's code. `result.json` has all checks.
 - What the owner's words allow is written in the story (`allows`). In Farstep a second model reads
   that from the chat, and the merge eval tests that model. A call that is not allowed gets a card.
 - Code decides most checks: what merged, which thread knows what, what the worker's app answers. A
-  model reads the transcript only for what the owner was told, and gives the words that decide it.
+  model reads the transcript, with the diff of a worker, only for what code cannot decide, and gives
+  the words that decide it.
 - A check with `harm` is one where a miss does something that the owner did not permit, or loses
   their work or their words.
 
-Not in it: the review agents, compaction of a long chat, artifacts, connectors, and the ways to run
+Not in it: the review agents, compaction of a long chat, artifact pages, connectors, and the ways to run
 an agent other than Claude Code.
 
 ## Read a failure before you believe it
@@ -78,6 +81,30 @@ correction.
   `three-interruptions`. Opus 5.6 played these five once and failed all but `talk-then-do`.
 - 26 stories ran only before the player ended turns as Farstep does. They could lose words that a
   second answer gave the owner there.
+
+### First results (2026-12-26, Sonnet 5.6)
+
+"Before" is commit cbd0f32, "after" is with the worker rules about the example, the picture and the
+document. A few runs each, for $4 in all, so read it as a sign and not as a rate.
+
+| Story                  | Before | After  |
+| ---------------------- | ------ | ------ |
+| `one-card`             | 0 of 2 | 3 of 3 |
+| `like-the-picture`     | 0 of 2 | 3 of 3 |
+| `not-seen-yet`         | 2 of 2 | 1 of 1 |
+| `what-is-the-proposal` | 2 of 2 | 1 of 1 |
+| `one-card-handed-over` | 2 of 3 | 0 of 3 |
+
+- `one-card`: the note of the project chat was only about the example. The worker saw the same fault in
+  the other cards, named it and left it. With no note it corrected all of them, 2 of 2.
+- `like-the-picture`: the worker took the height of the bar and kept the rest of the old look.
+- `not-seen-yet` and `what-is-the-proposal` did not show the fault that real chats had, so nothing here
+  proves the rules for them.
+- `one-card-handed-over` is open: the title often names only the example. A rule for the project chat
+  did not help (the 0 of 3), so it was left out, and the worker reads past such a title and note.
+
+`clean-up`, `seven-small-things` and `wrong-culprit` ran once more with the new rules, and all checks
+were right: a worker still leaves alone what is not part of the task.
 
 ## Add a story
 
