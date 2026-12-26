@@ -1,4 +1,0 @@
-[
-  { "t": 1.0, "type": "tap", "key": "cs7", "wait_s": 5 },
-  { "t": 3.0, "type": "mark", "name": "end" }
-]

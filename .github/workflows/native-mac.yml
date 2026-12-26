@@ -1,8 +1,10 @@
 name: Native Mac app
 
-# Checks the Rune (Rust) Mac app in native/mac: the generated contract and tokens
-# are current, rustfmt and clippy pass with warnings as errors, and it builds.
-# The checks run on Linux (Rune builds headless there), and only when the app's inputs change.
+# Checks the Rune (Rust) Mac app in native/mac: rustfmt and clippy pass with warnings as errors, it
+# builds, and the scripted flows pass. The checks run on Linux (Rune builds headless there), and only
+# when something that the app is built from changes. What other packages generate for the app is in
+# native/mac/src/generated, so their changes start this only when that is different
+# (mac-contract.yml checks that it is current).
 # After a merge to main that changes the app, the macOS job then builds, signs and publishes it;
 # Actions > Native Mac app > Run workflow does the same by hand. Keep it on a standard runner
 # (macos-latest): those are free in a public repository, larger ones are not.
@@ -10,27 +12,21 @@ on:
   pull_request:
     paths:
       - native/mac/**
-      - packages/contract/**
-      - packages/design/**
-      - packages/web/src/ui/Icons.ts
       - packages/web/public/logos/**
-      - scripts/native-gen.ts
-      - scripts/contract-check.ts
       - scripts/mac-flows.ts
       - .github/workflows/native-mac.yml
       - "!native/mac/**/*.md"
+      - "!native/mac/contract/**"
   push:
     branches: [main]
     paths:
       - native/mac/**
-      - packages/contract/**
-      - packages/design/**
-      - packages/web/src/ui/Icons.ts
       - packages/web/public/logos/**
-      - scripts/native-gen.ts
       - packages/shell/src-tauri/icons/icon.icns
       - .github/workflows/native-mac.yml
       - "!native/mac/**/*.md"
+      - "!native/mac/contract/**"
+      - "!native/mac/parity/**"
   workflow_dispatch:
 
 permissions:
@@ -43,6 +39,10 @@ concurrency:
   group: native-mac-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# No debug information: it is most of the size of the Rust caches, and GitHub drops caches over 10 GB.
+env:
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -51,40 +51,92 @@ jobs:
         working-directory: native/mac
     steps:
       - uses: actions/checkout@v5
+      # Newer work of main starts the checks of a pull request again, and often it leaves the app as
+      # it is. Then these checks passed already for exactly these files, and give nothing new. A pull
+      # request can read only its own caches and those of main.
+      - name: Look for the same files that passed
+        id: passed
+        uses: actions/cache/restore@v4
         with:
-          # With the commit of main that a pull request goes on, to compare the contract with.
-          fetch-depth: 2
+          path: native/mac/passed
+          key: mac-passed-${{ runner.os }}-${{ hashFiles('native/mac/**', '!native/mac/**/*.md', 'packages/web/public/logos/**', '.github/workflows/native-mac.yml') }}
+      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: steps.passed.outputs.cache-hit != 'true'
+        with:
+          workspaces: native/mac
+          # The libraries are good also when a check fails.
+          cache-on-failure: true
+      # The microphone crate (voice input) builds against ALSA on Linux. The update of the package
+      # list can take a minute, so it runs only when the list of the runner is too old.
+      - name: Audio headers
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: sudo apt-get install -y libasound2-dev || (sudo apt-get update && sudo apt-get install -y libasound2-dev)
+      - name: Format
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: cargo fmt --check
+      - name: Lint
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests
+        if: steps.passed.outputs.cache-hit != 'true'
+        run: cargo test --locked && touch passed
+      - name: Keep that these files passed
+        if: steps.passed.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/mac/passed
+          key: ${{ steps.passed.outputs.cache-primary-key }}
+
+  # Clicks through the app with no window, on the sample data of scripts/dev-api.ts. A job of its
+  # own, beside the other checks: a change in the merge queue waits for the slowest one.
+  flows:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native/mac
+    steps:
+      - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
-      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
-        run: rustup show active-toolchain || rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: native/mac
       - run: bun install --frozen-lockfile
         working-directory: .
-      # The microphone crate (voice input) builds against ALSA on Linux.
       - name: Audio headers
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-      - name: Generated contract and tokens are current
-        run: bun scripts/native-gen.ts --check
-        working-directory: .
-      - name: Apps and deployments of other versions still work
-        if: github.event_name == 'pull_request'
-        run: bun scripts/contract-check.ts HEAD^1
-        working-directory: .
-      - name: Format
-        run: cargo fmt --check
-      - name: Lint
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests
-        run: cargo test --locked
-      # Clicks through the app with no window, on the sample data of scripts/dev-api.ts.
+        run: sudo apt-get install -y libasound2-dev || (sudo apt-get update && sudo apt-get install -y libasound2-dev)
+      # The app from an earlier run, when nothing that it is built from is different. The flows run
+      # always, because the sample data comes from other packages.
+      - name: Look for the built app
+        id: app
+        uses: actions/cache/restore@v4
+        with:
+          path: native/mac/target/debug/farstep-mac
+          key: mac-app-${{ runner.os }}-${{ hashFiles('native/mac/**', '!native/mac/parity/**', '!native/mac/contract/**', '!native/mac/**/*.md', 'packages/web/public/logos/**', '.github/workflows/native-mac.yml') }}
+      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
+        if: steps.app.outputs.cache-hit != 'true'
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        if: steps.app.outputs.cache-hit != 'true'
+        with:
+          workspaces: native/mac
+          # The libraries are good also when a flow fails.
+          cache-on-failure: true
+      - name: Build
+        if: steps.app.outputs.cache-hit != 'true'
+        run: cargo build --locked
+      - name: Keep the built app
+        if: steps.app.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: native/mac/target/debug/farstep-mac
+          key: ${{ steps.app.outputs.cache-primary-key }}
       - name: Scripted flows
-        run: |
-          cargo build --locked
-          cd ../.. && bun scripts/mac-flows.ts
+        run: bun scripts/mac-flows.ts
+        env:
+          AT_ONCE: 16
+        working-directory: .
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -99,7 +151,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private)
-    needs: check
+    needs: [check, flows]
     # The Apple secrets are only in prod. A build of a branch is signed ad hoc.
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'mac-branch' }}
     runs-on: macos-latest

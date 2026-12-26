@@ -1,6 +1,0 @@
-[
-  { "t": 0.4, "type": "tap", "x": 100, "y": 295 },
-  { "t": 2.4, "type": "scroll", "x": 1060, "y": 600, "dy": -2000 },
-  { "t": 3.2, "type": "tap", "key": "panel-thr_two-act" },
-  { "t": 4.6, "type": "mark", "name": "end" }
-]

@@ -188,7 +188,6 @@ Review changes opens it. Comments that are not sent stay in `reviews.json`.
 `--scene review-turn` render it.
 
 Search (⌘K, `src/layer.rs`) finds the threads of all projects: it asks for them when it opens.
-`parity/flows/search.json` is its scripted check.
 
 Issues: the Issues tab beside a project chat (`src/issues.rs`, `src/ui/issues.rs`) lists the
 project's issues, and starts a thread on an issue. `parity/flows/issues.json` is
@@ -200,22 +199,19 @@ of the last 200 chats and threads that were open are in `transcripts` beside it
 (`src/transcripts.rs`). Sign out deletes both.
 
 The tab Pull requests of a thread has a card for each change, and the earlier ones with their runs
-(`src/ui/pulls.rs`, `parity/flows/pull-requests.json`). Changes has a list of them
-(`changes-earlier.json`), and a reviewer's tab has a list of its runs (`verifier-runs.json`).
+(`src/ui/pulls.rs`). Changes has a list of them (`parity/flows/changes-earlier.json`), and a
+reviewer's tab has a list of its runs.
 
 Review agents: the card of a thread's change shows what they found, with Ask for a fix and
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`; `src/reviews.rs`, `src/ui/reviews.rs`).
 While a review runs, Merge waits for it: `parity/flows/merge-beside.json` presses that button, and
 `merge-now.json` the menu beside it.
-`parity/flows/running-review.json` goes to a review that runs, by the tab Reviews, and
-`parity/flows/review-result.json` the chip of the change, which opens its card.
-`parity/flows/reviews.json` (on `--scene finding-open`) is its scripted check; `--scene finding-open`,
-`--scene change` and `--scene reviewer` render it.
+`--scene finding-open`, `--scene change` and `--scene reviewer` render it.
 
 Project settings, General, ends with what a person said in the chat that still holds: reviews,
 automations, deploys and tools (`src/in_force.rs`, `src/ui/in_force.rs`). Each part shows only while it
-differs from a new project, and has one button to end it. `parity/flows/in-force.json` (with
-`FARSTEP_DEV_HOLDS=1`) presses them all.
+differs from a new project, and has one button to end it. The dev Api has sample data for them with
+`FARSTEP_DEV_HOLDS=1`.
 
 Pages that explain a change (`src/explain.rs`, `src/ui/explain.rs`): a line on the change's card
 and in the review pane opens the page in place of the rail (`--scene explanation`), or asks the
@@ -226,7 +222,7 @@ rich text field, a field for each cell of a table, a bar with the formats, and t
 the words that they are about. `src/doc_text.rs` reads and writes the Markdown. An edit that is not
 saved stays in `documents.json` beside the config. `parity/flows/document.json` is the scripted
 check, and `--scene document` renders one beside its thread. Where another chat stands beside the thread,
-the document takes the place of its messages, as the diff does (`parity/flows/document-beside.json`).
+the document takes the place of its messages, as the diff does.
 
 Inbox and Threads panel: the inbox lists what needs the person in all projects (`src/inbox.rs`,
 `src/ui/inbox.rs`, `--scene inbox`). A deployment that does not know `GetInbox` gets no Inbox row.
@@ -234,8 +230,7 @@ The Threads panel has groups by whose turn it is, and the merge queue stands on 
 threads (`src/ui/threads.rs`). `parity/flows/inbox.json` and `parity/flows/threads.json` are the
 scripted checks; they answer an approval and put a change in the queue.
 
-A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `src/ui/thread_menu.rs`,
-`parity/flows/thread-menu.json`). "Open in new window" makes a second window with its own `State`
+A right click on a thread of the panel opens its menu (`src/thread_menu.rs`, `src/ui/thread_menu.rs`). "Open in new window" makes a second window with its own `State`
 (`src/thread_window.rs`): `--window thread-<id>` draws that one.
 
 The app draws every other pop-up menu too (`src/menu.rs`, `src/ui/menu.rs`, `parity/flows/menu.json`).

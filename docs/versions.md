@@ -13,7 +13,7 @@ must go on working.
 - A new value or a new kind of entry is fine. An older app leaves it out.
 
 CI compares the contract of a pull request with the one of `main` (`scripts/contract-check.ts`, in the
-workflow Native Mac app). To run it: `bun scripts/contract-check.ts`.
+workflow Mac app contract). To run it: `bun scripts/contract-check.ts`.
 
 ## What happens when they do not fit
 

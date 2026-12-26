@@ -1,6 +1,0 @@
-[
-  { "t": 0.4, "type": "tap", "key": "side-inbox" },
-  { "t": 1.6, "type": "scroll", "x": 500, "y": 600, "dy": -3000 },
-  { "t": 2.4, "type": "tap", "key": "inbox-thread:thr_csv-open" },
-  { "t": 5.0, "type": "mark", "name": "end" }
-]

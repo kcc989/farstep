@@ -24,6 +24,23 @@ ureq = "3.6.0"
 # The web view that shows an MCP App. Its pages come from other people's servers.
 wry = { version = "0.58.2", default-features = false }
 
+# The parts of Rune that lay out and draw each frame are optimized also in a debug build: without it
+# the scripted flows take many times the processor time. A profile of a flow (`perf`) gave this list.
+# Not all of Rune, and not level 2: a first build pays for each of them.
+[profile.dev.package]
+rune-codecs.opt-level = 1
+rune-core.opt-level = 1
+rune-deflate.opt-level = 1
+rune-el.opt-level = 1
+rune-layout.opt-level = 1
+rune-motion.opt-level = 1
+rune-paint.opt-level = 1
+rune-runtime.opt-level = 1
+rune-runtime-paint.opt-level = 1
+rune-shape.opt-level = 1
+rune-text.opt-level = 1
+rune-text-raster.opt-level = 1
+
 [lints.rust]
 unsafe_code = "forbid"
 
