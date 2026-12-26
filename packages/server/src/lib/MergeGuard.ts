@@ -109,6 +109,13 @@ const plainPath = (raw: string) => {
   return path === null || /(?:^|\/)\.{1,2}(?:\/|$)|[\\\x00-\x1f]/.test(path) ? null : path;
 };
 
+/**
+ * Whether the path writes a letter, a digit, `-` or `_` as a code. No client does that, and each
+ * check here and the host would have to read it the same way. A dot or a tilde can come as a code.
+ */
+export const isDisguised = (url: URL) =>
+  /%(?:2D|3\d|4[1-9A-F]|5[\dAF]|6[1-9A-F]|7[\dA])/i.test(url.pathname);
+
 /** Where a request goes in the API of its host, from the API's root; null when it is not for it. */
 export const apiPath = (server: GitServer, url: URL): string | null => {
   const path = url.pathname.replace(/\/{2,}/g, "/");

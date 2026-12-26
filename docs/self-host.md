@@ -165,7 +165,7 @@ account, on Cloudflare's ready-made Debian image. That container builds the
 workspace image, copies the image that pipelines run in, and saves both in your
 account's private container registry as `<name>-workspace` and `<name>-sandbox`.
 Then `setup` removes the temporary container and its Worker
-(`<name>-image-builder-<stage>`), also when the build fails or you press Ctrl+C.
+(`<name>-image-builder-<stage>-temp`), also when the build fails or you press Ctrl+C.
 The next runs use the saved images, and build again only when a new version
 changes them. The code is `scripts/cloud-build.ts`.
 

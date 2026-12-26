@@ -45,6 +45,7 @@ Settings > Team > Invite someone: their email, a name and a role. The admin gets
 link (`<web>/#invite=<code>`), single use, valid for 7 days; with email on,
 the person also gets it by email. Opening the link signs that browser in as
 the person and opens Settings > Account, which asks them to add a passkey.
+A browser that is signed in asks first, and staying signed in is the first choice.
 Manage > New sign-in link, beside a person there, makes a new link for someone who lost their devices.
 
 ## Email (magic links and invite emails)
@@ -92,5 +93,8 @@ who pass Access.
 - Per person: everything else, also the project where Linear requests start
   their threads. A request goes to the person with the Linear user's email address,
   else to the first space.
-- Removing a person deletes their sign-ins and devices. Their space's data
+  An address that a person wrote themselves counts only after a sign-in with it.
+- Removing a person deletes their sign-ins and devices. It also turns off the automations of
+  their own projects and stops the threads there, and what still runs reaches nothing
+  (`close` in `Project.ts`). Shared projects go on. Their space's data
   stays in storage; inviting the same address again makes a new, empty space.

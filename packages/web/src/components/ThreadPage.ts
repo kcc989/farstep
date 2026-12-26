@@ -241,6 +241,7 @@ import {
   tokenOf,
 } from "../ui/Slash.ts";
 import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
+import { pictureLinks } from "./Picture.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
 import {
@@ -611,6 +612,7 @@ const parse = (text: string) => MarkdownParser.parseMarkdownLenient(text, { isla
 
 /** Code blocks with a copy button, which needs a key of its own on the whole page. */
 const codeViews = (id: string): Partial<Markdown.Views<Msg>> => ({
+  ...pictureLinks(),
   CodeBlock: (h, block, index) => codeBlock(h, block, `${id}-${index}`),
 });
 

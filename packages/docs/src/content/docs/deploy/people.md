@@ -47,4 +47,4 @@ Everything else is private to each person.
 
 ## Remove someone
 
-Press **Remove** beside their name. This signs them out on every device at once. Their data stays in storage, but a new invite to the same address starts with an empty space.
+Press **Remove** beside their name. This signs them out on every device at once, and stops the agents and automations in their own projects. Shared projects go on. Their data stays in storage, but a new invite to the same address starts with an empty space.

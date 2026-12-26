@@ -4,6 +4,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import { mutationsOf } from "./GraphQl.ts";
 
 /**
  * The Linear side of the Linear integration: the OAuth app sign-in (actor=app),
@@ -373,13 +374,13 @@ const ToolCall = Schema.Struct({
   params: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String) })),
 });
 
-/** The tools a JSON-RPC message (or batch) calls. */
-export const calledTools = (body: string): ReadonlyArray<string> => {
+/** The tools a JSON-RPC message (or batch) calls. Null when it cannot be read. */
+export const calledTools = (body: string): ReadonlyArray<string> | null => {
   const parsed = Schema.decodeUnknownOption(
     Schema.fromJsonString(Schema.Union([ToolCall, Schema.Array(ToolCall)])),
   )(body).pipe(Option.getOrNull);
 
-  if (parsed === null) return [];
+  if (parsed === null) return null;
 
   const messages = Array.isArray(parsed) ? parsed : [parsed];
 
@@ -388,23 +389,12 @@ export const calledTools = (body: string): ReadonlyArray<string> => {
     .map((message) => message.params?.name ?? "");
 };
 
-const MUTATION = /^\s*(?:#[^\n]*\n\s*)*mutation\b/;
-
 /** Agents report on their own session through these; they never change the owner's data. */
-const SESSION_FIELDS = /\b(agentActivityCreate|agentSessionUpdate)\b/;
+const SESSION_FIELDS = new Set(["agentActivityCreate", "agentSessionUpdate"]);
 
 /** Does a GraphQL query change something? A session report does not count. */
-export const graphqlWrites = (query: string | null) => {
-  if (query === null) return true;
-
-  if (!MUTATION.test(query)) return false;
-
-  const fields = [...query.matchAll(/\b([a-z][A-Za-z]+)\s*\(/g)].flatMap((match) =>
-    match[1] === undefined || match[1] === "mutation" ? [] : [match[1]],
-  );
-
-  return fields.length === 0 || !fields.every((field) => SESSION_FIELDS.test(field));
-};
+export const graphqlWrites = (query: string | null) =>
+  query === null || mutationsOf(query)?.every((field) => SESSION_FIELDS.has(field)) !== true;
 
 /* ---------- the current access token ---------- */
 

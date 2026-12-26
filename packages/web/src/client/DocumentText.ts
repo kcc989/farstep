@@ -95,8 +95,18 @@ const tables = {
   table_cell: cell("td"),
 } satisfies Record<string, NodeSpec>;
 
+/** A picture shows as its words: its address would load at once (`Picture.ts`). */
+const image: NodeSpec = {
+  ...basic.spec.nodes.get("image"),
+  toDOM: ({ attrs }) => [
+    "span",
+    { class: "doc-image", title: attrs["src"] },
+    String(attrs["alt"] ?? "") || String(attrs["src"]),
+  ],
+};
+
 export const documentSchema = new EditorSchema({
-  nodes: basic.spec.nodes.update("list_item", listItem).append(tables),
+  nodes: basic.spec.nodes.update("list_item", listItem).update("image", image).append(tables),
   marks: basic.spec.marks.update("link", link).addToEnd("strike", {
     parseDOM: [{ tag: "s" }, { tag: "del" }],
     toDOM: () => ["s", 0],

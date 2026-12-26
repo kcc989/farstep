@@ -16,6 +16,7 @@ import {
 import { AppRoute } from "../routes.ts";
 import { icon, stateGlyph } from "../ui/Icons.ts";
 import { ago, field } from "../ui/View.ts";
+import { pictureLinks } from "./Picture.ts";
 
 const FormField = Schema.Literals(["title", "body"]);
 
@@ -84,6 +85,7 @@ const issueDetail = (h: H, issue: Issue, thread: ThreadSummary | undefined) => {
             Markdown.view(
               h,
               MarkdownParser.parseMarkdownLenient(issue.body, { islands: {} }).document,
+              { views: pictureLinks() },
             ),
           ),
     thread === undefined

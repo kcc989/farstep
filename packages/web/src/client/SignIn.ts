@@ -196,14 +196,20 @@ const takeHash = (pattern: RegExp) => {
   return decodeURIComponent(match[1] ?? "");
 };
 
-/**
- * Finish what the address bar carries: an invite link (#invite=<code>), the
- * return from OAuth or a magic link (#signed-in), or a failed one. Returns a
- * message to show when something failed, else null.
- */
-export const finishFromLink = Effect.gen(function* () {
+/** A sign-in that the address bar carries: the code of an invite, or null for a finished sign-in. */
+export const SignInLink = Schema.Struct({ invite: Schema.NullOr(Schema.String) });
+
+type SignInLink = typeof SignInLink.Type;
+
+/** An invite link (#invite=<code>), or the return from OAuth or a magic link (#signed-in). */
+const takeLink = (): SignInLink | null => {
   const invite = takeHash(/^#invite=([^&]+)/);
 
+  return invite !== null || takeHash(/^#(signed-in)/) !== null ? { invite } : null;
+};
+
+/** Sign in with a link. Returns a message to show when it failed, else null. */
+const finishLink = Effect.fn(function* ({ invite }: SignInLink) {
   if (invite !== null) {
     const token = yield* postForToken("/invite-accept", JSON.stringify({ code: invite })).pipe(
       Effect.orElseSucceed(() => null),
@@ -218,18 +224,14 @@ export const finishFromLink = Effect.gen(function* () {
     return null;
   }
 
-  if (takeHash(/^#(signed-in)/) !== null) {
-    return yield* exchange.pipe(
-      Effect.as(null),
-      Effect.orElseSucceed(() => "Sign-in did not finish. Try again."),
-    );
-  }
-
-  if (takeHash(/^#(sign-in-failed)/) !== null)
-    return "That sign-in did not work. Use the email address an admin invited, or ask them for an invite.";
-
-  return null;
+  return yield* exchange.pipe(
+    Effect.as(null),
+    Effect.orElseSucceed(() => "Sign-in did not finish. Try again."),
+  );
 });
+
+const FAILED_NOTICE =
+  "That sign-in did not work. Use the email address an admin invited, or ask them for an invite.";
 
 /* ---------- commands ---------- */
 
@@ -288,18 +290,46 @@ export class CarrySignIn extends Command.Service<CarrySignIn>()("farstep/CarrySi
   static readonly layer = this.toLayer(Effect.succeed(({ origin }) => outcome(signInOn(origin))));
 }
 
-/** Where this device stands, after finishing any sign-in the address bar carries. */
+/** Sign in with a link that waited for the person's yes; null on success. */
+export class UseLink extends Command.Service<UseLink>()("farstep/UseLink", {
+  args: { link: SignInLink },
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(({ link }) => finishLink(link)));
+}
+
+/**
+ * Where this device stands, after finishing any sign-in the address bar carries. On a device that
+ * is signed in, the person decides about `link` first: anyone can send a link to an account of
+ * their own, and what is written there after it would be theirs to read.
+ */
 export class StartSession extends Command.Service<StartSession>()("farstep/StartSession", {
-  success: Schema.Struct({ session: Session.SessionState, notice: Schema.NullOr(Schema.String) }),
+  success: Schema.Struct({
+    session: Session.SessionState,
+    notice: Schema.NullOr(Schema.String),
+    link: Schema.NullOr(SignInLink),
+  }),
 }) {
   static readonly layer = this.toLayer(
     Effect.succeed(() =>
       Effect.gen(function* () {
         yield* Session.loadServedUrl;
 
-        const claims = globalThis.location.hash.includes("claim=");
+        const { hash } = globalThis.location;
+        const claims = hash.includes("claim=");
 
-        const notice = yield* finishFromLink.pipe(Effect.orElseSucceed(() => null));
+        if (/^#(?:invite=|signed-in)/.test(hash) && Session.token() !== null) {
+          const current = yield* Session.resolveSession;
+
+          // Offline, the link stays in the address bar for the next try.
+          if (current === "offline") return { session: current, notice: null, link: null };
+
+          if (current === "ready") return { session: current, notice: null, link: takeLink() };
+        }
+
+        const link = takeLink();
+        const failed = takeHash(/^#(sign-in-failed)/) === null ? null : FAILED_NOTICE;
+        const notice = link === null ? failed : yield* finishLink(link);
         const session = yield* Session.resolveSession;
 
         const connects = session === "needs-token" && Session.waitingConnect() !== null;
@@ -312,7 +342,11 @@ export class StartSession extends Command.Service<StartSession>()("farstep/Start
               ? WRONG_CODE_NOTICE
               : null;
 
-        return { session, notice: notice ?? unclaimed ?? (connects ? CONNECT_NOTICE : null) };
+        return {
+          session,
+          notice: notice ?? unclaimed ?? (connects ? CONNECT_NOTICE : null),
+          link: null,
+        };
       }),
     ),
   );

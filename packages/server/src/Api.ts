@@ -308,6 +308,13 @@ const OWN_SERVERS: ReadonlySet<string> = new Set([
   Artifacts.ARTIFACTS_SERVER,
 ]);
 
+/** The servers that a reviewer's container reaches. */
+const REVIEWER_SERVERS: ReadonlySet<string> = new Set([
+  PermitMcp.SERVER,
+  ProjectMcp.PROJECT_SERVER,
+  `${McpBridge.GATE_PREFIX}${ProjectMcp.PROJECT_SERVER}`,
+]);
+
 /** The environment of a project that has none yet. */
 const defaultEnvironment = (name: string): Environment => ({
   ...DEFAULT_POLICY,
@@ -1692,9 +1699,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             : null;
 
         if (body !== null && access.write !== "allow") {
-          const writes = Linear.calledTools(body).filter(Linear.toolWrites);
-
-          if (writes.length > 0) {
+          // A body that cannot be read may change something.
+          if (Linear.calledTools(body)?.some(Linear.toolWrites) !== false) {
             const id = Schema.decodeUnknownOption(
               Schema.fromJsonString(
                 Schema.Struct({ id: Schema.Union([Schema.String, Schema.Number]) }),
@@ -2909,6 +2915,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const [, name = "", ...rest] = url.pathname.split("/");
         const forCli = props.threadId !== undefined && props.threadId !== "";
 
+        // A reviewer runs the code of a change, and that code can call any address here. So it
+        // reaches only what a reviewer is given (`mcp` in `reviewContext`).
+        if (forCli && !REVIEWER_SERVERS.has(name)) {
+          const summary = yield* threads.getByName(props.threadId ?? "").summary();
+
+          if (summary?.kind === "reviewer") return denied("a reviewer has no such server");
+        }
+
         // Farstep's own servers, and the bridge, send no stream to the client. Claude Code asks
         // for one with a GET, and any other answer than 405 makes it ask again each second, for
         // as long as the CLI is open: that kept idle workspaces running.
@@ -3909,6 +3923,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (before === after) return refuse("it is like this already");
 
+        const patch = AgentEdits.patchOf(before, after);
+
+        // The owner must be able to read all that they say yes to.
+        if (patch.length > AgentEdits.PATCH_LIMIT)
+          return refuse(
+            "the change is too long for the owner to read on the card. Make it in smaller steps",
+          );
+
         if ((before ?? "").length > AgentEdits.TEXT_LIMIT)
           return refuse("the text that is there is too long to keep for Undo");
 
@@ -3936,7 +3958,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           reason,
           asks,
           state: asks === null ? "applied" : "proposed",
-          patch: AgentEdits.patchOf(before, after),
+          patch,
         };
 
         // The record comes first: no change is without its Undo.
@@ -7241,6 +7263,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const before = payload.id === null ? null : yield* owner().environment(payload.id);
               const sealed: Record<string, string> = {};
 
+              // Nobody can read a stored value, so it may not go to a host of someone's choice.
+              const moved = payload.secrets.find((secret) => {
+                const old = before?.secrets.find((item) => item.name === secret.name);
+
+                return (
+                  old !== undefined &&
+                  old.host !== secret.host &&
+                  (payload.secretValues[secret.name] ?? "") === ""
+                );
+              });
+
+              if (moved !== undefined)
+                return yield* new Invalid({
+                  message: `Write the value of ${moved.name} again: its host changed.`,
+                });
+
               for (const [name, value] of Object.entries(payload.secretValues)) {
                 if (value !== "") sealed[name] = yield* seal(value);
               }
@@ -7901,7 +7939,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
-              if (left !== null) yield* owners.getByName(left).forgetPush(null);
+              if (left === null) return;
+
+              yield* owners.getByName(left).forgetPush(null);
+
+              // Their automations, hooks and agents would go on with what the deployment shares.
+              yield* Effect.forEach(
+                yield* owners.getByName(left).projects(),
+                ({ id }) => projects.getByName(id).close(),
+                { concurrency: 8, discard: true },
+              );
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),
@@ -8332,6 +8379,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const internal = (props: InterceptProps) =>
       Effect.gen(function* () {
         const inSpace = props.projectId === null ? null : yield* spaceOfProject(props.projectId);
+
+        if (inSpace === Spaces.CLOSED_SPACE)
+          return denied("the person whose project this is was removed from this Farstep");
 
         return yield* InterceptProps.match(props, {
           Egress: egress,

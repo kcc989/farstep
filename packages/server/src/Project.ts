@@ -295,6 +295,9 @@ const FILE_LIST_LIMIT = 200;
 
 const isAutomation = Schema.is(Automation);
 
+/** Set when the person whose project this is was removed. */
+const CLOSED_KEY = "closed";
+
 const NO_BROWSER = {
   ok: false,
   text: "The browser is not available now, so the page was not opened. Try again later.",
@@ -2688,7 +2691,7 @@ This project is shared, so it has no general memory: use only the project scope,
               reason: said.reason,
               asks: null,
               state: "applied",
-              patch: AgentEdits.patchOf(before, after),
+              patch: AgentEdits.patchOf(before, after).slice(0, AgentEdits.PATCH_LIMIT),
             },
             { before, after },
             `${said.title}. ${said.reason}`,
@@ -3179,7 +3182,42 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /** The space this project belongs to. */
-        space: () => Effect.sync(() => spaceName),
+        space: () =>
+          kv.state.storage.get<boolean>(CLOSED_KEY).pipe(
+            Effect.orDie,
+            Effect.map((closed) => (closed === true ? Spaces.CLOSED_SPACE : spaceName)),
+          ),
+
+        /**
+         * The person whose project this is was removed. Its data stays, but nothing here starts by
+         * itself any more, and what still runs reaches nothing (`internal` in Api.ts).
+         */
+        close: () =>
+          Effect.gen(function* () {
+            if (inTeam()) return;
+
+            yield* kv.state.storage.put(CLOSED_KEY, true).pipe(Effect.orDie);
+
+            yield* Effect.forEach(
+              (yield* automations.list).filter((automation) => automation.enabled),
+              ({ id }) => automations.setEnabled(id, false),
+              { discard: true },
+            ).pipe(
+              Effect.catchCause((cause) => Effect.logWarning("automations not stopped", cause)),
+            );
+
+            yield* Effect.forEach(
+              (yield* summaries).filter((summary) => summary.state === "Working"),
+              (summary) =>
+                threads
+                  .getByName(summary.id)
+                  .stop(null)
+                  .pipe(
+                    Effect.catchCause((cause) => Effect.logWarning("thread not stopped", cause)),
+                  ),
+              { discard: true },
+            );
+          }),
 
         /** Who may open this project; null when it is one person's. */
         sharing: () =>

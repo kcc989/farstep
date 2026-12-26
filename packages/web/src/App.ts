@@ -11,7 +11,9 @@ import {
   MagicLink,
   PasskeySignIn,
   ProviderSignIn,
+  SignInLink,
   StartSession,
+  UseLink,
   carryUrl,
 } from "./client/SignIn.ts";
 import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
@@ -44,7 +46,14 @@ const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
 const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   NotedTimeZone: {},
-  CheckedSession: { session: SessionState, notice: Schema.NullOr(Schema.String) },
+  CheckedSession: {
+    session: SessionState,
+    notice: Schema.NullOr(Schema.String),
+    link: Schema.NullOr(SignInLink),
+  },
+  KeptSession: {},
+  ClickedLink: {},
+  UsedLink: { error: Schema.NullOr(Schema.String) },
   LoadedSignIn: { config: AuthConfig },
   ClickedPasskey: {},
   ChangedEmail: { value: Schema.String },
@@ -75,7 +84,7 @@ const AppMessage = UiSchema.TaggedEnum({
 });
 
 const checkSession = StartSession.make().pipe(
-  Command.map(({ session, notice }) => AppMessage.CheckedSession({ session, notice })),
+  Command.map((checked) => AppMessage.CheckedSession(checked)),
 );
 
 const noteTimeZone = () =>
@@ -151,6 +160,8 @@ export const App = Html.component({
     email: Schema.String,
     /** A sign-in problem or "check your email", shown on the sign-in page. */
     notice: Schema.NullOr(Schema.String),
+    /** A sign-in link opened on a device that is signed in: the person decides. */
+    link: Schema.NullOr(SignInLink),
     tokenForm: Schema.Boolean,
   }),
   message: AppMessage,
@@ -183,6 +194,7 @@ export const App = Html.component({
         signIn: null,
         email: "",
         notice: null,
+        link: null,
         tokenForm: false,
       });
 
@@ -247,7 +259,10 @@ export const App = Html.component({
       Navigated: ($) => $.model,
       ClosedSearch: ($) => $.evolve({ search: false }),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
-      CheckedSession: ($, { session, notice }) => {
+      CheckedSession: ($, { session, notice, link }) => {
+        // Nothing of the account loads before the person has decided about the link.
+        if (link !== null) return $.evolve({ link, notice });
+
         const next = $.evolve({ session, notice });
 
         if (session === "needs-token") return next.run(loadSignIn);
@@ -255,6 +270,18 @@ export const App = Html.component({
         // Agents use the zone of the device a person used last, unless they set one.
         return session === "ready" ? next.run(noteTimeZone()) : next;
       },
+      KeptSession: ($) =>
+        $.evolve({ session: "ready", link: null, notice: null }).run(noteTimeZone()),
+      ClickedLink: ($) =>
+        $.model.link === null
+          ? $.model
+          : $.evolve({ notice: null }).run(
+              UseLink.make({ link: $.model.link }).pipe(
+                Command.map((error) => AppMessage.UsedLink({ error })),
+              ),
+            ),
+      // Without an error the page opens again as the other person.
+      UsedLink: ($, { error }) => $.evolve({ notice: error }),
       NotedTimeZone: ($) => $.model,
       LoadedSignIn: ($, { config }) => $.evolve({ signIn: config }),
       ClickedPasskey: ($) =>
@@ -354,6 +381,40 @@ export const App = Html.component({
           key: `s-${model.route.params.token}`,
           props: { token: model.route.params.token },
         });
+
+      if (model.link !== null)
+        return h.div
+          .class("gate")
+          .children(
+            h.div
+              .class("gate-card")
+              .children(
+                h.h1.children("Use this sign-in link?"),
+                h.p
+                  .class("muted")
+                  .children(
+                    "You are already signed in. This link signs this browser in to the account that the link is for. Use it only if you asked for it, or if you know who sent it.",
+                  ),
+                model.notice === null
+                  ? null
+                  : h.p.class("bad").attr("role", "alert").children(model.notice),
+                h.div
+                  .class("form-actions")
+                  .children(
+                    h.button
+                      .class("button button-primary")
+                      .attr("type", "button")
+                      .on("click", AppMessage.KeptSession())
+                      .children("Stay signed in"),
+                    h.button
+                      .class("button")
+                      .attr("type", "button")
+                      .disabled(h.isRunning(UseLink))
+                      .on("click", AppMessage.ClickedLink())
+                      .children("Use the link"),
+                  ),
+              ),
+          );
 
       if (model.session === "checking")
         return h.div
@@ -791,6 +852,7 @@ export const App = Html.component({
   .pipe(
     Component.provide([
       StartSession.layer,
+      UseLink.layer,
       LoadSignIn.layer,
       PasskeySignIn.layer,
       MagicLink.layer,

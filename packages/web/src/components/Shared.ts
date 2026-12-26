@@ -7,6 +7,7 @@ import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { accessHeaders, apiUrl } from "../client/Session.ts";
 import { icon } from "../ui/Icons.ts";
 import { bubble } from "./Bubble.ts";
+import { pictureLinks } from "./Picture.ts";
 
 /**
  * A shared thread, read with no owner token. Null when the link is off or never existed.
@@ -86,6 +87,7 @@ const linesOf = (h: H, entries: ReadonlyArray<SharedEntry>) => {
               Markdown.view(
                 h,
                 MarkdownParser.parseMarkdownLenient(value.text, { islands: {} }).document,
+                { views: pictureLinks() },
               ).class("prose"),
             ),
         Tool: (value) => h.div.key(value.id),

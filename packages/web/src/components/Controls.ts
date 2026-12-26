@@ -34,6 +34,7 @@ import { readable } from "../ui/Readable.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { clockOf } from "./Merging.ts";
 import { Dropdown } from "./Dropdown.ts";
+import { pictureLinks } from "./Picture.ts";
 
 /* ---------- Words ---------- */
 
@@ -848,6 +849,7 @@ export const ApprovalCard = Html.component({
             ? Markdown.view(
                 h,
                 MarkdownParser.parseMarkdownLenient(planOf(props.input), { islands: {} }).document,
+                { views: pictureLinks() },
               ).class("prose approval-plan")
             : null,
           factRows(h, [...card.facts, ...grantFacts(props.tool, props.input)]),

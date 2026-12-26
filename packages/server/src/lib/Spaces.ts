@@ -13,6 +13,9 @@ import { type Caller, FIRST_SPACE } from "./Auth.ts";
  */
 export const TEAM_SPACE = "team";
 
+/** Where the projects of a removed person say they are. Nobody has it, and nothing is in it. */
+export const CLOSED_SPACE = "closed";
+
 /**
  * Each person has a space: an Owner Durable Object of their own (projects,
  * chats, model sign-ins, environments, preferences, notifications) and a
@@ -47,9 +50,19 @@ export const generalScope = (spaceName: string) =>
 export const generalMemory = (spaceName: string) =>
   spaceName === FIRST_SPACE ? null : generalScope(spaceName);
 
-/** The stored name of a code repository made in a space. The first space uses the plain name. */
+/** How the stored names of the other spaces start: a person's id, or a shared project's. */
+const OTHER_SPACE = /^(?:u-[0-9a-f]{24}|team-prj-[0-9a-f]{20})-/i;
+
+/**
+ * The stored name of a code repository made in a space. The first space uses the plain name,
+ * but never one that is the name of another space's repository.
+ */
 export const codeName = (spaceName: string, name: string) =>
-  spaceName === FIRST_SPACE ? name : `${spaceName.toLowerCase().replaceAll("_", "-")}-${name}`;
+  spaceName !== FIRST_SPACE
+    ? `${spaceName.toLowerCase().replaceAll("_", "-")}-${name}`
+    : OTHER_SPACE.test(name)
+      ? `own-${name}`
+      : name;
 
 /**
  * The stored name of a shared project's code repository. The project is in it, so nobody

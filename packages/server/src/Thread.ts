@@ -695,6 +695,9 @@ const BUSY_AGAIN_MS = 5 * 60 * 1000;
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
 
+/** Set when the worker's workspace was made once: its branch can have work of an agent from then. */
+const MADE_KEY = "box:made";
+
 /** The last count of what the container costs (`Meter.ts`). */
 const METER_KEY = "box:meter";
 
@@ -2474,10 +2477,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* writeConfig;
 
           if (started && !kept) {
-            // Only the setup step may save the setup cache; the agent never can.
+            // Only the setup step may save the setup cache; the agent never can. The setup runs
+            // code of the checkout, and others take what it saves. So a worker saves it only the
+            // first time, when its branch is still the default one and has nothing of an agent.
+            const isWorker = current.summary.kind === "worker";
+
+            const clean =
+              !isWorker ||
+              ((current.baseBranch ?? null) === null &&
+                changesOf(current.summary).length === 0 &&
+                (yield* state.storage.get<boolean>(MADE_KEY).pipe(Effect.orDie)) !== true);
+
+            if (isWorker) yield* state.storage.put(MADE_KEY, true).pipe(Effect.orDie);
+
             yield* Box.armEgress(
               box,
-              yield* egress(current.summary.projectId, current.summary.id, provider, true),
+              yield* egress(current.summary.projectId, current.summary.id, provider, clean),
             );
 
             const made = yield* prepareWorkspace(current, fromReady ? spec : null).pipe(
@@ -5391,6 +5406,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** What auto mode knows of this chat. A rewind empties it. */
       let chatRecord = AutoMode.EMPTY;
 
+      /** Calls that `permit` let through and that did not reach `mcpBridge` yet. */
+      const permitted = Approvals.permits();
+
       const approvals = Approvals.make({
         kv,
         controls: meta.pipe(Effect.map(controlsOf)),
@@ -7183,8 +7201,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** A CLI's permission step: may this call run? */
         permit: (toolName: string, input: string) =>
           Effect.gen(function* () {
-            if (!toolName.startsWith(AgyHook.PREFIX))
-              return yield* approvals.gate(Approvals.claudeKey(toolName), input);
+            if (!toolName.startsWith(AgyHook.PREFIX)) {
+              const verdict = yield* approvals.gate(Approvals.claudeKey(toolName), input);
+
+              if (verdict.ok) permitted.add(toolName, input);
+
+              return verdict;
+            }
 
             const call = AgyHook.callOf(toolName.slice(AgyHook.PREFIX.length), input);
 
@@ -7265,15 +7288,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 message: `no MCP connection named ${server}`,
               });
 
-            const choice = choiceOf(current);
-
-            const info =
-              choice === null ? null : yield* credentials.getByName(choice.credentialId).info();
-
-            // Claude Code asks `permit` before each call. Antigravity's hook leaves these out, so
-            // the controls are applied here: a tool that is off is not listed, and each call
-            // passes the gate.
-            const gated = info?.provider === "antigravity-subscription";
+            // Any program in the workspace can call this address, so the controls are applied here
+            // for every agent: a tool that is off is not listed, and each call passes the gate.
+            // Claude Code asked `permit` about its call, which must not ask the owner once more.
             const controls = controlsOf(current);
 
             return yield* McpBridge.handle(
@@ -7283,20 +7300,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   .listTools(server)
                   .pipe(
                     Effect.map((tools) =>
-                      gated
-                        ? tools.filter(
-                            (tool) => decide(controls, mcpToolKey(server, tool.name)) !== "deny",
-                          )
-                        : tools,
+                      tools.filter(
+                        (tool) => decide(controls, mcpToolKey(server, tool.name)) !== "deny",
+                      ),
                     ),
                   ),
                 call: (tool, args) =>
                   Effect.gen(function* () {
-                    if (gated) {
-                      const verdict = yield* approvals.gate(
-                        mcpToolKey(server, tool.name),
-                        JSON.stringify(args),
-                      );
+                    const key = mcpToolKey(server, tool.name);
+                    const input = JSON.stringify(args);
+
+                    if (!permitted.take(key, input)) {
+                      const verdict = yield* approvals.gate(key, input);
 
                       if (!verdict.ok) return { text: `error: ${verdict.message}`, result: null };
                     }

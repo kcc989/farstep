@@ -49,6 +49,14 @@ export const guard = (
   repositories: ReadonlyArray<Repository>,
 ) =>
   Effect.gen(function* (): Effect.fn.Return<GuardedRequest> {
+    if (MergeGuard.isDisguised(url))
+      return {
+        problem: "Write the letters and digits of the address as they are, not as codes.",
+        body: undefined,
+        own: false,
+        workflows: false,
+      };
+
     if (caller === null) return { problem: null, body: undefined, own: true, workflows: true };
 
     const agents = { body: undefined, own: false, workflows: false };
@@ -98,13 +106,20 @@ export const guard = (
     // The rest of what a git step sends only reads. Its key is good for nothing on an API.
     if (api === null) return { ...agents, problem: null, own: caller.step !== null };
 
+    const judged = MergeGuard.readsBody(server.kind, request.method, api);
+
     const text =
-      MergeGuard.readsBody(server.kind, request.method, api) &&
-      !request.headers.has("content-encoding")
+      judged && !request.headers.has("content-encoding")
         ? yield* Effect.tryPromise(() => request.clone().text()).pipe(
             Effect.orElseSucceed(() => null),
           )
         : null;
+
+    if (judged && text === null)
+      return {
+        ...agents,
+        problem: "Send the request as plain JSON, so that Farstep can read what it changes.",
+      };
 
     const query = yield* graphqlQuery(request, url);
 
