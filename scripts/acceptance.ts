@@ -901,11 +901,19 @@ const program = Effect.gen(function* () {
 
       if (threadId === null) throw new Error("background: no thread started.");
 
+      const stateNow = transcript(threadId).pipe(
+        Effect.map((entries) => entries.filter(Entry.guards.StateChanged).at(-1)?.state),
+      );
+
       const normalTurn = yield* hears(threadId, 0, ["LEFT-RUNNING"], 6 * MINUTE);
 
       console.log("background: the workspace stops while the command runs");
       // The save comes 20 seconds after the turn, and takes some seconds.
       yield* Effect.sleep("60 seconds");
+
+      // The turn is over, but not the work: nobody is asked for anything.
+      const worksOn = (yield* stateNow) === "Working";
+
       yield* client.KillContainer({ threadId });
 
       const afterStop = yield* hears(
@@ -923,6 +931,21 @@ const program = Effect.gen(function* () {
         ["LEFT-RUNNING", "WENT-ON", "WORK-DONE"],
         2 * MINUTE,
       );
+
+      // Nothing is left to wait for, so it must not look busy.
+      yield* Effect.sleep("15 seconds");
+
+      const ends = (yield* stateNow) !== "Working";
+
+      console.log("background: a message comes while the agent waits for a long command");
+
+      const held = yield* sendFrom(threadId, "HOLD 100");
+
+      yield* Effect.sleep("15 seconds");
+      yield* send(threadId, "SAY three");
+
+      const reaches = yield* hears(threadId, held, ["ANSWER-three"], MINUTE / 2);
+      const commandGoesOn = yield* hears(threadId, held, ["WENT-ON", "WORK-DONE"], 3 * MINUTE);
 
       console.log("background: a message comes while the agent goes on");
 
@@ -950,7 +973,17 @@ const program = Effect.gen(function* () {
         2 * MINUTE,
       );
 
-      const checks = { normalTurn, afterStop, goesOn, during, quiet };
+      const checks = {
+        normalTurn,
+        worksOn,
+        afterStop,
+        goesOn,
+        ends,
+        reaches,
+        commandGoesOn,
+        during,
+        quiet,
+      };
 
       console.log(JSON.stringify(checks));
 

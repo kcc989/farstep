@@ -371,6 +371,9 @@ const LAST_STEPS = 60;
 /** How often a waiting message is offered to an agent in the middle of a step. */
 const OFFER_EVERY = "3 seconds";
 
+/** How long the owner's message then waits for a command, before that goes on in the background. */
+const COMMAND_PATIENCE = 5000;
+
 const Queued = Schema.Struct({
   requestId: Schema.String,
   /** Read it with `sourceOf`: messages stored before this field have none. */
@@ -3447,15 +3450,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
       /**
-       * Give the running agent the first message that waits, where its provider can take one
-       * between two steps. When it cannot, the message stays and is the next turn.
+       * Give the running agent the first message of the owner that waits, where its provider can
+       * take one between two steps. When it cannot, the message stays and is the next turn. News
+       * of Farstep that came before it does not hold it up. `now`: only this one, and at once.
        */
-      const joinWaiting = (session: AgentSession, turn: Turn) =>
+      const joinWaiting = (
+        session: Pick<AgentSession, "join">,
+        turn: Turn,
+        now: string | null = null,
+      ) =>
         Effect.gen(function* () {
           const waits = yield* meta;
-          const next = waits.queue[0];
 
-          if (session.join === undefined || next?.waiting !== true) return;
+          const next = waits.queue.find(
+            ({ requestId, waiting }) => waiting === true && (now === null || requestId === now),
+          );
+
+          if (session.join === undefined || next === undefined) return;
 
           // A command is a turn of its own.
           if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
@@ -3464,6 +3475,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             text: spoken(next),
             requestId: next.requestId,
             attachments: next.attachments ?? [],
+            patience: now === null ? COMMAND_PATIENCE : 0,
           });
 
           if (!taken) return;
@@ -3473,15 +3485,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A report from before this message says nothing about it.
           yield* kv.remove(REPORTED);
 
-          const now = yield* meta;
+          const after = yield* meta;
 
           // The turn was stopped meanwhile: the message stays, for a turn of its own.
-          if (now.turn?.requestId !== turn.requestId) return;
+          if (after.turn?.requestId !== turn.requestId) return;
 
           yield* saveMeta({
-            ...now,
-            queue: now.queue.filter((item) => item.requestId !== next.requestId),
-            turn: { ...now.turn, joined: [...(now.turn.joined ?? []), next] },
+            ...after,
+            queue: after.queue.filter((item) => item.requestId !== next.requestId),
+            turn: { ...after.turn, joined: [...(after.turn.joined ?? []), next] },
           });
           yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
@@ -3657,6 +3669,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : [],
             ),
           );
+
+      /** The end of another thread or of checks starts this thread's next turn. */
+      const waitsForOthers = Effect.gen(function* () {
+        return (yield* selfWake.awaited).length > 0 || (yield* selfWake.watching);
+      });
+
+      /** The end of a command that the agent left in the background starts its next turn. */
+      const waitsForCommand = (turn: Turn) =>
+        Effect.gen(function* () {
+          if (!(yield* box.running)) return false;
+
+          const { waits } = yield* Box.use(box).pipe(Effect.timeout("15 seconds"));
+
+          const left = BackgroundWork.leftAfter({
+            requestId: turn.requestId,
+            before: Option.getOrNull(yield* kv.get(BackgroundWork.Left, LEFT)),
+            waits,
+            outcome: null,
+          });
+
+          return left !== null && BackgroundWork.mayTell(left);
+        }).pipe(Effect.catchCause(() => Effect.succeed(false)));
+
+      /** Nothing starts the next turn any more, so the thread must not look busy for ever. */
+      const endWait = (next: "Idle" | "WaitingOnYou", reason: string | null = null) =>
+        Effect.gen(function* () {
+          const { queue, summary, turn } = yield* meta;
+
+          if (summary.state !== "Working" || turn !== null || queue.length > 0) return;
+
+          if (yield* waitsForOthers) return;
+
+          if (Option.isSome(yield* kv.get(BackgroundWork.Left, LEFT))) return;
+
+          yield* setState(next, reason);
+        });
 
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn, failed: boolean) =>
@@ -4128,7 +4176,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             while (true) {
               yield* Effect.sleep(OFFER_EVERY);
 
-              const next = (yield* meta).queue[0]?.requestId;
+              const next = (yield* meta).queue.find(({ waiting }) => waiting === true)?.requestId;
 
               // Once the agent has it, the thread must know, also when the turn ends just then.
               if (next !== undefined && next === seen && open.size > 0)
@@ -4215,19 +4263,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A turn that ends with nothing to show must not look like a chat that never answered.
           const silent = !compacting && !said && !(yield* repliedAfter(startSeq));
 
-          const waitsForThread =
+          const waitsByItself =
             current.summary.kind === "worker" &&
             !failed &&
             !compacting &&
             (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
             // One that ended during this turn has its result in the queue already.
-            ((yield* selfWake.awaited).length > 0 ||
-              (yield* meta).queue.some(({ requestId }) => requestId.startsWith(HAND_BACK)));
+            ((yield* waitsForOthers) ||
+              (yield* meta).queue.some(({ requestId }) => requestId.startsWith(HAND_BACK)) ||
+              (yield* waitsForCommand(turn))) &&
+            // The owner's answer comes first: these go on only with it.
+            (yield* approvals.open).length === 0 &&
+            (yield* selfWake.questions).length === 0;
 
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted && !waitsForThread && !follow) yield* showFault(Fault.NO_REPLY);
+          if (silent && !reacted && !waitsByItself && !follow) yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 
@@ -4263,9 +4315,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ]);
           }
 
-          // The result of the thread that it waits for starts its next turn. Until then the work
-          // goes on, so the state stays Working and nobody is asked for anything.
-          if (waitsForThread) {
+          // What it waits for starts its next turn: a thread, checks, or a command in the background.
+          // Until then the work goes on, so the state stays Working and nobody is asked for anything.
+          if (waitsByItself) {
             const { changes, problems } = yield* ship(current, null, null);
 
             yield* Effect.forEach(problems, noted, { discard: true });
@@ -4448,6 +4500,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           yield* kv.remove(LEFT);
+          // It was told, and then its message waits here. Else only the owner starts it again.
+          yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false));
         });
 
       /**
@@ -4494,7 +4548,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Its process ended, or the workspace stopped and someone started it again.
           if (gone) yield* tellCut(false);
           // All that ran has ended, and the agent knows.
-          else if (!waits) yield* Effect.andThen(kv.remove(LEFT), setBackground([]));
+          else if (!waits) {
+            yield* Effect.andThen(kv.remove(LEFT), setBackground([]));
+            yield* endWait("WaitingOnYou", BackgroundWork.ENDED);
+          }
 
           if (needsBox(yield* meta)) return;
 
@@ -5023,7 +5080,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* dropSeen;
 
           // A stopped thread must not start again by itself.
-          if (said) yield* Effect.forEach(yield* selfWake.awaited, selfWake.forget);
+          if (said) {
+            yield* Effect.forEach(yield* selfWake.awaited, selfWake.forget);
+            yield* selfWake.unwatch;
+            yield* kv.remove(LEFT);
+          }
 
           if (said)
             yield* append(
@@ -5466,7 +5527,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       });
 
       waking.ring = selfWake.ring;
-      waking.ci = selfWake.lookAtCi;
+      // Auto-fix takes a failure of its own changes, and only of a thread that does not work.
+      waking.ci = Effect.andThen(selfWake.lookAtCi, endWait("Idle"));
 
       // The poll callback is made before the MCP host that it runs, so it reads it here.
       const polling: McpPolling = { run: Effect.void };
@@ -7391,9 +7453,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return false;
           }),
 
-        /** End the running turn and run this waiting message next. */
+        /**
+         * The agent reads this waiting message now, and a command that runs goes on in the
+         * background. Where the agent cannot do that, its turn ends and the message is the next one.
+         */
         sendNow: (requestId: string) =>
           Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            if (turn !== null && active !== null) yield* joinWaiting(active, turn, requestId);
+
             const current = yield* meta;
 
             if (!current.queue.some((item) => item.requestId === requestId)) return;

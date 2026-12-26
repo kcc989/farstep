@@ -1,3 +1,4 @@
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Entry } from "@farstep/contract/Thread";
@@ -304,7 +305,14 @@ export const MODELS: ReadonlyArray<{ readonly id: string; readonly input: Schema
 
 const FAST_WITHIN = "3 seconds";
 
-const MODEL_WITHIN = "10 seconds";
+/** How long one answer may be. A call of a tool waits for it, so the model has to be quick. */
+export interface Room {
+  readonly within: Duration.Input;
+  readonly tokens: number;
+  readonly input?: Schema.JsonObject;
+}
+
+const QUICK: Room = { within: "10 seconds", tokens: 1500 };
 
 const Written = Schema.Struct({
   choices: Schema.Array(Schema.Struct({ message: Schema.Struct({ content: Schema.String }) })),
@@ -322,7 +330,7 @@ const tried = <A, R>(
   run: RunModel<R>,
   model: string,
   body: Schema.JsonObject,
-  within: "3 seconds" | "10 seconds",
+  within: Duration.Input,
   answer: Schema.Codec<A, unknown>,
 ) =>
   run(model, body).pipe(
@@ -342,6 +350,7 @@ export const think = <A, R>(
   system: string,
   state: Schema.JsonObject,
   read: (raw: string) => A | null,
+  room = QUICK,
 ) =>
   Effect.gen(function* () {
     for (const model of MODELS) {
@@ -353,10 +362,11 @@ export const think = <A, R>(
             { role: "system", content: system },
             { role: "user", content: JSON.stringify(state, null, 1) },
           ],
-          max_tokens: 1500,
+          max_tokens: room.tokens,
           ...model.input,
+          ...room.input,
         },
-        MODEL_WITHIN,
+        room.within,
         Written,
       );
 

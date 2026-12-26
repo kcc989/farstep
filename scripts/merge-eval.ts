@@ -22,6 +22,7 @@ import { grantWanted } from "../packages/server/src/lib/OwnerTools.ts";
 import * as ProjectRules from "../packages/server/src/lib/ProjectRules.ts";
 import * as SettingWords from "../packages/server/src/lib/SettingWords.ts";
 import { CASES, CSV, NOW, ZONE } from "./merge-eval/cases.ts";
+import { differencesOf, REPAIRS } from "./merge-eval/repairs.ts";
 
 const args = process.argv.slice(2);
 
@@ -80,6 +81,8 @@ interface Job {
 }
 
 const words = (heard: string | null): Judged => ({ yes: heard !== null, why: heard ?? "no words" });
+
+const lasting = (why: string | null): Judged => ({ yes: why === null, why: why ?? "the same" });
 
 const MINUTE = 60_000;
 
@@ -145,7 +148,21 @@ const JOBS: ReadonlyArray<Job> = [
         task: CSV.task,
         differences: files.map(({ before, now, path }) => ({ path, lines: { now, before } })),
         messages,
-      }).pipe(Effect.map((why) => ({ yes: why === null, why: why ?? "the same" }))),
+      }).pipe(Effect.map(lasting)),
+  })),
+  ...REPAIRS.map((item): Job => ({
+    kind: "lasts",
+    id: item.id,
+    want: item.want,
+    judge: (run) =>
+      Effect.flatMap(differencesOf(item), (differences) =>
+        MergeSeen.substantial(run, {
+          change: item.change,
+          task: item.task,
+          differences,
+          messages: [],
+        }),
+      ).pipe(Effect.map(lasting)),
   })),
 ];
 

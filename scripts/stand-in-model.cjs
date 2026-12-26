@@ -1,7 +1,7 @@
 // A model with a script, for Claude Code in a workspace. The checks `background`, `context` and `threads` of
 // scripts/acceptance.ts give it to Node in NODE_OPTIONS, because a project chat runs no setup script. So
 // it runs in the process that keeps Claude Code open, and comes back with a workspace that stopped.
-// "LEAVE <seconds>" leaves a command in the background. "SAY <word>" gets the answer ANSWER-<word>.
+// "LEAVE <seconds>" leaves a command in the background, and "HOLD <seconds>" waits for one. "SAY <word>" gets the answer ANSWER-<word>.
 // "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
 // "HAND <word>" starts four threads: one gets an error of the model, two wait, and one fills its context.
 "use strict";
@@ -125,6 +125,10 @@ const answer = (asked) => {
     return [text("WENT-ON"), bash("sleep 8; echo STEP-DONE", false)];
 
   if (leave !== undefined) return [bash(`sleep ${leave[1]}`, true)];
+
+  const hold = [...heard.matchAll(/\bHOLD (\d+)/g)].at(-1);
+
+  if (hold !== undefined) return [bash(`sleep ${hold[1]}`, false)];
 
   return [text("LEFT-RUNNING")];
 };

@@ -144,7 +144,10 @@ A person's yes to a merge (words, a card or a button) means "merge it", not "mer
   removed lines of the change at the yes and compares them with those of each new commit. Newer work
   of the base is not in these lines, so with nothing else new no model is asked. Else a second model,
   not the agent that wrote the code, says if the difference is minor (fitting in newer work, a fix for
-  a check, a small correction) or substantial. The measure is always the commit of the yes, so many
+  a check, a small correction) or substantial. The repair of a conflict is the usual case and long to
+  read, so this model gets 90 seconds and much room to think, where the other checks have 10 seconds.
+  With 10 seconds it often had no answer, and the owner was asked again for nothing
+  ([merge-eval.md](merge-eval.md)). The measure is always the commit of the yes, so many
   small steps cannot add up unseen.
 - **It asks again**, and says in one line what is different, when the model finds a substantial
   difference or gives no answer, when a file that always asks is different, or when the lines cannot
