@@ -45,6 +45,40 @@ A review agent uses the model of the project's threads. In the project chat you 
 
 Put rules for all review agents, such as what to ignore, in a file named `REVIEW.md` on the default branch.
 
+### Agents as files
+
+An agent can also be a file in your repository. Put it in `.farstep/agents/`, or ask in the project chat, such as "add an agent that uses each changed page with only the keyboard". A thread then writes the file, and you merge it like other code.
+
+```md
+---
+name: Keyboard check
+paths: [web/**]
+tools: [read, shell]
+model: another-vendor
+minutes: 10
+on-failure: send-to-author
+---
+
+Start the app. Use each page that this change touches with only the keyboard.
+A control that you cannot reach or press is a finding of high severity.
+```
+
+| Key          | Values                                             | Without it                      |
+| ------------ | -------------------------------------------------- | ------------------------------- |
+| `name`       | The name on the change's card                      | The name of the file            |
+| `paths`      | Only changes with a file that fits                 | Every change                    |
+| `tools`      | `read`, `shell`                                    | `read`                          |
+| `model`      | The name of a model, `project` or `another-vendor` | `project`: that of your threads |
+| `minutes`    | 1 to 30                                            | 5 with a shell, else no limit   |
+| `on-failure` | `send-to-author`, `wait-for-owner`                 | `send-to-author`                |
+
+- The agent looks at each new commit of a thread's change. A change does not merge by itself before the agent has finished and has no open high finding.
+- With `shell`, it can start and use your app, with a browser. It gets the same setup and variables as the Verifier, and no secrets. It cannot push or merge.
+- `model` works with each of your sign-ins. If none has that model, the agent uses the one of the project's threads.
+- Farstep reads the files from the default branch only, so a change cannot loosen its own check. A new file works about a minute after its merge, also for changes that are open.
+- If a file has a mistake, changes do not merge by themselves until you correct it. **Project settings > General** shows the mistake.
+- **Project settings > General** lists each file, with a button to turn its agent off. A repository can have 8.
+
 ### Principles
 
 Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at the root of the repository or in `docs/`: who the product is for, how it looks and behaves, and what must stay safe. Your repository does not need them.

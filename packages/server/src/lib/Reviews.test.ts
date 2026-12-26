@@ -1,10 +1,10 @@
+import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
   mergeProblem,
   type Proof,
   proofState,
-  REVIEW_PRESETS,
   type ReviewAgent,
   reviewLabel,
   VERIFIER,
@@ -19,6 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import * as Acceptance from "./Acceptance.ts";
+import * as AgentFiles from "./AgentFiles.ts";
 import { ofReview } from "./Events.ts";
 import {
   BEFORE_DIR,
@@ -95,6 +96,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   /** The merge rule of the repository needs proof. */
   let proofNeeded = false;
   const hurried: Array<string> = [];
+  /** The agent files on the default branch. Null: the host does not answer. */
+  let agentTexts: ReadonlyArray<AgentFiles.AgentText> | null = [];
   /** The problem of each review that ended. */
   const finished: Array<string | null> = [];
 
@@ -117,6 +120,11 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     kv,
     thread: () => Effect.sync(() => thread),
     repositories: Effect.succeed([REPO, { ...REPO, slug: "site" }]),
+    files: AgentFiles.make({
+      kv,
+      repositories: Effect.succeed([REPO]),
+      read: () => Effect.sync(() => agentTexts),
+    }),
     newThreadId: () => ThreadId.make(`thr_reviewer${(made += 1)}`),
     open: (id) => Effect.succeed(summaryOf(id, "reviewer")),
     send: (_id, _agent, _target, text, _request, ends) =>
@@ -232,6 +240,12 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     stopping = effect;
   };
 
+  /** What `.farstep/agents` has on the default branch now, a minute after the last look. */
+  const agentFiles = (texts: typeof agentTexts) => {
+    agentTexts = texts;
+    vi.setSystemTime(Date.now() + 61_000);
+  };
+
   const askMore = (text: string) => {
     later = text;
   };
@@ -269,6 +283,7 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     merge,
     whileStopping,
     whileSending,
+    agentFiles,
     askMore,
     showPicture,
     needProof,
@@ -1081,3 +1096,60 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(git(before, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
   // It runs git some thirty times, which takes seconds on a busy machine.
 }, 20_000);
+
+const agentFile = (text: string) => ({
+  path: ".farstep/agents/keyboard.md",
+  hash: String(text.length),
+  text,
+});
+
+it("holds a merge for an agent that is only a file, also when the file or its host fails", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    const { reviews, push, answer, sent, agentFiles } = await project(VERIFIER);
+    const standing = () => run(reviews.standing(author, "notes"));
+
+    const good = agentFile(
+      "---\nname: Keyboard\npaths: [web/**, '*.css']\ntools: [read, shell]\nminutes: 9\n---\nUse each page with only the keyboard.",
+    );
+
+    await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
+    await push("a".repeat(40), "p1");
+    expect((await standing()).running).toBe(false);
+
+    // The file came in with another merge: the change that is open already waits for it too.
+    agentFiles([good]);
+    expect((await standing()).running).toBe(true);
+    await run(reviews.advance(author));
+    expect(sent.at(-1)).toContain("You have 9 minutes in all");
+
+    const agent = (await run(reviews.agents)).find(({ name }) => name === "Keyboard");
+
+    expect(agent).toMatchObject({ shell: true, paths: ["web/**", "*.css"], repository: "notes" });
+    await answer({ summary: "One fault.", findings: [HIGH] });
+    expect((await standing()).problem).toContain("Loses the last row");
+
+    // No answer from the host is not the same as no files.
+    agentFiles(null);
+    expect((await standing()).problem).toContain("Loses the last row");
+
+    await push("b".repeat(40), "p2");
+    await answer({
+      summary: "Good.",
+      findings: [],
+      closed: [{ id: "f1", status: "fixed", reason: "Gone." }],
+    });
+    expect(await standing()).toMatchObject({ running: false, problem: null });
+
+    agentFiles([agentFile("---\npath: web/**\n---\nUse each page.")]);
+    expect((await standing()).problem).toContain('"path" is not a key');
+
+    // Only the owner takes a check away.
+    if (agent !== undefined) await run(reviews.saveAgent({ ...agent, enabled: false }));
+
+    expect((await standing()).problem).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});

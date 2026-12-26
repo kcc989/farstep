@@ -53,6 +53,10 @@ const Row = Schema.Struct({
   html_url: Schema.String,
 });
 
+const FolderRows = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ type: Schema.String, path: Schema.String, sha: Schema.String })),
+);
+
 const EndedRow = Schema.Struct({
   html_url: Schema.String,
   merged_at: Schema.optional(Schema.NullOr(Schema.String)),
@@ -359,6 +363,32 @@ export const make = (
         "GET",
         `${root(slug)}/git/trees/${Diff.refPath(ref)}?recursive=1`,
       ).pipe(Effect.map(Diff.filesOfTree)),
+
+    folder: (slug, ref, path) =>
+      Effect.gen(function* () {
+        const at = `${root(slug)}/contents/${path}?ref=${encodeURIComponent(ref)}`;
+        const answer = yield* call("GET", at, null);
+
+        // GitHub says the same for a repository that this caller cannot see. That is no empty folder.
+        if (answer.status === 404) {
+          yield* GitHubWork.ask(call, Schema.Struct({ id: Schema.Number }), "GET", root(slug));
+
+          return [];
+        }
+
+        if (answer.status !== 200)
+          return yield* new HostRefused({ message: GitHubWork.problemOf(answer) });
+
+        const found = yield* Schema.decodeUnknownEffect(FolderRows)(answer.text).pipe(
+          Effect.mapError(() => new HostRefused({ message: `${path} is not a folder.` })),
+        );
+
+        return found.flatMap((row) =>
+          row.type === "file" ? [{ path: row.path, hash: row.sha }] : [],
+        );
+      }),
+
+    text: (slug, ref, path) => GitHubWork.fileText(call, slug, ref, path),
 
     ci: (slug, sha) => GitHubCi.read(call, slug, sha),
 

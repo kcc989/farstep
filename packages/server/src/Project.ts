@@ -99,6 +99,7 @@ import type * as ArtifactsMcp from "./lib/ArtifactsMcp.ts";
 import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
+import * as AgentFiles from "./lib/AgentFiles.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Documents from "./lib/Documents.ts";
 import * as Explanations from "./lib/Explanations.ts";
@@ -151,7 +152,6 @@ import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
-import * as Acceptance from "./lib/Acceptance.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import Credential from "./Credential.ts";
 import Owner from "./Owner.ts";
@@ -169,6 +169,8 @@ interface Reader {
   readonly model: ModelChoice | null;
   /** With no choice: a model from another vendor than the one that made the change. */
   readonly otherVendor: boolean;
+  /** The name of a model, as an agent file gives it. */
+  readonly modelName: string | null;
   readonly target: ReviewAgents.Target;
 }
 
@@ -176,6 +178,7 @@ const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   role: ReviewAgents.role(agent),
   model: agent.model,
   otherVendor: agent.otherVendor === true,
+  modelName: agent.modelName ?? null,
   target,
 });
 
@@ -1799,17 +1802,24 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** A reviewer's context: its rules, one repository to read, and nothing of the owner's. */
-      const reviewContextNow = ({ role, model, otherVendor, target }: Reader) =>
+      const reviewContextNow = ({ role, model, modelName, otherVendor, target }: Reader) =>
         Effect.gen(function* () {
           const project = yield* info;
           const standard = modelOf(project, "worker");
 
-          const chosen =
-            model ?? (otherVendor ? yield* modelOfOther(target.threadId, standard) : standard);
+          const named =
+            modelName === null
+              ? null
+              : ThreadSetup.choose({ model: modelName }, yield* modelsNow, undefined);
 
-          // The verifier runs the software, so it gets the same setup as the author. Variables of
+          const chosen =
+            model ??
+            (named?.ok === true ? named.setup.model : null) ??
+            (otherVendor ? yield* modelOfOther(target.threadId, standard) : standard);
+
+          // One with a shell runs the software, so it gets the same setup as the author. Variables of
           // the environment are not secret; the secrets stay behind Egress, which it cannot use.
-          const own = target.runs === true ? yield* contextNow("worker") : null;
+          const own = ReviewAgents.hasShell(target) ? yield* contextNow("worker") : null;
 
           // The setup script is for the project's first repository, where a worker runs it.
           const setUp = own?.repositories[0]?.slug === target.repository.slug ? own : null;
@@ -1868,10 +1878,24 @@ This project is shared, so it has no general memory: use only the project scope,
             : kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
         );
 
+      const agentFiles = AgentFiles.make({
+        kv,
+        repositories: info.pipe(Effect.map((project) => project.repositories)),
+        read: (repository, known) =>
+          info.pipe(
+            Effect.flatMap((project) =>
+              threads.getByName(project.orchestratorId).agentFiles(repository, known),
+            ),
+            // An older version of the thread does not know the call.
+            Effect.catchCause(() => Effect.succeed(null)),
+          ),
+      });
+
       const reviews = Reviews.make({
         kv,
         thread: reviewedThread,
         repositories: info.pipe(Effect.map((project) => project.repositories)),
+        files: agentFiles,
         newThreadId: () => ThreadId.make(newId("thr")),
         open: (id, title) =>
           info.pipe(
@@ -1946,10 +1970,8 @@ This project is shared, so it has no general memory: use only the project scope,
               }),
             ),
           ),
-        hurry: (reviewer, requestId) =>
-          threads
-            .getByName(reviewer)
-            .askInstead(requestId, Acceptance.hurryText, Acceptance.HURRY_NOTICE),
+        hurry: (reviewer, requestId, { notice, text }) =>
+          threads.getByName(reviewer).askInstead(requestId, text, notice),
         needsProof: (repository) =>
           merges
             .ruleOf(repository)
@@ -3887,7 +3909,8 @@ This project is shared, so it has no general memory: use only the project scope,
         /** The verifier saw a scenario fail, and its run goes on. */
         reviewFailed: (reviewer: string, proof: Proof) => reviews.failed(reviewer, proof),
 
-        reviewAgents: () => reviews.agents,
+        /** `now`: read the files of the repositories first, for a person who looks at the list. */
+        reviewAgents: (now?: boolean) => (now === true ? reviews.agentsNow : reviews.agents),
 
         saveReviewAgent: (agent: ReviewAgent) =>
           Effect.andThen(steered(SUBJECTS.reviewAgent(agent.name)), reviews.saveAgent(agent)),

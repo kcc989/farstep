@@ -1,3 +1,4 @@
+import { AGENT_FILE_GUIDE, inFile } from "@farstep/contract/AgentFile";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
   GRANT_TOOL,
@@ -432,6 +433,7 @@ const reviewerPart = (agent: ReviewAgent) => ({
 
 const modelText = (agent: ReviewAgent) =>
   agent.model?.model ??
+  agent.modelName ??
   (agent.otherVendor === true
     ? "One that is not from the vendor of the model that wrote the change"
     : "The model of the project's threads");
@@ -453,6 +455,12 @@ export const askReviewer = (
   if (before === undefined && args.instructions === undefined)
     return `No review agent has the name ${name}. There are: ${agents.map((agent) => agent.name).join(", ")}. To add one, give instructions.`;
 
+  if (
+    before?.file !== undefined &&
+    [args.instructions, args.paths, args.fix, args.model].some((value) => value !== undefined)
+  )
+    return inFile(before.file);
+
   const from: ReviewAgent = before ?? {
     id: newId(),
     name,
@@ -472,7 +480,8 @@ export const askReviewer = (
     ...model,
   };
 
-  const problem = reviewAgentProblem(next);
+  // A file that cannot be read has no text here, and can be turned off all the same.
+  const problem = next.file === undefined ? reviewAgentProblem(next) : null;
 
   if (problem !== null) return problem;
 
@@ -532,6 +541,8 @@ export const askRemoval = (
 
   if (next === undefined)
     return `No review agent has the name ${name}. There are: ${agents.map((agent) => agent.name).join(", ")}.`;
+
+  if (next.file !== undefined) return inFile(next.file);
 
   if (isVerifier(next)) return `${next.name} cannot be deleted. Give enabled false to turn it off.`;
 
@@ -702,6 +713,11 @@ export interface Now {
 const describeReviewer = (agent: ReviewAgent) =>
   [
     `- ${agent.name} (${agent.enabled ? "on" : "off"})`,
+    ...(agent.file === undefined ? [] : [`from the file ${agent.file} in ${agent.repository}`]),
+    ...(agent.problem === undefined
+      ? []
+      : [`THE FILE CANNOT BE USED, so no change merges by itself: ${agent.problem}`]),
+    ...(agent.shell === true ? ["has a shell"] : []),
     `serious findings ${agent.fix ? "go back to the thread" : "wait for the owner"}`,
     `model: ${modelText(agent)}`,
     ...(agent.paths.length === 0 ? [] : [`only changes with ${agent.paths.join(", ")}`]),
@@ -750,7 +766,7 @@ const describeMerges = ({ mergeMethod, rules }: Now): ReadonlyArray<string> => [
 /** For `settings_read`. */
 export const describe = (now: Now): ReadonlyArray<string> => [
   ...describeMerges(now),
-  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}`,
+  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}\n${AGENT_FILE_GUIDE}`,
   ...now.runNotes.flatMap(({ byOwner, repository, text: notes }) =>
     notes === ""
       ? []

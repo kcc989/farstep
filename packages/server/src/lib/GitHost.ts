@@ -110,6 +110,13 @@ export interface Host {
   ) => Answer<ReadonlyArray<string> | null>;
   /** The paths of all files at a branch, tag or commit. */
   readonly files: (slug: string, ref: string) => Answer<ReadonlyArray<string>>;
+  /** The files right in one folder at a branch. Empty: the folder is not there. */
+  readonly folder: (
+    slug: string,
+    ref: string,
+    path: string,
+  ) => Answer<ReadonlyArray<{ readonly path: string; readonly hash: string }>>;
+  readonly text: (slug: string, ref: string, path: string) => Answer<string>;
   readonly ci: (slug: string, sha: string) => Answer<CommitCi>;
   /** The log of a check's job; null when it cannot be read with this caller's access. */
   readonly jobLog: (slug: string, job: string) => Answer<string | null>;
