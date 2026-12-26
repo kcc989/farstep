@@ -110,7 +110,10 @@ the step had no text, the model was asked again and wrote "The thread is running
 here". A call that fails ends nothing. In Mode A, Pi stops after the tool result, also when the step
 has other MCP calls and none failed (`lastCallsIn`). In Claude Code, the hook `workspace/bin/end-turn` does it. A project with its own Stop hooks or plugins keeps the usual end, so that they run.
 
-A turn with no report never counts as done: the thread waits for the owner, opens no pull
+A turn with no report never counts as done. When it ends by itself and the thread waits for nothing,
+Farstep asks the agent for the report in one more turn (`askAfter` in `lib/Report.ts`), and the thread
+stays Working. With an open question, a reminder or a message that waits, it does not ask. If
+there is no report again, or the turn ended with an error, the thread waits for the owner, opens no pull
 request, and shows "No report" with the agent's last message (`missing` in `WorkerReport`).
 
 ## Questions to a thread

@@ -124,6 +124,12 @@ export const make = (deps: Deps) => {
       return null;
     }).pipe(Effect.orDie);
 
+  /** A reminder that the agent set still has to come. */
+  const reminding = kv.list(Reminder, "wake:").pipe(
+    Effect.map((rows) => rows.length > 0),
+    Effect.orDie,
+  );
+
   /** A reminder's time came. */
   const ring = (id: string) =>
     Effect.gen(function* () {
@@ -358,6 +364,7 @@ export const make = (deps: Deps) => {
   return {
     settle,
     remind,
+    reminding,
     ring,
     watch,
     watching,

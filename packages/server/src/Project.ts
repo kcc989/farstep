@@ -132,7 +132,6 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
 import type { PrinciplesFile } from "@farstep/contract/Principles";
-import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
@@ -251,14 +250,6 @@ const TurnRoutes = Schema.Array(Schema.Struct({ requestId: Schema.String }));
 
 /** The last thread that a person started to help with the deploy of a repository, by its slug. */
 const DeployHelpers = Schema.Record(Schema.String, ThreadId);
-
-/** What System One said about a message, from before the project chat did anything with it. */
-const SmallRoute = Schema.Struct({
-  /** Null: it was not sure. */
-  route: Schema.NullOr(SystemOne.Route),
-  /** The title of a new thread. */
-  title: Schema.NullOr(Schema.String),
-});
 
 /** Issues that one thread's agent may create in an hour. */
 const AGENT_ISSUE_LIMIT = 20;
@@ -1296,7 +1287,6 @@ This project is shared, so it has no general memory: use only the project scope,
             remembered,
             notes,
             preferences,
-            fast,
             art,
             linearToken,
             threadLines,
@@ -1315,7 +1305,6 @@ This project is shared, so it has no general memory: use only the project scope,
               memoryPrompt,
               kind === "orchestrator" ? chatNotes : Effect.succeed(""),
               owner.preferences(),
-              owner.fastDecisions(),
               artifactPrompt,
               linearAuth,
               threadsPrompt(kind),
@@ -1348,8 +1337,6 @@ This project is shared, so it has no general memory: use only the project scope,
             timeZone: person?.timeZone ?? null,
             commit: person?.commit ?? DEFAULT_COMMIT,
             size: environment?.size ?? DEFAULT_SIZE,
-            // A shared project belongs to no one person whose switch could count.
-            fast: inTeam() || !(fast.routes || fast.results) ? null : spaceName,
             space: spaceName,
             environmentId: environment?.id ?? null,
             envVars: parseEnv(environment?.envVars ?? "").vars,
@@ -1877,8 +1864,6 @@ This project is shared, so it has no general memory: use only the project scope,
             environmentId: own?.environmentId ?? null,
             envVars: own?.envVars ?? [],
             size: own?.size ?? DEFAULT_SIZE,
-            // System One judges the checks of a plan. A reviewer has no other use for it.
-            fast: target.plan === true ? (own?.fast ?? null) : null,
             space: spaceName,
             cacheInputs: setUp?.cacheInputs ?? "",
             controls: yield* controlLayers("worker"),
@@ -3049,27 +3034,6 @@ This project is shared, so it has no general memory: use only the project scope,
           };
         });
 
-      /** The title of a thread that no agent names: a small model's, or the first line. */
-      const threadTitle = (message: string) =>
-        Effect.gen(function* () {
-          const prompt = {
-            system: ChatTitle.TITLE_SYSTEM,
-            user: ChatTitle.titlePrompt(message),
-            maxTokens: 64,
-          };
-
-          const ids = yield* owner.credentialIds();
-
-          return (
-            (yield* SmallModel.ask(credentials, ids, null, prompt, ChatTitle.cleanTitle)) ??
-            (yield* SmallModel.askWorkersAi(ai, prompt, ChatTitle.cleanTitle))
-          );
-        }).pipe(
-          Effect.timeout("5 seconds"),
-          Effect.catchCause(() => Effect.succeed(null)),
-          Effect.map((title) => title ?? titleOf(message)),
-        );
-
       /** The times under `key` within the last hour. */
       const lastHour = (key: string, now: number) =>
         kv.get(RelayLog, key).pipe(
@@ -4155,72 +4119,12 @@ This project is shared, so it has no general memory: use only the project scope,
               );
           }),
 
-        /**
-         * A person wrote to the project chat. System One looks where the message goes, among the
-         * project's threads, and it goes there as if the chat had sent it. Null: the project
-         * chat decides.
-         */
-        routeAlone: (
-          from: string,
-          turnRequestId: string,
-          message: string,
-          before: ReadonlyArray<SystemOne.Said>,
-        ) =>
-          Effect.gen(function* () {
-            const project = yield* info;
-
-            if (from !== project.orchestratorId || project.kind === "conversation") return null;
-
-            const key = `small:${turnRequestId}`;
-            const kept = Option.getOrNull(yield* kv.get(SmallRoute, key));
-
-            const look = Effect.gen(function* () {
-              const workers = (yield* summaries).filter(({ kind }) => kind === "worker");
-
-              const route = yield* SystemOne.route(
-                SystemOne.runOn(ai),
-                message,
-                workers.map(({ id, title, state, report }) => ({
-                  id,
-                  title,
-                  state,
-                  summary: report?.summary.slice(0, 300) ?? "",
-                })),
-                before,
-              );
-
-              const found = {
-                route,
-                title: route?.action === "new" ? yield* threadTitle(message) : null,
-              };
-
-              yield* kv.put(SmallRoute, key, found);
-
-              return found;
-            });
-
-            // Asked again after a crash, it gives the same answer: the message goes there once.
-            const { route, title } = kept ?? (yield* look);
-
-            if (route === null) return null;
-
-            const sent = yield* routeFromChat(
-              { threadId: route.threadId, title },
-              "",
-              {},
-              route.action === "ask",
-            );
-
-            return sent.ok ? `“${sent.title}” (${sent.id})` : null;
-          }),
-
         /** The project chat is done with a message, so nothing asks again where it went. */
         forgetRoutes: (from: string, turnRequestId: string) =>
           Effect.gen(function* () {
             if (from !== (yield* info).orchestratorId) return;
 
             yield* kv.remove(`routes:${turnRequestId}`);
-            yield* kv.remove(`small:${turnRequestId}`);
           }),
 
         /**

@@ -293,7 +293,7 @@ export type Trial = typeof Trial.Type;
 
 export const NO_TRIAL: Trial = { compared: [], wide: [] };
 
-/** From the limits for the end of a turn (lib/SystemOne.ts). No test on code has confirmed it. */
+/** A guess: no test on code has confirmed it. */
 const CLEAR = 0.7;
 
 export const compare = (

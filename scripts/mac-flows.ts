@@ -163,7 +163,6 @@ const FLOWS = {
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },
-  fast: { scene: "models", shows: "Fast decisions" },
   settings: { scene: "chat", shows: "half a thought" },
   shortcuts: { scene: "chat", shows: "half a thought" },
 } satisfies Readonly<Record<string, Flow>>;

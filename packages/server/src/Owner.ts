@@ -44,7 +44,6 @@ import * as PushStore from "./lib/PushStore.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Team from "./lib/Team.ts";
 import { CostRecord, DeployRecord } from "./lib/Vault.ts";
-import type { FastPart } from "@farstep/contract/SystemOne";
 
 /** A project as the owner's list holds it. */
 export const ProjectRef = Schema.Struct({
@@ -145,7 +144,7 @@ const KEEP_NOTIFICATIONS = 200;
 
 /**
  * The owner: the claimed owner token (hash only), the project list,
- * credential IDs, environments, general memory, notifications and what System One decides.
+ * credential IDs, environments, general memory and notifications.
  * One instance, named "owner".
  */
 export default class Owner extends Cloudflare.DurableObject<Owner>()(
@@ -204,11 +203,6 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         return spend;
       });
-
-      const isFast = (part: FastPart) =>
-        kv.get(Schema.Boolean, `fast:${part}`).pipe(Effect.map(Option.getOrElse(() => true)));
-
-      const fastDecisions = Effect.all({ routes: isFast("routes"), results: isFast("results") });
 
       return {
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
@@ -884,20 +878,6 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           kv.get(Schema.Boolean, "learning").pipe(Effect.map(Option.getOrElse(() => true))),
 
         setLearning: (on: boolean) => kv.put(Schema.Boolean, "learning", on),
-
-        /** What System One decides for this person. All is on until they turn it off. */
-        fastDecisions: () => fastDecisions,
-
-        setFastDecision: (part: FastPart, on: boolean) =>
-          Effect.gen(function* () {
-            yield* kv.put(Schema.Boolean, `fast:${part}`, on);
-
-            // What the trials before this switch kept, with the person's words. Nothing reads it.
-            for (const old of ["shadow:", "tried:", "trial:"])
-              for (const [key] of yield* kv.list(Schema.Json, old)) yield* kv.remove(key);
-
-            return yield* fastDecisions;
-          }),
       };
     });
   }),

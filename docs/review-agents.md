@@ -330,9 +330,9 @@ about it. `settings_read` in the project chat shows the numbers at any time. Aft
 stops, and the project chat tells the owner the result. If the plan should replace the wide run then, that
 is a change of the code.
 
-**System One.** When one of the person's fast decisions is on, the small model gets one question for each
-claim: if this claim were false, would its check show it? The trial only keeps the answer. Nothing
-depends on it, because nobody has tested the model on code yet ([system-one.md](system-one.md)).
+**System One.** A small model (Clef 2, `lib/SystemOne.ts`) gets one question for each claim: if this claim
+were false, would its check show it? The trial only keeps the answer. Nothing depends on it, because
+nobody has tested the model on code yet. It goes when the trial ends.
 
 **What the numbers do not say.** One agent plays both parts, so what it saw in the plan can help the wide
 run, and the wide run starts with an app that already runs. Thus its time looks shorter than it is
