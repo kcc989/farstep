@@ -39,7 +39,7 @@ import { AppRoute, runHash } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { messageAttachments } from "./Attachments.ts";
 import { workingTime } from "./PendingChat.ts";
-import { ago, duration } from "../ui/View.ts";
+import { ago, duration, money } from "../ui/View.ts";
 
 /**
  * Review agents in the app. `ReviewFindings` is the part of a change's card that shows
@@ -277,6 +277,7 @@ export const runRows = <M>(
               .children(
                 [
                   ...(run.endedAt === undefined ? [] : [duration(run.endedAt - run.startedAt)]),
+                  ...(run.containerUsd === undefined ? [] : [money(run.containerUsd)]),
                   `${ago(run.startedAt, now)} ago`,
                 ].join(" · "),
               ),
@@ -308,7 +309,7 @@ const verifyButton = (h: H, text: string) =>
     Message.ClickedVerify(),
   );
 
-/** How long the run has gone on, or how long it took. A skipped or lost one has no time. */
+/** How long the run has gone on, or how long it took and what its container cost. A skipped or lost one has no time. */
 const runTime = (h: H, review: Review, now: number) => {
   const running = isRunning(review, now);
 
@@ -317,12 +318,20 @@ const runTime = (h: H, review: Review, now: number) => {
   return h.span
     .key("time")
     .class("review-agent-time")
-    .attr("title", running ? "How long this run has gone on" : "How long this run took")
+    .attr(
+      "title",
+      running
+        ? "How long this run has gone on"
+        : review.containerUsd === undefined
+          ? "How long this run took"
+          : "How long this run took, and what its container cost",
+    )
     .children(
       "· ",
       running || review.endedAt === null
         ? workingTime(h, review.startedAt)
         : duration(review.endedAt - review.startedAt),
+      running || review.containerUsd === undefined ? null : ` · ${money(review.containerUsd)}`,
     );
 };
 

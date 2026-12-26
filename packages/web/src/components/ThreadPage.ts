@@ -3340,6 +3340,9 @@ const workerRail = (
       .children(
         h.h2.class("rail-label").children("Spend"),
         factRow(h, "Cost", summary.spend === undefined ? "None yet" : money(summary.spend.costUsd)),
+        summary.spend?.containerUsd === undefined
+          ? null
+          : factRow(h, "Container", money(summary.spend.containerUsd)),
         factRow(
           h,
           "Tokens",

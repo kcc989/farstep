@@ -541,6 +541,8 @@ pub struct ThreadSpend {
     #[serde(rename = "outputTokens")]
     pub output_tokens: Num,
     pub runs: Num,
+    #[serde(rename = "containerUsd", default, skip_serializing_if = "Option::is_none")]
+    pub container_usd: Option<Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2355,6 +2357,8 @@ pub struct ReviewRun {
     pub started_at: Num,
     #[serde(rename = "endedAt", default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<Num>,
+    #[serde(rename = "containerUsd", default, skip_serializing_if = "Option::is_none")]
+    pub container_usd: Option<Num>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2386,6 +2390,8 @@ pub struct Review {
     pub started_at: Num,
     #[serde(rename = "endedAt", default)]
     pub ended_at: Option<Num>,
+    #[serde(rename = "containerUsd", default, skip_serializing_if = "Option::is_none")]
+    pub container_usd: Option<Num>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub change: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3081,6 +3087,10 @@ pub struct Run {
     pub cache_write_tokens: Num,
     #[serde(rename = "costUsd")]
     pub cost_usd: Num,
+    #[serde(rename = "containerUsd", default, skip_serializing_if = "Option::is_none")]
+    pub container_usd: Option<Num>,
+    #[serde(rename = "containerCpuSeconds", default, skip_serializing_if = "Option::is_none")]
+    pub container_cpu_seconds: Option<Num>,
     pub calls: Num,
     pub tools: Vec<ToolCount>,
     #[serde(rename = "toolErrors")]
@@ -4421,11 +4431,21 @@ pub struct CloudflareCostLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareCostOther {
+    pub name: String,
+    pub product: String,
+    #[serde(rename = "costUsd")]
+    pub cost_usd: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloudflareCostReport {
     pub from: String,
     #[serde(rename = "checkedAt")]
     pub checked_at: Num,
     pub lines: Vec<CloudflareCostLine>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub others: Option<Vec<CloudflareCostOther>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

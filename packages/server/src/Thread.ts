@@ -189,6 +189,7 @@ import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
+import * as Meter from "./lib/Meter.ts";
 import { levelsOf } from "./lib/ModelEfforts.ts";
 import { MERGES_SECTION } from "./lib/ProjectRules.ts";
 import * as Prompt from "./lib/Prompt.ts";
@@ -693,6 +694,9 @@ const BUSY_AGAIN_MS = 5 * 60 * 1000;
 
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
+
+/** The last count of what the container costs (`Meter.ts`). */
+const METER_KEY = "box:meter";
 
 /** What the agent waits for in the background with no turn (`BackgroundWork.Left`). */
 const LEFT = "background:left";
@@ -1269,6 +1273,39 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** `touch` for input that comes many times a second. */
       const touchOften = Effect.suspend(() => (Date.now() - usedAt < 60_000 ? Effect.void : touch));
+
+      const meterLock = yield* Semaphore.make(1);
+
+      /**
+       * Bill what the container used since the last count: to the thread, and to the run in progress.
+       * A container that stops by itself takes what was not counted yet with it.
+       */
+      const countBox = Effect.gen(function* () {
+        const last = yield* kv.get(Meter.Reading, METER_KEY);
+
+        if (Option.isNone(last) || !(yield* box.running)) return;
+
+        const cpuSeconds = yield* Meter.read(box);
+
+        if (cpuSeconds === null) return;
+
+        const at = Date.now();
+        const used = Meter.between(last.value, at, cpuSeconds);
+
+        yield* kv.put(Meter.Reading, METER_KEY, { ...last.value, at, cpuSeconds });
+        yield* changeRun((draft) => Runs.metered(draft, used));
+        yield* changeSummary((summary) => {
+          const spend = summary.spend ?? NO_SPEND;
+
+          return {
+            ...summary,
+            spend: { ...spend, containerUsd: (spend.containerUsd ?? 0) + used.usd },
+          };
+        }, true);
+      }).pipe(
+        Semaphore.withPermit(meterLock),
+        Effect.catchCause((cause) => Effect.logWarning("container cost not counted", cause)),
+      );
 
       /** Stop the container; the next start sets everything up again. */
       const dropBox = Effect.suspend(() => {
@@ -2377,6 +2414,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const disk = own ?? ready;
 
+          const machine =
+            probeSize ??
+            Box.machineFor(
+              current.context?.size ?? DEFAULT_SIZE,
+              disk?.bytes ?? 0,
+              isProjectChat(current),
+            );
+
+          const startsAt = Date.now();
+
           const { started, restored, times } = yield* Box.startTimed(
             box,
             {
@@ -2394,14 +2441,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
             },
-            probeSize ??
-              Box.machineFor(
-                current.context?.size ?? DEFAULT_SIZE,
-                disk?.bytes ?? 0,
-                isProjectChat(current),
-              ),
+            machine,
             disk?.id,
           );
+
+          if (started) yield* kv.put(Meter.Reading, METER_KEY, Meter.begin(machine, startsAt));
 
           const preparing = Date.now();
 
@@ -2831,6 +2875,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The run in progress, opened when a turn is taken from the queue. */
       const openRun = (turn: Turn) =>
         Effect.gen(function* () {
+          // The time before the turn is the thread's, not this run's.
+          yield* countBox;
+
           const current = yield* meta;
           const choice = choiceOf(current);
 
@@ -2865,6 +2912,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** End the run in progress: its record goes to the project's run history. */
       const closeRun = (stopped: boolean) =>
         Effect.gen(function* () {
+          yield* countBox;
+
           const draft = yield* kv.get(Runs.Draft, "run");
 
           if (Option.isNone(draft)) return;
@@ -4419,7 +4468,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           return yield* Effect.gen(function* () {
-            // A save takes seconds: a message or a person can have come.
+            yield* countBox;
+
+            // A save and the count take time: a message or a person can have come.
             if (usedAt > from || needsBox(yield* meta)) return false;
 
             yield* state.storage.put(RESTED_KEY, true).pipe(Effect.orDie);

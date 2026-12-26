@@ -37,7 +37,7 @@ fn token_count(tokens: f64) -> String {
 }
 
 /// "$1.20", "<$0.01" (`money`).
-fn money(usd: f64) -> String {
+pub fn money(usd: f64) -> String {
     if usd > 0.0 && usd < 0.005 {
         "<$0.01".into()
     } else if usd >= 100.0 {
@@ -238,6 +238,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let credits = plan
         .and_then(|plan| plan.credits.flatten())
         .map(|credits| line("Credits".into(), format!("{} left", super::usage::credit_count(credits.0))));
+    let container = thread.spend.as_ref().and_then(|spend| spend.container_usd);
     let mut compact = button(p, "Compact", false, 32.0).w_full().mt(4.0).key("usage-compact");
     compact = if context.is_some() {
         compact.on_press(|s: &mut State| {
@@ -258,6 +259,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .child(line("Context used".into(), used))
         .child(meter(share, p.ink3.c()))
         .child(line("This chat".into(), money(thread.spend.as_ref().map_or(0.0, |spend| spend.cost_usd.0))))
+        .children(container.map(|usd| line("Its container".into(), money(usd.0))))
         .children(balance)
         .children(credits)
         .children(compacts(s).then_some(compact));

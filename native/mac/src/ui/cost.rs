@@ -9,7 +9,7 @@ use super::parts::{label, quiet_button};
 use super::usage::{credit_count, dollars, section_title};
 use crate::app::{State, ago};
 use crate::cost::{Busy, connect, disconnect, refresh};
-use crate::generated::contract::{CloudflareCost, CloudflareCostLine};
+use crate::generated::contract::{CloudflareCost, CloudflareCostLine, CloudflareCostOther};
 use crate::generated::network::CLOUDFLARE_USAGE_TOKEN_URL;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
@@ -93,6 +93,36 @@ fn table(p: &Palette, products: &[(&str, f64, Vec<&CloudflareCostLine>)]) -> El 
     col().w_full().children(rows)
 }
 
+/// How many other resources of the account have a line; the others are one sum (`OTHERS_SHOWN`).
+const OTHERS_SHOWN: usize = 10;
+
+/// What else in the account costs money, by name.
+fn others_table(p: &Palette, others: &[CloudflareCostOther]) -> El {
+    let line = |cells: [String; 3], weight: f32, color: rune::Color| {
+        row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout().children(
+            cells.into_iter().zip([3.0, 1.2, 0.7]).enumerate().map(|(index, (text, share))| {
+                let cell = row().grow(share).flex_basis(0.0).min_w(0.0).py(8.0).px(4.0);
+                let cell = if index > 0 { cell.justify_end() } else { cell };
+                cell.child(label(text, sans(13.0, 19.5, weight), color).truncate())
+            }),
+        )
+    };
+    let head = ["Also in this account", "Mostly for", "Cost"].map(str::to_owned);
+    let (shown, more) = others.split_at(others.len().min(OTHERS_SHOWN));
+    let rest = (!more.is_empty()).then(|| {
+        let cost: f64 = more.iter().map(|other| other.cost_usd.0).sum();
+        line([format!("{} more", more.len()), String::new(), dollars(cost)], 400.0, p.ink.c())
+    });
+    col()
+        .w_full()
+        .mt(12.0)
+        .child(line(head, 500.0, p.ink3.c()))
+        .children(shown.iter().map(|other| {
+            line([other.name.clone(), other.product.clone(), dollars(other.cost_usd.0)], 400.0, p.ink.c())
+        }))
+        .children(rest)
+}
+
 fn report(s: &State, p: &Palette, cost: &CloudflareCost) -> Vec<El> {
     let Some(report) = &cost.report else {
         return vec![bad(p, cost.problem.as_deref().unwrap_or("No usage yet."))];
@@ -121,7 +151,8 @@ fn report(s: &State, p: &Palette, cost: &CloudflareCost) -> Vec<El> {
         .then(|| press_if(s.cost.busy.is_none(), quiet_button(p, "Disconnect").key("cost-disconnect"), disconnect));
     let foot = row().gap(4.0).items_center().child(note(p, checked)).children(leave);
     let stale = cost.problem.as_ref().map(|problem| bad(p, format!("Not updated. {problem}")));
-    [sum, lines, note(p, about)].into_iter().chain(stale).chain([foot]).collect()
+    let others = report.others.as_deref().filter(|others| !others.is_empty()).map(|others| others_table(p, others));
+    [sum, lines, note(p, about)].into_iter().chain(others).chain(stale).chain([foot]).collect()
 }
 
 fn form(s: &State, p: &Palette) -> Vec<El> {

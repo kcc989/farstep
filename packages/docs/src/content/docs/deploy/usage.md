@@ -18,6 +18,8 @@ The ring below a message box shows how much of the weekly limit is used, on the 
 
 **Usage > Run history** lists every finished turn: what started it, how long it ran, which tools it used and what it cost. Use it to find out why something ran, or which automation costs the most. Each project keeps its newest 2,000 runs.
 
+A run also shows what its container cost on Cloudflare, with the processor time that it used. **Usage** and the ring below a message box show it for the whole thread, with the time that the container waited between turns. It is an estimate at Cloudflare's list prices, before the amounts that your plan includes.
+
 ## What Cloudflare bills
 
 Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's allowance you pay for what you use. The largest part is usually container time while threads work. Storage and requests are smaller. With light use by one person, the bill stays near the base price.
@@ -33,6 +35,8 @@ If the page asks for a token:
 3. Paste it in Farstep, and select **Connect**.
 
 The table shows the month so far, in UTC: what Farstep used, what the whole account used, what the plan includes, and the cost. Farstep reads the numbers again when they are more than an hour old. **Check now** reads them at once.
+
+**Also in this account** lists what else costs money there, the most expensive first: other Workers, buckets and containers, by their names in Cloudflare. Farstep only shows them and changes nothing there.
 
 - **Usage is measured.** The numbers come from Cloudflare. Farstep finds its own resources by name, so other apps and other copies of Farstep on the account are not counted.
 - **Cost is an estimate.** The included amounts belong to the whole account. Farstep works out what the account pays above them at list prices, and takes the part that matches its own usage. Cloudflare bills some products in whole units and starts your month on its own day, so the invoice can differ.

@@ -65,6 +65,8 @@ export const ThreadSpend = Schema.Struct({
   outputTokens: Schema.Number,
   /** Runs that ended. */
   runs: Schema.Number,
+  /** What its container cost at list prices, with the time between runs. Missing: not measured. */
+  containerUsd: Schema.optionalKey(Schema.Number),
 });
 
 export type ThreadSpend = typeof ThreadSpend.Type;

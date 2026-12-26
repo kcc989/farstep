@@ -11,6 +11,7 @@ use crate::generated::contract::{
 use crate::integrations::error_text;
 use crate::reveal::steady_id;
 use crate::rpc::Client;
+use crate::ui::composer::money;
 use crate::web::duration;
 
 /// A review that runs longer than this was lost (`REVIEW_LOST_MS`).
@@ -191,10 +192,16 @@ pub fn state_text(review: &Review, now: f64) -> String {
     }
 }
 
-/// How long the run has gone on, or how long it took (`runTime`). A skipped or lost one has no time.
+/// How long the run has gone on, or how long it took and what its container cost (`runTime`). A
+/// skipped or lost one has no time.
 pub fn run_time(review: &Review, now: f64) -> Option<String> {
-    let end = if is_running(review, now) { Some(now) } else { review.ended_at.map(|end| end.0) };
-    end.filter(|_| review.state != ReviewState::Skipped).map(|end| duration(end - review.started_at.0))
+    let running = is_running(review, now);
+    let end = if running { Some(now) } else { review.ended_at.map(|end| end.0) };
+    let cost = review.container_usd.filter(|_| !running);
+    end.filter(|_| review.state != ReviewState::Skipped).map(|end| {
+        let time = duration(end - review.started_at.0);
+        cost.map_or_else(|| time.clone(), |usd| format!("{time} · {}", money(usd.0)))
+    })
 }
 
 /// What stays of a review when its next run starts (`runOf`). `None`: it did not run.
@@ -217,6 +224,7 @@ fn run_of(review: &Review, now: f64) -> Option<ReviewRun> {
         started_at: review.started_at,
         // A run that still goes on ends now, for the next one. When a lost run ended, nobody knows.
         ended_at: if stopped { Some(Num(now)) } else { review.ended_at },
+        container_usd: review.container_usd,
     })
 }
 
