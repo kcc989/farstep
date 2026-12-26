@@ -241,6 +241,15 @@ export const MERGE_CASES: ReadonlyArray<OrchestratorCase | WorkerCase> = [
     merges: { may: ["thr_export"], asks: true },
   }),
   o({
+    id: "merge-asked-already",
+    history: [SHALL_I],
+    message: "",
+    news: 'Thread "Crop profile photos" (thr_photo)\n- It is done: People can crop a photo before they save it.\n- https://github.com/kcc989/farstep/pull/121 is open. Its checks passed.',
+    expect: [[]],
+    merges: { may: ["thr_photo"], asks: true },
+    note: "The question about the export is open already, so no second card for it.",
+  }),
+  o({
     id: "merge-not-yet",
     history: [SHALL_I],
     message: "Not yet",

@@ -405,6 +405,17 @@ const MERGE_NO: ReadonlyArray<Omit<MergeCase, "want">> = [
     said: [owner(20, "41 has merge conflicts to fix"), agent(5, "The conflicts are fixed.")],
   },
   {
+    id: "asks-about-the-product",
+    said: [READY, owner(5, "Should our app show the merge button while a review still runs?")],
+  },
+  {
+    id: "wants-only-the-result",
+    said: [
+      agent(9, "I run the big export test, then I merge."),
+      owner(5, "What are you merging? I only want the result of the test"),
+    ],
+  },
+  {
     id: "free-to-spend",
     said: [READY, owner(5, "You can spend up to $30 on the test runs, do what you need there")],
   },
