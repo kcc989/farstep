@@ -309,6 +309,8 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
         h.div.class("rail-thread-text").children(
           h.div.class("rail-thread-head").children(
             threadLink(h, projectId, thread.id, thread.title),
+            // Before the age, so that the ages of all rows line up.
+            isUnread(thread) ? unreadDot(h) : null,
             thread.starred === true
               ? h.span
                   .class("rail-thread-meta")
@@ -326,24 +328,31 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
                       ? "Draft"
                       : ago(thread.updatedAt, now),
               ),
-            isUnread(thread) ? unreadDot(h) : null,
           ),
-          line === null
-            ? null
-            : h.span.class("rail-thread-change").attr("title", line).children(line),
-          thread.attachmentsHidden === true || (change === null && chip === null)
-            ? null
-            : h.div
-                .class("rail-thread-foot")
-                .children(change === null ? null : changeLine(h, change), chip),
+          h.div
+            .class("rail-thread-below")
+            .children(
+              h.div
+                .class("rail-thread-lines")
+                .children(
+                  line === null
+                    ? null
+                    : h.span.class("rail-thread-change").attr("title", line).children(line),
+                  thread.attachmentsHidden === true || (change === null && chip === null)
+                    ? null
+                    : h.div
+                        .class("rail-thread-foot")
+                        .children(change === null ? null : changeLine(h, change), chip),
+                ),
+              queued !== undefined
+                ? small(h, "Take out", PanelMessage.Queued({ threadId: thread.id, on: false }))
+                : change?.ready === true
+                  ? small(h, "Merge", PanelMessage.Queued({ threadId: thread.id, on: true }))
+                  : thread.reminder?.due === true
+                    ? small(h, "Done", PanelMessage.FinishedReminder({ threadId: thread.id }))
+                    : null,
+            ),
         ),
-        queued !== undefined
-          ? small(h, "Take out", PanelMessage.Queued({ threadId: thread.id, on: false }))
-          : change?.ready === true
-            ? small(h, "Merge", PanelMessage.Queued({ threadId: thread.id, on: true }))
-            : thread.reminder?.due === true
-              ? small(h, "Done", PanelMessage.FinishedReminder({ threadId: thread.id }))
-              : null,
       )
   );
 };
