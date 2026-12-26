@@ -95,9 +95,11 @@ The verifier gets your setup script and environment variables, but no secrets. I
 
 ## Let it fix the pull request
 
-Turn on **Auto-fix** on the pull request card. The thread then looks at its pull requests every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment.
+Each thread looks at its open pull requests every 2 minutes. It starts a turn when CI fails on the newest commit, or when someone leaves a review comment. To stop this for one thread, turn off **Auto-fix** on the pull request card.
 
-After 3 tries in a row with no green CI, it stops and waits for you. Auto-fix is off by default, and works only for pull requests on a Git host.
+Only comments from people with a role in the repository, and from apps installed there, start a turn. On a public repository, a comment from anyone else does nothing.
+
+After 3 tries in a row with no green CI, it stops and waits for you.
 
 ## Merge
 

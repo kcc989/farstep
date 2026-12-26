@@ -62,6 +62,7 @@ const EndedRow = Schema.Struct({
 
 const Review = Schema.Struct({
   user: Person,
+  author_association: Schema.optional(Schema.String),
   body: Schema.NullOr(Schema.String),
   state: Schema.String,
   /** Missing on a review that its author did not send yet. */
@@ -70,6 +71,7 @@ const Review = Schema.Struct({
 
 const Comment = Schema.Struct({
   user: Person,
+  author_association: Schema.optional(Schema.String),
   body: Schema.String,
   created_at: Schema.String,
 });
@@ -102,13 +104,18 @@ const NO_AUTO_MERGE = `mutation($pull: ID!) {
 
 const remarkOf = (
   kind: Remark["kind"],
-  user: typeof Person.Type,
+  {
+    user,
+    author_association,
+  }: Pick<typeof Comment.Type | typeof Review.Type, "user" | "author_association">,
   text: string,
   at: string,
 ): Remark => ({
   kind,
   who: user?.login ?? "someone",
   bot: user?.type === "Bot",
+  // An app can write only where the team installed it.
+  outside: user?.type !== "Bot" && !GitHubWork.isTeam(author_association),
   text,
   at,
   result: "",
@@ -262,15 +269,15 @@ export const make = (
 
         return [
           ...reviews.map((item) => ({
-            ...remarkOf("review", item.user, item.body ?? "", item.submitted_at ?? ""),
+            ...remarkOf("review", item, item.body ?? "", item.submitted_at ?? ""),
             result: item.state.toLowerCase(),
           })),
           ...lines.map((item) => ({
-            ...remarkOf("line", item.user, item.body, item.created_at),
+            ...remarkOf("line", item, item.body, item.created_at),
             path: item.path,
             line: item.line ?? null,
           })),
-          ...talk.map((item) => remarkOf("talk", item.user, item.body, item.created_at)),
+          ...talk.map((item) => remarkOf("talk", item, item.body, item.created_at)),
         ];
       }),
 

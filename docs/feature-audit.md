@@ -138,7 +138,7 @@ Skills page) and agents can save skills there too, the same as any project file.
 
 ## Auto-fix for a thread's pull request
 
-The PR card has an Auto-fix switch (off by default, as in Claude Code). While it is on, the
+Auto-fix is on for every thread. A switch on the PR card turns it off. While it is on, the
 thread's `autofix` durable job reads the PR every 2 minutes through the Egress loopback (the
 same path as the checks card, so the GitHub token stays in Egress). When CI fails on the
 newest commit, or a reviewer leaves a new comment, the thread queues a turn with the failing
@@ -146,8 +146,9 @@ checks or the comments; the turn's commits are pushed when it ends, as for any w
 
 - One CI fix turn per head commit; after 3 in a row without green CI the thread waits on the
   owner. Green CI resets the count.
-- New inline comments and reviews from anyone count; conversation comments only from people
-  (not bots). Comments the agent posts end with `<!-- farstep -->` and never wake it.
+- New inline comments and reviews from the team of the repository count, and those of apps that are
+  installed there; conversation comments only from people (not bots). On a public repository anyone
+  can comment, so what a stranger writes starts nothing (`outside` in `GitHost.ts`). Comments the agent posts end with `<!-- farstep -->` and never wake it.
 - The job stops when the PR merges or closes, when the thread is resolved, or when the switch
   is turned off. Turning it on again starts fresh: only newer comments and runs count.
 - Logic: `packages/server/src/lib/AutoFix.ts`; RPC `SetAutoFix`; `ThreadSummary.autoFix`.

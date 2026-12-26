@@ -47,6 +47,11 @@ export interface Remark {
   readonly kind: "review" | "line" | "talk";
   readonly who: string;
   readonly bot: boolean;
+  /**
+   * Not known to be of the team of the repository: anyone can comment on a public one. With
+   * `since`, a host need not find this out for what is older.
+   */
+  readonly outside: boolean;
   readonly text: string;
   /** ISO time; "" when the host does not say. */
   readonly at: string;

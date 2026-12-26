@@ -227,7 +227,10 @@ interface McpPolling {
 
 /** Starts and stops the auto-fix job; set once the job exists, since its turns reach the turn code. */
 interface AutoFixHooks {
+  /** Look at the open pull requests from now on. Nothing happens when there are none, or it is off. */
   run: Effect.Effect<void, never, RuntimeContext>;
+  /** The same, only for a thread that never did: another `run` would put off the next look. */
+  begin: Effect.Effect<void, never, RuntimeContext>;
   stop: Effect.Effect<void, never, RuntimeContext>;
 }
 
@@ -1191,6 +1194,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // The callback is made after the events of a turn that it follows, so they read it here.
       const goOnArm: GoOnArm = { at: () => Effect.void };
 
+      // The same for auto-fix, which begins when the thread has a pull request.
+      const autoFixArm: AutoFixHooks = {
+        run: Effect.void,
+        begin: Effect.void,
+        stop: Effect.void,
+      };
+
       /** The provider summarized the conversation in this turn: later prompt updates may be gone. */
       let compacted = false;
       // The answer the model is writing now. In memory only: a restart loses the partial
@@ -1430,7 +1440,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               numbered,
             ),
           ),
-        );
+        ).pipe(Effect.tap(() => autoFixArm.run));
 
       /** Set something of the change to one repository. */
       const editChange = (repository: string, patch: Partial<ThreadChange>, quiet = false) =>
@@ -3131,10 +3141,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
       };
 
-      // Auto-fix queues turns, so the turn code reaches its job through this holder.
-      const autoFixArm: AutoFixHooks = { run: Effect.void, stop: Effect.void };
-
-      // The same for the look at a merge.
+      // A look at a merge queues turns, so the turn code reaches its job through this holder.
       const landArm: LandHooks = { look: () => Effect.void };
 
       const noted = (text: string) => append(Entry.cases.Notice.make({ id: "", at: 0, text }));
@@ -3705,24 +3712,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* Effect.forEach(problems, noted, { discard: true });
 
-          const summary = yield* setChanges(changes, { report, unread: Date.now() });
-
-          if (autoFixes(summary) && pulls.some((change) => change.state === "open"))
-            yield* autoFixArm.run;
-          // Off by choice stays off. Not chosen: a failed check still comes back to the agent, also
-          // when it waits for its owner with something else. At a usage limit no turn could run.
-          else if (summary.autoFix === undefined && limited?.requestId !== turn.requestId)
-            yield* Effect.forEach(
-              pulls,
-              ({ head, url, ...change }) => {
-                const at = url === null ? null : changeAt(url);
-
-                return change.state !== "open" || head === undefined || at === null
-                  ? Effect.void
-                  : selfWake.follow(`${at.repository}#${at.number}`, head);
-              },
-              { discard: true },
-            );
+          yield* setChanges(changes, { report, unread: Date.now() });
 
           if (!(yield* stands(turn))) return;
 
@@ -5521,7 +5511,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       waking.ring = selfWake.ring;
       // Auto-fix takes a failure of its own changes, and only of a thread that does not work.
-      waking.ci = Effect.andThen(selfWake.lookAtCi, endWait("Idle"));
+      waking.ci = autoFixArm.begin.pipe(
+        Effect.andThen(selfWake.lookAtCi),
+        Effect.andThen(endWait("Idle")),
+      );
 
       // The poll callback is made before the MCP host that it runs, so it reads it here.
       const polling: McpPolling = { run: Effect.void };
@@ -5878,7 +5871,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (next === "ReadyForReview" || next === "Idle") yield* setState(next);
 
-          if (news.state === "open" && autoFixes(now.summary)) yield* autoFixArm.run;
+          if (news.state === "open") yield* autoFixArm.run;
         });
 
       /**
@@ -5926,6 +5919,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (!told && Date.now() - askedHostsAt < PullNews.LOOK_MS) return;
 
           askedHostsAt = Date.now();
+
+          // A pull request from before auto-fix was on for every thread.
+          yield* autoFixArm.begin;
 
           const current = yield* meta;
           const hosts = hostsFor("system", current);
@@ -6454,6 +6450,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         let next: "stop" | "again" = "stop";
 
+        // At a usage limit the turn would fail, and the failure or comment would count as handled.
+        if (
+          summary.state === "WaitingOnYou" &&
+          summary.waitingReason?.startsWith(Fault.LIMIT_TITLE) === true
+        )
+          return "again" as const;
+
         for (const { change, found } of pulls) {
           const current = yield* meta;
 
@@ -6479,12 +6482,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }),
       );
 
-      /** Look at the pull request every few minutes while auto-fix is on. */
-      const armAutoFix = autoFixJob
-        .schedule("watch", { every: AutoFix.INTERVAL, payload: null })
-        .pipe(Effect.ignore);
+      autoFixArm.run = Effect.gen(function* () {
+        const current = yield* meta;
+        const { summary } = current;
 
-      autoFixArm.run = armAutoFix;
+        if (
+          summary.kind !== "worker" ||
+          summary.state === "Resolved" ||
+          !autoFixes(summary) ||
+          !changesOf(summary).some((change) => change.state === "open" && change.url !== null)
+        )
+          return;
+
+        // Now, not at the first look: a comment from before that look must count.
+        if (current.autoFix === undefined)
+          yield* saveMeta({ ...current, autoFix: AutoFix.fresh(Date.now()) });
+
+        yield* autoFixJob
+          .schedule("watch", { every: AutoFix.INTERVAL, payload: null })
+          .pipe(Effect.ignore);
+      });
+      autoFixArm.begin = Effect.flatMap(meta, (current) =>
+        current.autoFix === undefined ? autoFixArm.run : Effect.void,
+      );
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
       landArm.look = (after) =>
@@ -7334,7 +7354,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return true;
           }),
 
-        /** The pipeline of this thread's change ended. With auto-fix on, a failure gets a turn. */
+        /** The pipeline of this thread's change ended. A failure gets a turn, unless auto-fix is off. */
         checksEnded: (ended: Lifecycle.Ended) =>
           Effect.gen(function* () {
             const current = yield* meta;
@@ -7575,6 +7595,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { summary } = yield* meta;
 
             yield* setState(forMerge ? PullNews.restOf(summary) : "Idle");
+            yield* autoFixArm.run;
           }),
 
         /** A new title or pin; the project's list follows through the upcall. */
@@ -8396,7 +8417,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const summary = yield* setSummary({ autoFix: on });
 
             if (!on) yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
-            else if (changesOf(summary).some((change) => change.url !== null)) yield* armAutoFix;
+            else yield* autoFixArm.run;
 
             return summary;
           }),

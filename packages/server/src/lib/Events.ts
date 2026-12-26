@@ -4,6 +4,7 @@ import { openProblems, type Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, type ThreadChange, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { isTeam } from "./GitHubWork.ts";
 import type { Ended } from "./Lifecycle.ts";
 import { failureText, nameOf } from "./Lifecycle.ts";
 
@@ -303,11 +304,7 @@ const PullHook = Schema.Struct({
   repository: Repo,
 });
 
-const TEAM = ["OWNER", "MEMBER", "COLLABORATOR"];
-
-/** GitHub says nothing for some deliveries: then it is not known to be the team. */
-const fromOf = (association: string | undefined) =>
-  association !== undefined && TEAM.includes(association) ? "team" : OUTSIDE;
+const fromOf = (association: string | undefined) => (isTeam(association) ? "team" : OUTSIDE);
 
 /** What a GitHub webhook tells of, for the projects with its repository. */
 export const ofGithub = (

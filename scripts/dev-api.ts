@@ -5306,8 +5306,11 @@ const handlers = Api.toLayer({
   GetExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
   SaveExplainSettings: () => Effect.succeed(DEFAULT_EXPLAIN),
   SetAutoFix: ({ threadId, on }) =>
-    Effect.map(threadOf(threadId), (thread) => {
+    Effect.gen(function* () {
+      const thread = yield* threadOf(threadId);
+
       thread.summary = { ...thread.summary, autoFix: on };
+      yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
 
       return thread.summary;
     }),

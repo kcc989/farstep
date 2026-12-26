@@ -1,5 +1,5 @@
 /**
- * Auto-fix for a worker thread's own changes, as in Claude Code's "auto-fix". While it is on, a
+ * Auto-fix for a worker thread's own changes. It is on until the owner turns it off. A
  * thread runs a turn when the checks of its newest commit fail. It looks at a pull request every
  * few minutes, also for review comments; the end of a pipeline in Farstep comes by itself
  * (Lifecycle.ts). This file holds the pure decision for both.
@@ -23,7 +23,7 @@ export const MARKER = "<!-- farstep -->";
 
 /** What the thread remembers between looks. */
 export const Seen = Schema.Struct({
-  /** Newest comment time (ISO) already handed to a turn, or the time auto-fix turned on. */
+  /** Newest comment time (ISO) already handed to a turn, or the time auto-fix began. */
   since: Schema.String,
   /** Head commit whose CI failure already got a turn. */
   failedSha: Schema.NullOr(Schema.String),
@@ -129,6 +129,8 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
         Date.parse(remark.at) > since &&
         remark.text.trim() !== "" &&
         !remark.text.includes(MARKER) &&
+        // Anyone can write on a public repository, and what they write must not steer an agent.
+        !remark.outside &&
         // Bots post deploy previews and the like in the conversation; only people count there.
         !(remark.kind === "talk" && remark.bot),
     )
@@ -172,7 +174,7 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   }
 
   parts.push(
-    `Commit on this branch; your changes are pushed when the turn ends. Do not merge. End every comment you post there with ${MARKER} on its own line.`,
+    `Commit on this branch; your changes are pushed when the turn ends. Do not merge. End every comment you post there with ${MARKER} on its own line. If you still need something from the owner, say it again in your report.`,
   );
 
   const notice = [
