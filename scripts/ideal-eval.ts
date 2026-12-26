@@ -17,12 +17,20 @@ import { judge, transcriptOf } from "./ideal-eval/judge.ts";
 import { CLOCK, openModel, play } from "./ideal-eval/play.ts";
 import type { Story } from "./ideal-eval/story.ts";
 import { COORDINATOR } from "./ideal-eval/stories/coordinator.ts";
+import { FIRST } from "./ideal-eval/stories/first.ts";
 import { HARD } from "./ideal-eval/stories/hard.ts";
 import { PERMISSIONS } from "./ideal-eval/stories/permissions.ts";
 import { SETUP } from "./ideal-eval/stories/setup.ts";
 import { TASKS } from "./ideal-eval/stories/tasks.ts";
 
-const STORIES: ReadonlyArray<Story> = [...COORDINATOR, ...PERMISSIONS, ...SETUP, ...TASKS, ...HARD];
+const STORIES: ReadonlyArray<Story> = [
+  ...COORDINATOR,
+  ...PERMISSIONS,
+  ...SETUP,
+  ...TASKS,
+  ...HARD,
+  ...FIRST,
+];
 
 // An unknown option fails here, before a run costs money.
 const { values } = parseArgs({

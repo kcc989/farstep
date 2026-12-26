@@ -5,6 +5,8 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "../../packages/server/src/lib/AgentEdits.ts";
+import { ARTIFACTS_SERVER } from "../../packages/server/src/lib/Artifacts.ts";
+import * as ArtifactsMcp from "../../packages/server/src/lib/ArtifactsMcp.ts";
 import * as History from "../../packages/server/src/lib/History.ts";
 import * as Learn from "../../packages/server/src/lib/Learn.ts";
 import * as Memory from "../../packages/server/src/lib/Memory.ts";
@@ -638,7 +640,9 @@ export const answer = async (
   const result =
     server === PROJECT_SERVER
       ? await projectTool(world, turn, name, args)
-      : memoryTool(world, name, (key) => String(args[key] ?? ""));
+      : server === ARTIFACTS_SERVER
+        ? ok("Saved as version 1. The owner has a card that opens it.")
+        : memoryTool(world, name, (key) => String(args[key] ?? ""));
 
   turn.calls.push({ name, args, ...result });
 
@@ -651,6 +655,8 @@ export const listOf = (server: string, turn: Turn) =>
     server,
     server === PROJECT_SERVER
       ? toolsFor({ threadId: turn.self ?? "chat", kind: turn.kind })
-      : MemoryMcp.TOOLS,
+      : server === ARTIFACTS_SERVER
+        ? ArtifactsMcp.TOOLS.filter(({ name }) => name === "document_write")
+        : MemoryMcp.TOOLS,
     turn.kind,
   );
