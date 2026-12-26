@@ -184,8 +184,8 @@ pub fn change_line(p: &Palette, key: &str, change: &InboxChange) -> El {
     row().pt(2.0).gap(9.0).flex_wrap().items_center().child(what).children(size).children(status)
 }
 
-/// `.rail-thread`: a glyph, the thread's name and age over what it says, and one button. All of it
-/// opens the thread.
+/// `.rail-thread`: a glyph, the thread's name and age, and under them what it says and one button. All
+/// of it opens the thread. The age is always last on its line, so the ages of all rows line up.
 struct Line<'a> {
     key: String,
     glyph: El,
@@ -204,14 +204,20 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
     let weight = if of.unread { 600.0 } else { 400.0 };
     let title = label(of.title, sans(tokens::TYPE_UI, 21.0, weight), p.ink.c()).grow(1.0).min_w(0.0).truncate();
     let mark = of.unread.then(|| unread_dot(p));
+    let lines = col()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .gap(1.0)
+        .children(of.says.map(|says| small(&one_line(&says), p.ink3.c()).truncate().help(says)))
+        .children(of.foot);
     let text = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(1.0)
-        .child(row().w_full().gap(8.0).items_center().child(title).children(of.meta).children(mark))
-        .children(of.says.map(|says| small(&one_line(&says), p.ink3.c()).truncate().help(says)))
-        .children(of.foot);
+        .child(row().w_full().gap(8.0).items_center().child(title).children(mark).children(of.meta))
+        .child(row().w_full().gap(9.0).items_center().child(lines).children(of.act));
     row()
         .key(of.key)
         .w_full()
@@ -219,20 +225,11 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
         .py(7.0)
         .px(10.0)
         .gap(9.0)
-        .items_center()
+        .items_start()
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
-        .child(
-            row()
-                .grow(1.0)
-                .flex_basis(0.0)
-                .min_w(0.0)
-                .gap(9.0)
-                .items_start()
-                .child(el().size(15.0, 21.0).center().child(of.glyph))
-                .child(text),
-        )
-        .children(of.act)
+        .child(el().size(15.0, 21.0).center().child(of.glyph))
+        .child(text)
         .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
 }
 

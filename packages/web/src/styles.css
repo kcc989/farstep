@@ -2700,6 +2700,20 @@ button.model-picker {
   gap: 8px;
 }
 
+.rail-thread-below {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.rail-thread-lines {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
 .rail-thread-change {
   overflow: hidden;
   color: var(--ink-3);
