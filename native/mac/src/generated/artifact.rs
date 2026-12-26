@@ -329,6 +329,22 @@ ${ASK}
   });
   Object.defineProperty(window, "farstep", { value: Object.freeze({ files }) });
 })();`;
+  var screenPolicy = (sources) => {
+    const from = sources.join(" ");
+    return [
+      "default-src 'none'",
+      `script-src 'unsafe-inline' 'unsafe-eval' blob: ${from}`,
+      "worker-src blob:",
+      `style-src 'unsafe-inline' https://fonts.googleapis.com ${from}`,
+      "img-src data: blob:",
+      `font-src data: https://fonts.gstatic.com ${from}`,
+      "media-src data: blob:",
+      `connect-src data: blob: ${from}`,
+      "form-action 'none'",
+      "frame-src 'none'"
+    ].join("; ");
+  };
+  var SCREEN_SANDBOX = "allow-scripts allow-forms";
   var linesOf = (text) => text.split(`
 `).length - 1;
   var framed = (html, theme, policy, bridge) => {
@@ -341,15 +357,35 @@ ${ASK}
     const bridge = usesArtifactBridge(html);
     return framed(html, theme, bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP, bridge ? ARTIFACT_BRIDGE : null);
   };
+  var screenDocument = (html, sources, theme = null) => framed(html, theme, screenPolicy(sources), SCREEN_BRIDGE);
 
   // scripts/native/artifact-host.ts
+  var pass = async (frame, message) => {
+    if (message.bytes === undefined) {
+      frame.contentWindow?.postMessage(message, "*");
+      return;
+    }
+    const { farstep, id } = message;
+    try {
+      const kept = await fetch(message.bytes);
+      if (!kept.ok)
+        throw new Error(`${kept.status}`);
+      const bytes = await kept.arrayBuffer();
+      const value = { bytes, type: message.value?.type ?? "" };
+      frame.contentWindow?.postMessage({ farstep, id, ok: true, value }, "*", [bytes]);
+    } catch {
+      const failed = { farstep, id, ok: false, message: "The file could not be read." };
+      frame.contentWindow?.postMessage(failed, "*");
+    }
+  };
   var start = async () => {
     const page = await (await fetch("/page")).json();
+    const { sources } = page;
     const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", ARTIFACT_SANDBOX);
+    frame.setAttribute("sandbox", sources === undefined ? ARTIFACT_SANDBOX : SCREEN_SANDBOX);
     frame.setAttribute("title", "Page");
-    frame.srcdoc = sandboxDocument(page.html, page.theme);
-    const bridge = usesArtifactBridge(page.html);
+    frame.srcdoc = sources === undefined ? sandboxDocument(page.html, page.theme) : screenDocument(page.html, sources, page.theme);
+    const bridge = sources !== undefined || usesArtifactBridge(page.html);
     window.addEventListener("message", (event) => {
       if (event.source !== frame.contentWindow || event.data?.farstep !== 1)
         return;
@@ -367,7 +403,7 @@ ${ASK}
       try {
         const messages = await (await fetch("/next")).json();
         for (const message of messages)
-          frame.contentWindow?.postMessage(message, "*");
+          pass(frame, message);
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 250));
       }

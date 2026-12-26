@@ -192,6 +192,13 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let panel = shown.then(|| {
         let body = if let Some(id) = page::on_show(s) {
             super::page::panel(s, p, width, id, None)
+        } else if let Some(screen) = crate::screen::on_show(s) {
+            col()
+                .w(width)
+                .h_full()
+                .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+                .border_layout()
+                .child(super::screen::view(p, screen, s.screen.as_deref()))
         } else if s.issues.open {
             super::issues::panel(s, p, width)
         } else if s.context.open {
@@ -256,9 +263,15 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
     };
     // A page with no tab is a part of the Context tab.
     let page = page::on_show(s).filter(|id| page::tab_of(s, id).is_some());
-    let issues = s.issues.open && page.is_none();
-    let context = s.context.open && !issues && page.is_none();
-    let pages = page::tabs(s);
+    let screen = crate::screen::on_show(s).map(crate::screen::tab_id);
+    let added = page.or(screen.as_deref());
+    let issues = s.issues.open && added.is_none();
+    let context = s.context.open && !issues && added.is_none();
+    // The pages of agents, then the screens of extensions.
+    let pages = page::tabs(s).iter().map(|page| (page.artifact_id.clone(), &page.name, page.icon));
+    let screens = crate::screen::tabs(s)
+        .filter_map(|screen| screen.tab.as_ref().map(|tab| (crate::screen::tab_id(screen), &tab.name, tab.icon)));
+    let pages: Vec<_> = pages.chain(screens).collect();
     // Pages make the row long: on a narrow panel only the tab on show keeps its name.
     let short = !pages.is_empty() && width < 502.0;
     let (waiting, unread) = (super::threads::need_you(s), super::threads::unread_in(s));
@@ -287,7 +300,7 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .border_sides([0.0, 0.0, 1.0, if over { 0.0 } else { 1.0 }], p.bar_line.c())
         .border_layout()
         .child(
-            tab(&icons::THREADS, "Threads", !context && !issues && page.is_none(), &counts)
+            tab(&icons::THREADS, "Threads", !context && !issues && added.is_none(), &counts)
                 .key("tab-threads")
                 .on_press(move |s: &mut State| {
                     back(s);
@@ -302,9 +315,8 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
             back(s);
             crate::context::show(s);
         }))
-        .children(pages.iter().map(|known| {
-            let id = known.artifact_id.clone();
-            tab(glyph(known.icon), &known.name, page == Some(id.as_str()), &[]).key(format!("tab-page-{id}")).on_press(
+        .children(pages.into_iter().map(|(id, name, icon)| {
+            tab(glyph(icon), name, added == Some(id.as_str()), &[]).key(format!("tab-page-{id}")).on_press(
                 move |s: &mut State| {
                     back(s);
                     page::show(s, id.clone());

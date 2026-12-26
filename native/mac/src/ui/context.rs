@@ -49,31 +49,32 @@ const TIME: f32 = 92.0;
 
 pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let now = &s.context;
+    let out =
+        col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(head(p, now));
+    if let Some((screen, file)) = crate::screen::of_context(s) {
+        let notice = now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
+        let about = col().w_full().px(PAD).pt(16.0).pb(8.0).gap(8.0).children(notice).child(about(s, p, file));
+        return out.child(about).child(super::screen::view(p, screen, s.screen.as_deref()));
+    }
     let body = match context::open_file(now) {
         Some(file) => file_view(s, p, file, width - 1.0 - 2.0 * PAD),
         None => listing(s, p),
     };
-    let mut out = col()
-        .w(width)
-        .h_full()
-        .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
-        .border_layout()
-        .child(head(p, now))
-        .child(
-            col()
-                // Each folder and file has its own place in the scroll.
-                .key(format!("ctx-scroll-{}-{}", now.folder, now.file.as_deref().unwrap_or_default()))
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .px(PAD)
-                .pt(16.0)
-                .pb(16.0)
-                .gap(16.0)
-                .scroll(ScrollSpec { stick_bottom: false })
-                .children(now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap()))
-                .children(body),
-        );
+    let mut out = out.child(
+        col()
+            // Each folder and file has its own place in the scroll.
+            .key(format!("ctx-scroll-{}-{}", now.folder, now.file.as_deref().unwrap_or_default()))
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .px(PAD)
+            .pt(16.0)
+            .pb(16.0)
+            .gap(16.0)
+            .scroll(ScrollSpec { stick_bottom: false })
+            .children(now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap()))
+            .children(body),
+    );
     if let Some(storage) = now.storage.as_ref().filter(|_| context::open_file(now).is_none()) {
         out = out.child(storage_box(p, now, storage));
     }
@@ -601,6 +602,15 @@ fn entry_row(s: &State, p: &Palette, entry: &Entry<'_>, searching: bool) -> El {
         .child(actions)
 }
 
+/// The type, the size and the age of the open file.
+fn about(s: &State, p: &Palette, file: &ProjectFile) -> El {
+    let about =
+        format!("{} · {} · edited {}", type_of(file), format_bytes(file.size.0), ago_text(file.updated_at.0, s.now));
+    row().w_full().min_h(28.0).items_center().child(
+        label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate(),
+    )
+}
+
 /// The open file: Markdown, text or an image. Text can be edited.
 fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> {
     let now = &s.context;
@@ -613,11 +623,7 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> 
     }
     let kind = context::kind_of(&file.path, &file.content_type, file.size.0);
     let text = now.text.as_ref().filter(|(path, ..)| *path == file.path).map(|(.., text)| text);
-    let about =
-        format!("{} · {} · edited {}", type_of(file), format_bytes(file.size.0), ago_text(file.updated_at.0, s.now));
-    let mut meta = row().w_full().min_h(28.0).items_center().child(
-        label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate(),
-    );
+    let mut meta = about(s, p, file);
     if let Some(Ok(text)) = text.filter(|_| matches!(kind, Kind::Markdown | Kind::Text)) {
         let text = text.clone();
         meta = meta.child(quiet_button(p, "Edit").key("ctx-edit").on_press(move |s: &mut State, tx: &mut Tx| {

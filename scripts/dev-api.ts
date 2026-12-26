@@ -4588,7 +4588,7 @@ const handlers = Api.toLayer({
         seenBy(project, callerId(headers))
           ? [
               {
-                ...project,
+                ...withConnections(project),
                 ...activityOf(
                   [...threads.values()].flatMap((thread) =>
                     thread.summary.projectId === project.id ? [thread.summary] : [],

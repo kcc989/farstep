@@ -232,6 +232,7 @@ fn put_on_show(s: &mut State, mut page: Box<State>) -> Box<State> {
     page.layer = None;
     page.apps.clear();
     page.page.frame = None;
+    (page.screen, page.viewer) = (None, None);
     page
 }
 

@@ -56,6 +56,7 @@ mod reveal;
 mod review;
 mod reviews;
 mod rpc;
+mod screen;
 mod select;
 mod sending;
 mod sizes;
@@ -266,6 +267,32 @@ const SCENES: &[Scene] = &[
     ("document-tab", |s| {
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "sync-plan", None);
+    }),
+    // A screen of an extension as a tab, for a file of the project and for a file of a message. The dev
+    // Api has it with FARSTEP_DEV_EXTENSION=1. No web view runs headless, so its place is empty.
+    ("screen", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        let first = screen::tabs(s).next().map(screen::tab_id);
+        if let Some(id) = first {
+            page::show(s, id);
+        }
+        screen::show_now(s, &app::client());
+    }),
+    ("screen-file", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        context::show_now(s, &app::client(), Some("assets/models/crate.glb"));
+        screen::show_now(s, &app::client());
+    }),
+    ("screen-preview", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        let file = generated::contract::Attachment {
+            path: "assets/models/crate.glb".into(),
+            name: "crate.glb".into(),
+            content_type: "application/octet-stream".into(),
+            size: generated::num::Num(3000.0),
+        };
+        preview::open(s, file, None);
+        screen::show_now(s, &app::client());
     }),
     ("context-file", |s| {
         open(s, Route::Project("proj_farstep".into()));

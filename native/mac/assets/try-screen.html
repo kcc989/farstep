@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+  <body>
+    <script>
+      // Looks for ways out of the frame of an extension's screen, and reads the file that was opened
+      // with it (`farstep-mac --try-page`). It tells what it found with an error of its own.
+      const held = (act) =>
+        Promise.resolve()
+          .then(act)
+          .then(
+            () => false,
+            () => true,
+          );
+      const says = (path) => fetch(path, { mode: "no-cors" });
+      setTimeout(async () => {
+        const opened = await farstep.files.opened();
+        const file = await farstep.files.read(opened.path);
+        const bytes = [...new Uint8Array(await file.arrayBuffer())].join();
+        const found = {
+          bytes: bytes === "0,1,254,255" && file.type === "application/x-try",
+          blob: await fetch(URL.createObjectURL(file)).then(
+            (answer) => answer.ok,
+            () => false,
+          ),
+          noOtherRequest: farstep.data === undefined && farstep.tools === undefined,
+          noOrigin: origin === "null",
+          noParent: await held(() => parent.document.body),
+          noStorage: await held(() => localStorage.length),
+          noNetwork: await held(() => says("https://example.com")),
+          noPackage: await held(() =>
+            says("https://cdn.jsdelivr.net/npm/three@0.180.0/package.json"),
+          ),
+          noHost: await held(() => says("farstep-app://host/page")),
+          noBytes: await held(() => says("farstep-app://host/bytes/0")),
+        };
+        const lost = Object.keys(found).filter((name) => !found[name]);
+        setTimeout(() => {
+          throw new Error(
+            lost.length === 0 ? "everything held" : `did not hold: ${lost.join(", ")}`,
+          );
+        });
+      });
+    </script>
+  </body>
+</html>
