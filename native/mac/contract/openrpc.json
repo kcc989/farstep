@@ -28398,6 +28398,13 @@
               "agentName": {
                 "type": "string"
               },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "review",
+                  "verify"
+                ]
+              },
               "threadId": {
                 "type": "string"
               },
@@ -28912,6 +28919,13 @@
             },
             "agentName": {
               "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "review",
+                "verify"
+              ]
             },
             "threadId": {
               "type": "string"

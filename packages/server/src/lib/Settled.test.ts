@@ -1,8 +1,8 @@
+import { VERIFIER } from "@farstep/contract/AgentFile";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY } from "@farstep/contract/Network";
-import { VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
 import { type Now, type Open, overOf } from "./Settled.ts";

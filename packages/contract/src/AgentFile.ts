@@ -5,6 +5,7 @@ import {
   MAX_REVIEW_AGENTS,
   type ReviewAgent,
   reviewAgentProblem,
+  VERIFIER_ID,
 } from "./ReviewAgent.ts";
 
 /**
@@ -31,6 +32,9 @@ const EVENTS: ReadonlyArray<string> = ["change.opened", "change.updated"];
 
 const TOOLS: ReadonlyArray<string> = ["read", "shell"];
 
+/** What an agent gives: faults that it saw in the change, or scenarios that it played with it. */
+const RESULTS = { findings: "findings", proof: "proof" } as const;
+
 const ON_FAILURE = { send: "send-to-author", wait: "wait-for-owner" } as const;
 
 const KEYS: ReadonlyArray<string> = [
@@ -41,12 +45,21 @@ const KEYS: ReadonlyArray<string> = [
   "tools",
   "model",
   "minutes",
+  "result",
   "on-failure",
 ];
 
 export type AgentSpec = Pick<
   ReviewAgent,
-  "name" | "instructions" | "fix" | "paths" | "otherVendor" | "shell" | "minutes" | "modelName"
+  | "name"
+  | "kind"
+  | "instructions"
+  | "fix"
+  | "paths"
+  | "otherVendor"
+  | "shell"
+  | "minutes"
+  | "modelName"
 >;
 
 const HEAD = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -109,6 +122,17 @@ export const parseAgentFile = (path: string, text: string): AgentSpec | string =
   if (onFailure !== ON_FAILURE.send && onFailure !== ON_FAILURE.wait)
     return `"on-failure" must be ${ON_FAILURE.send} or ${ON_FAILURE.wait}.`;
 
+  const result = fields.get("result") ?? RESULTS.findings;
+
+  if (result !== RESULTS.findings && result !== RESULTS.proof)
+    return `"result" must be ${RESULTS.findings} or ${RESULTS.proof}.`;
+
+  const isForProof = result === RESULTS.proof;
+
+  // It cannot play a scenario without one.
+  if (isForProof && fields.has("tools") && !tools.includes("shell"))
+    return `An agent with "result: ${RESULTS.proof}" needs the tool shell.`;
+
   const model = fields.get("model") ?? FILE_MODELS.project;
 
   const spec: AgentSpec = {
@@ -116,7 +140,11 @@ export const parseAgentFile = (path: string, text: string): AgentSpec | string =
     instructions: text.replace(HEAD, "").trim(),
     fix: onFailure === ON_FAILURE.send,
     paths: listOf(fields.get("paths") ?? ""),
-    ...(tools.includes("shell") ? { shell: true } : undefined),
+    ...(isForProof
+      ? { kind: "verify" as const }
+      : tools.includes("shell")
+        ? { shell: true }
+        : undefined),
     ...(minutes === undefined ? undefined : { minutes }),
     ...(model === FILE_MODELS.otherVendor
       ? { otherVendor: true }
@@ -146,6 +174,7 @@ export const AGENT_FILE_GUIDE = `An agent can also be a file ${AGENT_DIR}/<name>
   "tools: [read, shell]",
   `model: a model's name, ${FILE_MODELS.project} or ${FILE_MODELS.otherVendor}`,
   `minutes: 1 to ${MAX_AGENT_MINUTES}`,
+  `result: ${RESULTS.findings}, or ${RESULTS.proof} for one that plays scenarios with the running app like the Verifier`,
   `on-failure: ${ON_FAILURE.send} or ${ON_FAILURE.wait}`,
 ].join(
   "; ",
@@ -202,11 +231,25 @@ name: Security
 Find security faults that this change adds and that a real attacker could use: missing access checks, injection, secrets in code or logs, unsafe handling of input from outside, and weak use of cryptography. For each one, say who the attacker is and what they get.`,
 };
 
-/** All off: a review costs tokens on each change. The owner's edits replace them. */
-export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = Object.entries(PRESET_FILES).flatMap(
-  ([id, text]) => {
-    const spec = parseAgentFile(`${id}.md`, text);
+/** The agent that a file of Farstep's own makes. */
+const builtIn = (id: string, text: string, enabled: boolean): ReviewAgent => {
+  const { file: _file, repository: _repository, ...agent } = agentOfFile("", `${id}.md`, text);
 
-    return isProblem(spec) ? [] : [{ id, ...spec, enabled: false, model: null }];
-  },
+  return { ...agent, id, enabled };
+};
+
+/** All off: a review costs tokens on each change. The owner's edits replace them. */
+export const REVIEW_PRESETS: ReadonlyArray<ReviewAgent> = Object.entries(PRESET_FILES).map(
+  ([id, text]) => builtIn(id, text, false),
+);
+
+/** Every project has this one agent, on at first: it can be edited and turned off, not deleted. */
+export const VERIFIER: ReviewAgent = builtIn(
+  VERIFIER_ID,
+  `---
+name: Verifier
+result: proof
+---
+Use the app like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.`,
+  true,
 );

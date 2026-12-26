@@ -138,9 +138,9 @@ export const Target = Schema.Struct({
   head: Schema.String,
   /** The commit of the round before; null in the first round. */
   previous: Schema.NullOr(Schema.String),
-  /** The verifier: it has a shell and runs the commit. Missing in older records: it reads. */
+  /** Its result is a proof: it has a shell and runs the commit. Missing in older records: it reads. */
   runs: Schema.optionalKey(Schema.Boolean),
-  /** An agent that is not the verifier and has a shell all the same. */
+  /** Its result is a list of findings, and it has a shell all the same. */
   shell: Schema.optionalKey(Schema.Boolean),
   /** Listed scenarios that passed at `previous`, which this run may leave out. Missing: play all. */
   passed: Schema.optionalKey(Schema.Array(Acceptance.Earlier)),
@@ -163,32 +163,25 @@ export interface TimeLimit {
   readonly overtime: string;
 }
 
-const MINUTE_MS = 60_000;
-
 /** Null: only a review that is lost ends by itself. */
 export const limitOf = (
   agent: Pick<ReviewAgent, "kind" | "minutes" | "shell">,
 ): TimeLimit | null => {
-  if (isVerifier(agent))
-    return {
-      runMs: Acceptance.RUN_MS,
-      notice: Acceptance.HURRY_NOTICE,
-      text: Acceptance.hurryText,
-      overtime: Acceptance.OVERTIME,
-    };
+  const isProof = isVerifier(agent);
 
   const minutes =
-    agent.minutes ?? (agent.shell === true ? Acceptance.RUN_MS / MINUTE_MS : undefined);
-
-  const last = Acceptance.LAST_MS / MINUTE_MS;
+    agent.minutes ??
+    (isProof || agent.shell === true ? Acceptance.RUN_MS / Acceptance.MINUTE : undefined);
 
   return minutes === undefined
     ? null
     : {
-        runMs: minutes * MINUTE_MS,
-        notice: `This check runs for ${minutes} minutes now, so it ends with what it has.`,
-        text: `Your ${minutes} minutes are over. Start nothing more. Give the result now with ${SUBMIT_TOOL}, from what you saw, and say in the summary what you did not get to. Farstep ends this run in ${last} minutes, and without a result the check counts for nothing.`,
-        overtime: `Stopped after ${minutes + last} minutes with no result.`,
+        runMs: minutes * Acceptance.MINUTE,
+        notice: Acceptance.hurryNotice(minutes),
+        text: isProof
+          ? Acceptance.hurryText(minutes)
+          : `Your ${minutes} minutes are over. Start nothing more. Give the result now with ${SUBMIT_TOOL}, from what you saw, and say in the summary what you did not get to. Farstep ends this run in ${Acceptance.LAST_MS / Acceptance.MINUTE} minutes, and without a result the check counts for nothing.`,
+        overtime: Acceptance.overtime(minutes),
       };
 };
 
@@ -872,7 +865,7 @@ export const request = (
     Acceptance.notesText(notes),
     limit === null
       ? ""
-      : `You have ${limit.runMs / MINUTE_MS} minutes in all. Do what matters most first.`,
+      : `You have ${limit.runMs / Acceptance.MINUTE} minutes in all. Do what matters most first.`,
   ];
 
   const place = `The commit ${stored.head.slice(0, 12)} is checked out in /workspace/${round.dir}. The whole change is in ${REVIEW_DIR}/change.diff.`;

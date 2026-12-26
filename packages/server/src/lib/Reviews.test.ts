@@ -1,4 +1,4 @@
-import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
+import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import type { Repository } from "@farstep/contract/Project";
 import {
@@ -7,7 +7,6 @@ import {
   proofState,
   type ReviewAgent,
   reviewLabel,
-  VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -467,9 +466,9 @@ it("ends a run of the verifier that takes too long, first with a word", async ()
     vi.advanceTimersByTime(Acceptance.LAST_MS);
     await advance();
     expect(flow.ended).toEqual(["thr_reviewer1"]);
-    expect(await flow.list()).toMatchObject([{ state: "failed", problem: Acceptance.OVERTIME }]);
+    expect(await flow.list()).toMatchObject([{ state: "failed", problem: Acceptance.overtime(5) }]);
     // A merge that waits for it hears of the end.
-    expect(flow.finished).toEqual([Acceptance.OVERTIME]);
+    expect(flow.finished).toEqual([Acceptance.overtime(5)]);
 
     flow.be("Idle");
     await advance();
@@ -1149,6 +1148,38 @@ it("holds a merge for an agent that is only a file, also when the file or its ho
     if (agent !== undefined) await run(reviews.saveAgent({ ...agent, enabled: false }));
 
     expect((await standing()).problem).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("takes the proof of an agent file, but never in place of the verifier's", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+
+  try {
+    const { reviews, push, answer, agentFiles } = await project(VERIFIER);
+    const proved = async () => (await run(reviews.standing(author, "notes"))).proved;
+    const failed = played({ result: "failed", notes: "The text is cut off." });
+    const result = { summary: "", findings: [] };
+
+    agentFiles([agentFile("---\nname: Phone\nresult: proof\nminutes: 9\n---\nUse a phone.")]);
+    await push("a".repeat(40), "p1");
+
+    expect(await proved()).toBe(false);
+    await answer({ ...result, proof: [played()] }, 1);
+    // One of the two passed, and the other still runs.
+    expect(await proved()).toBe(false);
+    await answer({ ...result, proof: [failed] }, 2);
+    expect(await run(reviews.standing(author, "notes"))).toMatchObject({
+      problem: expect.stringContaining("Phone saw this fail"),
+      proved: false,
+    });
+
+    // With the verifier off, the file alone gives the proof.
+    await run(reviews.saveAgent({ ...VERIFIER, enabled: false }));
+    await push("b".repeat(40), "p2");
+    await answer({ ...result, proof: [played()] }, 2);
+    expect(await proved()).toBe(true);
   } finally {
     vi.useRealTimers();
   }

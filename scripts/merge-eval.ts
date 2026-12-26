@@ -11,11 +11,11 @@
  * Runs on demand only: never in CI. What the project chat does with such words is in the routing
  * eval (`bun scripts/route-eval.ts --only merge`).
  */
+import { VERIFIER } from "@farstep/contract/AgentFile";
 import * as Effect from "effect/Effect";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
-import { VERIFIER } from "@farstep/contract/ReviewAgent";
 import { MODELS, type RunModel } from "../packages/server/src/lib/AutoMode.ts";
 import * as MergeSeen from "../packages/server/src/lib/MergeSeen.ts";
 import * as MergeWords from "../packages/server/src/lib/MergeWords.ts";

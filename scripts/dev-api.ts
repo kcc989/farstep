@@ -8,7 +8,7 @@
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
-import { agentOfFile, REVIEW_PRESETS } from "@farstep/contract/AgentFile";
+import { agentOfFile, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as Schema from "effect/Schema";
@@ -22,12 +22,7 @@ import {
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
-import {
-  type Review,
-  type RunNotes,
-  type ReviewAgent,
-  VERIFIER,
-} from "@farstep/contract/ReviewAgent";
+import { type Review, type RunNotes, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import {
   DEFAULT_MERGE_RULE,
@@ -3979,6 +3974,7 @@ let devReviewAgents: ReadonlyArray<ReviewAgent> = [
           "---\nname: Keyboard\npaths: [web/**]\ntools: [read, shell]\n---\nUse each page.",
         ],
         ["wording", "---\npath: web/**\n---\nRead each text."],
+        ["phone", "---\nname: Phone check\nresult: proof\n---\nUse the app on a phone."],
       ].map(([name = "", text = ""]) =>
         agentOfFile("kcc989/farstep", `.farstep/agents/${name}.md`, text),
       )
@@ -4255,6 +4251,32 @@ let devReviews: ReadonlyArray<Review> = [
       },
     ],
   }),
+  ...(devHolds
+    ? [
+        devReview("thr_safari", {
+          id: "thr_safari:phone",
+          agentId: agentOfFile("kcc989/farstep", ".farstep/agents/phone.md", "").id,
+          agentName: "Phone check",
+          kind: "verify",
+          reviewerId: ThreadId.make("thr_verifier"),
+          change: "https://github.com/kcc989/farstep/pull/12",
+          summary: "I opened the list on a phone. The export starts, but its message has no room.",
+          proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+          proof: [
+            {
+              id: "own-1",
+              title: "Export on a phone",
+              text: "Open a list on a phone and press Export. The message can be read.",
+              source: "task",
+              result: "failed",
+              notes: "The message is wider than the screen, so its end is cut off.",
+              output: "",
+              shots: [],
+            },
+          ],
+        }),
+      ]
+    : []),
   devReview("thr_csv", {
     repository: "field-notes",
     id: "thr_csv:verify",

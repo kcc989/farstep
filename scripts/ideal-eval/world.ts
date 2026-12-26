@@ -1,8 +1,9 @@
+import { VERIFIER } from "@farstep/contract/AgentFile";
 import { type AgentEdit, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import type { Automation } from "@farstep/contract/Automation";
 import type { Environment } from "@farstep/contract/Environment";
 import { DEFAULT_MERGE_RULES, type MergeRules } from "@farstep/contract/Merge";
-import { type ReviewAgent, VERIFIER } from "@farstep/contract/ReviewAgent";
+import { type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { Entry } from "@farstep/contract/Thread";
 import { ThreadId } from "@farstep/contract/Ids";
 import type { SqlLike } from "../../packages/server/src/lib/Auth.ts";

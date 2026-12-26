@@ -538,7 +538,7 @@ export const PROOF_TOOL = "proof_submit";
 /** Gives one failure at once, in the middle of a run. */
 export const FAILED_TOOL = "proof_failed";
 
-const MINUTE = 60_000;
+export const MINUTE = 60_000;
 
 /**
  * After this time the verifier must give the result that it has. The owner waits for it, so it is
@@ -549,13 +549,16 @@ export const RUN_MS = 5 * MINUTE;
 /** And after this much more, Farstep ends the run with no result. */
 export const LAST_MS = 2 * MINUTE;
 
-export const HURRY_NOTICE = `This check runs for ${RUN_MS / MINUTE} minutes now, so it ends with what it has.`;
+export const hurryNotice = (minutes: number) =>
+  `This check runs for ${minutes} minutes now, so it ends with what it has.`;
 
-export const hurryText = `Your ${RUN_MS / MINUTE} minutes are over. Start, build and play nothing more. Give the result now with ${PROOF_TOOL}, from what you saw: a scenario of the list, or of an earlier round, that you did not get to is "blocked", with "no time left" in the notes. One of your own from this round that you did not get to is a sentence in the summary. Farstep ends this run in ${LAST_MS / MINUTE} minutes, and without a result the check counts for nothing.`;
+export const hurryText = (minutes: number) =>
+  `Your ${minutes} minutes are over. Start, build and play nothing more. Give the result now with ${PROOF_TOOL}, from what you saw: a scenario of the list, or of an earlier round, that you did not get to is "blocked", with "no time left" in the notes. One of your own from this round that you did not get to is a sentence in the summary. Farstep ends this run in ${LAST_MS / MINUTE} minutes, and without a result the check counts for nothing.`;
 
-export const OVERTIME = `Stopped after ${(RUN_MS + LAST_MS) / MINUTE} minutes with no result.`;
+export const overtime = (minutes: number) =>
+  `Stopped after ${minutes + LAST_MS / MINUTE} minutes with no result.`;
 
-export const rules = (dir: string) =>
+export const rules = (dir: string, minutes: number) =>
   `You check that one code change works. Another agent made it and says that it is done. Find out where it is not. Most often that means to run the software, use it, and try to break what changed. The request says if you may choose a smaller check. Then choose first: what stands below about the start and the play is for a check that runs the app. You do not review its code, you do not fix it, and you do not talk to the owner. Your result is one call of the tool ${PROOF_TOOL} of the "project" server. After that call, end your turn with one short sentence.
 
 Start it:
@@ -563,7 +566,7 @@ Start it:
 - ${dir}/verify.md, when it exists, holds how the people of this project run and check it. Follow it. After that come your own notes from earlier checks, when the request has them, then the README and the scripts. When a way to start it does not work, look for the one that does.
 - The project may also deploy each change. Call preview_read once the checkout runs: when it gives an address, that is the same commit as a real deployment, with test keys. Use it for what the checkout cannot do, such as a scenario that needs a key or a service, and say in the notes that you used it. After you tried it, read app_errors: a page can look right while the server fails.
 - When you will need the browser, start it before the rest with \`(browser help > /tmp/browser.txt 2>&1 &)\`: its first use installs it, which takes a minute or more. Do the rest of the start meanwhile, and call \`browser\` again only when that file lists the commands.
-- You have ${RUN_MS / MINUTE} minutes in all, with the start and the builds. A person waits for you. Give the result as soon as you know that the change works or does not: most checks need less time than that. Play what matters most first. When you did not get to all of it by then, give the result with what you have.
+- You have ${minutes} minutes in all, with the start and the builds. A person waits for you. Give the result as soon as you know that the change works or does not: most checks need less time than that. Play what matters most first. When you did not get to all of it by then, give the result with what you have.
 - Most of the time of a check goes into builds and waits. The workspace can have builds of this project already, in folders that git ignores: use them, and do not clean them. Build one time. When a build takes long, run it in the background with its output in a file, and play meanwhile what does not need it.
 - Give each command a time limit near what it should take, such as \`timeout 60\`, and a build a longer one. Wait until something is there, not for a fixed time. When a command hangs, find out why before you run it again.
 - Do not build a stand-in for a service or a platform that the project itself has no script for, also when your notes say how. Play what runs without it, call the changed code from a small program, and give "blocked" for what is left.
@@ -661,8 +664,8 @@ export const describe = (proof: ReadonlyArray<Proof>, head: string) =>
     ),
   ].join("\n");
 
-export const role = (agent: Pick<ReviewAgent, "name" | "instructions">, dir: string) =>
-  `# Your role\nYou are the agent "${agent.name}" of this project.\n\n${rules(dir)}\n\n# How the owner wants it checked\n${agent.instructions}`;
+export const role = (agent: Pick<ReviewAgent, "name" | "instructions" | "minutes">, dir: string) =>
+  `# Your role\nYou are the agent "${agent.name}" of this project.\n\n${rules(dir, agent.minutes ?? RUN_MS / MINUTE)}\n\n# How the owner wants it checked\n${agent.instructions}`;
 
 /** What a scenario has besides its result, in both tools. */
 const PLAYED = {

@@ -7,7 +7,7 @@ use crate::cron;
 use crate::generated::contract::{
     Automation, AutomationBy, AutomationList, ControlsPatch, ControlsScope, EmptyPayload, GetCloudflare, GetControls,
     GetControlsPayload, GetErrorAddress, GetErrorAddressPayload, GetProject, GetProjectPayload, ListAutomations,
-    Project, ReviewAgent, ReviewAgentKind, SaveReviewAgent, SaveReviewAgentPayload, SetAutomationEnabled,
+    Project, ReviewAgent, ReviewKind, SaveReviewAgent, SaveReviewAgentPayload, SetAutomationEnabled,
     SetAutomationEnabledPayload, SetControls, SetControlsPayload, Trigger, UpdateProject, UpdateProjectPayload,
 };
 use crate::integrations::error_text;
@@ -52,7 +52,7 @@ pub fn deploys(project: &Project) -> bool {
 
 /// Agents that run though a new project has them off, the Verifier when it is off, and all from files.
 pub fn reviewers(agents: &[ReviewAgent]) -> impl Iterator<Item = &ReviewAgent> {
-    agents.iter().filter(|agent| agent.file.is_some() || agent.enabled != (agent.kind == Some(ReviewAgentKind::Verify)))
+    agents.iter().filter(|agent| agent.file.is_some() || agent.enabled != (agent.kind == Some(ReviewKind::Verify)))
 }
 
 /// The ones that a person or an agent made, and one of Farstep's own when it is off.

@@ -5,6 +5,7 @@ import {
   covers,
   failedProof,
   type Finding,
+  isProof,
   isRunning,
   isVerifier,
   MAX_REVIEW_AGENTS,
@@ -19,10 +20,9 @@ import {
   RUN_NOTES_LIMIT,
   RunNotes,
   runOf,
-  VERIFIER,
   wasBy,
 } from "@farstep/contract/ReviewAgent";
-import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
+import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import type { Run } from "@farstep/contract/Run";
 import {
   type Attachment,
@@ -427,6 +427,7 @@ export const make = (deps: Deps) => {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
         agentId: agent.id,
         agentName: agent.name,
+        ...(isVerifier(agent) ? { kind: "verify" as const } : undefined),
         threadId: author.id,
         reviewerId,
         repository: change.repository,
@@ -585,6 +586,7 @@ export const make = (deps: Deps) => {
         id: before?.id ?? `${author.id}:${agent.id}:${change.repository}`,
         agentId: agent.id,
         agentName: agent.name,
+        ...(isVerifier(agent) ? { kind: "verify" as const } : undefined),
         threadId: author.id,
         reviewerId: before?.reviewerId ?? deps.newThreadId(),
         repository: change.repository,
@@ -807,7 +809,7 @@ export const make = (deps: Deps) => {
       // One that reads goes on: what it finds is news for the owner after a merge too.
       for (const stored of yield* storedOf(threadId))
         if (
-          stored.agentId === VERIFIER.id &&
+          isProof(stored) &&
           stored.state === "running" &&
           !stored.submitted &&
           merged.includes(stored.repository)
@@ -976,7 +978,7 @@ export const make = (deps: Deps) => {
 
     deleteAgent: (id: string) =>
       Effect.gen(function* () {
-        const after = (yield* own).filter((agent) => agent.id !== id || isVerifier(agent));
+        const after = (yield* own).filter((agent) => agent.id !== id || agent.id === VERIFIER.id);
 
         yield* kv.put(Agents, AGENTS, after);
 
@@ -1096,7 +1098,7 @@ export const make = (deps: Deps) => {
           wrong === undefined
             ? null
             : failedProof(wrong).length > 0
-              ? `The verifier saw this fail: ${failedProof(wrong)[0]?.title ?? ""}`
+              ? `${wrong.agentName} saw this fail: ${failedProof(wrong)[0]?.title ?? ""}`
               : `A review found a problem of high severity: ${openHigh(wrong)[0]?.title ?? ""}`;
 
         if (running) {
@@ -1113,6 +1115,14 @@ export const make = (deps: Deps) => {
           (stored) => stored.state === "failed" || stored.state === "running",
         );
 
+        // The old proof of an agent that is off or gone would hold the change, and nobody can renew it.
+        const provers = list.filter((agent) => canRun(agent) && isVerifier(agent));
+
+        const counted =
+          provers.length === 0
+            ? all
+            : all.filter((stored) => provers.some((agent) => agent.id === stored.agentId));
+
         // Without this, one wrong letter in a file would take its check away.
         const broken = list.find((agent) => agent.enabled && agent.problem !== undefined);
 
@@ -1125,7 +1135,7 @@ export const make = (deps: Deps) => {
               : broken === undefined
                 ? null
                 : `The agent file ${broken.file} cannot be used: ${broken.problem}`,
-          proved: proofState(all, change, now) === "passed",
+          proved: proofState(counted, change, now) === "passed",
         };
       }),
 
@@ -1337,7 +1347,7 @@ export const make = (deps: Deps) => {
     runBy: (id: string) =>
       ofReviewer(id).pipe(
         Effect.map((stored) =>
-          stored === null || stored.agentId !== VERIFIER.id
+          stored === null || !isProof(stored)
             ? null
             : { change: `${stored.threadId}:${stored.repository}`, head: stored.head },
         ),

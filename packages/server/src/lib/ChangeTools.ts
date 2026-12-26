@@ -9,11 +9,11 @@ import {
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
   isRunning,
+  isProof,
   isVerifier,
   mergeProblem,
   type Review as AgentReview,
   type ReviewAgent,
-  VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -849,19 +849,24 @@ const merge = (deps: Deps, target: Target) =>
 
       // Only the proof is missing: the verifier gives it, so the owner gets no question.
       if (thread !== undefined && ruled === NO_PROOF && on.some(isVerifier)) {
-        const tried = reviews.some((item) => item.agentId === VERIFIER.id && item.head === ci.sha);
+        const tried = reviews.some((item) => isProof(item) && item.head === ci.sha);
 
         const asked = tried ? null : yield* deps.requestReview(thread.id);
 
         const runs =
           asked?.starts === "later" ||
           (yield* reviewsOf(deps, target)).some(
-            (item) => item.agentId === VERIFIER.id && isRunning(item, Date.now()),
+            (item) => isProof(item) && isRunning(item, Date.now()),
           );
 
         if (runs)
           return ok(
-            `Not merged yet: the merge rule needs proof that the change works, and the ${VERIFIER.name} gets it without the owner. When it passes, a finished change merges by itself. Do not wait for it and do not ask the owner.`,
+            `Not merged yet: the merge rule needs proof that the change works, and ${on
+              .filter(isVerifier)
+              .map((agent) => agent.name)
+              .join(
+                " and ",
+              )} will give it without the owner. When it passes, a finished change merges by itself. Do not wait for it and do not ask the owner.`,
           );
       }
 

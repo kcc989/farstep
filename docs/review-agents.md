@@ -32,8 +32,8 @@ its thread.
 
 A file `.farstep/agents/<name>.md` makes an agent (`parseAgentFile` in `packages/contract/src/AgentFile.ts`).
 It is one more source for the same engine: `Reviews.make` adds the agents of the files to the ones in the
-project's settings, and all that follows (rounds, findings, `standing`) is the same. The three agents
-that read are written in this format too. The keys are in the docs for users (`use/review.md`).
+project's settings, and all that follows (rounds, findings, `standing`) is the same. The Verifier and the three
+agents that read are written in this format too. The keys are in the docs for users (`use/review.md`).
 
 - **Where they are read.** `lib/AgentFiles.ts` keeps the texts in the project. The project chat's
   thread reads them (`agentFiles` in `Thread.ts`), because a thread holds the access to the Git host.
@@ -45,7 +45,14 @@ that read are written in this format too. The keys are in the docs for users (`u
 - **A shell** (`tools: [read, shell]`, `hasShell`) gives the workspace, the setup and the controls of the
   verifier, but the result is `review_submit`. Such an agent looks again after newer work of the base came in,
   because what it ran is about one exact commit.
-- **Time.** `limitOf` in `lib/ReviewAgents.ts` is for the verifier, each agent with a shell, and each with `minutes`.
+- **A proof** (`result: proof`, stored as `kind: "verify"`) makes an agent work like the verifier: the same
+  rules, start, scenarios and `proof_submit`, with the text of the file as "How the owner wants it checked".
+  Code asks what an agent gives (`isVerifier` for an agent, `isProof` for a review), never which one it is.
+  Only three things belong to the one built-in Verifier: a project always has it, it cannot be deleted, and
+  its reviews from before `Review.kind` are known by its id.
+- **Several proofs.** `proofState` takes the worst one, so a file can never give a proof that the Verifier
+  did not give. Only when the Verifier is off does the proof of a file count alone.
+- **Time.** `limitOf` in `lib/ReviewAgents.ts` is for each agent that gives a proof, has a shell or has `minutes`.
 - **An open change** waits for an agent that came with a later merge: `standing` starts it.
 - `on` takes only `change.opened` and `change.updated` together. Other events have automations.
 
