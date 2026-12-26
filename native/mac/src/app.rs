@@ -18,6 +18,7 @@ use crate::beside::on_side;
 use crate::files::Staged;
 
 use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
+use crate::generated::contract::{ApiFailure, GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind};
 use crate::generated::contract::{
     Attachment, ResolveThread, ResolveThreadPayload, ResumeThread, ResumeThreadPayload, ThreadState,
 };
@@ -36,10 +37,9 @@ use crate::generated::contract::{
 use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
-    Environment, ListCustomizations, ListEnvironments, ListMcpConnections, McpConnection, NetworkAccess,
-    ProjectCustomization, SaveEnvironment, SaveEnvironmentPayload, UpdateProject, UpdateProjectPayload,
+    Environment, ListCustomizations, ListEnvironments, ListMcpConnections, McpConnection, ProjectCustomization,
+    UpdateProject, UpdateProjectPayload,
 };
-use crate::generated::contract::{GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind, WorkspaceSize};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
 use crate::generated::contract::{
     GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread, WarmThreadPayload,
@@ -355,10 +355,11 @@ pub struct State {
     /// The name and instructions fields on the project's General settings.
     pub project_name: rune::TextEdit,
     pub project_instructions: rune::TextEdit,
-    /// The parts of the environment's setup that go back to the defaults on Save.
-    pub env_back: Vec<SetupPart>,
-    /// What the last Save of a project settings page did.
+    /// The fields on the project's Environment page.
+    pub environment: crate::environment::Form,
+    /// What the last Save of a project settings page did, and why the server refused it.
     pub form_save: FormSave,
+    pub form_refused: Option<String>,
     /// What the last save in Connection details did.
     pub device_notice: Option<String>,
     /// The form open on Skills and plugins, its fields, and why its last save failed.
@@ -687,8 +688,9 @@ impl Default for State {
             deployments: crate::deployments::list(),
             parked: Default::default(),
             device_notice: None,
-            env_back: Vec::new(),
+            environment: Default::default(),
             form_save: FormSave::Idle,
+            form_refused: None,
             project_name: rune::TextEdit::default(),
             project_instructions: rune::TextEdit::default(),
             skills_editor: SkillsEditor::None,
@@ -826,8 +828,8 @@ pub enum Update {
     /// What a job of the card of this project's goal brought back.
     Goal(String, crate::goals::News),
     Principles(String, crate::principles::News),
-    /// The Save of a project settings page ended; whether it worked.
-    FormSaved(bool),
+    /// The Save of a project settings page ended.
+    FormSaved(Result<(), RpcError>),
     /// The answer to the notice about Auto came back, or null when it failed.
     AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
@@ -1005,6 +1007,7 @@ impl FormSave {
 /// Discard: the fields show what is saved.
 pub fn discard_form(s: &mut State) {
     s.form_save = FormSave::Idle;
+    s.form_refused = None;
     fill_forms(s);
 }
 
@@ -1089,6 +1092,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.thread_name = None;
         s.share = None;
         s.form_save = FormSave::Idle;
+        s.form_refused = None;
         s.models.adding = None;
         s.models.notice = None;
         s.controls_expanded = None;
@@ -1430,7 +1434,7 @@ pub fn fill_forms(s: &mut State) {
         s.pref_seen = None;
     }
     if let Route::Environment(_) = &s.route {
-        s.env_back.clear();
+        s.environment = crate::environment::Form::of(s.data.environment.as_ref());
     }
 }
 
@@ -1462,50 +1466,17 @@ pub fn save_project(s: &mut State) {
         icon: None,
         hue: None,
     };
-    save_form(s, move |client| client.call::<UpdateProject>(&payload).is_ok());
+    save_form(s, move |client| client.call::<UpdateProject>(&payload).map(drop));
 }
 
 /// Runs the Save of a project settings page. What is typed stays when it fails.
-fn save_form(s: &mut State, job: impl FnOnce(&Client) -> bool + Send + 'static) {
+pub fn save_form(s: &mut State, job: impl FnOnce(&Client) -> Result<(), RpcError> + Send + 'static) {
     if s.form_save.runs() {
         return;
     }
     s.form_save = FormSave::Saving;
+    s.form_refused = None;
     run_job(s, |client| Update::FormSaved(job(client)));
-}
-
-/// `DEFAULT_SIZE`: the size of a workspace that nobody chose one for.
-pub const DEFAULT_SIZE: WorkspaceSize = WorkspaceSize::Standard1;
-
-/// A part of an environment's setup that can go back to what a new project has.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SetupPart {
-    Size,
-    Script,
-    Variables,
-    Network,
-}
-
-/// Puts the parts of the environment's setup that were given up back to the defaults.
-pub fn save_environment(s: &mut State) {
-    let (Route::Environment(project_id), Some(env)) = (s.route.clone(), s.data.environment.clone()) else { return };
-    let resets = |part: SetupPart| s.env_back.contains(&part);
-    let network = resets(SetupPart::Network);
-    let payload = SaveEnvironmentPayload {
-        id: Some(env.id),
-        project_id: Some(Some(project_id)),
-        name: env.name,
-        size: Some(Some(env.size.filter(|_| !resets(SetupPart::Size)).unwrap_or(DEFAULT_SIZE))),
-        setup_script: if resets(SetupPart::Script) { String::new() } else { env.setup_script },
-        allowed_hosts: if network { Vec::new() } else { env.allowed_hosts },
-        env_vars: env.env_vars.filter(|_| !resets(SetupPart::Variables)).unwrap_or_default(),
-        network: env.network.filter(|_| !network).unwrap_or(NetworkAccess::Limited),
-        package_managers: network || env.package_managers.unwrap_or(true),
-        web_pages: Some(Some(network || env.web_pages.unwrap_or(true))),
-        secrets: env.secrets,
-        secret_values: Default::default(),
-    };
-    save_form(s, move |client| client.call::<SaveEnvironment>(&payload).is_ok());
 }
 
 /// Runs `job` against the Api off the UI thread, then loads the screen again.
@@ -1900,14 +1871,21 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::principles::take(s, id, news);
             continue;
         }
-        if let Update::FormSaved(ok) = update {
+        if let Update::FormSaved(result) = update {
             changed = true;
-            if ok {
-                s.form_save = FormSave::Reading;
-                let route = s.route.clone();
-                navigate(s, route);
-            } else {
-                s.form_save = FormSave::Failed;
+            match result {
+                Ok(()) => {
+                    s.form_save = FormSave::Reading;
+                    let route = s.route.clone();
+                    navigate(s, route);
+                }
+                Err(error) => {
+                    s.form_save = FormSave::Failed;
+                    s.form_refused = match error {
+                        RpcError::Api(ApiFailure::Invalid { message }) => Some(message),
+                        _ => None,
+                    };
+                }
             }
             continue;
         }

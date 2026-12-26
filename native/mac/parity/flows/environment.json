@@ -1,5 +1,18 @@
 [
-  { "t": 0.5, "type": "tap", "key": "setup-Setup script" },
-  { "t": 1.0, "type": "tap", "key": "form-save" },
-  { "t": 3.0, "type": "mark", "name": "end" }
+  { "t": 0.5, "type": "tap", "key": "secret-new" },
+  { "t": 1.0, "type": "tap", "key": "secret-name" },
+  { "t": 1.2, "type": "type", "text": "npm_token" },
+  { "t": 1.6, "type": "tap", "key": "secret-host" },
+  { "t": 1.8, "type": "type", "text": "registry.npmjs.org" },
+  { "t": 2.4, "type": "tap", "key": "secret-value" },
+  { "t": 2.6, "type": "type", "text": "a-secret" },
+  { "t": 3.0, "type": "tap", "key": "secret-save" },
+  { "t": 3.4, "type": "tap", "key": "env-vars" },
+  { "t": 3.6, "type": "type", "text": "A=1 " },
+  { "t": 4.0, "type": "tap", "key": "host-draft" },
+  { "t": 4.2, "type": "type", "text": "api.example.com" },
+  { "t": 4.6, "type": "scroll", "x": 740, "y": 900, "dy": -1500 },
+  { "t": 5.0, "type": "tap", "key": "setup-Setup script" },
+  { "t": 5.4, "type": "tap", "key": "form-save" },
+  { "t": 7.4, "type": "mark", "name": "end" }
 ]

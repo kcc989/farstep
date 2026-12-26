@@ -25,6 +25,7 @@ mod doc_text;
 mod document;
 mod drafts;
 mod edits;
+mod environment;
 mod explain;
 mod export;
 mod fast;

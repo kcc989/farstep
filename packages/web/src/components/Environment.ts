@@ -1,19 +1,22 @@
 import {
   DEFAULT_SIZE,
   Environment,
+  NetworkAccess,
   NetworkSecret,
   parseEnv,
   SIZE_LABEL,
 } from "@farstep/contract/Environment";
-import { EnvironmentId, ProjectId } from "@farstep/contract/Ids";
+import { ProjectId } from "@farstep/contract/Ids";
 import { DEFAULT_POLICY } from "@farstep/contract/Network";
 import { Project } from "@farstep/contract/Project";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { GetProject, ListEnvironments, SaveEnvironment, UpdateProject } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { segments, settingsRow, toggle } from "../ui/Settings.ts";
 import { PreviewKeys } from "./Preview.ts";
 
 /** The GitHub token is one secret to the owner, two to the proxy: git over HTTPS and the REST API. */
@@ -40,22 +43,28 @@ const isGithub = (secret: NetworkSecret) => secret.name.startsWith(GITHUB);
  * The setup that an agent changed after a yes on a card, and what a new project has in its place.
  * There is nothing to set here: a part shows while it differs, with a way back.
  */
-const Setup = Schema.Literals(["size", "setupScript", "envVars", "network"]);
+const Setup = Schema.Literals(["size", "setupScript"]);
 
 type Setup = typeof Setup.Type;
-
-const POLICY = {
-  network: DEFAULT_POLICY.network,
-  packageManagers: DEFAULT_POLICY.packageManagers,
-  webPages: DEFAULT_POLICY.webPages,
-  allowedHosts: DEFAULT_POLICY.allowedHosts,
-};
 
 const DEFAULTS: Readonly<Record<Setup, Partial<Environment>>> = {
   size: { size: DEFAULT_SIZE },
   setupScript: { setupScript: "" },
-  envVars: { envVars: "" },
-  network: POLICY,
+};
+
+const Network = Schema.Struct({
+  network: NetworkAccess,
+  packageManagers: Schema.Boolean,
+  webPages: Schema.Boolean,
+  allowedHosts: Schema.Array(Schema.String),
+});
+
+type Network = typeof Network.Type;
+
+const networkOf = (environment: Environment | null): Network => {
+  const { allowedHosts, network, packageManagers, webPages } = environment ?? DEFAULT_POLICY;
+
+  return { network, packageManagers, webPages, allowedHosts };
 };
 
 const SecretDraft = Schema.Struct({
@@ -77,6 +86,11 @@ const emptySecret: typeof SecretDraft.Type = {
 const Draft = Schema.Struct({
   /** The parts of the setup that go back to the defaults on Save. */
   back: Schema.Array(Setup),
+  /** null: not edited, so a change from elsewhere, such as a host allowed on a card, stays. */
+  envVars: Schema.NullOr(Schema.String),
+  network: Schema.NullOr(Network),
+  /** The host being typed. */
+  host: Schema.String,
   github: Schema.Boolean,
   secrets: Schema.Array(NetworkSecret),
   /** New values by secret name. Names left out keep their stored value. */
@@ -91,6 +105,9 @@ type Draft = typeof Draft.Type;
 
 const draftOf = (environment: Environment | null): Draft => ({
   back: [],
+  envVars: null,
+  network: null,
+  host: "",
   github: environment?.secrets.some(isGithub) ?? false,
   secrets: environment?.secrets.filter((secret) => !isGithub(secret)) ?? [],
   values: [],
@@ -101,6 +118,10 @@ const draftOf = (environment: Environment | null): Draft => ({
 
 const Message = UiSchema.TaggedEnum({
   ClickedBack: { part: Setup },
+  ChangedEnvVars: { value: Schema.String },
+  ChangedNetwork: { network: Network },
+  ChangedHost: { value: Schema.String },
+  SubmittedHost: {},
   ClickedAddSecret: {},
   ClickedReplace: { name: Schema.String },
   ClickedRemoveSecret: { name: Schema.String },
@@ -112,7 +133,7 @@ const Message = UiSchema.TaggedEnum({
   ClosedSecret: {},
   ClickedDiscard: {},
   ClickedSave: {},
-  Saved: { id: Schema.NullOr(Schema.String) },
+  Saved: { environment: Schema.NullOr(Environment) },
   Linked: { ok: Schema.Boolean },
 });
 
@@ -120,21 +141,28 @@ type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
 
-const networkFacts = ({
-  allowedHosts,
-  network,
-  packageManagers,
-  webPages,
-}: Environment): ReadonlyArray<string> => {
-  if (network === "none") return ["No internet access"];
+/** The network as the page shows it, with the host that is typed but not added yet. */
+const networkWithHost = (draft: Draft, environment: Environment | null): Network => {
+  const network = draft.network ?? networkOf(environment);
+  const typed = draft.host.toLowerCase().split(/[\s,]+/);
 
-  if (network === "full") return ["Agents reach every address"];
+  return {
+    ...network,
+    allowedHosts: [...new Set([...network.allowedHosts, ...typed.filter((host) => host !== "")])],
+  };
+};
 
-  return [
-    ...(allowedHosts.length === 0 ? [] : [`Also allowed: ${allowedHosts.join(", ")}`]),
-    ...(packageManagers ? [] : ["No package registries"]),
-    ...(webPages ? [] : ["No web pages of other hosts"]),
-  ];
+const NETWORK_LABELS = [
+  ["none", "None"],
+  ["limited", "Limited"],
+  ["full", "Full"],
+] as const satisfies ReadonlyArray<readonly [NetworkAccess, string]>;
+
+const NETWORK_NOTE: Readonly<Record<NetworkAccess, string>> = {
+  none: "Agents reach only the project's code, their model and the hosts of secrets.",
+  limited:
+    "Agents reach the project's code, their model, the hosts of secrets and the hosts that you add.",
+  full: "Agents reach every address. Secrets still go only to their own hosts.",
 };
 
 /** What differs from a new project: its name, what holds, and its code when it has some. */
@@ -147,8 +175,6 @@ const changedParts = (
   readonly code: string | null;
 }> => {
   const script = environment.setupScript.trim();
-  const names = parseEnv(environment.envVars).vars.map(({ name }) => name);
-  const network = networkFacts(environment);
 
   return [
     ...(environment.size === DEFAULT_SIZE
@@ -171,27 +197,97 @@ const changedParts = (
             code: script,
           },
         ]),
-    ...(names.length === 0
-      ? []
-      : [
-          {
-            part: "envVars" as const,
-            title: "Variables",
-            text: `Agents can read them: ${names.join(", ")}.`,
-            code: null,
-          },
-        ]),
-    ...(network.length === 0
-      ? []
-      : [
-          {
-            part: "network" as const,
-            title: "Network access",
-            text: `${network.join(". ")}.`,
-            code: null,
-          },
-        ]),
   ];
+};
+
+const networkEditor = (h: H, network: Network, host: string) => {
+  const change = (part: Partial<Network>) =>
+    Message.ChangedNetwork({ network: { ...network, ...part } });
+
+  return h.div.class("setting").children(
+    h.div
+      .class("setting-head")
+      .children(
+        h.div.children(
+          h.h2.class("setting-title").children("Network access"),
+          h.p.class("setting-sub").children(NETWORK_NOTE[network.network]),
+        ),
+      ),
+    segments(h, "Network access", NETWORK_LABELS, network.network, (value) =>
+      change({ network: value }),
+    ),
+    ...(network.network === "limited"
+      ? [
+          h.div
+            .key("hosts")
+            .class("host-chips")
+            .children(
+              network.allowedHosts.map((item) =>
+                h.span
+                  .key(item)
+                  .class("chip")
+                  .children(
+                    item,
+                    h.button
+                      .class("chip-remove")
+                      .attr("type", "button")
+                      .attr("aria-label", `Remove ${item}`)
+                      .on(
+                        "click",
+                        change({
+                          allowedHosts: network.allowedHosts.filter((other) => other !== item),
+                        }),
+                      )
+                      .children(icon(h, "close", 12, 2)),
+                  ),
+              ),
+              h.form
+                .key("add")
+                .class("host-add")
+                .on("submit", Message.SubmittedHost(), { preventDefault: true })
+                .children(
+                  h.input
+                    .class("mono")
+                    .attr("aria-label", "Add a host")
+                    .attr("placeholder", "api.example.com")
+                    .attr("autocomplete", "off")
+                    .attr("spellcheck", "false")
+                    .value(host)
+                    .on("input", ({ value }) => Message.ChangedHost({ value })),
+                  h.button.class("button").attr("type", "submit").children("Add host"),
+                ),
+            ),
+          h.div.key("more").children(
+            settingsRow(
+              h,
+              {
+                label: "Package managers",
+                sub: "Download from npm, PyPI, Docker Hub and others.",
+              },
+              toggle(
+                h,
+                "Package managers",
+                network.packageManagers,
+                change({ packageManagers: !network.packageManagers }),
+              ),
+            ),
+            settingsRow(
+              h,
+              {
+                label: "Web pages of other hosts",
+                sub: "Only to read a page that you, a search or another page named.",
+              },
+              toggle(
+                h,
+                "Web pages of other hosts",
+                network.webPages,
+                change({ webPages: !network.webPages }),
+              ),
+            ),
+          ),
+        ]
+      : []),
+  );
 };
 
 const secretEditor = (h: H, draft: Draft) => {
@@ -291,6 +387,11 @@ const EnvironmentEditor = Html.component({
     init: ($) => draftOf($.props.environment),
     update: {
       ClickedBack: ($, { part }) => $.evolve({ back: (back) => [...back, part] }),
+      ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value, notice: null }),
+      ChangedNetwork: ($, { network }) => $.evolve({ network }),
+      ChangedHost: ($, { value }) => $.evolve({ host: value }),
+      SubmittedHost: ($) =>
+        $.evolve({ network: networkWithHost($.model, $.props.environment), host: "" }),
       ClickedAddSecret: ($) => $.evolve({ editing: "", secret: emptySecret }),
       ClickedReplace: ($, { name }) =>
         $.evolve({ editing: name, secret: { ...emptySecret, name } }),
@@ -365,41 +466,56 @@ const EnvironmentEditor = Html.component({
         }
 
         const environment = $.props.environment;
+        const envVars = $.model.envVars ?? environment?.envVars ?? "";
 
-        return $.evolve({ notice: null }).run(
+        if (parseEnv(envVars).errors.length > 0)
+          return $.evolve({ notice: "Correct the variables first" });
+
+        const typed = $.model.host.trim() !== "";
+        const network = networkWithHost($.model, environment);
+
+        return $.evolve({
+          notice: null,
+          host: "",
+          network: typed ? network : $.model.network,
+        }).run(
           SaveEnvironment.make({
             id: environment === null ? null : environment.id,
             projectId: $.props.project.id,
             name: environment?.name ?? $.props.project.name,
             size: environment?.size ?? DEFAULT_SIZE,
             setupScript: environment?.setupScript ?? "",
-            envVars: environment?.envVars ?? "",
-            network: environment?.network ?? POLICY.network,
-            packageManagers: environment?.packageManagers ?? POLICY.packageManagers,
-            webPages: environment?.webPages ?? POLICY.webPages,
-            allowedHosts: environment?.allowedHosts ?? POLICY.allowedHosts,
+            envVars,
+            ...network,
             ...Object.assign({}, ...$.model.back.map((part) => DEFAULTS[part])),
             secrets: [...($.model.github ? githubSecrets : []), ...$.model.secrets],
             secretValues: values,
           }).pipe(
             Command.match({
-              onSuccess: (saved) => Message.Saved({ id: saved.id }),
-              onFailure: () => Message.Saved({ id: null }),
+              onSuccess: (saved) => Message.Saved({ environment: saved }),
+              onFailure: () => Message.Saved({ environment: null }),
             }),
           ),
         );
       },
-      Saved: ($, { id }) => {
-        if (id === null) return $.evolve({ notice: "Could not save" });
+      Saved: ($, { environment }) => {
+        if (environment === null) return $.evolve({ notice: "Could not save" });
 
-        const next = $.evolve({ notice: "Saved", values: [], back: [] });
+        // What was typed while the save ran stays.
+        const next = $.evolve({
+          notice: "Saved",
+          values: [],
+          back: [],
+          envVars: (value) => (value === environment.envVars ? null : value),
+          network: (value) => (Equal.equals(value, networkOf(environment)) ? null : value),
+        });
 
-        if ($.props.project.environmentId === id) return next;
+        if ($.props.project.environmentId === environment.id) return next;
 
         return next.run(
           UpdateProject.make({
             projectId: $.props.project.id,
-            environmentId: EnvironmentId.make(id),
+            environmentId: environment.id,
           }).pipe(
             Command.match({
               onSuccess: () => Message.Linked({ ok: true }),
@@ -418,6 +534,9 @@ const EnvironmentEditor = Html.component({
         ({ part }) => !model.back.includes(part),
       );
 
+      const envVars = model.envVars ?? h.props.environment?.envVars ?? "";
+      const problems = parseEnv(envVars).errors;
+
       const saving = h.isRunning(SaveEnvironment) || h.isRunning(UpdateProject);
 
       return h.section.class("page settings-page").children(
@@ -429,7 +548,7 @@ const EnvironmentEditor = Html.component({
               h.p
                 .class("page-sub")
                 .children(
-                  "Agents work in a container of their own, and set it up themselves. To change the setup, such as the sites that agents reach, ask in the project chat.",
+                  "Agents work in a container of their own, and set it up themselves. You can also ask for a change in the project chat.",
                 ),
             ),
           h.div.class("button-row").children(
@@ -494,6 +613,32 @@ const EnvironmentEditor = Html.component({
                 .children("Add a GitHub token so threads can clone, push and open pull requests."),
         ),
 
+        h.div.class("setting").children(
+          h.div
+            .class("setting-head")
+            .children(
+              h.div.children(
+                h.h2.class("setting-title").children("Variables"),
+                h.p
+                  .class("setting-sub")
+                  .children(
+                    "One NAME=value on each line. Agents can read them, so put a key in Secrets.",
+                  ),
+              ),
+            ),
+          h.textarea
+            .class("mono")
+            .attr("rows", String(Math.max(4, envVars.split("\n").length)))
+            .attr("spellcheck", "false")
+            .attr("aria-label", "Variables")
+            .attr("placeholder", "LOG_LEVEL=debug")
+            .value(envVars)
+            .on("input", ({ value }) => Message.ChangedEnvVars({ value })),
+          problems.map((problem) => h.p.key(problem).class("bad small").children(problem)),
+        ),
+
+        networkEditor(h, model.network ?? networkOf(h.props.environment), model.host),
+
         parts.map(({ code, part, text, title }) =>
           h.div
             .key(part)
@@ -511,9 +656,7 @@ const EnvironmentEditor = Html.component({
                   .attr("type", "button")
                   .attr("aria-label", `${title}: use the default`)
                   .on("click", Message.ClickedBack({ part }))
-                  .children(
-                    part === "setupScript" || part === "envVars" ? "Remove" : "Use the default",
-                  ),
+                  .children(part === "setupScript" ? "Remove" : "Use the default"),
               ),
               code === null ? null : h.pre.class("setup-code").children(code),
             ),

@@ -52,8 +52,8 @@ const FLOWS = {
   "file-preview": { scene: "thread", shows: "48.2 KB" },
   // The note of the project chat shows after a press on the line under the message.
   "forwarded-note": { scene: "thread", shows: "not the usage export", size: "1280x1500" },
-  // A part of the setup goes back to the default on Save.
-  environment: { scene: "environment", shows: '"Saved"' },
+  // A new secret, a variable and a host that is only typed are saved, and the script goes away.
+  environment: { scene: "environment", shows: '"Saved"', size: "1280x1500" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
   // One item answered and one dismissed: both are in the history.
