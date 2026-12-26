@@ -2074,6 +2074,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           }),
         stream,
         join,
+        waits: Effect.promise(commands.wait),
         stop: Effect.promise(stopNow),
         answer: Effect.sync(() => lastText),
       };

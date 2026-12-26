@@ -4203,8 +4203,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               const next = (yield* meta).queue.find(({ waiting }) => waiting === true)?.requestId;
 
+              // Our own agent has no open step while its turn waits for a command in the background.
               // Once the agent has it, the thread must know, also when the turn ends just then.
-              if (next !== undefined && next === seen && open.size > 0)
+              if (
+                next !== undefined &&
+                next === seen &&
+                (open.size > 0 || (session.waits !== undefined && (yield* session.waits)))
+              )
                 yield* Effect.uninterruptible(joinWaiting(session, turn));
 
               seen = next;
