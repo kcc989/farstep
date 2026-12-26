@@ -5,9 +5,9 @@ description: Set up the machine that agents work on, what it can reach, and secr
 
 An environment is the template for the containers in a project. Most projects need no setup: a container has Debian, Node 22, npm, Python 3, git, the GitHub CLI and common build tools, and agents install the rest.
 
-To change the setup, ask in the project chat, such as "let agents reach api.example.com" or "use a larger workspace". You get a card that says what changes, and why. Changes apply to new containers.
+To change the setup, open **Project settings > Environment**, or ask in the project chat, such as "let agents reach api.example.com" or "use a larger workspace". You get a card that says what changes, and why. Changes apply to new containers.
 
-**Project settings > Environment** holds your [secrets](#network-secrets). It also shows each part of the setup that is not the default, with a button to go back.
+**Project settings > Environment** holds your [secrets](#network-secrets), [variables](#environment-variables) and [network access](#network-access). It also shows a workspace size or a setup script that you asked for, with a button to go back.
 
 ## Workspace size
 
@@ -38,13 +38,13 @@ Farstep makes a new one once a day while you start threads, and when a lockfile,
 
 ## Environment variables
 
-Ask for a variable in the project chat, such as "set `LOG_LEVEL` to debug". Farstep sets them in every command that the agent runs, but not in the setup script.
+Write one `NAME=value` on each line under **Variables**, or ask in the project chat, such as "set `LOG_LEVEL` to debug". Farstep sets them in every command that the agent runs, but not in the setup script.
 
 Agents can read these values, so do not put keys here. Use a network secret.
 
 ## Network secrets
 
-A network secret lets an agent call a service without seeing the key. The key never enters the container. A proxy adds it to a request after the request leaves the container, and only for the host you name. Only you can add one: open **Project settings > Environment** in the browser and press **Add secret**.
+A network secret lets an agent call a service without seeing the key. The key never enters the container. A proxy adds it to a request after the request leaves the container, and only for the host you name. Only you can add one: open **Project settings > Environment** and press **Add secret**.
 
 | Field              | Example           |
 | ------------------ | ----------------- |
@@ -64,7 +64,7 @@ The agent sends its request to `https://api.stripe.com` with no key, and the pro
 | **Limited** | The same, plus the hosts you add, and downloads from package managers. This is the default.  |
 | **Full**    | Any host                                                                                     |
 
-To change the level, ask in the project chat. Under **Limited**:
+Choose the level under **Network access**, or ask in the project chat. Under **Limited**:
 
 - **Package managers** are hosts to download from, such as npm, PyPI, crates.io, Docker Hub and Debian. Agents cannot send data to these hosts. Git clones and `npm audit` work.
 - **Allowed hosts** are the names that you add, such as `example.com`, or `*.example.com` for all its subdomains. Agents can read from these hosts and send data to them.
@@ -83,6 +83,6 @@ It cannot open an address that it made up, because such an address could carry d
 
 ### When a host is blocked
 
-The agent sees which host was refused. Most of the time it goes on without the host, and you hear nothing. When the work cannot be finished without it, the agent asks you with one card for all the hosts that it needs. The card has the agent's reason, and says who each address belongs to, if Farstep knows. **Allow** adds the hosts to the environment. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too. To take a host away again, say so in the project chat.
+The agent sees which host was refused. Most of the time it goes on without the host, and you hear nothing. When the work cannot be finished without it, the agent asks you with one card for all the hosts that it needs. The card has the agent's reason, and says who each address belongs to, if Farstep knows. **Allow** adds the hosts to the environment. The change works at once, also for a thread that runs. If other projects use the same environment, it holds for them too. To take a host away again, remove it under **Network access**.
 
 Agents read the logs and artifacts of GitHub Actions with no card.

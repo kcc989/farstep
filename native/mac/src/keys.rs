@@ -61,6 +61,11 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         (s.tools_open, s.usage_open) = (false, false);
         return true;
     }
+    // The field for a link in a document closes first.
+    let linking = s.page.frame.as_ref().and_then(|frame| frame.document.edit.as_ref()?.link.as_ref()).is_some();
+    if !linking && crate::page::leave_full(s) {
+        return true;
+    }
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let stops = working && thread_on_show(s).is_some();
     if stops {

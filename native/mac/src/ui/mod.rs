@@ -67,7 +67,7 @@ mod version;
 mod window;
 mod workspace_browser;
 
-use rune::{Cursor, Cx, El, Tx, col, row};
+use rune::{Cursor, Cx, El, Tx, col, el, row};
 
 pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
 
@@ -125,6 +125,28 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         (true, _) => lead + 46.0,
         _ => 24.0,
     };
+    // A page in full screen has the place of both sides.
+    let full = [Some(page), second].into_iter().flatten().find_map(|s| Some((s, crate::page::in_full(s)?)));
+    let sheet = if let Some((s, id)) = full {
+        let right = s.right;
+        el().w_full().h_full().child(page::panel(s, &p, space, id, Some(title_at))).on_hover_change(
+            move |s: &mut State, inside, _| {
+                if inside {
+                    point(s, right);
+                }
+            },
+        )
+    } else {
+        row()
+            .w_full()
+            .h_full()
+            .child(side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT, open))
+            .children(second.map(|second| beside(page, second, &p, sizes::beside(s, space))))
+            .children(second.map(|_| {
+                let width = sizes::beside(s, space);
+                sizes::handle(&p, Part::Beside, width, space).pin(None, Some(0.0), Some(width - 4.0), Some(0.0))
+            }))
+    };
     row()
         .w_full()
         .h_full()
@@ -144,22 +166,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 .border_sides([0.0, 0.0, 0.0, if hidden { 0.0 } else { 1.0 }], p.line.c())
                 .border_layout()
                 .clip_rounded(0.0)
-                .child(
-                    row()
-                        .w_full()
-                        .h_full()
-                        .child(side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT, open))
-                        .children(second.map(|second| beside(page, second, &p, sizes::beside(s, space))))
-                        .children(second.map(|_| {
-                            let width = sizes::beside(s, space);
-                            sizes::handle(&p, Part::Beside, width, space).pin(
-                                None,
-                                Some(0.0),
-                                Some(width - 4.0),
-                                Some(0.0),
-                            )
-                        })),
-                ),
+                .child(sheet),
         )
         .children((!hidden).then(|| {
             let width = sizes::sidebar(s);

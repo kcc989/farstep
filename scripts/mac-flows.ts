@@ -46,8 +46,8 @@ const FLOWS = {
   // A file dropped on the open menu of the project chat goes to that chat, also after a press on the
   // thread beside.
   drop: { scene: "chat", shows: "dropped.md" },
-  // A part of the setup goes back to the default on Save.
-  environment: { scene: "environment", shows: '"Saved"' },
+  // A new secret, a variable and a host that is only typed are saved, and the script goes away.
+  environment: { scene: "environment", shows: '"Saved"', size: "1280x1500" },
   goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
   // The thread is open beside the list already, farther up: the button goes to the question.

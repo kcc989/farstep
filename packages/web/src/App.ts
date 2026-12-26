@@ -98,6 +98,8 @@ const noteTimeZone = () =>
     }),
   );
 
+const showChats = Press.make({ what: "chats" }).pipe(Command.asNoop);
+
 const loadSignIn = LoadSignIn.make().pipe(
   Command.map((config) => AppMessage.LoadedSignIn({ config })),
 );
@@ -231,7 +233,8 @@ export const App = Html.component({
           drawer: false,
           search: false,
           beside: keeps ? beside : null,
-        });
+          // An artifact of the thread beside it, in full screen, would hide the page.
+        }).run(showChats);
 
         // Leaving a shared link for the app: check the session it skipped.
         return isShared($.model.route) && !isShared(route) && $.model.session === "checking"
@@ -332,7 +335,8 @@ export const App = Html.component({
       // The browser is on its way to the provider; nothing changes here.
       LeftForProvider: ($) => $.model,
       ToggledDrawer: ($) => $.evolve({ drawer: (open) => !open }),
-      ClosedDrawer: ($) => $.evolve({ drawer: false }),
+      // Also a press on a link of the sidebar, which can lead to the chat under an artifact.
+      ClosedDrawer: ($) => $.evolve({ drawer: false }).run(showChats),
       ChangedToken: ($, { value }) => $.evolve({ token: value, tokenError: null }),
       SubmittedToken: ($) =>
         $.model.token.trim() === ""

@@ -3,7 +3,15 @@ import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
 
 /** What a key does on the page. Each one presses the control that does it with a click. */
-export const Pressed = Schema.Literals(["close", "model", "review", "previous", "next", "new"]);
+export const Pressed = Schema.Literals([
+  "close",
+  "chats",
+  "model",
+  "review",
+  "previous",
+  "next",
+  "new",
+]);
 
 type Pressed = typeof Pressed.Type;
 
@@ -65,6 +73,15 @@ const click = (selector: string) => {
 const isTyping = () =>
   globalThis.document.activeElement?.closest("input, textarea, select, [contenteditable]") !== null;
 
+/** Shows the chats again when an artifact is in their place. False: none was. */
+export const showChats = () => {
+  const shrink = globalThis.document.querySelector<HTMLElement>(".artifact-full-on");
+
+  shrink?.click();
+
+  return shrink !== null;
+};
+
 /** Every layer has a scrim behind it that closes it. The last one on the page is on top. */
 const closeTop = () => {
   const scrims = globalThis.document.querySelectorAll<HTMLElement>(
@@ -74,7 +91,7 @@ const closeTop = () => {
   const top = scrims.item(scrims.length - 1);
 
   if (top !== null) top.click();
-  else if (!isTyping()) click(".stop-button");
+  else if (!showChats() && !isTyping()) click(".stop-button");
 };
 
 const step = (by: number) => {
@@ -87,6 +104,7 @@ const step = (by: number) => {
 
 const actions: Record<Pressed, () => void> = {
   close: closeTop,
+  chats: showChats,
   model: () => click(".composer-foot .model-picker"),
   review: () => click(".review [aria-label='Close'], [data-review]"),
   previous: () => step(-1),

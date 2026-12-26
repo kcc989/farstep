@@ -24,6 +24,7 @@ import {
   parseDocument,
   passageAt,
 } from "../client/DocumentText.ts";
+import { showChats } from "../client/Shortcuts.ts";
 import { type IconName, iconPaths } from "../ui/Icons.ts";
 import {
   BLOCKS,
@@ -166,6 +167,8 @@ const keys = (save: () => void, link: () => void) =>
     Backspace: removeRow,
     Tab: chainCommands(toCell(1), sinkListItem(LIST_ITEM)),
     "Shift-Tab": chainCommands(toCell(-1), liftListItem(LIST_ITEM)),
+    // The editor keeps this key from the app.
+    Escape: showChats,
   });
 
 /* ---------- Marked passages ---------- */

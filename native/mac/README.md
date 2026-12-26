@@ -245,6 +245,8 @@ check; it presses that button. `--scene chat` and `--scene change` render the re
 
 The widths of the sidebar, the side panel and a thread beside the page can be dragged
 (`src/sizes.rs`, kept in `config.json`). The side panel can also close or fill the page.
+A page of an agent beside a chat has a button for full screen (`page::in_full`, `--scene document-full`):
+it takes the place of both sides, and the sidebar stays.
 
 `parity/flows/reply.json` is a scripted check of that path against the dev Api: it
 opens a thread from the sidebar, types a reply and sends it.

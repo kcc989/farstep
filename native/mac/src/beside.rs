@@ -97,6 +97,8 @@ pub fn to_page(s: &mut State) {
 
 /// Opens `route` on the page: links and the sidebar change the left side only.
 pub fn go(s: &mut State, route: Route) {
+    // A page in full screen would hide where the person goes.
+    crate::page::leave_full(s);
     on_side(s, false, |s| navigate(s, route));
 }
 
