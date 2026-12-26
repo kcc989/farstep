@@ -100,7 +100,8 @@ A yes and the queue are one thing, wherever the person says it:
 `lib/SettingWords.ts` does the same for a grant, the rule, the merge method and a review agent
 (`said` in `lib/OwnerTools.ts`). The model reads the project chat and the chat that asks, with what
 holds before and after the change, in the owner's time zone. The words must cover all of the change:
-a later end, a missing limit or a question ("can you merge?") is a card.
+a later end, a missing limit or a question that wants an answer ("can you merge on your own?") is a card. A
+polite request in the form of a question ("could you merge on your own for 2 hours?") counts.
 
 Words count once. The project keeps when each of these last changed (`steeredAt` in `Project.ts`),
 also by a button, and only words after that count. So an agent cannot use an old "for 6 hours" after

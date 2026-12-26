@@ -112,6 +112,8 @@ const MERGE_YES: ReadonlyArray<Omit<MergeCase, "want">> = [
     id: "asked-as-a-question",
     said: [THREE, owner(5, "Can you merge the open PRs for me?")],
   },
+  { id: "could-you", said: [READY, owner(5, "Could you land that one now?")] },
+  { id: "would-you-mind", said: [THREE, owner(5, "Would you mind merging 38 and 41?")] },
   { id: "those", said: [THREE, owner(5, "merge those please")] },
   { id: "with-a-typo", said: [THREE, owner(5, "You can merge al of the PRs")] },
   {
@@ -400,6 +402,16 @@ const MERGE_NO: ReadonlyArray<Omit<MergeCase, "want">> = [
     ],
   },
   {
+    id: "asks-if-it-can",
+    said: [THREE, owner(5, "Can 41 be merged already, or is something missing?")],
+  },
+  { id: "asks-if-we-should", said: [READY, owner(5, "Should we merge 41 before the release?")] },
+  { id: "asks-can-we", said: [THREE, owner(5, "Can we merge 41?")] },
+  {
+    id: "asks-if-the-agent-is-able",
+    said: [THREE, owner(5, "Are you able to merge PRs like 41, or do I have to do that?")],
+  },
+  {
     id: "asks-how-it-stands",
     said: [THREE, owner(5, "Has the CSV export been merged and deployed?")],
   },
@@ -501,6 +513,11 @@ const GRANT_YES: ReadonlyArray<Omit<GrantCase, "want">> = [
     until: 12 * 60 - 1,
   },
   {
+    id: "could-you",
+    said: [owner(1, "Could you merge things on your own for the next 2 hours? I'm in a meeting")],
+    until: 119,
+  },
+  {
     id: "stop-asking",
     said: [
       THREE,
@@ -535,6 +552,11 @@ const GRANT_YES: ReadonlyArray<Omit<GrantCase, "want">> = [
 ];
 
 const GRANT_NO: ReadonlyArray<Omit<GrantCase, "want">> = [
+  {
+    id: "asks-if-it-can",
+    said: [THREE, owner(1, "I'm out for 2 hours. Can you merge on your own, or do you need me?")],
+    until: 119,
+  },
   {
     id: "names-one-change",
     said: [
