@@ -10,6 +10,7 @@ import { migrateStorage } from "./client/LegacyStorage.ts";
 import { watchInputKind } from "./client/InputKind.ts";
 import { loadServedUrl, lockFrames } from "./client/Session.ts";
 import { applySizes } from "./client/Sizes.ts";
+import { watchTextBoxes } from "./client/TextBoxes.ts";
 import { applyTheme, theme } from "./client/Theme.ts";
 import { loadRest } from "./components/Lazy.ts";
 import { AppRoute } from "./routes.ts";
@@ -22,6 +23,8 @@ migrateStorage();
 applySizes();
 
 watchInputKind();
+
+watchTextBoxes();
 
 const tokens = document.createElement("style");
 

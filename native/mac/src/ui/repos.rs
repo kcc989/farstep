@@ -2,7 +2,7 @@
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
-use super::parts::{button, icon, label, link, spinner, underlined};
+use super::parts::{TEXT_BOX, button, icon, label, link, spinner, underlined};
 use crate::app::{Route, State, ago};
 use crate::generated::contract::{GitHubRepositories, GitHubRepository, GitHubStatus, Repository};
 use crate::generated::icons;
@@ -167,6 +167,7 @@ fn search(p: &Palette, picker: &Picker) -> El {
         })
         .on_submit(|s: &mut State, _| pick_marked(s));
     row()
+        .role(TEXT_BOX)
         .w_full()
         .h(41.0)
         .pl(12.0)

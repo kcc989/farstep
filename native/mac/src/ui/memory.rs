@@ -5,7 +5,9 @@ use rune::{El, col, el, row, text_input};
 
 use super::controls::switch;
 use super::flat::line;
-use super::parts::{button, elevate, icon, label, quiet_button, segmented, setting_head, window_head, window_page};
+use super::parts::{
+    TEXT_BOX, button, elevate, icon, label, quiet_button, segmented, setting_head, window_head, window_page,
+};
 use super::prose::prose_sized;
 use crate::app::{State, ago, resolve_pending};
 use crate::generated::contract::{MemoryFile, PendingMemory};
@@ -37,6 +39,7 @@ fn toolbar(s: &State, p: &Palette) -> El {
         row().grow(1.0).flex_basis(0.0).min_w(0.0).h(36.0).px(12.0).gap(8.0).items_center().fill(p.raised.c()),
         p.control,
     )
+    .role(TEXT_BOX)
     .radius(tokens::RADIUS_CONTROL)
     .child(icon(&icons::SEARCH, 15.0, p.ink3.c()))
     .child(

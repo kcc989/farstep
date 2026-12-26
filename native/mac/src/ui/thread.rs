@@ -10,8 +10,9 @@ use super::look::project_icon;
 use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
-    activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
-    scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button, user_message, waiting_messages,
+    TEXT_BOX, activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link,
+    quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button, user_message,
+    waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -517,6 +518,7 @@ fn header(
         .child(match &s.renaming {
             // `.thread-rename-input`.
             Some(edit) => row()
+                .role(TEXT_BOX)
                 .min_w(240.0)
                 .h(32.0)
                 .px(10.0)
@@ -803,6 +805,7 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         col().w_full().max_w(640.0).padding(12.0).gap(10.0).radius(tokens::RADIUS_COMPOSER).fill(p.raised.c()),
         p.control,
     )
+    .role(TEXT_BOX)
     .child(scrolling_field(s.at("turn-edit-scroll"), 320.0, input).w_full())
     .children(files)
     .child(foot)

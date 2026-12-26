@@ -7,7 +7,7 @@ use rune::{El, FileDialogOptions, Tx, col, row, text_input};
 
 use super::controls::{Switches, skill_switch, skills_switches};
 use super::general::field_box;
-use super::parts::{button, elevate, label, list_box, quiet_button};
+use super::parts::{TEXT_BOX, button, elevate, label, list_box, quiet_button};
 use crate::app::{SkillsEditor, State, close_skills_editor, edit_settings, skills_job};
 use crate::customize::{self, SETTINGS_PATH};
 use crate::files;
@@ -173,7 +173,7 @@ fn line_input(
     on_edit: fn(&mut State) -> &mut rune::TextEdit,
 ) -> El {
     let style = if code { mono(14.0, 21.0, 400.0) } else { sans(14.0, 21.0, 400.0) };
-    field_box(p, 38.0).items_center().child(
+    field_box(p, 38.0).role(TEXT_BOX).items_center().child(
         text_input(edit, style)
             .key(key)
             .label(name)
@@ -192,6 +192,7 @@ fn area(p: &Palette, edit: &rune::TextEdit, key: &'static str, name: &'static st
         _ => |s| &mut s.skill_body,
     };
     row()
+        .role(TEXT_BOX)
         .w_full()
         .min_h(height)
         .py(10.0)

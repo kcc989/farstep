@@ -3,7 +3,7 @@
 
 use rune::{El, Icon, col, el, row, text_input};
 
-use super::parts::{elevate, icon, icon_button, label, link};
+use super::parts::{TEXT_BOX, elevate, icon, icon_button, label, link};
 use super::{
     account, app_general, environment, general, integrations, memory, models, plugins, preferences, shortcuts, sidebar,
     team, tools, usage,
@@ -200,6 +200,7 @@ fn search_field(s: &State, p: &Palette) -> El {
             }
         });
     row()
+        .role(TEXT_BOX)
         .w_full()
         .h(34.0)
         .mb(8.0)

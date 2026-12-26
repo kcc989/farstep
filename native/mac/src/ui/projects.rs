@@ -6,7 +6,7 @@ use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 use super::context::format_bytes;
 use super::general::field_box;
 use super::look::project_icon;
-use super::parts::{button, elevate, icon, icon_button, label, link, project_model_picker, spinner};
+use super::parts::{TEXT_BOX, button, elevate, icon, icon_button, label, link, project_model_picker, spinner};
 use super::repos::{repo_picker, small_button};
 use crate::app::{Route, State};
 use crate::generated::contract::{Project, ProjectKind};
@@ -159,6 +159,7 @@ fn choice(p: &Palette, glyph: &'static Icon, title: &str, text: &str, on: bool) 
 /// The new code that Farstep stores, with its name to change.
 fn code_row(p: &Palette, code: &Code) -> El {
     let name = row()
+        .role(TEXT_BOX)
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
@@ -277,7 +278,7 @@ fn context(p: &Palette, form: &Form) -> El {
 
 /// The New project dialog. `height` is the window's.
 pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
-    let name = field_box(p, 38.0).items_center().child(
+    let name = field_box(p, 38.0).role(TEXT_BOX).items_center().child(
         text_input(&form.name, sans(14.0, 21.0, 400.0))
             .key("new-project-name")
             .label("Name")
@@ -295,7 +296,7 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
             .on_submit(|s: &mut State, _| create(s))
             .grow(1.0),
     );
-    let goal = field_box(p, 81.0).child(
+    let goal = field_box(p, 81.0).role(TEXT_BOX).child(
         text_input(&form.goal, sans(14.0, 21.7, 400.0))
             .key("new-project-goal")
             .label("What do you want to work on?")

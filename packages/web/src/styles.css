@@ -1781,6 +1781,14 @@ button.side-row {
   pointer-events: auto;
 }
 
+/* A press on the sign before a field goes to the field (`TextBoxes.ts`). */
+.search-field > svg,
+.repo-search > svg,
+.st-search > svg,
+.ask-own > .ask-key {
+  pointer-events: none;
+}
+
 /* In place of the message box, in a thread that takes no messages. */
 .reviewer-bar {
   display: flex;

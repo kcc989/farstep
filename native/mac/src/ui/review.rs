@@ -3,7 +3,7 @@
 use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, text_input};
 
 use super::general::select_box;
-use super::parts::{button, elevate, icon, label, quiet_button, segmented, spinner};
+use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button, segmented, spinner};
 use super::prose::color_of;
 use super::reviews::severity_word;
 use crate::app::State;
@@ -122,7 +122,7 @@ fn comment_box(s: &State, p: &Palette, text: &TextEdit) -> El {
     let add = button(p, "Add comment", true, 32.0).key(s.at("review-add"));
     let add = if text.text.trim().is_empty() { add.opacity(0.45) } else { add.on_press(review::add_comment) };
     let foot = row().w_full().gap(8.0).items_center().child(hint("⌘ Enter to add", p));
-    card(p).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
+    card(p).role(TEXT_BOX).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
 }
 
 /// The code of one line, in the colors of its language.

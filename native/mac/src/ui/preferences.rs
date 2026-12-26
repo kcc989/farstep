@@ -4,7 +4,7 @@
 use rune::{El, TextEdit, col, el, row, text_input};
 
 use super::flat::{bad, field, input, line, note, page, rows, section, segments, share, soft_button, text_link};
-use super::parts::{elevate, icon, label, link};
+use super::parts::{TEXT_BOX, elevate, icon, label, link};
 use super::{look, memory};
 use crate::app::{PREFERENCES_LIMIT, Route, State};
 use crate::generated::contract::ResponseStyle;
@@ -73,6 +73,7 @@ fn starter(p: &Palette, text: &'static str) -> El {
 
 fn about(s: &State, p: &Palette) -> El {
     let field = row()
+        .role(TEXT_BOX)
         .w_full()
         .min_h(110.0)
         .py(10.0)
