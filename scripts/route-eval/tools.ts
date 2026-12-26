@@ -108,6 +108,8 @@ export interface Caller {
   readonly busy?: string | undefined;
   /** What `thread_read` shows of a thread's messages, by its id. */
   readonly said?: Readonly<Record<string, string>> | undefined;
+  /** What a tool answers that is not played here, by its name. */
+  readonly answers?: Readonly<Record<string, string>> | undefined;
 }
 
 type State = (typeof THREADS)[number]["state"];
@@ -297,6 +299,10 @@ export const answer = (
     return said(
       "The owner sees the question. End your turn; the answer comes as your next message.",
     );
+
+  const fixed = caller.answers?.[name];
+
+  if (fixed !== undefined) return said(fixed);
 
   return name === "issue_list" ? said("No issues.") : failed("This tool does not answer now.");
 };

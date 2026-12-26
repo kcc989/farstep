@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Memory from "../packages/server/src/lib/Memory.ts";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
 import {
@@ -65,7 +66,11 @@ const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
 
 /** The prompt of a project's agent, built as the server builds it. */
-const systemOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<ThreadFixture>) =>
+const systemOf = (
+  kind: "orchestrator" | "worker",
+  threads: ReadonlyArray<ThreadFixture>,
+  memory: string | undefined,
+) =>
   Prompts.render(
     Prompts.sections({ kind, model, workspace: kind === "worker", now: new Date() }, [
       {
@@ -73,6 +78,12 @@ const systemOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<Thread
         text: `# Your role\n${kind === "orchestrator" ? ORCHESTRATOR_ROLE : WORKER_ROLE}`,
       },
       { key: "project", text: PROJECT },
+      ...(memory === undefined
+        ? []
+        : [
+            { key: "memory", text: Memory.MEMORY_GUIDE },
+            { key: "memory-project", text: Memory.renderIndex("Project memory", memory) },
+          ]),
       {
         key: "threads",
         text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(threads)}`,
@@ -105,13 +116,14 @@ const promptOf = (testCase: Case): Prompt => {
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
-      system: systemOf("orchestrator", THREADS),
+      system: systemOf("orchestrator", THREADS, testCase.memory),
       turns: [...(testCase.history ?? []), { role: "user", text }],
       caller: {
         kind: "orchestrator",
         words: from === undefined ? testCase.message : "",
         waiting: testCase.waiting,
         busy: testCase.busy,
+        answers: testCase.answers,
       },
     };
   }
@@ -119,8 +131,8 @@ const promptOf = (testCase: Case): Prompt => {
   const others = THREADS.filter((thread) => thread.id !== testCase.self);
 
   return {
-    system: systemOf("worker", others),
-    caller: { kind: "worker", words: "", said: testCase.said },
+    system: systemOf("worker", others, testCase.memory),
+    caller: { kind: "worker", words: "", said: testCase.said, answers: testCase.answers },
     turns: [
       ...(testCase.history ?? []),
       {

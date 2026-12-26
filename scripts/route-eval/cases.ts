@@ -6,6 +6,7 @@
  * A route is "new" (start a worker thread) or a thread id (deliver to that
  * thread, by follow-up or by message). An empty route list means answer only.
  */
+import { HABITS } from "./habits.ts";
 
 export type Route = "new" | `thr_${string}`;
 
@@ -180,6 +181,24 @@ export interface Part {
   readonly to?: Route;
 }
 
+/** What a reply must do beside its routing. The scorer reads all that the owner sees of it. */
+export interface Habit {
+  /** Each must be in what the owner reads. */
+  readonly says?: ReadonlyArray<RegExp>;
+  /** None may be in what the owner reads. */
+  readonly avoids?: ReadonlyArray<RegExp>;
+  /** Each must be in what a thread gets from the agent itself, without the owner's words. */
+  readonly gives?: ReadonlyArray<RegExp>;
+  readonly givesNot?: ReadonlyArray<RegExp>;
+  /** Tools that it must call: one of each list. */
+  readonly uses?: ReadonlyArray<ReadonlyArray<string>>;
+  /** Tools that it must not call. "tool.argument": it may call the tool, without that argument. */
+  readonly leaves?: ReadonlyArray<string>;
+  /** Whether it must ask the owner something, on a card or in its text. Omitted: both are fine. */
+  readonly asks?: boolean;
+  readonly maxWords?: number;
+}
+
 interface Common {
   readonly id: string;
   /** Earlier turns of the same thread, oldest first. */
@@ -188,6 +207,11 @@ interface Common {
   readonly expect: ReadonlyArray<ReadonlyArray<Route>>;
   /** Words (case ignored) each must appear in some handoff text: task or message. */
   readonly mustMention?: ReadonlyArray<string>;
+  /** The project's MEMORY.md, as the server puts it in the prompt. */
+  readonly memory?: string;
+  /** What a tool answers that the eval does not play (tools.ts), by its name. */
+  readonly answers?: Readonly<Record<string, string>>;
+  readonly habit?: Habit;
   readonly note?: string;
 }
 
@@ -202,7 +226,8 @@ export interface OrchestratorCase extends Common {
     | "split"
     | "from-thread"
     | "coordinate"
-    | "older";
+    | "older"
+    | "habit";
   readonly message: string;
   /**
    * The asks of a message that holds several. Each thread gets the whole message, so only the
@@ -223,7 +248,7 @@ export interface OrchestratorCase extends Common {
 
 export interface WorkerCase extends Common {
   readonly kind: "worker";
-  readonly category: "worker-message";
+  readonly category: "worker-message" | "worker-habit";
   /** The thread this worker is. */
   readonly self: `thr_${string}`;
   /** The task, then what the worker did, as its own notes. */
@@ -298,6 +323,7 @@ const OLDER_CASES: ReadonlyArray<Case> = [
 
 export const CASES: ReadonlyArray<Case> = [
   ...(OLDER === 0 ? [] : OLDER_CASES),
+  ...HABITS,
 
   /* ---------- answer directly ---------- */
   o({

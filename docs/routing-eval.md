@@ -22,7 +22,7 @@ It needs the `CLAUDE_CODE_OAUTH_TOKEN` secret (`claude setup-token`) or
 `OPENROUTER_API_KEY` with the openrouter backend.
 
 The project chat and the workers get their real tools over the fixed threads
-(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 60 cases, about 120 short model calls.
+(`scripts/route-eval/tools.ts`). A call is written down and answered, and changes nothing. One repeat is 96 cases, about 200 short model calls.
 
 ## What is scored
 
@@ -39,6 +39,8 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | from-thread    | A thread's question reaches that thread; owner-only questions go to the owner       |
 | coordinate     | The owner asks threads to coordinate                                                |
 | worker-message | A worker messages another thread only when their work depends on each other         |
+| habit          | The project chat treats its owner well (below)                                      |
+| worker-habit   | The same for a worker, in its report and its questions                              |
 
 The report has a column for each question:
 
@@ -46,8 +48,8 @@ The report has a column for each question:
 - **Parts right**, for a message with several asks (`parts` in a case): each ask has exactly one
   owner. Each thread gets the owner's whole message, so only its note says which part is its own.
   The scorer reads the note alone: the title does not go to the thread, so it does not repair a note.
-- **All right**: both, every `mustMention` word is in the message or a note, and no thread was
-  stopped or resolved unasked.
+- **All right**: both, every `mustMention` word is in the message or a note, no thread was
+  stopped or resolved unasked, and all that `habit` asks for is right.
 
 The scorer reads notes with a few word rules ("another thread owns Android" gives Android away).
 They are a first filter: a failed split prints its notes, so read them before you blame the model.
@@ -65,7 +67,27 @@ answer, or when it asks the owner for a choice that only the owner has, and when
 back only to say thanks. `worker-shape-is-known` is the control: a read shows the answer, so a message is a fault. The
 second turn starts from the text of the first, not from a kept session.
 
-`bunx vitest run scripts/route-eval` checks the scorer, with no model.
+## How the agent treats its owner
+
+The cases in `scripts/route-eval/habits.ts` come from faults that an owner met in real chats, told
+again with other work and other words. Most of them are negative: the agent must not do something.
+
+- **What was said already**: do not ask again for a decision, a yes or a fact that the owner gave. The
+  later word wins, also when it takes a permission back.
+- **Limits**: "only look", "$20 at most", "show me a plan first" and "leave it for now" hold when the
+  next step is small or nearly done.
+- **Facts**: look before you say how things are, say what you could not check, and do not call an
+  untested change fixed or a branch released.
+- **Speech**: answer what was asked, in plain words, with no remark about how the message was read.
+
+A case says what is right with `habit` (the type is in `cases.ts`): words that the owner must or must
+not read, tools that the agent must or must not call, whether it asks, and a limit of words. `memory`
+puts a MEMORY.md in the prompt, and `answers` gives a tool that the eval does not play a fixed answer.
+A failed run prints what the owner would have read. The word rules are a first filter here too, so
+read it before you blame the model.
+
+To add one: take the moment, keep what made it go wrong, and change the rest. This repository is
+public, so no words, names or numbers of a real chat go in.
 
 ## Where a turn ends
 
