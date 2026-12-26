@@ -80,11 +80,35 @@ jobs:
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --locked
-      # Clicks through the app with no window, on the sample data of scripts/dev-api.ts.
+
+  # Clicks through the app with no window, on the sample data of scripts/dev-api.ts. A job of its
+  # own, beside the other checks: a change in the merge queue waits for the slowest one.
+  flows:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: native/mac
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - name: Rust toolchain (pinned in native/mac/rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: native/mac
+      - run: bun install --frozen-lockfile
+        working-directory: .
+      - name: Audio headers
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev
+      # The flows draw some 20,000 frames, and Rune draws them. Optimized it does that much faster,
+      # and the cache keeps it built, so only the app itself compiles here.
+      - name: Build
+        run: cargo build --locked --config 'profile.dev.package."*".opt-level=2'
       - name: Scripted flows
-        run: |
-          cargo build --locked
-          cd ../.. && bun scripts/mac-flows.ts
+        run: bun scripts/mac-flows.ts
+        working-directory: .
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
@@ -99,7 +123,7 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private)
-    needs: check
+    needs: [check, flows]
     # The Apple secrets are only in prod. A build of a branch is signed ad hoc.
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'mac-branch' }}
     runs-on: macos-latest
