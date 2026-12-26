@@ -182,6 +182,14 @@ export class GetArtifact extends UiRpc.QueryService<GetArtifact>()("farstep/GetA
   refetchInterval: "60 seconds",
 }) {}
 
+/** A screen of an extension. It changes only with a new version of the extension. */
+export class GetScreen extends UiRpc.QueryService<GetScreen>()("farstep/GetScreen", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetScreen",
+  staleTime: "10 seconds",
+}) {}
+
 export class ListNotifications extends UiRpc.QueryService<ListNotifications>()(
   "farstep/ListNotifications",
   {

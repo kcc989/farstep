@@ -94,7 +94,9 @@ const preview = (h: Html.H<typeof ItemMessage.Type>, projectId: string, attachme
           .children(
             image
               ? AttachmentImage(h, { key: "image", props: { projectId, attachment } })
-              : fileView(h, projectId, { ...attachment, pinned: false, updatedAt: 0 }, false),
+              : fileView(h, projectId, { ...attachment, pinned: false, updatedAt: 0 }, false, () =>
+                  ItemMessage.Closed(),
+                ),
           ),
       ),
       // Escape presses the scrim (`Shortcuts.ts`). It comes last: the first button gets the focus.

@@ -40,6 +40,7 @@ import {
   modelOf,
   type Project,
   ProjectIcon,
+  type ProjectScreen,
   type ProjectTab,
   isOnGitHub,
   tabOf,
@@ -144,6 +145,7 @@ import {
   pendingBlock,
   pendingThread,
 } from "./PendingChat.ts";
+import { ScreenPanel } from "./Screen.ts";
 import { ArtifactPanel } from "./Artifact.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
@@ -263,8 +265,12 @@ const OwnTab = Schema.Literals(["threads", "issues", "context"]);
 
 type OwnTab = typeof OwnTab.Type;
 
-/** What the side panel shows: one of its own tabs, or a page that has a tab in this project. */
-const RailTab = Schema.Union([OwnTab, Schema.TemplateLiteral(["page:", Schema.String])]);
+/** What the side panel shows: one of its own tabs, a page that has a tab, or a screen of an extension. */
+const RailTab = Schema.Union([
+  OwnTab,
+  Schema.TemplateLiteral(["page:", Schema.String]),
+  Schema.TemplateLiteral(["screen:", Schema.String]),
+]);
 
 type RailTab = typeof RailTab.Type;
 
@@ -3483,11 +3489,42 @@ const pageRail = (h: H, projectId: string, tab: ProjectTab, picked: boolean) =>
       }),
     );
 
-/** The tab on show. A page whose tab is gone gives its place to Threads. */
-const tabOnShow = (tab: RailTab | null, pages: ReadonlyArray<ProjectTab>): RailTab | null =>
-  tab === null || OwnTab.literals.some((own) => own === tab) || pageOf(tab, pages) !== undefined
+/** A screen of an extension, in the side panel. */
+const screenRail = (h: H, projectId: string, screen: ProjectScreen, picked: boolean) =>
+  h.aside
+    .key(`screen-${screen.id}`)
+    .class("rail rail-page", picked && "rail-picked")
+    .attr("aria-label", screen.tab?.name ?? screen.name)
+    .children(
+      ScreenPanel(h, { key: `tab-${screen.id}`, props: { projectId, screen, file: null } }),
+    );
+
+/** The tab on show. A page or a screen whose tab is gone gives its place to Threads. */
+const tabOnShow = (tab: RailTab | null, added: ReadonlyArray<AddedTab>): RailTab | null =>
+  tab === null ||
+  OwnTab.literals.some((own) => own === tab) ||
+  added.some(({ item }) => item === tab)
     ? tab
     : "threads";
+
+/** A tab after the panel's own ones. */
+interface AddedTab {
+  readonly item: RailTab;
+  readonly name: string;
+  readonly glyph: IconName;
+}
+
+/** The pages of agents that have a tab, then the screens of extensions. */
+const addedTabs = (project: Project | null): ReadonlyArray<AddedTab> => [
+  ...(project?.tabs ?? []).map((page) => ({
+    item: `page:${page.artifactId}` as const,
+    name: page.name,
+    glyph: page.icon,
+  })),
+  ...(project?.screens ?? []).flatMap(({ id, tab }) =>
+    tab === undefined ? [] : [{ item: `screen:${id}` as const, name: tab.name, glyph: tab.icon }],
+  ),
+];
 
 const pageOf = (tab: RailTab | null, pages: ReadonlyArray<ProjectTab>) =>
   pages.find((page) => `page:${page.artifactId}` === tab);
@@ -3537,7 +3574,7 @@ const panelHead = (
     counts,
   }: {
     readonly tab: RailTab | null;
-    readonly pages: ReadonlyArray<ProjectTab>;
+    readonly pages: ReadonlyArray<AddedTab>;
     readonly picked: boolean;
     readonly full: boolean;
     readonly counts: ForPerson;
@@ -3565,11 +3602,11 @@ const panelHead = (
   ];
 };
 
-/** Threads, Issues and Context, then the pages that have a tab: what the side panel can show. */
+/** Threads, Issues and Context, then the added tabs: what the side panel can show. */
 const railTabs = (
   h: H,
   tab: RailTab,
-  pages: ReadonlyArray<ProjectTab>,
+  pages: ReadonlyArray<AddedTab>,
   { unread, waiting }: ForPerson,
 ) =>
   h.div
@@ -3583,11 +3620,7 @@ const railTabs = (
           name: railTabName[item],
           glyph: railTabIcon[item],
         })),
-        ...pages.map((page) => ({
-          item: `page:${page.artifactId}` as const,
-          name: page.name,
-          glyph: page.icon,
-        })),
+        ...pages,
       ].map(({ item, name, glyph }) =>
         h.button
           .key(item)
@@ -5797,9 +5830,10 @@ export const ThreadPageNoDeps = Html.component({
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
-        const pages = project?.tabs ?? [];
+        const pages = addedTabs(project);
         const railTab = tabOnShow(model.railTab, pages);
-        const page = pageOf(railTab, pages);
+        const page = pageOf(railTab, project?.tabs ?? []);
+        const screen = project?.screens?.find(({ id }) => `screen:${id}` === railTab);
 
         const split = h.props.split ?? null;
         const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
@@ -6376,11 +6410,13 @@ export const ThreadPageNoDeps = Html.component({
                             ? null
                             : page !== undefined
                               ? pageRail(h, h.props.projectId, page, model.railPicked)
-                              : railTab === "context"
-                                ? contextRail(h, h.props.projectId, model.railPicked, now)
-                                : railTab === "issues"
-                                  ? issuesRail(h, h.props.projectId, model.railPicked, now)
-                                  : threadsRail(h, h.props.projectId, model.railPicked, now)
+                              : screen !== undefined
+                                ? screenRail(h, h.props.projectId, screen, model.railPicked)
+                                : railTab === "context"
+                                  ? contextRail(h, h.props.projectId, model.railPicked, now)
+                                  : railTab === "issues"
+                                    ? issuesRail(h, h.props.projectId, model.railPicked, now)
+                                    : threadsRail(h, h.props.projectId, model.railPicked, now)
                           : workerRail(
                               h,
                               original ?? summary,

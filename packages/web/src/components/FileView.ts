@@ -12,9 +12,10 @@ import { languageOfPath } from "../ui/Code.ts";
 import { icon } from "../ui/Icons.ts";
 import { FocusStart } from "./Focus.ts";
 import { pictureLinks } from "./Picture.ts";
+import { FileViewer } from "./Screen.ts";
 
 /**
- * One file: Markdown, text, an image, or a link to a PDF. The Context panel shows project files, whose text
+ * One file: Markdown, text, an image, a link to a PDF, or the screen of an extension that opens its type. The Context panel shows project files, whose text
  * can be edited; a chat shows the files of its messages, which stay as they were sent.
  */
 
@@ -281,17 +282,23 @@ export const fileView = <M>(
   projectId: string,
   file: ProjectFile,
   editable = true,
+  /** Esc was pressed in the screen of an extension that shows the file. */
+  onEscaped?: () => M,
 ) => {
   const found = kindOf(file);
   const kind = found === "pdf" && editable ? "none" : found;
 
   return kind === "none"
-    ? h.p
-        .class("ctx-empty")
-        .children(
-          editable
+    ? FileViewer(h, {
+        key: `viewer-${file.path}`,
+        props: {
+          projectId,
+          file,
+          none: editable
             ? "This file has no preview here. Download it to open it. Agents can still use it."
             : "This type of file has no preview here.",
-        )
+        },
+        ...(onEscaped === undefined ? undefined : { onEmit: { Escaped: onEscaped } }),
+      })
     : FileText(h, { key: `file-${file.path}`, props: { projectId, file, kind, editable } });
 };

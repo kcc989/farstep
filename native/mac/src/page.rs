@@ -23,8 +23,7 @@ use crate::generated::contract::{
     ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
     CommentChangeV3Op as ArtifactDataRequestV2Op, DocumentComment, Entry, GetArtifact, GetArtifactPayload, GetProject,
-    GetProjectPayload, Project, ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
-    SetArtifactTabPayloadTab,
+    GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -719,11 +718,8 @@ pub fn set_tab(s: &mut State, artifact_id: String, tab: Option<(String, ProjectI
         return;
     }
     s.send_error = None;
-    let payload = SetArtifactTabPayload {
-        project_id,
-        artifact_id,
-        tab: tab.map(|(name, icon)| SetArtifactTabPayloadTab { name, icon }),
-    };
+    let payload =
+        SetArtifactTabPayload { project_id, artifact_id, tab: tab.map(|(name, icon)| ProjectScreenTab { name, icon }) };
     run_job(s, move |client| Update::Tabs(client.call::<SetArtifactTab>(&payload).map(Box::new).map_err(|_| ())));
 }
 

@@ -21,6 +21,7 @@ import {
   SetArtifactTab,
   AskForFix,
 } from "../client/Rpc.ts";
+import { pickedTheme } from "../client/Theme.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
@@ -323,13 +324,6 @@ const fullButton = (h: H, full: boolean) => {
     .attr("title", label)
     .on("click", Message.ClickedFull())
     .children(icon(h, full ? "shrink" : "expand", 16));
-};
-
-/** Light or dark when the owner picked one for the app; null follows the system. */
-const pickedTheme = () => {
-  const picked = globalThis.document.documentElement.dataset["theme"];
-
-  return picked === "dark" || picked === "light" ? picked : null;
 };
 
 /** The page in its sandboxed frame. Only a page that uses the bridge gets answers. */

@@ -504,6 +504,77 @@
                   }
                 ]
               },
+              "screens": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "extension": {
+                          "type": "string"
+                        },
+                        "tab": {
+                          "type": "object",
+                          "properties": {
+                            "name": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "type": "string",
+                              "enum": [
+                                "folder",
+                                "terminal",
+                                "keyboard",
+                                "database",
+                                "globe",
+                                "chart",
+                                "briefcase",
+                                "cart",
+                                "home",
+                                "heart",
+                                "book",
+                                "flask",
+                                "rocket",
+                                "camera",
+                                "music",
+                                "star"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "name",
+                            "icon"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "opens": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "extension",
+                        "opens"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "buttons": {
                 "anyOf": [
                   {
@@ -1219,6 +1290,77 @@
                 }
               ]
             },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "buttons": {
               "anyOf": [
                 {
@@ -1922,6 +2064,77 @@
                       "artifactId",
                       "name",
                       "icon"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
                     ],
                     "additionalProperties": false
                   }
@@ -2874,6 +3087,77 @@
                       "artifactId",
                       "name",
                       "icon"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
                     ],
                     "additionalProperties": false
                   }
@@ -3842,6 +4126,77 @@
                 }
               ]
             },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "buttons": {
               "anyOf": [
                 {
@@ -4542,6 +4897,77 @@
                       "artifactId",
                       "name",
                       "icon"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
                     ],
                     "additionalProperties": false
                   }
@@ -22712,6 +23138,77 @@
                 }
               ]
             },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "buttons": {
               "anyOf": [
                 {
@@ -38030,6 +38527,77 @@
                 }
               ]
             },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "buttons": {
               "anyOf": [
                 {
@@ -38204,6 +38772,120 @@
           "projectId",
           "artifactId",
           "tab"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "GetScreen",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "projectId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "screenId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "html": {
+              "type": "string"
+            },
+            "sources": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string"
+                  },
+                  "size": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "contentType": {
+                    "type": "string"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "updatedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "path",
+                  "size",
+                  "contentType",
+                  "pinned",
+                  "updatedAt"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "html",
+            "sources",
+            "files"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "projectId": {
+            "type": "string"
+          },
+          "screenId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "projectId",
+          "screenId"
         ],
         "additionalProperties": false
       }
@@ -47329,6 +48011,77 @@
                       "artifactId",
                       "name",
                       "icon"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "screens": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "extension": {
+                        "type": "string"
+                      },
+                      "tab": {
+                        "type": "object",
+                        "properties": {
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "name",
+                          "icon"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "opens": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "extension",
+                      "opens"
                     ],
                     "additionalProperties": false
                   }

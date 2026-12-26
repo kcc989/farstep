@@ -6649,6 +6649,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return saved === null ? yield* new Invalid({ message: refused }) : saved;
             }),
 
+          GetScreen: (payload) =>
+            Effect.gen(function* () {
+              const project = yield* projectOf(payload.projectId);
+              const view = yield* project.screen(payload.screenId);
+
+              return view ?? (yield* notFound("screen", payload.screenId));
+            }),
+
           SaveDocument: (payload) =>
             Effect.gen(function* () {
               if (payload.markdown.length > ARTIFACT_HTML_LIMIT)
@@ -8454,8 +8462,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
           if (space === null)
             return withCors(HttpServerResponse.text("Not found\n", { status: 404 }));
 
+          const path = decodeURIComponent(files[2] ?? "");
+          const screen = url.searchParams.get("screen");
+
+          // The app reads for a screen of an extension, which gets only what the owner allowed.
+          if (
+            screen !== null &&
+            (request.method !== "GET" ||
+              !(yield* projects
+                .getByName(projectId)
+                .screenMayRead(screen, path, url.searchParams.has("opened"))))
+          )
+            return withCors(
+              HttpServerResponse.text("This screen may not read this file.\n", { status: 403 }),
+            );
+
           return withCors(
-            yield* filesHttp(projectId, decodeURIComponent(files[2] ?? ""), true).pipe(
+            yield* filesHttp(projectId, path, true).pipe(
               Effect.provideService(Spaces.CurrentSpace, space),
             ),
           );

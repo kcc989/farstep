@@ -5286,6 +5286,42 @@ input.search-input:focus {
   border-left: 0;
 }
 
+/* A screen of an extension: in a tab, or in the place of a file's preview. */
+.screen {
+  display: flex;
+  overflow: hidden;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.screen-from,
+.screen-fault {
+  overflow: hidden;
+  flex: none;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--line);
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.screen-fault {
+  color: var(--danger);
+}
+
+.screen-of-file {
+  min-height: 360px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+.file-preview-body > .screen-of-file {
+  height: min(620px, calc(100dvh - 48px - 56px - 20px));
+}
+
 .artifact-in-tab .artifact-head {
   min-height: 40px;
   padding: 4px 10px 4px 12px;

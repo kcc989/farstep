@@ -94,6 +94,7 @@ import {
   ProjectKind,
   ProjectSharing,
   ProjectStorage,
+  ScreenView,
   Repository,
 } from "./Project.ts";
 import {
@@ -1578,6 +1579,16 @@ const ForgetArtifactTool = Rpc.make("ForgetArtifactTool", {
   error: ApiError,
 });
 
+/**
+ * A screen of an extension, with the files that it may read. Their bytes come from
+ * `/files/<project>/<path>?screen=<id>`, and `&opened=1` for the file that the person opened.
+ */
+const GetScreen = Rpc.make("GetScreen", {
+  payload: { projectId: ProjectId, screenId: Schema.String },
+  success: ScreenView,
+  error: ApiError,
+});
+
 // Credentials
 
 const ListCredentials = Rpc.make("ListCredentials", {
@@ -2289,6 +2300,7 @@ export class Api extends RpcGroup.make(
   GetArtifact,
   DeleteArtifact,
   SetArtifactTab,
+  GetScreen,
   SaveDocument,
   ListDocumentComments,
   ChangeDocumentComment,

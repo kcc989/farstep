@@ -25,6 +25,13 @@ export const applyTheme = (value: Theme) => {
   else document.documentElement.dataset["theme"] = value;
 };
 
+/** Light or dark when the owner picked one for the app; null follows the system. */
+export const pickedTheme = () => {
+  const picked = globalThis.document.documentElement.dataset["theme"];
+
+  return picked === "dark" || picked === "light" ? picked : null;
+};
+
 export const SetTheme = Command.make(
   "farstep/SetTheme",
   { args: { theme: Theme } },

@@ -249,6 +249,33 @@ export const PROJECT_TAB_NAME_LIMIT = 24;
 export const tabNameOf = (text: string) =>
   text.replace(/\s+/g, " ").trim().slice(0, PROJECT_TAB_NAME_LIMIT).trim();
 
+/**
+ * A screen of an installed extension: a page in a sandboxed frame. It stands as a tab in the side
+ * panel, or shows files of a type that Farstep has no preview for, or both.
+ */
+export const ProjectScreen = Schema.Struct({
+  /** `owner/name/file`, unique in the project. */
+  id: Schema.String,
+  name: Schema.String,
+  /** The extension that it is from, as `owner/name`. */
+  extension: Schema.String,
+  tab: Schema.optionalKey(Schema.Struct({ name: Schema.String, icon: ProjectIcon })),
+  /** The file types that it opens, in lower case and with no dot: `glb`. */
+  opens: Schema.Array(Schema.String),
+});
+
+export type ProjectScreen = typeof ProjectScreen.Type;
+
+/** The screen that shows a file, or undefined. The extension that was installed first goes first. */
+export const viewerOf = (screens: ReadonlyArray<ProjectScreen> | undefined, path: string) => {
+  const type = fileTypeOf(path);
+
+  return type === "" ? undefined : screens?.find(({ opens }) => opens.includes(type));
+};
+
+/** `glb` for `models/Chair.GLB`; "" for a name with no type. */
+export const fileTypeOf = (path: string) => /[^/]\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
+
 /** A button over the message box of the project chat: a press sends its message there. */
 export const ProjectButton = Schema.Struct({
   label: Schema.String,
@@ -326,6 +353,8 @@ export const Project = Schema.Struct({
   mergeMethod: Schema.optional(MergeMethod),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
+  /** The screens of its extensions. Read with the project, never stored. Missing: none. */
+  screens: Schema.optional(Schema.Array(ProjectScreen)),
   /** Buttons in the project chat, in this order. Missing: none. */
   buttons: Schema.optional(Schema.Array(ProjectButton)),
   /** Missing on a project of one person. */
@@ -476,6 +505,17 @@ export const ProjectStorage = Schema.Struct({
 });
 
 export type ProjectStorage = typeof ProjectStorage.Type;
+
+/** What an app needs to show a screen of an extension. */
+export const ScreenView = Schema.Struct({
+  html: Schema.String,
+  /** The addresses that it may load code from. */
+  sources: Schema.Array(Schema.String),
+  /** The project files that it may read, besides one that the person opens with it. */
+  files: Schema.Array(ProjectFile),
+});
+
+export type ScreenView = typeof ScreenView.Type;
 
 /** Each project may store this much. */
 export const STORAGE_QUOTA_BYTES = 10_000_000_000;
