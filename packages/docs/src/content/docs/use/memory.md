@@ -13,9 +13,11 @@ The chat does not show what was saved. To see it, open the memory. Your correcti
 
 A rule can be about anything, and it can hold for a time or at certain times only. Say it in the chat, such as "make PR titles rhyme for a week" or "after 3 PM on Tuesdays, end your sentences with an exclamation point". Agents follow it while it holds, in your time zone. To end it sooner, say so. A permission, such as to merge or deploy without asking, is not a memory rule: see [Review and merge](/use/review/).
 
+The project chat also keeps notes for itself, in the file `project-chat.md` of the project's memory: what you decided in messages that are too old for it to read again. Other agents do not get these notes.
+
 When you correct something in the project chat, it also passes your message to the open threads whose work it changes.
 
-- Project memory learns from whole threads.
+- Project memory learns from your messages and the agent's answers to them. Work that no person wrote in, such as a task from a schedule, is not read.
 - General memory learns only from what you write yourself, not from agents, web pages or repositories. So it saves without asking you.
 
 To turn it off for general memory, open it and switch off **Learn from threads**. To turn it off for a project, say so in the project chat. The project's memory then shows the switch to turn it on again.

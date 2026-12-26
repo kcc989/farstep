@@ -78,7 +78,7 @@ const FLOWS = {
   // Settings name merging only while changes merge by themselves. One press ends that.
   merging: {
     scene: "general",
-    shows: "You can pick another one",
+    shows: "You can pick another model",
     data: { FARSTEP_DEV_MERGE: "auto" },
   },
   // The card and the row are one question: an answer to either is an answer to both.
@@ -156,10 +156,10 @@ const FLOWS = {
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.
   search: { scene: "home", shows: "Farstep · Waiting on you" },
-  threads: { scene: "chat", shows: "Merged lately" },
-  // One of the two unread answers is marked in the inbox, or read beside the chat.
-  unread: { scene: "home", shows: "Unread messages · 1" },
-  "unread-open": { scene: "chat", shows: "Unread messages · 1", size: "1440x1000" },
+  threads: { scene: "chat", shows: "Write failure-mode table" },
+  // One of the three unread answers is marked in the inbox, or read beside the chat.
+  unread: { scene: "home", shows: "Unread messages · 2" },
+  "unread-open": { scene: "chat", shows: "Unread messages · 2", size: "1440x1000" },
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   "thread-menu": { scene: "chat", shows: "Remove the reminder" },

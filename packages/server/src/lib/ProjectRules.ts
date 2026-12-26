@@ -6,7 +6,8 @@ import {
   type MergeRules,
   mergeRuleText,
 } from "@farstep/contract/Merge";
-import { MergeMethod } from "@farstep/contract/Project";
+import { Effort, EFFORT_LABELS } from "@farstep/contract/Controls";
+import { MergeMethod, modelOf, type Project } from "@farstep/contract/Project";
 import {
   isVerifier,
   type ReviewAgent,
@@ -62,6 +63,15 @@ export const NotesArgs = Schema.Struct({
 });
 
 export type NotesArgs = typeof NotesArgs.Type;
+
+/** Names as the owner says them. */
+export const DefaultsArgs = Schema.Struct({
+  threadModel: Schema.optional(Schema.String),
+  threadEffort: Schema.optional(Effort),
+  chatModel: Schema.optional(Schema.String),
+});
+
+export type DefaultsArgs = typeof DefaultsArgs.Type;
 
 const text = { type: "string" };
 const texts = { type: "array", items: text };
@@ -133,6 +143,29 @@ export const FIELDS = {
     },
     required: ["text"],
   },
+  defaults: {
+    type: "object",
+    description:
+      "The model and effort that the project's threads and its chat run on, for all later work. For one new thread give model and effort to start_thread instead. Give only what changes.",
+    properties: {
+      threadModel: {
+        ...text,
+        description:
+          'The model of the threads, as the owner said it, such as "opus" or "sonnet 5.6". For "the default model" with no more said, give the same name as chatModel too.',
+      },
+      threadEffort: {
+        type: "string",
+        enum: Effort.literals,
+        description:
+          "How hard the threads think: what the owner calls effort, reasoning or thinking level. xhigh is extra high.",
+      },
+      chatModel: {
+        ...text,
+        description:
+          "The model of the project chat, which is the coordinator. It has no effort: the model chooses that itself.",
+      },
+    },
+  },
   learnFromThreads: {
     type: "boolean",
     description: "Whether the project's memory saves facts by itself from threads that went quiet.",
@@ -165,6 +198,7 @@ export const SUBJECTS = {
   reviewAgent: (name: string) => `reviewAgent:${name.toLowerCase()}`,
   runNotes: "runNotes",
   learning: "learnFromThreads",
+  defaults: "defaults",
 };
 
 const cardOf = (
@@ -588,8 +622,72 @@ export const askLearning = (
         },
       };
 
+/** What the threads and the chat run on, by the ids of the models. Null: nobody chose. */
+const Defaults = Schema.Struct({
+  threadModel: Schema.NullOr(Schema.String),
+  threadEffort: Schema.NullOr(Effort),
+  chatModel: Schema.NullOr(Schema.String),
+});
+
+export type Defaults = typeof Defaults.Type;
+
+export const defaultsOf = (
+  project: Pick<Project, "model" | "orchestratorModel" | "threadEffort">,
+): Defaults => ({
+  threadModel: modelOf(project, "worker")?.model ?? null,
+  threadEffort: project.threadEffort ?? null,
+  chatModel: modelOf(project, "orchestrator")?.model ?? null,
+});
+
+const DEFAULT_NAMES: Record<keyof Defaults, string> = {
+  threadModel: "Model of the threads",
+  threadEffort: "How hard the threads think",
+  chatModel: "Model of the project chat",
+};
+
+const defaultText = (key: keyof Defaults, defaults: Defaults) =>
+  key === "threadEffort"
+    ? defaults.threadEffort === null
+      ? "The model's usual level"
+      : EFFORT_LABELS[defaults.threadEffort]
+    : (defaults[key] ?? "The first of the owner's list");
+
+/** The new models and effort. `next` has only what the owner asked for. */
+export const askDefaults = (
+  before: Defaults,
+  next: Partial<Defaults>,
+  reason: string,
+): Asked<Partial<Defaults>> | string => {
+  const after = { ...before, ...next };
+
+  const keys = (["threadModel", "threadEffort", "chatModel"] as const).filter(
+    (key) => next[key] !== undefined,
+  );
+
+  if (keys.length === 0) return "Give threadModel, threadEffort or chatModel.";
+
+  if (keys.every((key) => before[key] === after[key])) return "It is like this already.";
+
+  return {
+    next,
+    input: JSON.stringify({ defaults: next }),
+    card: cardOf(
+      "Change what the project's agents run on?",
+      reason,
+      keys.map((key) => [DEFAULT_NAMES[key], defaultText(key, after)] as const),
+      "It holds from the next message. A thread with a choice of its own keeps it.",
+    ),
+    wanted: {
+      what: "The model that the project's threads and its chat run on by default, and how hard the threads think (their effort, reasoning or thinking level)",
+      before,
+      after,
+    },
+  };
+};
+
 /** What the project has now. */
 export interface Now {
+  readonly defaults: Defaults;
   readonly rules: MergeRules;
   readonly mergeMethod: MergeMethod;
   readonly reviewAgents: ReadonlyArray<ReviewAgent>;
@@ -625,6 +723,9 @@ export const describe = (now: Now): ReadonlyArray<string> => [
         ],
   ),
   `Learning from threads: ${now.learning ? "on" : "off"}`,
+  ...(["threadModel", "threadEffort", "chatModel"] as const).map(
+    (key) => `${DEFAULT_NAMES[key]}: ${defaultText(key, now.defaults)}`,
+  ),
 ];
 
 const Rule = Schema.Struct({
@@ -657,13 +758,20 @@ const Input = Schema.fromJsonString(
       runNotes: Schema.Struct({ repository: Schema.String, text: Schema.String }),
     }),
     Schema.Struct({ learnFromThreads: Schema.Boolean }),
+    Schema.Struct({
+      defaults: Schema.Struct({
+        threadModel: Schema.optionalKey(Schema.String),
+        threadEffort: Schema.optionalKey(Effort),
+        chatModel: Schema.optionalKey(Schema.String),
+      }),
+    }),
   ]),
 );
 
 /** Which of `SUBJECTS` the input of a card is about, or null. A chat keeps a long one cut. */
 export const subjectOf = (input: string): string | null => {
   const [, field, name] =
-    /^\{"(until|merge|mergeMethod|reviewAgent|runNotes|learnFromThreads)":(?:\{"name":("(?:[^"\\]|\\.)*"))?/.exec(
+    /^\{"(until|merge|mergeMethod|reviewAgent|runNotes|learnFromThreads|defaults)":(?:\{"name":("(?:[^"\\]|\\.)*"))?/.exec(
       input,
     ) ?? [];
 
@@ -680,6 +788,8 @@ export const subjectOf = (input: string): string | null => {
       return SUBJECTS.runNotes;
     case "learnFromThreads":
       return SUBJECTS.learning;
+    case "defaults":
+      return SUBJECTS.defaults;
     default:
       return null;
   }
@@ -694,6 +804,11 @@ export const isSaved = (input: string, now: Now): boolean => {
   if ("mergeMethod" in asked) return asked.mergeMethod === now.mergeMethod;
 
   if ("learnFromThreads" in asked) return asked.learnFromThreads === now.learning;
+
+  if ("defaults" in asked)
+    return (["threadModel", "threadEffort", "chatModel"] as const).every(
+      (key) => asked.defaults[key] === undefined || asked.defaults[key] === now.defaults[key],
+    );
 
   if ("runNotes" in asked)
     return now.runNotes.some(

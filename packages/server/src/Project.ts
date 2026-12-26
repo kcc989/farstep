@@ -119,7 +119,7 @@ import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { PreviewKey } from "@farstep/contract/Cloudflare";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { PROJECT_SERVER, type Remembered } from "./lib/ProjectMcp.ts";
-import { subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
+import { defaultsOf, subjectOf, SUBJECTS } from "./lib/ProjectRules.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
 import * as Redacted from "effect/Redacted";
 import * as McpConnections from "./lib/McpConnections.ts";
@@ -307,11 +307,11 @@ const skillsPrompt = (custom: ProjectCustomization) => {
 /** The text of a pinned file, kept here so a prompt never waits on storage. */
 const PinnedText = Schema.Struct({ text: Schema.String });
 
-/** Where a thread's turns wait to be learned from. */
-/** All of it: what the project chat decided long ago is only here. */
+/** All of it: older versions also kept here what the project chat decided long ago. */
 const ownIndex = (index: string | null) =>
   Memory.renderIndex("Project memory", index, Memory.MEMORY_FILE_LIMIT);
 
+/** Where a thread's turns wait to be learned from. */
 const lessonsKey = (threadId: string) => `lessons:${threadId}`;
 
 const PINNED_PROMPT_LIMIT = 48_000;
@@ -1082,6 +1082,19 @@ This project is shared, so it has no general memory: use only the project scope,
         ),
       );
 
+      /** What the project chat noted for itself, from turns that left its context. */
+      const chatNotes = Effect.gen(function* () {
+        const notes = yield* MemoryRepo.readOne(memoryRepos, (yield* info).id, Memory.CHAT_NOTES);
+
+        return Memory.renderNotes(notes);
+      }).pipe(
+        Effect.catch(() =>
+          Effect.succeed(
+            `# Your notes\n(${Memory.CHAT_NOTES} could not be read now: use the memory tools.)`,
+          ),
+        ),
+      );
+
       const files = kv
         .list(ProjectFile, "file:")
         .pipe(Effect.map((rows) => rows.map(([, file]) => file)));
@@ -1328,6 +1341,7 @@ This project is shared, so it has no general memory: use only the project scope,
           const [
             environment,
             remembered,
+            notes,
             preferences,
             fast,
             art,
@@ -1346,6 +1360,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 ? Effect.succeed(null)
                 : owner.environment(project.environmentId),
               memoryPrompt,
+              kind === "orchestrator" ? chatNotes : Effect.succeed(""),
               owner.preferences(),
               owner.fastDecisions(),
               artifactPrompt,
@@ -1368,7 +1383,7 @@ This project is shared, so it has no general memory: use only the project scope,
             { concurrency: "unbounded" },
           );
 
-          const mem = remembered.map((section) => ({
+          const mem = [...remembered, { key: "memory-chat", text: notes }].map((section) => ({
             ...section,
             text: Memory.withoutEnded(section.text, new Date(), person?.timeZone ?? null),
           }));
@@ -2202,7 +2217,8 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.gen(function* () {
           if (chats.length === 0) return;
 
-          const { environmentId, mergeMethod = "auto" } = yield* info;
+          const project = yield* settled;
+          const { environmentId, mergeMethod = "auto" } = project;
           const { grant, rules } = yield* merges.state;
 
           const now = {
@@ -2215,6 +2231,7 @@ This project is shared, so it has no general memory: use only the project scope,
               reviewAgents: yield* reviews.agents,
               runNotes: yield* reviews.runNotes,
               learning: yield* learning,
+              defaults: defaultsOf(project),
             },
             at: Date.now(),
           };
@@ -2589,7 +2606,7 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       /** Saves the decisions of turns that leave the project chat's context. False: some are not saved. */
-      const keepDecisions = (threadId: string, turns: string, person: boolean) =>
+      const keepDecisions = (threadId: string, turns: string) =>
         Effect.gen(function* () {
           const thread = (yield* summaries).find(({ id }) => id === threadId);
 
@@ -2608,11 +2625,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (found === null) return false;
 
-            const saved = yield* saveFound(
-              repo,
-              thread,
-              Learn.placed(found.changes, [{ asked: "", person: person ? "yes" : "", answer: "" }]),
-            );
+            const saved = yield* saveFound(repo, thread, found.changes);
 
             full = saved.full;
 
@@ -2732,11 +2745,8 @@ This project is shared, so it has no general memory: use only the project scope,
         if (found === null) return null;
 
         // Read before this pass writes: a line it adds now was not said before.
-        const repeats = exchanges.some((item) => item.person.trim() !== "")
-          ? Learn.repeatsIn(known, found.again, thread.id)
-          : [];
-
-        const { lessons } = yield* saveFound(repo, thread, Learn.placed(found.changes, exchanges));
+        const repeats = Learn.repeatsIn(known, found.again, thread.id);
+        const { lessons } = yield* saveFound(repo, thread, found.changes);
 
         return { lessons, repeats };
       });
@@ -3009,8 +3019,14 @@ This project is shared, so it has no general memory: use only the project scope,
               return refused(`${why}. Answer the owner yourself, from its report and thread_read`);
           }
 
-          // The model too: the same work on two models is two threads.
-          const work = [decision.threadId ?? decision.title, note, chosen.setup.named ?? []].flat();
+          // The model and effort too: the same work on two models is two threads.
+          const work = [
+            decision.threadId ?? decision.title,
+            note,
+            chosen.setup.named ?? [],
+            chosen.setup.effort ?? [],
+          ].flat();
+
           const requestId = `route:${asked.requestId}:${textKey(work.join("|"))}`;
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
@@ -3497,6 +3513,13 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
+            if (
+              patch.model !== undefined ||
+              patch.orchestratorModel !== undefined ||
+              patch.threadEffort !== undefined
+            )
+              yield* steered(SUBJECTS.defaults);
+
             if (patch.repositories !== undefined)
               yield* noteGithub(githubOf(before.repositories), githubOf(patch.repositories));
 
@@ -3507,13 +3530,8 @@ This project is shared, so it has no general memory: use only the project scope,
               patch.orchestratorModel !== undefined &&
               !sameChoice(model, modelOf(before, "orchestrator"));
 
-            const newEffort = project.orchestratorEffort !== before.orchestratorEffort;
-
             // A change here goes before what was picked in the project chat itself.
-            if (newModel || newEffort)
-              yield* threads
-                .getByName(project.orchestratorId)
-                .followProject(newModel ? model : undefined, newEffort);
+            if (newModel) yield* threads.getByName(project.orchestratorId).followProject(model);
 
             return yield* toClient;
           }),
@@ -3558,7 +3576,7 @@ This project is shared, so it has no general memory: use only the project scope,
               threads: all.filter(
                 (thread) =>
                   shown.has(thread.id) ||
-                  isUnread(thread, queue) ||
+                  isUnread(thread) ||
                   thread.state === "WaitingOnYou" ||
                   thread.reminder?.due === true,
               ),
@@ -4075,6 +4093,12 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return yield* reviews.deleteAgent(agentId);
           }),
+
+        /** The model and effort that words mean for the project's threads. A string is why not. */
+        setupNamed: (wanted: ThreadSetup.Wanted) =>
+          setupOf(wanted).pipe(
+            Effect.map((chosen) => (chosen.ok ? chosen.setup : `Not saved: ${chosen.reason}.`)),
+          ),
 
         /** The one model that a name means. A string is why there is none. */
         modelNamed: (name: string) =>
@@ -5671,10 +5695,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const project = yield* settled;
 
-            return patchControls(yield* controls, {
-              effort:
-                project.orchestratorEffort === project.threadEffort ? project.threadEffort : null,
-            });
+            return patchControls(yield* controls, { effort: project.threadEffort });
           }),
 
         setControls: ({ effort, ...patch }: ControlsPatch) =>

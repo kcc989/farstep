@@ -15,17 +15,24 @@ import {
   reviewLabel,
   runsAbout,
 } from "@farstep/contract/ReviewAgent";
-import { EMPTY_MERGES, type QueuedMerge } from "@farstep/contract/Merge";
+import {
+  EMPTY_MERGES,
+  type MergeRecord,
+  type QueuedMerge,
+  recordLabel,
+  recordOf,
+} from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
+  type ModelEfforts,
   type ModelSettings,
 } from "@farstep/contract/Credential";
 import { ArtifactId } from "@farstep/contract/Artifact";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { Effort, resolveControls } from "@farstep/contract/Controls";
+import { COMMON_EFFORTS, Effort, levelOf, resolveControls } from "@farstep/contract/Controls";
 import {
   hueOf,
   iconOf,
@@ -171,6 +178,7 @@ import {
   GetControls,
   GetMcpPrompt,
   GetModelSettings,
+  ListModelEfforts,
   GetProject,
   GetThreadShare,
   LandThread,
@@ -226,7 +234,7 @@ import {
   SlashItem,
   tokenOf,
 } from "../ui/Slash.ts";
-import { ModelMenu, modelOptions } from "./ModelMenu.ts";
+import { levelsFor, ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
 import {
@@ -317,7 +325,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
   PickedModel: { value: Schema.String },
-  PickedEffort: { effort: Schema.NullOr(Effort) },
+  PickedEffort: { effort: Effort },
   FinishedAction: {},
   ClickedSignIn: {},
   ClosedSignIn: {},
@@ -2791,6 +2799,25 @@ const changeStats = (h: H, change: ThreadChange) =>
           h.span.class("change-del").children(`−${change.deletions}`),
         );
 
+/** Who or what allowed the merge of a change, and how the default branch is after it. */
+const mergedLine = (
+  h: H,
+  summary: ThreadSummary,
+  change: ThreadChange,
+  records: ReadonlyArray<MergeRecord>,
+  now: number,
+) => {
+  const record = recordOf(records, summary, change);
+
+  if (record === undefined) return null;
+
+  const when = ago(record.at, now);
+
+  return h.div
+    .class("change-base")
+    .children(`${recordLabel(record)} · ${when}${when === "now" ? "" : " ago"}`);
+};
+
 /** Where the card of a change is. */
 interface CardPlace {
   /** The reviewer whose thread is on show; null: the thread that made the change is. */
@@ -2808,8 +2835,10 @@ const changeCard = (
   summary: ThreadSummary,
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
+  records: ReadonlyArray<MergeRecord>,
   reviewing: boolean,
   at: CardPlace,
+  now: number,
 ) => {
   const changes = changesOf(summary);
   const alone = changes.length === 1;
@@ -2840,6 +2869,7 @@ const changeCard = (
             )
         : null,
       changeStats(h, change),
+      mergedLine(h, summary, change, records, now),
       h.div.class("pr-card-actions").children(
         alone && open ? mergeButton(h, summary, reviewing, "rail") : null,
         at.reviewer === null
@@ -2925,11 +2955,16 @@ const changeCards = (
   h: H,
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
+  records: ReadonlyArray<MergeRecord>,
   reviewing: boolean,
   at: CardPlace,
+  now: number,
 ) => {
   const changes = changesOf(summary);
-  const cards = changes.map((change) => changeCard(h, summary, change, checks, reviewing, at));
+
+  const cards = changes.map((change) =>
+    changeCard(h, summary, change, checks, records, reviewing, at, now),
+  );
 
   if (changes.length < 2 || !hasOpenChange(summary)) return cards;
 
@@ -2950,6 +2985,7 @@ const earlierCard = (
   h: H,
   summary: ThreadSummary,
   change: ThreadChange,
+  records: ReadonlyArray<MergeRecord>,
   reviews: ReadonlyArray<Review>,
   at: CardPlace,
   now: number,
@@ -2978,6 +3014,7 @@ const earlierCard = (
           h.span.children(changeWord(summary, change)),
         ),
       changeStats(h, change),
+      mergedLine(h, summary, change, records, now),
       key === ""
         ? null
         : h.div.class("pr-card-actions").children(
@@ -3030,6 +3067,7 @@ const pullsPage = (
   h: H,
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
+  records: ReadonlyArray<MergeRecord>,
   reviews: ReadonlyArray<Review>,
   at: CardPlace,
   now: number,
@@ -3041,14 +3079,14 @@ const pullsPage = (
     .class("thread-main thread-pulls")
     .children(
       h.div.class("pulls-column").children(
-        changeCards(h, summary, checks, isInReview(summary, reviews, now), at),
+        changeCards(h, summary, checks, records, isInReview(summary, reviews, now), at, now),
         earlier.length === 0
           ? null
           : h.h2
               .key("earlier")
               .class("pulls-label")
               .children(`Earlier ${pullsName(earlier).toLowerCase()}`),
-        earlier.map((change) => earlierCard(h, summary, change, reviews, at, now)),
+        earlier.map((change) => earlierCard(h, summary, change, records, reviews, at, now)),
       ),
     );
 };
@@ -3228,10 +3266,8 @@ const workerRail = (
   credentials: ReadonlyArray<Credential>,
   now: number,
 ) => {
-  const credential =
-    summary.model === null
-      ? undefined
-      : credentials.find((item) => item.id === summary.model?.credentialId);
+  const runsOn = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
+  const credential = credentials.find((item) => item.id === runsOn?.credentialId);
 
   return h.aside.class("rail rail-details").children(
     // Before there is a pull request, the pushed branch can be reviewed.
@@ -3249,15 +3285,11 @@ const workerRail = (
       .children(
         h.h2.class("rail-label").children("Thread"),
         factRow(h, "Started by", project?.name ?? "Project chat"),
-        factRow(
-          h,
-          "Model",
-          summary.model === null ? "Project default" : modelName(summary.model.model),
-        ),
+        factRow(h, "Model", runsOn === null ? "Not chosen yet" : modelName(runsOn.model)),
         factRow(
           h,
           "Credential",
-          credential === undefined ? "Project default" : providerName[credential.provider],
+          credential === undefined ? "Not chosen yet" : providerName[credential.provider],
         ),
         summary.kind === "reviewer"
           ? null
@@ -3601,12 +3633,20 @@ const modelPicker = (
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   modelSettings: ModelSettings,
-  effort: Effort | null | undefined,
+  /** The levels of each model, and the one that is asked for; undefined until both are known. */
+  thinking:
+    | { readonly known: ReadonlyArray<ModelEfforts>; readonly wanted: Effort | null }
+    | undefined,
 ) => {
-  const inherited = project === null ? null : modelOf(project, summary.kind);
-  const effective = summary.model ?? inherited;
+  const effective = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
 
   const { options, current } = modelOptions(modelSettings, credentials, effective);
+
+  const levels =
+    thinking === undefined ? undefined : levelsFor(thinking.known, credentials, effective);
+
+  const level =
+    thinking === undefined || effective === null ? null : levelOf(levels, thinking.wanted);
 
   // Known from the first message on: the server picks the sign-in for the project's model.
   const runsOn = credentials.find((item) => item.id === summary.model?.credentialId);
@@ -3615,15 +3655,13 @@ const modelPicker = (
     key: `model-${summary.id}`,
     props: {
       options,
-      current: summary.model === null ? "" : current,
-      defaultLabel: inherited === null ? "Default" : `Default (${modelName(inherited.model)})`,
-      defaultModel: inherited?.model ?? null,
+      current,
       note:
         runsOn === undefined
           ? "Change the list in Settings > Models."
           : `Runs on ${providerName[runsOn.provider]}. Change the list in Settings > Models.`,
       ariaLabel: "Model for this thread",
-      effort: effort === undefined ? null : { current: effort },
+      effort: level === null ? null : { current: level, levels: levels?.efforts ?? COMMON_EFFORTS },
     },
     onEmit: {
       Picked: ({ value }) => ThreadPageMessage.PickedModel({ value }),
@@ -4662,6 +4700,7 @@ export const ThreadPageNoDeps = Html.component({
         AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    efforts: { query: ListModelEfforts, args: () => ({}) },
     // For the tabs. For the thread of a reviewer, they also say whose change it reads.
     reviews: {
       query: ListReviews,
@@ -4701,10 +4740,12 @@ export const ThreadPageNoDeps = Html.component({
           : { projectId: ProjectId.make(props.projectId), commits };
       },
     },
-    // For the number on the Threads tab, and to say over the message box how a merge goes.
+    // For the number on the Threads tab, how a merge goes (over the message box), and how a pull
+    // request was merged.
     merges: {
       query: GetMerges,
-      args: ({ props, queries }) =>
+      args: ({ model, props, queries }) =>
+        model.pulls ||
         AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
           ({ id, kind }) => id === props.threadId && (kind === "orchestrator" || kind === "worker"),
         )
@@ -5689,6 +5730,13 @@ export const ThreadPageNoDeps = Html.component({
             ? AsyncResult.getOrElse(h.queries.suggestion, () => null)
             : null;
 
+        // Without the list, each model has the levels that almost all have.
+        const efforts = AsyncResult.match(h.queries.efforts, {
+          onInitial: () => null,
+          onFailure: (): ReadonlyArray<ModelEfforts> => [],
+          onSuccess: ({ value: known }) => known,
+        });
+
         const controls = AsyncResult.match(h.queries.controls, {
           onInitial: () => null,
           onFailure: () => null,
@@ -5766,7 +5814,7 @@ export const ThreadPageNoDeps = Html.component({
                         full: model.panelFull,
                         counts: {
                           waiting: needYou(threads, merges),
-                          unread: unreadIn(threads, merges),
+                          unread: unreadIn(threads),
                         },
                         over:
                           split === null ? null : { projectId: h.props.projectId, threadId: split },
@@ -5796,7 +5844,7 @@ export const ThreadPageNoDeps = Html.component({
               )
               .children(
                 pulls && summary !== null
-                  ? pullsPage(h, original ?? summary, checks, reviews, place, now)
+                  ? pullsPage(h, original ?? summary, checks, merges.records, reviews, place, now)
                   : h.div.class("thread-main").children(
                       readOnly
                         ? runBar(h, {
@@ -6197,7 +6245,10 @@ export const ThreadPageNoDeps = Html.component({
                                         project,
                                         credentials,
                                         modelSettings,
-                                        controls?.effort,
+                                        // In a project chat the model chooses its effort.
+                                        orchestrator || controls === null || efforts === null
+                                          ? undefined
+                                          : { known: efforts, wanted: controls.effort },
                                       ),
                                   summary === null
                                     ? null
@@ -6403,6 +6454,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ListCredentials.layer,
     ListTeamCredentials.layer,
     GetModelSettings.layer,
+    ListModelEfforts.layer,
     GetMe.layer,
     ListChecks.layer,
     ListPullRequestChecks.layer,

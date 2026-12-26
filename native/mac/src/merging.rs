@@ -12,8 +12,6 @@ use crate::rpc::Client;
 
 #[derive(Default)]
 pub struct Panel {
-    /// The last merges are on show.
-    pub records: bool,
     pub notice: Option<String>,
     /// A change runs: the buttons wait.
     pub busy: bool,

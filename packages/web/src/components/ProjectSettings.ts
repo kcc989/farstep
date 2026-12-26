@@ -1,7 +1,9 @@
+import { COMMON_EFFORTS, Effort, EFFORT_LABELS, levelOf } from "@farstep/contract/Controls";
 import {
   Credential,
   EMPTY_MODEL_SETTINGS,
   ModelChoice,
+  ModelEfforts,
   ModelSettings,
 } from "@farstep/contract/Credential";
 import { Invalid } from "@farstep/contract/Errors";
@@ -10,6 +12,7 @@ import {
   hueOf,
   iconOf,
   isCodeRepoName,
+  modelOf,
   Project,
   ProjectHue,
   ProjectIcon,
@@ -20,6 +23,7 @@ import {
   serverOf,
 } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -27,9 +31,11 @@ import { Html } from "effect/ui/html";
 import {
   CreateCodeRepo,
   GetCodeRepoAccess,
+  GetControls,
   GetModelSettings,
   GetProject,
   ListCredentials,
+  ListModelEfforts,
   ListTeamCredentials,
   UpdateProject,
 } from "../client/Rpc.ts";
@@ -37,10 +43,10 @@ import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
 import { AppRoute } from "../routes.ts";
 import { MergeSettings } from "./Merging.ts";
-import { modelOptions, optionName } from "./ModelMenu.ts";
+import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
-import { effortsOf, InForce } from "./InForce.ts";
+import { InForce } from "./InForce.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -68,6 +74,8 @@ const Message = UiSchema.TaggedEnum({
   ClickedRemoveRepo: { slug: Schema.String },
   /** `value` is "credentialId|model". */
   PickedModel: { value: Schema.String },
+  PickedChatModel: { value: Schema.String },
+  PickedEffort: { value: Schema.String },
   ClickedDiscard: {},
   ClickedSave: {},
   Saved: { ok: Schema.Boolean },
@@ -89,7 +97,13 @@ const Draft = Schema.Struct({
   /** The clone command the owner asked for, for one stored repository. */
   clone: Schema.NullOr(Schema.Struct({ name: Schema.String, command: Schema.String })),
   cloneCopied: Schema.Boolean,
-  model: Schema.NullOr(ModelChoice),
+  /**
+   * What was picked here, for the threads and the project chat. Undefined shows what the project
+   * has: the project chat can change it too, and a Save must not undo that.
+   */
+  model: Schema.UndefinedOr(ModelChoice),
+  effort: Schema.UndefinedOr(Effort),
+  chatModel: Schema.UndefinedOr(ModelChoice),
   notice: Schema.NullOr(Schema.String),
 });
 
@@ -106,7 +120,9 @@ const draftOf = (project: Project): Draft => ({
   repoImport: "",
   clone: null,
   cloneCopied: false,
-  model: project.model,
+  model: undefined,
+  effort: undefined,
+  chatModel: undefined,
   notice: null,
 });
 
@@ -133,8 +149,12 @@ const saveLook = (projectId: ProjectId, look: { icon: ProjectIcon } | { hue: Pro
     }),
   );
 
-const isSame = (a: ModelChoice | null, b: ModelChoice | null) =>
-  a?.credentialId === b?.credentialId && a?.model === b?.model;
+/** What the project's chat and threads run on, with what was picked here on top. */
+const modelsOf = (draft: Draft, project: Project) => ({
+  model: draft.model ?? project.model,
+  effort: draft.effort ?? project.threadEffort ?? null,
+  chatModel: draft.chatModel ?? modelOf(project, "orchestrator"),
+});
 
 const done = (ok: boolean) => (ok ? "Saved" : "Could not save");
 
@@ -156,17 +176,66 @@ const settingHead = (
         : h.button.class("button").on("click", action.message).children(action.label),
     );
 
-const choiceOf = (value: string): ModelChoice | null => {
+const choiceOf = (value: string): ModelChoice | undefined => {
   const at = value.indexOf("|");
 
   return at < 1
-    ? null
+    ? undefined
     : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
 };
 
-/** The model that work in this project starts with. */
-const modelSetting = (
+/** The picks to save. Both models: a chat with none of its own would follow that of the threads. */
+const saveOf = (draft: Draft, project: Project) => {
+  const { model, effort, chatModel } = modelsOf(draft, project);
+
+  return {
+    ...(draft.model === undefined && draft.chatModel === undefined
+      ? undefined
+      : { model, orchestratorModel: chatModel }),
+    ...(draft.effort === undefined ? undefined : { threadEffort: effort }),
+  };
+};
+
+/** How hard the threads think, among the levels of their model; none when it has no levels. */
+const effortPick = (
   h: H,
+  { effort, model }: ReturnType<typeof modelsOf>,
+  {
+    credentials,
+    efforts,
+    usualEffort,
+  }: {
+    readonly credentials: ReadonlyArray<Credential>;
+    readonly efforts: ReadonlyArray<ModelEfforts> | null;
+    readonly usualEffort: Effort | null;
+  },
+) => {
+  if (efforts === null || model === null) return null;
+
+  const levels = levelsFor(efforts, credentials, model);
+  const level = levelOf(levels, effort ?? usualEffort);
+
+  return level === null
+    ? null
+    : Dropdown(h, {
+        key: "effort",
+        props: {
+          label: "Effort of the threads",
+          options: (levels?.efforts ?? COMMON_EFFORTS).map((value) => ({
+            value,
+            label: EFFORT_LABELS[value],
+          })),
+          value: level,
+          look: "model-line-effort",
+        },
+        onEmit: { Picked: ({ value }) => Message.PickedEffort({ value }) },
+      });
+};
+
+/** A model for the chat or the threads of this project, and at the right what goes with it. */
+const modelRow = (
+  h: H,
+  name: string,
   model: ModelChoice | null,
   {
     credentials,
@@ -175,6 +244,8 @@ const modelSetting = (
     readonly credentials: ReadonlyArray<Credential>;
     readonly modelSettings: ModelSettings;
   },
+  picked: (value: string) => Msg,
+  level: ReturnType<typeof effortPick> = null,
 ) => {
   const credential = credentials.find((item) => item.id === model?.credentialId);
 
@@ -191,21 +262,26 @@ const modelSetting = (
         ? "This credential needs a new sign-in."
         : null;
 
-  return h.div.class("model-default").children(
-    Dropdown(h, {
-      key: "model",
-      props: {
-        label: "Model",
-        options: [
-          ...(credential === undefined ? [{ value: "", label: "Choose a model" }] : []),
-          ...options.map((option) => ({ value: option.value, label: optionName(option) })),
-        ],
-        value: current,
-        disabled: credentials.length === 0,
-      },
-      onEmit: { Picked: ({ value }) => Message.PickedModel({ value }) },
-    }),
-    warning === null ? null : h.span.class("field-hint").children(warning),
+  return h.div.class("setting-line").children(
+    h.span.children(name),
+    h.div.class("model-line-picks").children(
+      warning === null ? null : h.span.class("field-hint").children(warning),
+      Dropdown(h, {
+        key: `model-${name}`,
+        props: {
+          label: `Model: ${name}`,
+          options: [
+            ...(credential === undefined ? [{ value: "", label: "Choose a model" }] : []),
+            ...options.map((option) => ({ value: option.value, label: optionName(option) })),
+          ],
+          value: current,
+          disabled: credentials.length === 0,
+          look: "model-line-model",
+        },
+        onEmit: { Picked: ({ value }) => picked(value) },
+      }),
+      level,
+    ),
   );
 };
 
@@ -216,6 +292,10 @@ const ProjectEditor = Html.component({
     project: Project,
     credentials: Schema.Array(Credential),
     modelSettings: ModelSettings,
+    /** The levels of each model; null until they are known. */
+    efforts: Schema.NullOr(Schema.Array(ModelEfforts)),
+    /** The level from Settings, for a project with none of its own. */
+    usualEffort: Schema.NullOr(Effort),
   }),
   model: Draft,
   message: Message,
@@ -291,6 +371,9 @@ const ProjectEditor = Html.component({
       ClickedRemoveRepo: ($, { slug }) =>
         $.evolve({ repos: (repos) => repos.filter((item) => item.slug !== slug) }),
       PickedModel: ($, { value }) => $.evolve({ model: choiceOf(value) }),
+      PickedChatModel: ($, { value }) => $.evolve({ chatModel: choiceOf(value) }),
+      PickedEffort: ($, { value }) =>
+        $.evolve({ effort: Option.getOrUndefined(Schema.decodeUnknownOption(Effort)(value)) }),
       ClickedDiscard: ($) => $.set(draftOf($.props.project)),
       ClickedSave: ($) =>
         $.evolve({ notice: null }).run(
@@ -299,10 +382,7 @@ const ProjectEditor = Html.component({
             name: $.model.name.trim() || "Untitled",
             instructions: $.model.instructions,
             repositories: $.model.repos,
-            // The rest saves nothing about the model, which the project chat can have its own of.
-            ...(isSame($.model.model, $.props.project.model)
-              ? undefined
-              : { model: $.model.model, orchestratorModel: null }),
+            ...saveOf($.model, $.props.project),
           }).pipe(
             Command.match({
               onSuccess: () => Message.Saved({ ok: true }),
@@ -315,6 +395,7 @@ const ProjectEditor = Html.component({
     view: (h, model) => {
       const saving = h.isRunning(UpdateProject);
       const creating = h.isRunning(CreateCodeRepo);
+      const runsOn = modelsOf(model, h.props.project);
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -535,16 +616,24 @@ const ProjectEditor = Html.component({
               h.pre.class("clone-command").children(model.clone.command),
             ),
 
-        h.div
-          .class("setting")
-          .children(
-            settingHead(
-              h,
-              "Model",
-              "For the project chat and new threads. You can pick another one in any chat.",
-            ),
-            modelSetting(h, model.model, h.props),
+        h.div.class("setting").children(
+          settingHead(
+            h,
+            "Models",
+            "You can pick another model in any chat, and another effort in any thread.",
           ),
+          modelRow(h, "Project chat", runsOn.chatModel, h.props, (value) =>
+            Message.PickedChatModel({ value }),
+          ),
+          modelRow(
+            h,
+            "Threads",
+            runsOn.model,
+            h.props,
+            (value) => Message.PickedModel({ value }),
+            effortPick(h, runsOn, h.props),
+          ),
+        ),
 
         MergeSettings(h, {
           key: "merging",
@@ -558,7 +647,6 @@ const ProjectEditor = Html.component({
           props: {
             projectId: h.props.project.id,
             deploys: h.props.project.deploys === true,
-            efforts: effortsOf(h.props.project),
           },
         }),
       );
@@ -585,6 +673,8 @@ export const ProjectSettingsPage = Html.component({
         AsyncResult.getOrElse(queries.project, () => null)?.sharing === undefined ? undefined : {},
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    efforts: { query: ListModelEfforts, args: () => ({}) },
+    controls: { query: GetControls, args: () => ({ projectId: null, threadId: null }) },
   },
 })
   .make({
@@ -614,6 +704,13 @@ export const ProjectSettingsPage = Html.component({
                 h.queries.modelSettings,
                 () => EMPTY_MODEL_SETTINGS,
               ),
+              efforts: AsyncResult.match(h.queries.efforts, {
+                onInitial: () => null,
+                onFailure: (): ReadonlyArray<ModelEfforts> => [],
+                onSuccess: ({ value: known }) => known,
+              }),
+              usualEffort:
+                AsyncResult.getOrElse(h.queries.controls, () => null)?.general.effort ?? null,
             },
           }),
       }),
@@ -624,6 +721,8 @@ export const ProjectSettingsPage = Html.component({
       ListCredentials.layer,
       ListTeamCredentials.layer,
       GetModelSettings.layer,
+      ListModelEfforts.layer,
+      GetControls.layer,
       CreateCodeRepo.layer,
       GetCodeRepoAccess.layer,
     ]),

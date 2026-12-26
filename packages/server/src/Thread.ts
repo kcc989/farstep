@@ -5,6 +5,7 @@ import {
   Controls,
   type ControlsPatch,
   decide,
+  levelOf,
   mcpToolKey,
   patchControls,
   githubAccess,
@@ -143,7 +144,6 @@ import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
 import * as Turns from "./lib/Turns.ts";
-import * as Speaker from "./lib/Speaker.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
@@ -191,6 +191,7 @@ import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
+import { levelsOf } from "./lib/ModelEfforts.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Conversation from "./lib/Conversation.ts";
 import * as Draft from "./lib/Draft.ts";
@@ -1737,9 +1738,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   UpcallBody.cases.Keep.make({
                     threadId: summary.id,
                     turns: recentOf(part.flatMap(({ entries }) => entries)),
-                    person: part.some(({ entries }) =>
-                      entries.some((entry) => Entry.guards.User(entry) && Speaker.isRequest(entry)),
-                    ),
                   }),
                 ),
                 (answer) => answer === KEPT,
@@ -1902,8 +1900,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /** Settings, then project, then this chat. */
-      const controlsOf = (current: Meta): EffectiveControls =>
-        resolveControls(
+      const controlsOf = (current: Meta): EffectiveControls => ({
+        ...resolveControls(
           ...(current.context?.controls ?? []),
           current.controls ?? null,
           // Last, so that no setting of the project or the chat gives a reviewer more.
@@ -1912,7 +1910,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             : runsChange(current)
               ? ReviewAgents.VERIFY_CONTROLS
               : ReviewAgents.REVIEW_CONTROLS,
-        );
+        ),
+        // The model chooses itself how hard it thinks when it hands out work.
+        ...(isProjectChat(current) ? { effort: null } : undefined),
+      });
 
       /** The project's MCP servers this chat may use. The memory server is always on. */
       const serversOf = (current: Meta) => {
@@ -2797,7 +2798,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             generation,
             from:
               sessionId !== null && current.copies === true ? (current.sessionAt ?? null) : null,
-            controls,
+            // The level that the apps show for this thread.
+            controls: isProjectChat(current)
+              ? controls
+              : {
+                  ...controls,
+                  effort: levelOf(levelsOf(info.provider, choice.model), controls.effort),
+                },
             servers: serversOf(current),
           };
 
@@ -3416,19 +3423,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { discard: true },
         );
 
-      /** Hand the finished turn to the project, whose memory learns from it. */
-      const learnTurn = (current: Meta, turn: Turn, answer: string) =>
-        upcall(
-          current.summary.projectId,
-          UpcallBody.cases.Turn.make({
-            threadId: current.summary.id,
-            user: askedIn(turn).text,
-            person: [turn, ...(turn.joined ?? [])]
-              .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
-              .join("\n\n"),
-            assistant: Routing.withoutMessageBlocks(Report.withoutReportBlock(answer)),
-          }),
-        );
+      /** Hand a finished turn in which a person wrote to the project, whose memory learns from it. */
+      const learnTurn = (current: Meta, turn: Turn, answer: string) => {
+        const person = [turn, ...(turn.joined ?? [])]
+          .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+          .join("\n\n");
+
+        return person.trim() === ""
+          ? Effect.void
+          : upcall(
+              current.summary.projectId,
+              UpcallBody.cases.Turn.make({
+                threadId: current.summary.id,
+                person,
+                assistant: Routing.withoutMessageBlocks(Report.withoutReportBlock(answer)),
+              }),
+            );
+      };
 
       /**
        * False once the owner stopped, rewound or resolved the thread under this turn. Storage
@@ -8884,10 +8895,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /**
-         * The owner changed this chat's model or effort in the project's settings: the chat's
-         * own pick of it goes. `model` undefined leaves the model as it is.
+         * The owner changed this chat's model in the project's settings: the chat's own pick
+         * of it goes.
          */
-        followProject: (model: ModelChoice | null | undefined, effort: boolean) =>
+        followProject: (model: ModelChoice | null) =>
           Effect.gen(function* () {
             const current = yield* meta;
 
@@ -8895,17 +8906,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* saveMeta({
               ...current,
-              override: model === undefined ? current.override : null,
-              context:
-                current.context === null || model === undefined
-                  ? current.context
-                  : { ...current.context, model },
-              controls: effort
-                ? patchControls(current.controls ?? {}, { effort: null })
-                : (current.controls ?? {}),
+              override: null,
+              context: current.context === null ? null : { ...current.context, model },
             });
 
-            if (model !== undefined) yield* setSummary({ model });
+            yield* setSummary({ model });
           }),
 
         /** After a re-auth: resume the turn that was waiting on the credential. */

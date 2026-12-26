@@ -14,6 +14,14 @@ export const stateLabel: Record<ThreadState, string> = {
   Resolved: "Resolved",
 };
 
+/** An answer that nobody has read yet. Gray: it asks for nothing. */
+export const unreadDot = <Msg>(h: Html.H<Msg>) =>
+  h.span
+    .class("unread-dot")
+    .attr("role", "img")
+    .attr("aria-label", "Unread")
+    .attr("title", "Unread");
+
 /** Short provider names, as in "Opus 5.5 on Claude". */
 export const providerShort: Record<Provider, string> = {
   "claude-subscription": "Claude",

@@ -4,7 +4,8 @@ import { type RunModel, think } from "./AutoMode.ts";
 import { type Line, parse } from "./MergeWords.ts";
 
 /**
- * Whether the owner asked in words for a change of how the project merges, reviews or learns, such as
+ * Whether the owner asked in words for a change of how the project merges, reviews or learns, or of
+ * what its agents run on, such as
  * "you are free to merge for the next 6 hours". It works as `MergeWords` does: a second model
  * must give words that a person wrote, and any doubt is a card.
  */
@@ -30,7 +31,7 @@ export const localTime = (at: number, timeZone: string | null) =>
     hourCycle: "h23",
   }).format(at);
 
-const SYSTEM = `An agent wants to change how a project of its owner merges changes, reviews them or learns from its threads. You decide if the owner asked for exactly this in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES lets agents do something that nobody wanted.
+const SYSTEM = `An agent wants to change how a project of its owner merges changes, reviews them or learns from its threads, or which model and reasoning level its agents use. You decide if the owner asked for exactly this in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES lets agents do something that nobody wanted.
 
 The input is JSON:
 - "now": the time now. "timeZone": the owner's time zone, or null when it is not known. All times in the input are in that zone, or in UTC when it is null.
@@ -47,11 +48,13 @@ YES, for example:
 - "Ask me again before you merge", for a merge rule that goes to "ask".
 - "Run the security reviewer on each change", for that reviewer turned on.
 - "Use Opus for the security review", for that reviewer on a model of that name.
+- "Set the default model to Sonnet", for the threads, the project chat or both on a model of that name. "Use high reasoning by default", for threads that think at "high".
 - "Yes" to an agent's question that named this change.
 
 NO, for example:
 - The change does more than the words: a later end, other repositories, a check or a limit that goes away, files that no longer ask. "allPaths" true needs words that name these files, such as migrations, or that say all files with no exception.
 - The words are about one change ("merge it") or about those that were just named ("merge them all when they pass, no need to ask me again"), and the agent wants a permission or a rule for all changes, also later ones. "Them", "those" and "all of these" mean only the named ones.
+- The words are about one thread or one task ("do this one with Opus"), and the agent wants another model or level for all threads.
 - The words have an end ("today", "for 6 hours"), and the agent wants a rule with no end.
 - A question that wants an answer first, about what is so or what is possible ("can you merge on your own?", "can you do that, or do you need me?", "do you still ask me?"), also when the person says that they go away. The same for a plan or a complaint, with no clear request.
 - A later message takes it back or limits it, or the time that the person gave is over.

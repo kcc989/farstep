@@ -436,8 +436,6 @@ export const NewChatPage = Html.component({
                     props: {
                       options,
                       current,
-                      defaultLabel: null,
-                      defaultModel: null,
                       note: "New chats start on this model. Change the list in Settings > Models.",
                       ariaLabel: "Model for this chat",
                       effort: null,

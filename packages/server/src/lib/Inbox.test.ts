@@ -50,6 +50,21 @@ const NAMES = new Map([["/settings#credential-1", "Codex"]]);
 const items = (sources: ReadonlyArray<Inbox.Source>, put: ReadonlyArray<Inbox.Later> = []) =>
   Inbox.itemsOf(sources, NAMES, put, 10);
 
+it("shows each unread answer once, also of a thread with a change or one that is closed", () => {
+  const project = source("a", [
+    thread("review", "ReadyForReview", { changes: [change], unread: 4 }),
+    thread("merged", "Resolved", { changes: [{ ...change, state: "merged" }], unread: 3 }),
+    thread("answer", "Idle", { unread: 2 }),
+    thread("read", "Idle"),
+    thread("works", "Working", { unread: 1 }),
+  ]);
+
+  const list = items([project]);
+
+  expect(list.map((item) => [item.threadId, item.unread])).toEqual([["review", true]]);
+  expect(Inbox.unreadOf([project], list).map((one) => one.threadId)).toEqual(["merged", "answer"]);
+});
+
 it("has a finished change until the person puts it in the merge queue", () => {
   const done = thread("1", "ReadyForReview", { changes: [change] });
   const project = source("a", [done, thread("2", "Working"), thread("3", "Idle")]);

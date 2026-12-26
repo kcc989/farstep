@@ -58,6 +58,8 @@ export const ModelEfforts = Schema.Struct({
   provider: Provider,
   model: Schema.String,
   efforts: Schema.Array(Effort),
+  /** The level it runs at when nobody chose one. Missing from an older server. */
+  usual: Schema.optional(Effort),
 });
 
 export type ModelEfforts = typeof ModelEfforts.Type;

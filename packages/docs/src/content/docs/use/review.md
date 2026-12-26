@@ -115,7 +115,7 @@ After **Merge now**, `/land` or a yes in a chat, the change does not wait for a 
 
 If you see on the card that a check failed or a review found a problem, **Merge** still works: the change goes in at once, as it is. If GitHub or [another Git host](/connect/git-hosts/) refuses a merge, the thread tells you why, and you can press **Merge** again.
 
-**Merge** in the inbox and on a row of the **Threads** panel always waits for the checks. The panel also shows what the queue does with a change. **Merged lately**, at the end of the panel, lists the last merges with who or what allowed each one.
+**Merge** in the inbox and on a row of the **Threads** panel always waits for the checks. The panel also shows what the queue does with a change. After a merge, the **Pull requests** tab of the thread shows who or what allowed it, and if the checks passed after it.
 
 **The merge method** says how changes go in: as one commit, with a merge commit, or by a rebase. To change it, say so in the project chat, such as "merge with a merge commit from now on". At first it follows each repository. On GitHub, that is squash when the repository allows it, else a method that it does allow. In Farstep, it is one commit.
 

@@ -841,6 +841,8 @@ pub struct InboxItem {
     pub threads: Num,
     pub later: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unread: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<InboxItemDismissed>,
     pub at: Num,
 }
@@ -1424,6 +1426,8 @@ pub struct MergeRecord {
     pub thread_id: String,
     pub title: String,
     pub repository: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
     #[serde(default)]
     pub commit: Option<String>,
     pub allowed: MergeAllowed,
@@ -2841,6 +2845,8 @@ pub struct ModelEfforts {
     pub provider: Provider,
     pub model: String,
     pub efforts: Vec<Effort>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub usual: Option<Option<Effort>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
