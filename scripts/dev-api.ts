@@ -4555,6 +4555,22 @@ const handlers = Api.toLayer({
         workingProjects: busy.length,
       };
     }),
+  ReadAllThreads: (_, { headers }) =>
+    Effect.gen(function* () {
+      const open = new Set(
+        projects.flatMap((project) => (seenBy(project, callerId(headers)) ? [project.id] : [])),
+      );
+
+      for (const thread of threads.values()) {
+        if (thread.summary.unread === undefined || !open.has(thread.summary.projectId)) continue;
+
+        thread.summary = asRead(thread.summary, Date.now());
+        yield* publish(
+          thread.summary.id,
+          ThreadEvent.cases.Summary.make({ thread: thread.summary }),
+        );
+      }
+    }),
   SetInboxLater: ({ dismiss, id: item, version, later }) =>
     Effect.sync(() => {
       if (later) inboxLater.set(item, Inbox.laterFrom(item, version, Date.now(), dismiss));

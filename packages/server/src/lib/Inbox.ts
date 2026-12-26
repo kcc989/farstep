@@ -372,12 +372,18 @@ export const itemsOf = (
 ): ReadonlyArray<InboxItem> => {
   const away = new Map(put.map((item) => [item.id, item]));
 
-  const unread = new Set(
-    sources.flatMap(({ threads }) => threads.filter(isUnread).map(({ id }) => `thread:${id}`)),
+  const unread = new Map<string, number | undefined>(
+    sources.flatMap(({ threads }) =>
+      threads.filter(isUnread).map((thread) => [`thread:${thread.id}`, thread.unread] as const),
+    ),
   );
 
   return [...signIns(sources, names), ...sources.flatMap((source) => ofProject(source, now))]
-    .map((item): InboxItem => (unread.has(item.id) ? { ...item, unread: true } : item))
+    .map((item): InboxItem => {
+      const unreadAt = unread.get(item.id);
+
+      return unreadAt === undefined ? item : { ...item, unread: true, unreadAt };
+    })
     .map((item) => {
       const later = away.get(item.id);
 

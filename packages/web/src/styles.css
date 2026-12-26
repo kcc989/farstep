@@ -11975,7 +11975,13 @@ button.ask-choice:hover {
   gap: 12px;
 }
 
-.inbox-top .segmented {
+.inbox-tools {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.inbox-tools .segmented {
   align-self: center;
 }
 

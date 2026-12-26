@@ -842,6 +842,8 @@ pub struct InboxItem {
     pub later: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub unread: Option<bool>,
+    #[serde(rename = "unreadAt", default, skip_serializing_if = "Option::is_none")]
+    pub unread_at: Option<Num>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dismissed: Option<InboxItemDismissed>,
     pub at: Num,
@@ -5082,6 +5084,15 @@ impl Rpc for GetInbox {
     const TAG: &'static str = "GetInbox";
     type Payload = ();
     type Success = Inbox;
+}
+
+/// The `ReadAllThreads` RPC.
+pub struct ReadAllThreads;
+
+impl Rpc for ReadAllThreads {
+    const TAG: &'static str = "ReadAllThreads";
+    type Payload = ();
+    type Success = ();
 }
 
 /// The `SetInboxLater` RPC.
