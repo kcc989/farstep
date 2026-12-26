@@ -4,8 +4,8 @@
 use crate::app::{Route, State, Update, entry_at, now_ms, run_jobs};
 use crate::generated::contract::{
     Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Num, Proof,
-    ProofResult, Review, ReviewAgent, ReviewComment, ReviewRun, ReviewRunResult, ReviewState, SendMessage, SendReview,
-    SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
+    ProofResult, Review, ReviewAgent, ReviewComment, ReviewNoApp, ReviewRun, ReviewRunResult, ReviewState, SendMessage,
+    SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
     StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
