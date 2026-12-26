@@ -1,7 +1,7 @@
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import { MCP_HOST } from "./Box.ts";
+import { MCP_HOST, quote } from "./Box.ts";
 import { SERVER } from "./PermitMcp.ts";
 
 /**
@@ -22,6 +22,13 @@ const REFUSED = JSON.stringify({
   reason: "Farstep could not check this call. Try it again once, then tell the person.",
 });
 
+/** Gives the agent the messages that come during its turn. */
+const MAIL = "/opt/farstep/bin/agy-mail";
+
+/** Shell that gives a running turn a message. It fails when the turn cannot take it. */
+export const joinCommand = (turnId: string, messageId: string, prompt: string) =>
+  `${MAIL} --join ${quote(turnId)} ${quote(messageId)} ${quote(prompt)}`;
+
 /**
  * The CLI's hooks file. Some of its versions run the tool when a hook fails or is too slow, so
  * a gate that cannot answer still prints a "deny", well before the CLI's own time limit.
@@ -41,6 +48,9 @@ const HOOKS = JSON.stringify({
         ],
       },
     ],
+    PreInvocation: [{ type: "command", command: MAIL, timeout: 30 }],
+    // It answers only when what runs in the background ended, or a message came.
+    Stop: [{ type: "command", command: MAIL, timeout: 1800 }],
   },
 });
 

@@ -250,8 +250,8 @@ the related notes, the last report and the checkpoint ([checkpoints.md](checkpoi
 conversation. A thread that is full when its next message comes starts a new session in the same way. The
 thread shows a line about it.
 
-Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity takes no
-message in the middle of a turn and does not say how full it is, so it compacts by itself. Reviewers and
+Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity does not
+say how full it is, so it compacts by itself. Reviewers and
 chats without a project do not change.
 
 ### Code in the project chat
@@ -302,6 +302,18 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   own screen), and again every 2 seconds until the message is read: the CLI knows a command only some
   seconds after its start. The command goes on and its end comes to the agent as above. **Send now**
   asks at once, and ends the turn only when the agent cannot take the message.
+- Mode A does the same (`adapter/PiCommands.ts`): the harness places a message when the tools of a step
+  have returned, so the call of the command returns early. The turn stays open after the answer, until
+  the command ends and the agent gets its result. The list of such commands is in storage and their exit
+  codes are files in the workspace, so a restart of the Durable Object loses nothing. A command of a
+  program (code mode) or of a subagent still holds a message up.
+- Antigravity's CLI has no input for a message in a turn: its `--input-format stream-json` keeps one
+  until the turn ends (tried with 1.6.4). So `bin/agy-mail` gives it as the CLI's `PreInvocation` hook,
+  before the next model call. The CLI itself lets a command go on in the background after 10 seconds at
+  most, and then rests until its end. No hook runs in that time, so the `Stop` hook does not answer
+  before a message comes or the command ends. The CLI holds back the lines of later steps meanwhile, so
+  `agy-mail` writes the agent's texts into the log from the CLI's transcript. If that file changes in a
+  later version, the texts come at the end of the command.
 - `bin/chat-turn` also says what runs in the background, with lines of its own in the log
   (`farstep_background`, `farstep_background_end`). The thread keeps it in `ThreadSummary.background`,
   and both apps show it over the message box. What came of such work is a second result of the call

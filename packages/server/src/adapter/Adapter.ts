@@ -166,6 +166,8 @@ export interface AgentSession {
    * step. False when the turn did not take it. Missing where the provider has no such way.
    */
   readonly join?: (input: TurnInput) => Effect.Effect<boolean, never, RuntimeContext>;
+  /** Whether the turn stays open for a command in the background, with no step that is open. */
+  readonly waits?: Effect.Effect<boolean, never, RuntimeContext>;
   /** Interrupt the running turn. */
   readonly stop: Effect.Effect<void, never, RuntimeContext>;
   /** Re-attach after DO eviction or container death; continues the running turn. */
