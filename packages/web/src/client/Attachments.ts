@@ -225,6 +225,8 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
               ...(answering !== null && { replyTo: answering.id }),
             })
             .pipe(
+              // A dead connection gives no answer and no error.
+              Effect.timeout("20 seconds"),
               Effect.retry({ times: 2, schedule: Schedule.exponential("300 millis") }),
               Effect.mapError(reasonOf),
             );
