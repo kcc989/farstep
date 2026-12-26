@@ -383,6 +383,10 @@ pub fn window_page(head: El, children: impl IntoIterator<Item = El>) -> El {
     col().w_full().h_full().child(row().w_full().pt(24.0).px(28.0).pb(12.0).child(head)).child(list)
 }
 
+/// The role of a box that has one text field inside a margin: a press on the margin, or on a sign
+/// beside the field, goes to the field. Without it, that press takes the cursor away.
+pub const TEXT_BOX: &str = "textbox";
+
 /// A text field that grows with its text up to `height`, then scrolls and keeps the caret in view.
 /// `max_h` on the field itself would draw the rest of the text outside it. A long address breaks
 /// where the line ends.

@@ -7,7 +7,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::flat;
 use super::merging::waits;
-use super::parts::{button, dot, icon, label, state_glyph, unread_dot};
+use super::parts::{TEXT_BOX, button, dot, icon, label, state_glyph, unread_dot};
 use crate::app::{Filter, Route, State, ago};
 use crate::beside;
 use crate::changes;
@@ -117,6 +117,7 @@ fn search(s: &State, p: &Palette) -> El {
         .min_w(0.0)
         .on_edit(|s: &mut State| &mut s.thread_query);
     let field = row()
+        .role(TEXT_BOX)
         .grow(1.0)
         .min_w(0.0)
         .h(34.0)

@@ -2,7 +2,7 @@
 
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, text_input};
 
-use super::parts::{button, elevate, icon, icon_button, label, quiet_button, spinner};
+use super::parts::{TEXT_BOX, button, elevate, icon, icon_button, label, quiet_button, spinner};
 use crate::app::State;
 use crate::beside::on_side;
 use crate::generated::contract::{BrowserComment, BrowserController, BrowserElement};
@@ -126,7 +126,7 @@ fn comment_box(s: &State, p: &Palette, element: &BrowserElement, text: &TextEdit
     let add = button(p, "Add comment", false, 32.0).key(s.at("browser-add"));
     let add = if text.text.trim().is_empty() { add.opacity(0.45) } else { add.on_press(browser::add_comment) };
     let foot = row().w_full().gap(8.0).items_center().child(hint("⌘ Enter to add", p));
-    card(p, element).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
+    card(p, element).role(TEXT_BOX).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
 }
 
 fn waiting_card(p: &Palette, comment: &BrowserComment) -> El {

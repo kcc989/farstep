@@ -4,7 +4,7 @@
 use rune::{El, TextEdit, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
-use super::parts::{button, elevate, icon, label, quiet_button};
+use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button};
 use crate::app::State;
 use crate::generated::contract::{EntryMcpInputDoneAction, McpInputRequest, McpInputRequestMode};
 use crate::generated::icons;
@@ -103,7 +103,7 @@ fn field(s: &State, p: &Palette, input_id: &str, key: &str, field: &Field, value
                 boxed.child(label(value.text.to_string(), sans(14.0, 21.0, 400.0), p.ink3.c()).truncate())
             } else {
                 let right = s.right;
-                boxed.child(
+                boxed.role(TEXT_BOX).child(
                     text_input(value, sans(14.0, 21.0, 400.0))
                         .key(id)
                         .label(field.title.clone())

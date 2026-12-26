@@ -3,7 +3,7 @@
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
-use super::parts::{button, elevate, icon, label, lets_files_through, spinner, state_glyph};
+use super::parts::{TEXT_BOX, button, elevate, icon, label, lets_files_through, spinner, state_glyph};
 use super::prose::prose;
 use crate::app::State;
 use crate::generated::icons;
@@ -68,6 +68,7 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
             p.ink3.c(),
         ));
     let field = row()
+        .role(TEXT_BOX)
         .w_full()
         .h(54.0)
         .px(16.0)

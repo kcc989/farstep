@@ -7,7 +7,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 use serde_json::Value;
 
 use super::merging::grant_asked;
-use super::parts::{button, elevate, icon, label, quiet_button, underlined, user_message};
+use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button, underlined, user_message};
 use super::prose::prose;
 use crate::app::{State, answer_approval, answer_with};
 use crate::beside::on_side;
@@ -409,6 +409,7 @@ fn own_row(s: &State, p: &Palette, entry: &Entry, hint: &str) -> El {
             .on_press(move |s: &mut State| send_own(s, &press))
     });
     row()
+        .role(TEXT_BOX)
         .w_full()
         .padding(8.0)
         .gap(12.0)

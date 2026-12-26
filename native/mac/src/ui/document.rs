@@ -10,7 +10,7 @@ use rune::{
     RichStyle, ScrollSpec, Side, Span, TextEdit, TextHighlight, Tx, col, el, row, text_input,
 };
 
-use super::parts::{button, elevate, icon, label, quiet_button};
+use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button};
 use super::prose::prose;
 use crate::app::State;
 use crate::beside::on_side;
@@ -172,6 +172,7 @@ fn link_bar(s: &State, p: &Palette, link: &TextEdit) -> El {
         });
     let end = |apply| move |s: &mut State, tx: &mut Tx| document::end_link(s, tx, apply);
     row()
+        .role(TEXT_BOX)
         .w_full()
         .py(6.0)
         .pl(16.0)
@@ -573,6 +574,7 @@ fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn
                     })
                 });
             col()
+                .role(TEXT_BOX)
                 .key(format!("cell-{column}"))
                 .grow(widths[column])
                 .flex_basis(0.0)

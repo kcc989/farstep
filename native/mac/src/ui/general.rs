@@ -7,7 +7,8 @@ use super::controls::{effort_id, effort_items, effort_of};
 use super::flat;
 use super::look::look_button;
 use super::parts::{
-    icon, label, list_box, model_field_options, quiet_button, save_actions, setting_head, window_head, window_page,
+    TEXT_BOX, icon, label, list_box, model_field_options, quiet_button, save_actions, setting_head, window_head,
+    window_page,
 };
 use super::repos::{add_button, repo_picker};
 use crate::app::{State, effort_label, model_name, models_changed, save_project};
@@ -64,7 +65,7 @@ pub fn view(s: &State, p: &Palette) -> El {
         let id = project.id.clone();
         look_button(p, project).on_press(move |s: &mut State| s.layer = Some(Layer::Look(id.clone())))
     });
-    let name_box = field_box(p, 38.0).items_center().grow(1.0).flex_basis(0.0).child(
+    let name_box = field_box(p, 38.0).role(TEXT_BOX).items_center().grow(1.0).flex_basis(0.0).child(
         text_input(&s.project_name, sans(14.0, 21.0, 400.0))
             .key("project-name")
             .label("Name")
@@ -81,7 +82,7 @@ pub fn view(s: &State, p: &Palette) -> El {
 
     let instructions =
         col().w_full().gap(12.0).child(setting_head(p, "Instructions", "Rules that every thread follows.")).child(
-            field_box(p, 124.0).child(
+            field_box(p, 124.0).role(TEXT_BOX).child(
                 text_input(&s.project_instructions, sans(14.0, 21.7, 400.0))
                     .key("project-instructions")
                     .label("Instructions")
