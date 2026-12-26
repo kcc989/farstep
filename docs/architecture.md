@@ -636,7 +636,7 @@ A project's standing context is its instructions, its repositories and its files
 - Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.
-- The built-in `files` MCP server (`lib/FilesMcp.ts`) gives every thread `files_list`, `files_read` and `files_write`, so a chat with no workspace can use the files too. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
+- The built-in `files` MCP server (`lib/FilesMcp.ts`) gives the project chat `files_list`, `files_read` and `files_write`, because it can be without a workspace. With one, its prompt names the address above, which also gives a PDF or a picture. A worker has only the address, and gets these tools when its shell is not allowed freely. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
 - The panel reads and edits text files, shows images, searches paths, sorts, and uploads files or a whole folder. One upload is at most 100 MB (Cloudflare's request limit); each project has 10 GB.
 - Clients send bytes over `PUT` and `GET /files/<projectId>/<path>` with the owner token; listing, pinning and deleting are RPCs.
 
@@ -748,9 +748,10 @@ versions, opens in a panel beside the chat or in full screen in its place, and h
   panel shows it, with a button that sends it to the thread that made the page.
 - **Esc.** A page that has the focus keeps the keys, so it tells the app of Esc when it does not use
   the key itself. The app trusts that only to end full screen.
-- **Reading one.** Agents see the list of artifacts in the system prompt. A
-  workspace can also read a page with `curl http://artifacts.farstep.internal/<id>`; the
-  `Egress` entrypoint answers from the thread's own project and nothing else. The Context
+- **Reading one.** Agents see the list of artifacts in the system prompt, and read one with
+  `page_read`. `http://artifacts.farstep.internal/<id>` gives a workspace the same, for a script
+  that checks a page; the `Egress` entrypoint answers from the thread's own project and nothing
+  else. The prompt names only the tool. The Context
   panel lists the pages of a project.
 - **Storage.** `Project` DO storage: `art:<id>` holds the summary, `artv:<id>:<n>`
   each version.

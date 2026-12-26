@@ -873,7 +873,6 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.map(([list, project]) => {
           const guide: ReadonlyArray<Prompt.Section> = [
             { key: "artifacts", text: Artifacts.ARTIFACT_PROMPT },
-            { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
           ];
 
           const made: ReadonlyArray<Prompt.Section> = [

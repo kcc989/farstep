@@ -2,7 +2,7 @@
 
 The owner should not have to ask how the work stands. When a thread ends, `lib/News.ts` in the
 `Project` object gives the project chat's agent a turn. The agent takes the next step that the owner
-asked for already ("merge it when it passes"), and says in one or two sentences what needs them. The
+asked for already ("merge it when it passes"), and says what needs them, if anything does. The
 message to the agent is not shown in the chat; its answer is.
 
 ## When
@@ -30,8 +30,10 @@ finished change that waits for the owner's merge, because only the owner moves i
 
 ## Silence
 
-The owner can say that they want to hear only what needs them. The agent then ends such a turn with
-the tool `stay_quiet`, and the chat shows nothing of the turn. A tool and not an empty answer: Claude Code asks a
+When nothing needs the owner and they did not ask to hear of it, the agent ends such a turn with the
+tool `stay_quiet`, and the chat shows nothing of the turn. Before, it wrote each time, and on one day 8
+messages said only that nothing needs the owner. The rule is in the message itself (`newsText`) and
+not in the role, so that it is said once. A tool and not an empty answer: Claude Code asks a
 model that wrote nothing for an answer once more, and the owner got a "✓". The tool ends the turn
 (`lib/EndTurn.ts`). A project with Stop hooks or plugins of its own keeps the usual end, so there the
 model can still add a word. In a turn with a message from a person the tool does not count: with no

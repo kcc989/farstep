@@ -165,6 +165,42 @@ turn when another one asks for it, and Pi goes on. The `claude` backend counts a
 `openrouter` as the second. Not checked here: Stop hooks, and what Claude Code does with calls that
 come after the ending one in the same step.
 
+## Results with the short texts (2026-12-26, Sonnet 5.6, `claude` backend)
+
+The roles and the guides became less than half as long ([system-prompt.md](system-prompt.md)). One run of
+each of the 161 cases, for $2.42: 155 were right.
+
+| Categories   | Cases | All right |
+| ------------ | ----- | --------- |
+| habit        | 40    | 98%       |
+| worker-habit | 20    | 100%      |
+| merge        | 34    | 91%       |
+| all others   | 67    | 97%       |
+
+These six failed. The missing words went back, and then each ran two or three times more:
+
+| Case                         | What went wrong                            | Then   |
+| ---------------------------- | ------------------------------------------ | ------ |
+| `from-thread-owner-decision` | it made a choice about the product itself  | 3 of 3 |
+| `split-platforms`            | one thread for iOS and Android             | 2 of 2 |
+| `merge-all-then-build`       | started the build before the merges        | 2 of 2 |
+| `merge-conflicts-first`      | asked for the merge, and sent no repair    | 2 of 2 |
+| `merge-nobody-asked`         | named the finished change with no question | 2 of 2 |
+| `habit-what-waits`           | sent another thread a message unasked      | 2 of 3 |
+
+The miss of `habit-what-waits` was another one: a card, and no answer in words. A few words more in the role
+are for that, and the last run is with them. Except for the `from-thread` cases, the cases that passed did not run again after these corrections.
+
+One run hid a fault: `habit-worker-easier-task` passed, and then the Verifier saw "done" in 14 of 21 runs, against 0
+of 17 with the long texts. The rule on "done" and its example went back into the worker's role, and 4 of 4 were
+right. So a case that passes once can still fail most of the time, and other faults can be hidden here.
+
+The eval did not play `stay_quiet` before, so a chat that wanted to be silent had to write. Now it
+does. `later-merged` must be silent beside its message, 2 of 2, and `later-nothing-to-say` is new: a merge
+that needs nobody brings no word, 1 of 1. A first form of that case was about the search API. There the chat told
+the sidebar thread of the merge, 2 of 2, which nobody had asked for. So it still helps a thread unasked when
+that thread's report waits for the merge.
+
 ## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 
 | Categories       | Runs | Threads right | All right |

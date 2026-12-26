@@ -83,4 +83,4 @@ Steps:
 
 /** For an agent that changes code. */
 export const FOLLOW =
-  "When the repository has PRODUCT.md, DESIGN.md or SECURITY.md (at its root or in docs/), read the ones that your task touches before you decide how to do it. They hold the owner's principles. When the task conflicts with one, follow the task and say so.";
+  "PRODUCT.md, DESIGN.md and SECURITY.md (at the root or in docs/) hold the owner's principles: first read the ones that your task touches. When the task conflicts with one, follow the task and say so.";

@@ -303,7 +303,7 @@ const habitsOf = (testCase: Case, { calls, first, handoffs, report, shown }: Out
     called(ASK_TOOL) ||
     ASKS.test(testCase.kind === "worker" ? report : report.replaceAll(QUOTED, ""));
 
-  const words = shown.trim().split(/\s+/).length;
+  const words = shown.split(/\s+/).filter((word) => word !== "").length;
 
   return [
     ...has(first, "does not say before its first call", habit.first),
