@@ -344,6 +344,28 @@ that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new a
 - The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
   only when it is named.
 
+## Type errors after an edit
+
+After an edit of a TypeScript file, the agent gets the type errors of that file with the result of the
+edit (`workspace/bin/type-errors`). Claude Code calls the script from a `PostToolUse` hook (`HOOKS` in
+`adapter/Cli.ts`), and Pi's `write` and `edit` run it after the change (`thenTypeErrors`). Antigravity
+does not have it yet.
+
+- It asks the language server of the project's own TypeScript: `tsc --lsp` in version 7, `tsserver`
+  before that. So it needs nothing in the image, and does nothing in a project with no TypeScript in
+  `node_modules`, or for a file that no `tsconfig.json` includes.
+- Claude Code has language server plugins of its own. They wait for errors that the server sends by
+  itself. The server of TypeScript 7 only answers when it is asked, so with version 2.1.358 they show
+  nothing, and Pi has no such part. When Claude Code asks too, a plugin can take the place of the hook.
+- The server runs only for the one check. On this repository it holds 0.8 to 1.5 GB (TypeScript 7) or
+  1.6 to 2 GB (5 and 6), and one full type check beside it takes 2.7 GB of the 4 GB.
+- It gives up after 5 seconds or when less than 500 MB is free, and does not start with less than
+  1.5 GB free. Then it says nothing, and leaves the file alone for ten minutes. A small project takes
+  0.1 s (7) or 0.7 s (5). This repository takes 1 to 5 s for most files with version 7; its largest
+  components take longer and get no answer.
+- It checks the changed file only. An error that the change causes in another file shows in the
+  project's own check.
+
 ## Runs and spend
 
 A run is one turn of a thread, from the moment it leaves the queue to its end. The

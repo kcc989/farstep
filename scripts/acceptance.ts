@@ -16,6 +16,7 @@
  *   … bun scripts/acceptance.ts busy   (a test deployment made for this check only)
  *   … bun scripts/acceptance.ts context   (a test deployment only: deletes the accounts)
  *   … bun scripts/acceptance.ts threads
+ *   … bun scripts/acceptance.ts types
  *   … bun scripts/acceptance.ts signin
  *   … bun scripts/acceptance.ts smoke
  *   … bun scripts/acceptance.ts clear   (a test deployment only: deletes all projects and accounts)
@@ -418,7 +419,7 @@ const program = Effect.gen(function* () {
    * A new project whose agents run the real Claude Code in a real workspace, with a model that
    * follows a script (stand-in-model.cjs) and a sign-in that no provider knows.
    */
-  const standInProject = Effect.fn(function* (name: string) {
+  const standInProject = Effect.fn(function* (name: string, hosts: ReadonlyArray<string> = []) {
     const credential = yield* standInAccount("claude-subscription", FAKE_CLAUDE_TOKEN);
     const model = readFileSync(new URL("stand-in-model.cjs", import.meta.url)).toString("base64");
 
@@ -428,8 +429,8 @@ const program = Effect.gen(function* () {
       setupScript: "",
       envVars: `ANTHROPIC_BASE_URL=http://127.0.0.1:8787\nNODE_OPTIONS=--import=data:text/javascript;base64,${model}`,
       network: "limited",
-      packageManagers: false,
-      allowedHosts: [],
+      packageManagers: hosts.length > 0,
+      allowedHosts: hosts,
       secrets: [],
       secretValues: {},
     });
@@ -1007,6 +1008,49 @@ const program = Effect.gen(function* () {
         quiet,
       };
 
+      console.log(JSON.stringify(checks));
+
+      if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "types": {
+      // Type errors after an edit (workspace/bin/type-errors), and the memory that they take.
+      const project = yield* standInProject("types", ["github.com"]);
+      const hears = listener();
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `types-${Date.now().toString(36)}`,
+        importUrl: "https://github.com/kcc989/farstep",
+      });
+
+      const issue = yield* client.SaveIssue({
+        projectId: project.id,
+        issueId: null,
+        title: "Look at types",
+        body: "TYPES\n\nInstall bun and the packages of this repository. Then add small TypeScript files, some of them in a folder of /tmp, and run the full type check in the background.",
+      });
+
+      const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+      if (threadId === null) throw new Error("types: no thread started.");
+
+      const ended = yield* hears(threadId, 0, ["TYPED "], 15 * MINUTE);
+      const said = spoken(yield* transcript(threadId));
+      const has = (part: string) => said.includes(part);
+
+      const checks = {
+        ended,
+        small: has("small/a=true"),
+        noTypeScript: has("plain/a=false"),
+        large: has("server/src/alone=true"),
+        // Beside a full check it may say nothing, but both must come to their end.
+        fullCheckEnded: has("full=ended 2 "),
+      };
+
+      console.log(/TYPED [^\n]*/.exec(said)?.[0]);
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
@@ -3400,7 +3444,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
