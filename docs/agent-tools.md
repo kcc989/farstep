@@ -4,27 +4,27 @@ Every thread has a built-in MCP server, `project`, with Farstep's own actions. P
 Claude Code and Antigravity threads get the same tools. Antigravity asks no one before a call,
 so its thread applies the chat's controls (`GATED` in `lib/McpBridge.ts`). A chat that belongs to no project gets the last group only.
 
-| Tools                                                                          | What they do                                                                                                                                                                    |
-| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `thread_list`, `thread_read`, `start_thread`, `message_thread`                 | Other threads. The result says at once whether a thread started or a message was sent.                                                                                          |
-| `stop_thread`, `thread_update`                                                 | Only the project chat: stop, or resolve, reopen or rename a worker thread.                                                                                                      |
-| `remember`, `search_history`                                                   | Only the project chat: save a decision with its reason to memory, and search all that happened in the chat ([architecture.md](architecture.md), "Context of the project chat"). |
-| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.                                                                                                   |
-| `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.                                                                                                  |
-| `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.                                                                                                  |
-| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                                                                                             |
-| `change_review`                                                                | Start a review, only when a review agent is on ([review-agents.md](review-agents.md)). Never asks the owner.                                                                    |
-| `change_merge`                                                                 | Merge, when the owner's words, a card or the merge rule allow it.                                                                                                               |
-| `merge_grant`                                                                  | Let finished changes merge without a question until a time, when the owner's words or a card allow it, or end that.                                                             |
-| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                                                                                  |
-| `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)).                                                                  |
-| `settings_read`, `settings_update`, `secret_request`                           | The environment, deploys, how changes merge (`lib/ProjectRules.ts`), the review agents and how to run the app, and learning. Changes need the owner's yes.                      |
-| `network_request`                                                              | Ask the owner to open blocked hosts, all in one card, with a reason.                                                                                                            |
-| `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                                                                                               |
-| `wake_me`, `ask_owner`                                                         | Reminders, and a question card: each choice can say what it leads to, and one can be recommended.                                                                               |
-| `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                                                                                   |
-| `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                                                                                              |
-| `react`                                                                        | An emoji on the message that the agent answers.                                                                                                                                 |
+| Tools                                                                          | What they do                                                                                                                                                                         |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `thread_list`, `thread_read`, `start_thread`, `message_thread`                 | Other threads. The result says at once whether a thread started or a message was sent.                                                                                               |
+| `stop_thread`, `thread_update`                                                 | Only the project chat: stop, or resolve, reopen or rename a worker thread.                                                                                                           |
+| `remember`, `search_history`                                                   | Only the project chat: save a decision with its reason to memory, and search all that happened in the chat ([architecture.md](architecture.md), "Context of the project chat").      |
+| `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.                                                                                                        |
+| `goal_read`, `goal_propose`, `goal_pause`                                      | The project's goal (docs/goals.md). Only the project chat proposes and pauses.                                                                                                       |
+| `goal_check`                                                                   | Only the thread that checks a goal: a result with evidence for each criterion.                                                                                                       |
+| `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                                                                                                  |
+| `change_review`                                                                | Start a review, only when a review agent is on ([review-agents.md](review-agents.md)). Never asks the owner.                                                                         |
+| `change_merge`                                                                 | Merge, when the owner's words, a card or the merge rule allow it.                                                                                                                    |
+| `merge_grant`                                                                  | Let finished changes merge without a question until a time, when the owner's words or a card allow it, or end that.                                                                  |
+| `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                                                                                       |
+| `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)).                                                                       |
+| `settings_read`, `settings_update`, `secret_request`                           | The environment, deploys, how changes merge (`lib/ProjectRules.ts`), the review agents how to run the app, learning, and the default model and effort. Changes need the owner's yes. |
+| `network_request`                                                              | Ask the owner to open blocked hosts, all in one card, with a reason.                                                                                                                 |
+| `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                                                                                                    |
+| `wake_me`, `ask_owner`                                                         | Reminders, and a question card: each choice can say what it leads to, and one can be recommended.                                                                                    |
+| `automation_list`, `automation_create`, `automation_update`, `automation_runs` | Work that starts at a time or on an event ([automations.md](automations.md)).                                                                                                        |
+| `share_files`                                                                  | Pictures and files in the chat, from the workspace or the project.                                                                                                                   |
+| `react`                                                                        | An emoji on the message that the agent answers.                                                                                                                                      |
 
 Tools that few messages need are not in each model call: the agent finds them with tool search,
 or calls them from a program ([architecture.md](architecture.md), "Tool search" and "Code
@@ -174,8 +174,8 @@ of the code ([explanations.md](explanations.md)). The page is saved with `page_w
 
 | What                                                                | Limit                                                            |
 | ------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| Threads started by one worker's agent                               | 3 an hour                                                        |
-| Threads started by all agents of a project                          | 10 an hour (`start_thread` by the project chat not counted)      |
+| Threads started by one worker's agent                               | 5 in 15 minutes                                                  |
+| Threads started by all agents of a project                          | 60 an hour (`start_thread` by the project chat not counted)      |
 | Threads the project chat starts or continues                        | 20 for one message of a person, 4 for news or a thread's message |
 | Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks                |
 | Issues created by one thread                                        | 20 an hour                                                       |
@@ -205,6 +205,12 @@ start: "Sonnet 6" is not Sonnet 5.6. A name that fits nothing, or several kinds 
 thread, and the chat asks the owner. An effort that the model does not have fails too, and the result lists those that it has. The chat's prompt lists the
 model names (`modelGuide`), because a model may not know the ones newer than itself. Without them the thread
 follows the project. They are the thread's own settings, as if a person chose them in the thread.
+
+For all threads, `settings_update` takes `defaults`: the model and effort of the threads, and the model
+of the project chat. The effort that a turn runs at is `levelOf` in `contract/Controls.ts`: what the
+chat, the project or Settings asks for, as the nearest level of the model, or else the model's usual
+level (`lib/ModelEfforts.ts`). Both apps show the same one. A project chat sends no effort, so the model
+chooses.
 
 The project chat starts with `start_thread`, `message_thread`, `stop_thread`, `remember` and
 `search_history`. The project's other tools load when it searches for them (`lib/RareTools.ts`).

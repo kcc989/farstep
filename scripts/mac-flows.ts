@@ -62,7 +62,7 @@ const FLOWS = {
   // Settings name merging only while changes merge by themselves. One press ends that.
   merging: {
     scene: "general",
-    shows: "You can pick another one",
+    shows: "You can pick another model",
     data: { FARSTEP_DEV_MERGE: "auto" },
   },
   // The card and the row are one question: an answer to either is an answer to both.
@@ -75,6 +75,7 @@ const FLOWS = {
   "merge-beside": { scene: "chat", shows: "Merges when its review passes", size: "1440x1000" },
   // The menu beside that button has the merge that does not wait for the review.
   "merge-now": { scene: "chat", shows: "Waits for its place", size: "1440x1000" },
+  "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
   "new-chat-answer": { scene: "home", shows: "Updated the task list" },
@@ -90,9 +91,9 @@ const FLOWS = {
   // The diff of the pull request that was merged before this one.
   "changes-earlier": { scene: "verifier", shows: "This one has ended" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
-  threads: { scene: "chat", shows: "Merged lately" },
-  // One of the two unread answers is marked in the inbox.
-  unread: { scene: "home", shows: "Unread messages · 1" },
+  threads: { scene: "chat", shows: "Write failure-mode table" },
+  // One of the three unread answers is marked in the inbox.
+  unread: { scene: "home", shows: "Unread messages · 2" },
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   settings: { scene: "chat", shows: "half a thought" },

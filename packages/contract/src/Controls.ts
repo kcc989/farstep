@@ -13,7 +13,8 @@ export type ToolRule = typeof ToolRule.Type;
 
 /**
  * How hard the model thinks before it answers, as in Claude Code's `/effort`.
- * Unset means the model's own default. "off" turns thinking off where the model allows it.
+ * Unset means the model's usual level (`levelOf`), which the apps show by its name.
+ * "off" turns thinking off where the model allows it.
  */
 export const Effort = Schema.Literals(["off", "low", "medium", "high", "xhigh", "max"]);
 
@@ -30,6 +31,25 @@ export const EFFORT_LABELS: Readonly<Record<Effort, string>> = {
 
 /** The levels almost every thinking model has: what the menus offer for a model not in the catalog. */
 export const COMMON_EFFORTS: ReadonlyArray<Effort> = ["low", "medium", "high"];
+
+/** The levels of one model, lowest first, and the one it runs at when nobody chose. */
+export interface Levels {
+  readonly efforts: ReadonlyArray<Effort>;
+  readonly usual?: Effort | undefined;
+}
+
+/**
+ * The level that a model runs at when `wanted` is asked for: a level that it does not have is the
+ * next lower one, or else its lowest, as in Claude Code. Null: the model has no levels. `levels`
+ * is undefined for a model that is not in the catalog. The turns and both apps use this rule
+ * (`level_of` in the Mac app), so what a person reads is what runs.
+ */
+export const levelOf = (levels: Levels | undefined, wanted: Effort | null): Effort | null => {
+  const { efforts, usual = "medium" } = levels ?? { efforts: COMMON_EFFORTS };
+  const top = Effort.literals.indexOf(wanted ?? usual);
+
+  return efforts.findLast((effort) => Effort.literals.indexOf(effort) <= top) ?? efforts[0] ?? null;
+};
 
 /** One layer. A missing key leaves the value of the layer below. */
 export const Controls = Schema.Struct({
@@ -63,7 +83,7 @@ export const ControlsView = Schema.Struct({
 export type ControlsView = typeof ControlsView.Type;
 
 export interface EffectiveControls {
-  /** Null: the default, which is medium, or the vendor's own in its CLI. */
+  /** Null: nobody chose, so it is the model's usual level (`levelOf`), or Claude's choice in a project chat. */
   readonly effort: Effort | null;
   readonly webSearch: boolean;
   readonly goOn: boolean;

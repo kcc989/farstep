@@ -5,9 +5,9 @@ use rune::TextEdit;
 
 use crate::app::{State, Update, model_name, navigate, provider_name, run_job};
 use crate::generated::contract::{
-    ClaudeChats, Credential, CredentialStatus, EmptyPayload, GetModelSettings, ListModelEfforts, ListProviderModels,
-    ListProviderModelsPayload, ModelChoice, ModelEntry, ModelSettings, Provider, ProviderModels, ProviderModelsSource,
-    SaveModelSettings, SaveModelSettingsPayload,
+    ClaudeChats, Credential, CredentialStatus, Effort, EmptyPayload, GetModelSettings, ListModelEfforts,
+    ListProviderModels, ListProviderModelsPayload, ModelChoice, ModelEfforts, ModelEntry, ModelSettings, Provider,
+    ProviderModels, ProviderModelsSource, SaveModelSettings, SaveModelSettingsPayload,
 };
 use crate::rpc::Client;
 
@@ -55,6 +55,9 @@ pub struct Page {
     unsaved: bool,
 }
 
+/// The levels almost every thinking model has (`COMMON_EFFORTS`).
+const COMMON_EFFORTS: [Effort; 3] = [Effort::Low, Effort::Medium, Effort::High];
+
 fn is_claude(provider: Provider) -> bool {
     matches!(provider, Provider::ClaudeSubscription | Provider::AnthropicKey)
 }
@@ -72,6 +75,24 @@ pub fn key_of(model: &str) -> String {
 /// The default list, which the server chooses from what the providers offer now.
 fn defaults_of(settings: &ModelSettings) -> impl Iterator<Item = &ModelEntry> + Clone {
     settings.defaults.iter().flatten().flatten()
+}
+
+/// The levels of a chosen model, also when its sign-in is not known (`levelsFor`).
+fn levels_for<'a>(s: &'a State, choice: &ModelChoice) -> Option<&'a ModelEfforts> {
+    let credential = s.data.credentials.iter().find(|credential| credential.id == choice.credential_id);
+    let same = || s.data.model_efforts.iter().flatten().filter(|item| item.model == choice.model);
+    same().find(|item| credential.is_some_and(|credential| credential.provider == item.provider)).or(same().next())
+}
+
+/// The level that a model runs at when `wanted` is asked for, and all that it has (`levelOf`).
+/// `None`: it has no levels, or they are not known yet.
+pub fn level_of(s: &State, choice: &ModelChoice, wanted: Option<Effort>) -> Option<(Effort, Vec<Effort>)> {
+    s.data.model_efforts.as_ref()?;
+    let known = levels_for(s, choice);
+    let efforts = known.map_or_else(|| COMMON_EFFORTS.to_vec(), |known| known.efforts.clone());
+    let wanted = wanted.or(known.and_then(|known| known.usual.flatten())).unwrap_or(Effort::Medium);
+    let level = efforts.iter().rev().find(|effort| **effort as u8 <= wanted as u8).or(efforts.first()).copied()?;
+    Some((level, efforts))
 }
 
 /// Reads the owner's changes to the model list, with the default list they change.

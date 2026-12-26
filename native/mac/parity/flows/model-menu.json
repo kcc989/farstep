@@ -1,0 +1,9 @@
+[
+  { "t": 0.3, "type": "tap", "key": "composer" },
+  { "t": 0.5, "type": "key", "name": ".", "cmd": true },
+  { "t": 0.8, "type": "key", "name": "1" },
+  { "t": 1.5, "type": "tap", "key": "model-picker" },
+  { "t": 2.0, "type": "tap", "key": "model-menu-7" },
+  { "t": 2.5, "type": "tap", "key": "model-menu-side-3" },
+  { "t": 3.5, "type": "mark", "name": "end" }
+]

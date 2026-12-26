@@ -219,7 +219,7 @@ fn inbox_row(s: &State, p: &Palette) -> Option<El> {
     };
     let needs = pill(crate::inbox::count(s), p.notice.c(), p.on_notice.c());
     // What is there to read is gray: it asks for nothing.
-    let unread = pill(crate::inbox::unread(s).len(), p.sunken.c(), p.ink2.c());
+    let unread = pill(crate::inbox::unread_count(s), p.sunken.c(), p.ink2.c());
     let count =
         (needs.is_some() || unread.is_some()).then(|| row().gap(4.0).items_center().children(needs).children(unread));
     let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);

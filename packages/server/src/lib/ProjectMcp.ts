@@ -77,7 +77,8 @@ const FOR_PROJECT_CHAT = new Map([
           effort: {
             type: "string",
             enum: Effort.literals,
-            description: "How hard the model thinks. Omit it for the project's effort.",
+            description:
+              "How hard the model thinks: what the owner calls effort, reasoning or thinking level. xhigh is extra high. Omit it for the project's effort.",
           },
           last: LAST,
         },
@@ -460,7 +461,7 @@ const WORK_TOOLS = [
   {
     name: "start_thread",
     description:
-      "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: say what is wanted and the facts it cannot find itself, in a few sentences. Leave how to do it to the thread. The result says whether the thread started. Starts are limited per hour.",
+      "Start a new worker thread of this project, with its own workspace, branch and pull request. Use it for work that is independent of yours and would be a separate pull request, not for a step of your own task. The new thread has not seen your chat: say what is wanted and the facts it cannot find itself, in a few sentences. Leave how to do it to the thread. The result says whether the thread started.",
     inputSchema: {
       type: "object",
       properties: {
@@ -756,7 +757,7 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     return started.ok
       ? ok(
-          `Started the thread "${started.title}" (id ${started.id})${started.model === undefined ? "" : ` on the model ${started.model}`}. ${next}`,
+          `Started the thread "${started.title}" (id ${started.id})${started.model === undefined ? "" : ` on the model ${started.model}`}${wanted.effort === undefined ? "" : ` with the effort ${wanted.effort}`}. ${next}`,
         )
       : fail(`No thread was started: ${started.reason}`);
   });

@@ -2603,6 +2603,28 @@ button.model-picker {
   color: var(--ink);
 }
 
+.rail-group-fold .unread-dot {
+  margin-left: auto;
+}
+
+/* Gray is to read, blue is to do: the colors of the numbers on the tab. */
+.unread-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  align-self: center;
+  border-radius: var(--pill);
+  background: var(--ink-3);
+}
+
+.unread-dot.action {
+  background: var(--signal);
+}
+
+.rail-thread-unread .rail-thread-title {
+  font-weight: 600;
+}
+
 .rail-thread {
   position: relative;
   display: flex;
@@ -3350,11 +3372,23 @@ textarea:focus,
   overflow-wrap: anywhere;
 }
 
-.model-default {
+.model-line-picks {
   display: flex;
-  max-width: 320px;
-  flex-direction: column;
-  gap: 6px;
+  max-width: 100%;
+  flex: 0 1 400px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.dropdown.model-line-model {
+  width: auto;
+  flex: 1 1 200px;
+}
+
+.dropdown.model-line-effort {
+  width: 130px;
+  flex: none;
 }
 
 .setup-code {

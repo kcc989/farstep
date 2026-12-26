@@ -372,7 +372,12 @@ export const itemsOf = (
 ): ReadonlyArray<InboxItem> => {
   const away = new Map(put.map((item) => [item.id, item]));
 
+  const unread = new Set(
+    sources.flatMap(({ threads }) => threads.filter(isUnread).map(({ id }) => `thread:${id}`)),
+  );
+
   return [...signIns(sources, names), ...sources.flatMap((source) => ofProject(source, now))]
+    .map((item): InboxItem => (unread.has(item.id) ? { ...item, unread: true } : item))
     .map((item) => {
       const later = away.get(item.id);
 
@@ -385,12 +390,25 @@ export const itemsOf = (
     .toSorted((a, b) => ORDER[a.group] - ORDER[b.group] || b.at - a.at);
 };
 
-/** The answers that nobody read yet, the newest first. */
-export const unreadOf = (sources: ReadonlyArray<Source>): ReadonlyArray<InboxUnread> =>
-  sources
-    .flatMap(({ merges, projectId, threads }) =>
+/**
+ * The answers that nobody read yet, the newest first. One of a thread with an item is not here: the
+ * item says that it is unread. A lost sign-in is one item for many threads.
+ */
+export const unreadOf = (
+  sources: ReadonlyArray<Source>,
+  items: ReadonlyArray<InboxItem>,
+): ReadonlyArray<InboxUnread> => {
+  const listed = new Set(items.map((item) => item.id));
+
+  return sources
+    .flatMap(({ projectId, threads }) =>
       threads
-        .filter((thread) => isUnread(thread, merges.queue))
+        .filter(
+          (thread) =>
+            isUnread(thread) &&
+            thread.state !== "WaitingOnYou" &&
+            !listed.has(`thread:${thread.id}`),
+        )
         .map((thread) => ({
           projectId,
           threadId: thread.id,
@@ -400,6 +418,7 @@ export const unreadOf = (sources: ReadonlyArray<Source>): ReadonlyArray<InboxUnr
         })),
     )
     .toSorted((a, b) => b.at - a.at);
+};
 
 /** Threads that work now, also those whose change merges. */
 export const isWorking = (thread: ThreadSummary) =>

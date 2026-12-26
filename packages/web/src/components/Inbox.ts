@@ -28,7 +28,7 @@ import { factRows } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
-import { ago } from "../ui/View.ts";
+import { ago, unreadDot } from "../ui/View.ts";
 
 /** What needs the person, of all projects. An item goes away when nothing waits for them any more. */
 
@@ -372,6 +372,7 @@ const row = (
             .on("click", opens(item), { preventDefault: true })
             .children(item.title),
           h.span.class("inbox-from").children(`${from}${ago(item.at, shown.now)}`),
+          item.unread === true ? unreadDot(h) : null,
         ),
         item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
         item.text === null
@@ -425,6 +426,7 @@ const unreadRow = (
           h.span
             .class("inbox-from")
             .children(`${project === undefined ? "" : `${project.name} · `}${ago(at, shown.now)}`),
+          unreadDot(h),
         ),
         text === null ? null : h.p.class("inbox-reason").children(text),
         shown.error === null

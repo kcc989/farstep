@@ -14,7 +14,13 @@ import {
   QueuedMerge,
 } from "@farstep/contract/Merge";
 import type { DiffFile } from "@farstep/contract/Review";
-import { Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  Author,
+  changeKey,
+  changesOf,
+  sameRepo,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -1210,11 +1216,17 @@ export const make = (deps: Deps) => {
           if (Option.isNone(yield* kv.get(MergeRecord, recordKey(recordId)))) {
             const thread = yield* deps.thread(threadId);
 
+            const change =
+              thread === null
+                ? undefined
+                : changesOf(thread).find((one) => sameRepo(one.repository, repository));
+
             yield* saveRecord({
               id: recordId,
               threadId,
               title: thread?.title ?? item?.title ?? repository,
               repository,
+              ...(change !== undefined && { change: changeKey(change) }),
               commit: result.commit,
               allowed: item?.allowed ?? MergeAllowed.cases.Person.make({ by: null }),
               at: deps.now(),

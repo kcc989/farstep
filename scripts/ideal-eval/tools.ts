@@ -132,6 +132,7 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
     instructions: world.setup.get(INSTRUCTIONS_TARGET) ?? "",
     repositories: [{ slug: REPO, defaultBranch: "main" }],
     mergeMethod: "auto" as const,
+    model: null,
   })),
   place: Effect.succeed({ account: null, on: false }),
   setDeploys: () => Effect.void,
@@ -168,6 +169,8 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
           ? { credentialId: CredentialId.make("claude"), model: "claude-sonnet-5-6" }
           : `No model of the owner's accounts fits "${name}".`,
     ),
+  setupNamed: () => Effect.succeed("The models cannot be changed here."),
+  saveDefaults: () => Effect.void,
   runNotes: Effect.succeed([]),
   checkPlanTrial: Effect.succeed(""),
   saveRunNotes: () => Effect.void,

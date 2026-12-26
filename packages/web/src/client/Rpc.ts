@@ -964,6 +964,19 @@ export class GetModelSettings extends UiRpc.QueryService<GetModelSettings>()(
   },
 ) {}
 
+/** The effort levels of each model, which change only with the server. */
+export class ListModelEfforts extends UiRpc.QueryService<ListModelEfforts>()(
+  "farstep/ListModelEfforts",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListModelEfforts",
+    tags: [ModelSettingsTag],
+    staleTime: "1 hour",
+    persist: true,
+  },
+) {}
+
 export const FastDecisionsTag = Query.Tag("fast-decisions");
 
 export class GetFastDecisions extends UiRpc.QueryService<GetFastDecisions>()(
@@ -1161,6 +1174,8 @@ export class GetControls extends UiRpc.QueryService<GetControls>()("farstep/GetC
   tag: "GetControls",
   tags: [ControlsTag],
   staleTime: "10 seconds",
+  // The project chat can change what a thread beside it runs at.
+  refetchInterval: "20 seconds",
 }) {}
 
 export class SetControls extends UiRpc.CommandService<SetControls>()("farstep/SetControls", {
