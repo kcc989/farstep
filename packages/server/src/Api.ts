@@ -3517,13 +3517,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ),
           Run: (value) => project.recordRun(value.run),
           Routed: (value) => project.forgetRoutes(value.threadId, value.requestId),
-          Relay: (value) => project.relay(value.from, value.to, value.text, value.requestId),
           Turn: (value) =>
             project.learnTurn(value.threadId, {
               person: value.person,
               answer: value.assistant,
             }),
-          Artifact: (value) => project.saveArtifacts(value.threadId, value.blocks),
         });
 
         return HttpServerResponse.text("ok");

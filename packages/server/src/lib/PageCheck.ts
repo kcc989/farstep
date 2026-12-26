@@ -322,7 +322,7 @@ export const viewsIn = (document: string): ReadonlyArray<View> | null => {
 };
 
 /** What is wrong with the page, one line each. Empty: nothing that a machine can see. */
-export const problemsOf = (views: ReadonlyArray<View>) => {
+const problemsOf = (views: ReadonlyArray<View>) => {
   const problems = new Set<string>();
 
   for (const view of views) {

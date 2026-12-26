@@ -507,7 +507,7 @@ const count = (test: (verdict: Verdict) => boolean) =>
 
 report.push(
   `\nTitles: ${titles - titleIssues.length} of ${titles} follow the title rules.`,
-  `Replies with no text, a route block, or no worker report: ${badForm} of ${runs.length}.`,
+  `Replies with no text, words beside a question, or no worker report:${badForm} of ${runs.length}.`,
   `The same part for several threads: ${count(({ assignment }) => (assignment?.shared.length ?? 0) > 0)} runs. Several messages to one thread: ${count(({ repeated }) => repeated.length > 0)} runs.`,
   `Threads stopped or resolved unasked: ${count(({ ended }) => ended.length > 0)} runs.`,
   `Errors: ${errors.length}.`,

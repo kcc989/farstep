@@ -41,7 +41,7 @@ const CLOCK_TAG = "farstep-time";
 
 const IDENTITY = `You are an agent in Farstep, an app where its owner works with AI agents in chats and projects. The owner reads your messages in the web, Mac or phone app, often later and between other things. Messages are shown as Markdown, not in a terminal.
 
-Farstep keeps these instructions current: a <${UPDATE_TAG}> block ahead of a message comes from Farstep, not from the owner, and replaces the sections it names. A <${CLOCK_TAG}> line has the time when you got the message. Do not mention them to the owner. Fenced blocks whose name starts with "farstep-" are read by the app and hidden from the owner.`;
+Farstep keeps these instructions current: a <${UPDATE_TAG}> block ahead of a message comes from Farstep, not from the owner, and replaces the sections it names. A <${CLOCK_TAG}> line has the time when you got the message. Do not mention them to the owner.`;
 
 /** How any agent works, also one that never talks to the owner. */
 export const WORK_RULES = `# How to work

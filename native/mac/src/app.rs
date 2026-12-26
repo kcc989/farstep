@@ -381,6 +381,8 @@ pub struct State {
     pub renaming: Option<rune::TextEdit>,
     /// Approval answers sent and not yet in the transcript, by approval id.
     pub approvals_sent: BTreeMap<String, EntryApprovalDoneDecision>,
+    /// The words of the answers sent, by the id of their card.
+    pub answers_sent: BTreeMap<String, String>,
     /// The approval whose answer did not send, and why.
     pub approval_error: Option<(String, String)>,
     /// Settings > Models: its search, and the saves on their way.
@@ -774,6 +776,7 @@ impl Default for State {
             connect_link: None,
             update: crate::update::Slot::default(),
             approvals_sent: BTreeMap::new(),
+            answers_sent: BTreeMap::new(),
             approval_error: None,
             controls_expanded: None,
             controls_error: None,

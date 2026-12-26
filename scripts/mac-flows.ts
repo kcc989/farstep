@@ -72,9 +72,9 @@ const FLOWS = {
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
   // A change stored in Farstep merges from the thread beside the chat, when its review passes.
-  "merge-beside": { scene: "chat", shows: "Merges when its review passes", size: "1440x1000" },
+  "merge-beside": { scene: "chat", shows: "Waiting to merge", size: "1440x1000" },
   // The menu beside that button has the merge that does not wait for the review.
-  "merge-now": { scene: "chat", shows: "Waits for its place", size: "1440x1000" },
+  "merge-now": { scene: "chat", shows: "Waiting to merge", size: "1440x1000" },
   "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },

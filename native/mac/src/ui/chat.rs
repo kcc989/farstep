@@ -98,9 +98,16 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
     for entry in entries {
         let at = At { id: steady_id(entry).to_owned(), ms: entry_at(entry) };
         match entry {
-            entry if ask::asks(entry) => items.push(Item::Ask(Box::new(entry.clone()))),
+            entry if ask::asks(entry) => {
+                if ask::answered(entries, entry).is_none() {
+                    items.push(Item::Ask(Box::new(entry.clone())));
+                }
+            }
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
-                items.extend(ask::said(entry).map(|(of, text)| Item::Said(of.to_owned(), text.to_owned())))
+                items.extend(ask::answer(entries, entry).map(|answer| match answer {
+                    ask::Answer::Card(card) => Item::Ask(Box::new(card.clone())),
+                    ask::Answer::Words(of, text) => Item::Said(of.to_owned(), text.to_owned()),
+                }))
             }
             Entry::User { text, attachments, reply_to, .. } => {
                 items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default(), reply_to.clone()))

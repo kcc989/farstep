@@ -19,7 +19,7 @@ export interface Outcome {
   readonly merging: ReadonlyArray<MergeCall>;
   /** Whether it put a question to the owner on a card of its own. */
   readonly askedOwner: boolean;
-  /** The project chat gave no thread work and said nothing, wrote beside a question that it passed on, or wrote a route block, or a worker gave no report. */
+  /** The project chat gave no thread work and said nothing, or wrote beside a question that it passed on, or a worker gave no report. */
   readonly badForm: boolean;
   /** What a worker wrote before its first tool call, or beside it. */
   readonly first: string;
@@ -74,7 +74,9 @@ export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = n
         (testCase.waits === undefined || text.trim() === "") &&
         !last.calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
         handoffs.length === 0
-      : (text.trim() === "" ? handoffs.length === 0 : asks) || text.includes("```farstep-route"),
+      : text.trim() === ""
+        ? handoffs.length === 0
+        : asks,
     first: first.first,
     report: reportOf(last),
     shown: [

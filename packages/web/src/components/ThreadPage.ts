@@ -1,6 +1,6 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
-import { checksWord, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
+import { chipStatus, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
 import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
@@ -15,7 +15,13 @@ import {
   reviewLabel,
   runsAbout,
 } from "@farstep/contract/ReviewAgent";
-import { EMPTY_MERGES, type MergeRecord, recordLabel, recordOf } from "@farstep/contract/Merge";
+import {
+  EMPTY_MERGES,
+  type MergeRecord,
+  type QueuedMerge,
+  recordLabel,
+  recordOf,
+} from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
 import {
@@ -144,7 +150,7 @@ import { ReviewPanel } from "./Review.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { ChangePreview } from "./Preview.ts";
 import { ChangeExplanation } from "./Explain.ts";
-import { ReviewChips, ReviewerBar, ReviewFindings, runRows, staysBeside } from "./ReviewAgents.ts";
+import { ReviewerBar, ReviewFindings, runRows, staysBeside } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -214,9 +220,12 @@ import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
   type ApprovalDone,
+  type InputDone,
   type ThreadLink,
+  asksOf,
   chatItemsOf,
   endOf,
+  isAnswered,
   saysAgain,
   waitsHere,
 } from "../ui/Chat.ts";
@@ -470,10 +479,10 @@ type Block =
   | {
       readonly kind: "input";
       readonly entry: Extract<Entry, { _tag: "McpInput" }>;
-      readonly done: string | null;
+      readonly done: InputDone | null;
     }
   | { readonly kind: "app"; readonly entry: Extract<Entry, { _tag: "McpApp" }> }
-  /** What a person answered on a card. */
+  /** What a person answered on a card that is not loaded here. */
   | { readonly kind: "said"; readonly id: string; readonly text: string }
   | {
       readonly kind: "approval";
@@ -508,13 +517,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
     });
   };
 
-  const answered = new Map<string, string>();
-
-  const pushSaid = (item: { readonly id: string; readonly said?: string }) => {
-    if (item.said !== undefined) blocks.push({ kind: "said", id: item.id, text: item.said });
-  };
-
-  const decided = new Map<string, ApprovalDone>();
+  const asks = asksOf(entries);
 
   // What a subagent does is in the row of the call that started it.
   const { inside } = apart(entries.filter(Entry.guards.ToolCall));
@@ -523,13 +526,8 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   // A card reads its facts again with the input of the tool call that made it.
   const inputs = new Map<string, string>();
 
-  for (const entry of entries) {
+  for (const entry of entries)
     if (Entry.guards.ToolCall(entry)) inputs.set(entry.callId, entry.input);
-
-    if (Entry.guards.McpInputDone(entry)) answered.set(entry.inputId, entry.action);
-
-    if (Entry.guards.ApprovalDone(entry)) decided.set(entry.approvalId, entry);
-  }
 
   for (const entry of entries) {
     Entry.match(entry, {
@@ -586,17 +584,11 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
         else blocks.push({ kind: "notice", entry: item, times: 1 });
       },
       Message: (item) => blocks.push({ kind: "message", entry: item }),
-      McpInput: (item) =>
-        blocks.push({ kind: "input", entry: item, done: answered.get(item.inputId) ?? null }),
-      McpInputDone: pushSaid,
+      McpInput: (item) => blocks.push(...asks.question(item)),
+      McpInputDone: (item) => blocks.push(...asks.answer(item)),
       McpApp: (item) => blocks.push({ kind: "app", entry: item }),
-      Approval: (item) =>
-        blocks.push({
-          kind: "approval",
-          entry: item,
-          done: decided.get(item.approvalId) ?? null,
-        }),
-      ApprovalDone: pushSaid,
+      Approval: (item) => blocks.push(...asks.question(item)),
+      ApprovalDone: (item) => blocks.push(...asks.answer(item)),
     });
   }
 
@@ -3171,7 +3163,6 @@ const changeSheet = (
       ),
   );
 
-/** The thread's changes, always in view over the message box. */
 const jumpToLatest = (h: H) =>
   h.button
     .key("jump-latest")
@@ -3182,79 +3173,58 @@ const jumpToLatest = (h: H) =>
     .onMount(JumpToLatest())
     .children(icon(h, "arrowDown", 17), h.span.class("jump-label").children("New messages"));
 
-const changeChips = (h: H, summary: ThreadSummary, checks: ReadonlyArray<CheckSummary>) => {
+/**
+ * The thread's change over the message box, with one status. It opens the tab with all the rest:
+ * reviews, checks, the way out of the merge queue and the page on the Git host.
+ */
+const changeChip = (
+  h: H,
+  summary: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  queue: ReadonlyArray<QueuedMerge>,
+) => {
   const changes = changesOf(summary);
+  const main = mainChangeOf(changes);
 
-  return changes.map((change) => {
-    const { repository, url } = change;
-    const alone = changes.length === 1;
-    const status = changeWord(summary, change);
-    const tone = status === "Merged" || status === "Closed" ? "pr-chip" : "pr-chip pr-chip-open";
-    const place = alone ? "" : `${repository.split("/").at(-1) ?? ""} `;
+  if (main === undefined) return null;
 
-    const found = checks.find((item) => item.repository === repository && item.sha === change.head);
+  const open = hasOpenChange(summary);
 
-    // A pull request has its checks on its host, one press away.
-    const word = status === "Open" ? checksWord(found?.state) : status;
+  const status = open
+    ? chipStatus(summary, checks, reviews, queue, Date.now())
+    : { text: changeWord(summary, main), danger: false, note: null };
 
-    const failed = (found?.checks ?? [])
-      .filter(({ state }) => state === "failure")
-      .map(({ name }) => name);
+  const key = main.url === null ? changeKey(main) : `#${prNumber(main.url)}`;
+  const several = changes.length > 1 ? `${changes.length} ${pullsName(changes).toLowerCase()}` : "";
 
-    // A change from before Farstep gave numbers has its size for a name.
-    const look = (name: string | null) => [
+  // A change from before Farstep gave numbers has its size for a name.
+  const name =
+    several !== "" || key !== ""
+      ? [several === "" ? key : several]
+      : [
+          h.span.class("change-add").children(`+${main.insertions}`),
+          " ",
+          h.span.class("change-del").children(`−${main.deletions}`),
+        ];
+
+  return h.button
+    .key("change-chip")
+    .class("pr-chip", open && "pr-chip-open")
+    .attr("type", "button")
+    .attr("title", status?.note ?? `Show the ${pullsName(changes).toLowerCase()}`)
+    .on("click", ThreadPageMessage.OpenedPulls())
+    .children(
       icon(h, "pullRequest", 15, 2),
-      name === null
-        ? h.span.children(
-            place,
-            h.span.class("change-add").children(`+${change.insertions}`),
-            " ",
-            h.span.class("change-del").children(`−${change.deletions}`),
-          )
-        : h.span.children(`${place}${name}`),
-      word === null
+      h.span.children(...name),
+      status === null
         ? null
         : h.span
-            .class("pr-chip-status", word === "Checks failed" && "pr-chip-failed")
-            .children(word),
-    ];
-
-    const { number } = change;
-
-    return url === null
-      ? h.button
-          .key(`chip-${repository}`)
-          .class(tone)
-          .attr("type", "button")
-          .attr(
-            "title",
-            failed.length === 0 ? "Review changes" : `Failed: ${failed.join(", ")}. Review changes`,
-          )
-          .attr(
-            "aria-label",
-            `Change ${number === undefined ? "" : `#${number} `}to ${repository}, ${(word ?? status).toLowerCase()}`,
-          )
-          .on("click", ThreadPageMessage.OpenedReview({ repository: alone ? null : repository }))
-          .children(look(number === undefined ? null : `#${number}`))
-      : h.a
-          .key(`chip-${repository}`)
-          .class(tone)
-          .attr("href", url)
-          .attr("target", "_blank")
-          .attr("rel", "noreferrer")
-          .attr("title", `View on ${hostName(url)}`)
-          .attr("aria-label", `Pull request #${prNumber(url)}, ${status.toLowerCase()}`)
-          .children(look(`#${prNumber(url)}`));
-  });
+            .class("pr-chip-status", status.danger && "pr-chip-failed")
+            .attr("role", "status")
+            .children(status.text),
+    );
 };
-
-/** The newest commit of each change of the thread, by repository. */
-const headsOf = (summary: ThreadSummary) =>
-  Object.fromEntries(
-    changesOf(summary).flatMap(({ repository, head }) =>
-      head === undefined ? [] : [[repository, head] as const],
-    ),
-  );
 
 /**
  * The buttons that open and close a thread's own panel. The styles show the one that fits: only
@@ -3640,6 +3610,7 @@ const approvalCard = (
       card: entry.card ?? null,
       done: done === null ? null : endOf(done),
       over: done?.over ?? null,
+      said: done?.said ?? null,
     },
   });
 
@@ -3849,7 +3820,9 @@ const transcript = (
     const middle =
       block.kind === "agent" &&
       block !== lastReply &&
-      (next === undefined ? working : next.kind !== "user" && next.kind !== "said");
+      (next === undefined
+        ? working
+        : next.kind !== "user" && next.kind !== "said" && !isAnswered(next));
 
     // Before reviewers were read only, a person could write to one: that is a message like any other.
     const brief =
@@ -3951,7 +3924,8 @@ const transcript = (
               server: block.entry.server,
               tool: block.entry.tool,
               requests: block.entry.requests,
-              done: block.done,
+              done: block.done?.action ?? null,
+              said: block.done?.said ?? null,
             },
           });
         case "app":
@@ -4468,7 +4442,8 @@ const chatTranscript = (
                 server: item.entry.server,
                 tool: item.entry.tool,
                 requests: item.entry.requests,
-                done: item.done,
+                done: item.done?.action ?? null,
+                said: item.done?.said ?? null,
               },
             }),
           );
@@ -4756,13 +4731,14 @@ export const ThreadPageNoDeps = Html.component({
           : { projectId: ProjectId.make(props.projectId), commits };
       },
     },
-    // For the number on the Threads tab, and for how a pull request was merged.
+    // For the number on the Threads tab, how a merge goes (over the message box), and how a pull
+    // request was merged.
     merges: {
       query: GetMerges,
       args: ({ model, props, queries }) =>
         model.pulls ||
         AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
-          ({ id, kind }) => id === props.threadId && kind === "orchestrator",
+          ({ id, kind }) => id === props.threadId && (kind === "orchestrator" || kind === "worker"),
         )
           ? { projectId: ProjectId.make(props.projectId) }
           : undefined,
@@ -5988,51 +5964,40 @@ export const ThreadPageNoDeps = Html.component({
                                 },
                               })
                             : null,
-                          h.div.class("dock-status").children(
-                            summary?.state === "Working" && tasks.length > 0
-                              ? taskList(h, tasks)
-                              : null,
-                            summary === null ||
-                              (changesOf(summary).length === 0 && background.length === 0)
-                              ? null
-                              : h.div.class("pr-chips").children(
-                                  background.length === 0
-                                    ? null
-                                    : backgroundChip(h, background, (callId) =>
-                                        value.entries.flatMap((entry) =>
-                                          Entry.guards.ToolCall(entry) && entry.parent === callId
-                                            ? [stepNameOf(entry)]
-                                            : [],
-                                        ),
-                                      ),
-                                  changeChips(h, summary, storedChecks),
-                                  hasOpenChange(summary)
-                                    ? mergeButton(
-                                        h,
-                                        summary,
-                                        isInReview(summary, reviews, Date.now()),
-                                        "chip",
-                                      )
-                                    : null,
-                                  hasOpenChange(summary)
-                                    ? ReviewChips(h, {
-                                        key: `reviews-${summary.id}`,
-                                        props: {
-                                          projectId: summary.projectId,
-                                          threadId: summary.id,
-                                          heads: headsOf(summary),
-                                          beside: h.props.beside === true,
-                                        },
-                                        onEmit: {
-                                          OpenedReviewer: ({ threadId }) =>
-                                            ThreadPageMessage.OpenedThread({ threadId }),
-                                          Opened: () => ThreadPageMessage.OpenedPulls(),
-                                        },
-                                      })
-                                    : null,
-                                ),
-                            orchestrator ? null : jumpToLatest(h),
-                          ),
+                          h.div
+                            .class("dock-status")
+                            .children(
+                              summary?.state === "Working" && tasks.length > 0
+                                ? taskList(h, tasks)
+                                : null,
+                              summary === null ||
+                                (changesOf(summary).length === 0 && background.length === 0)
+                                ? null
+                                : h.div
+                                    .class("pr-chips")
+                                    .children(
+                                      background.length === 0
+                                        ? null
+                                        : backgroundChip(h, background, (callId) =>
+                                            value.entries.flatMap((entry) =>
+                                              Entry.guards.ToolCall(entry) &&
+                                              entry.parent === callId
+                                                ? [stepNameOf(entry)]
+                                                : [],
+                                            ),
+                                          ),
+                                      changeChip(h, summary, storedChecks, reviews, merges.queue),
+                                      hasOpenChange(summary)
+                                        ? mergeButton(
+                                            h,
+                                            summary,
+                                            isInReview(summary, reviews, Date.now()),
+                                            "chip",
+                                          )
+                                        : null,
+                                    ),
+                              orchestrator ? null : jumpToLatest(h),
+                            ),
                           orchestrator && (project?.buttons?.length ?? 0) > 0
                             ? h.div
                                 .class("composer-buttons")
