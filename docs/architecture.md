@@ -295,9 +295,10 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
   dies, the DO starts a new container, restores the workspace from git (snapshot if
   present), and runs the CLI again with `--resume <session-id>`.
-- A workspace that nobody uses is saved and stopped after 2 minutes (`Box.IDLE_MS`, `stopUnused`),
-  because its memory costs money for all the time that it is up. It starts again when a person types in
-  the message box (`WarmThread`) or a message comes. Opening or reading a thread does not start it.
+- A workspace that nobody uses is saved and stopped after 5 minutes (`Box.IDLE_MS`, `stopUnused`), or
+  2 minutes after a review. It starts again when a person opens the thread or its message box
+  (`WarmThread`), or a message comes. Do not make this shorter to save money: 3 minutes less saves about
+  $0.002 for each pause, and the person then waits for the start, which can take 20 seconds or more.
 - The thread counts what its container costs at list prices (`lib/Meter.ts`): it reads the container's
   own processor time at the start and the end of each turn and before a stop, and adds memory and disk
   for the time between. A run has its own part, the time between runs is only in the thread's total, and a

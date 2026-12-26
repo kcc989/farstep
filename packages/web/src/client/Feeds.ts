@@ -412,6 +412,11 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
               Effect.forkScoped,
             );
 
+            // Someone opened this chat: its workspace starts while they read. Once, not on each
+            // connection, so a chat left open does not start it again.
+            if (Option.isSome(kept) && kept.value.entries.length > 0)
+              yield* client.WarmThread({ threadId }).pipe(Effect.ignore, Effect.forkScoped);
+
             const events = UiRpc.wrapStream(client.WatchThread({ threadId, beats: true })).pipe(
               whileAlive,
               Stream.tapError((error) =>
