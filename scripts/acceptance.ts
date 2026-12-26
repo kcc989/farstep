@@ -37,6 +37,7 @@ import {
   type ProjectId,
   type ThreadId,
 } from "@farstep/contract/Ids";
+import { isUnread } from "@farstep/contract/Inbox";
 import { isRunning, reviewLabel } from "@farstep/contract/ReviewAgent";
 import {
   changesOf,
@@ -1113,7 +1114,28 @@ const program = Effect.gen(function* () {
 
       const ending = (part: string, end: string) => ends.get(`Do ${part}`)?.includes(end) === true;
 
+      // Nobody has opened these threads. Then a person reads one and resolves the other.
+      const done = threads.filter(
+        ({ title }) => title === "Do WAIT two" || title === "Do WAIT three",
+      );
+
+      const [first, second] = done;
+      const inbox = yield* client.GetInbox();
+      const listed = new Set((inbox.unread ?? []).map((one) => one.threadId));
+
+      if (first?.unread !== undefined)
+        yield* client.WarmThread({ threadId: first.id, read: first.unread });
+
+      if (second !== undefined)
+        yield* client.ResolveThread({ threadId: second.id, resolved: true });
+
+      const after = (yield* workers(project.id)).filter(({ id }) =>
+        done.some((thread) => thread.id === id),
+      );
+
       const checks = {
+        unread: done.length === 2 && done.every((one) => isUnread(one) && listed.has(one.id)),
+        read: after.length === 2 && !after.some(isUnread),
         together: most >= 3,
         failed: ending("CRASH one", "WaitingOnYou"),
         others:

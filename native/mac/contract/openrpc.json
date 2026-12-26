@@ -7774,6 +7774,9 @@
                   "later": {
                     "type": "boolean"
                   },
+                  "unread": {
+                    "type": "boolean"
+                  },
                   "dismissed": {
                     "type": "object",
                     "properties": {
@@ -8478,6 +8481,9 @@
                         ]
                       },
                       "later": {
+                        "type": "boolean"
+                      },
+                      "unread": {
                         "type": "boolean"
                       },
                       "dismissed": {
@@ -18672,6 +18678,9 @@
                   "repository": {
                     "type": "string"
                   },
+                  "change": {
+                    "type": "string"
+                  },
                   "commit": {
                     "anyOf": [
                       {
@@ -19448,6 +19457,9 @@
                     "type": "string"
                   },
                   "repository": {
+                    "type": "string"
+                  },
+                  "change": {
                     "type": "string"
                   },
                   "commit": {
@@ -20251,6 +20263,9 @@
                   "repository": {
                     "type": "string"
                   },
+                  "change": {
+                    "type": "string"
+                  },
                   "commit": {
                     "anyOf": [
                       {
@@ -20998,6 +21013,9 @@
                   "repository": {
                     "type": "string"
                   },
+                  "change": {
+                    "type": "string"
+                  },
                   "commit": {
                     "anyOf": [
                       {
@@ -21731,6 +21749,9 @@
                     "type": "string"
                   },
                   "repository": {
+                    "type": "string"
+                  },
+                  "change": {
                     "type": "string"
                   },
                   "commit": {

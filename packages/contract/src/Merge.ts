@@ -1,7 +1,15 @@
 import * as Schema from "effect/Schema";
 import { ThreadId } from "./Ids.ts";
 import { PRINCIPLES_FILES } from "./Principles.ts";
-import { Author } from "./Thread.ts";
+import {
+  Author,
+  changeKey,
+  changesOf,
+  earlierOf,
+  sameRepo,
+  type ThreadChange,
+  type ThreadSummary,
+} from "./Thread.ts";
 
 /**
  * How finished changes get into the default branch. A project has a merge rule: ask a
@@ -197,6 +205,8 @@ export const MergeRecord = Schema.Struct({
   threadId: ThreadId,
   title: Schema.String,
   repository: Schema.String,
+  /** Which change of the thread it was (`changeKey`). Missing in older records. */
+  change: Schema.optionalKey(Schema.String),
   /** The commit on the default branch; null when the host did not say. */
   commit: Schema.NullOr(Schema.String),
   allowed: MergeAllowed,
@@ -216,6 +226,39 @@ export type MergeRecord = typeof MergeRecord.Type;
 /** A merge that broke the default branch, and nothing fixed it yet: merges with no person wait. */
 export const isBroken = (record: Pick<MergeRecord, "after" | "dismissed">) =>
   record.after === "failed" && !record.dismissed;
+
+/** The merge of one change of a thread, while Farstep still has its record. */
+export const recordOf = (
+  records: ReadonlyArray<MergeRecord>,
+  thread: ThreadSummary,
+  change: ThreadChange,
+) => {
+  if (change.state !== "merged") return undefined;
+
+  // An older record does not name its change, so it counts only when there is one to choose from.
+  const alone =
+    [...changesOf(thread), ...earlierOf(thread)].filter(
+      (one) => one.state === "merged" && sameRepo(one.repository, change.repository),
+    ).length === 1;
+
+  return records.find(
+    (record) =>
+      record.threadId === thread.id &&
+      sameRepo(record.repository, change.repository) &&
+      (record.change === undefined ? alone : record.change === changeKey(change)),
+  );
+};
+
+const AFTER: Record<MergeRecord["after"], string> = {
+  pending: ", checks run",
+  passed: ", checks passed",
+  failed: ", checks failed",
+  unknown: "",
+};
+
+/** Who or what allowed a merge, and what the checks of the default branch said after it. */
+export const recordLabel = ({ after, allowed }: Pick<MergeRecord, "after" | "allowed">) =>
+  `${allowedLabel(allowed)}${AFTER[after]}`;
 
 export const Merges = Schema.Struct({
   rules: MergeRules,

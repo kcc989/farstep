@@ -4,7 +4,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::ask;
 use super::look::project_icon;
-use super::parts::{button, icon, icon_button, label, segmented};
+use super::parts::{button, icon, icon_button, label, segmented, unread_dot};
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
 use crate::beside::{go, on_side, open_changes, open_thread};
@@ -235,7 +235,7 @@ fn headline(s: &State, p: &Palette, title: &str, project: Option<&Project>, gene
 /// The words of an item: its title and place, what it asks, and its change.
 fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>, opened: bool) -> El {
     let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
-    let head = head(s, p, item, project, item.at.0);
+    let head = head(s, p, item, project, item.at.0).children((item.unread == Some(true)).then(|| unread_dot(p)));
     let ask = item.ask.as_ref();
     // All of a question shows when it can be answered here.
     let lines = if ask.is_some_and(|ask| ask.whole) { usize::MAX } else { 3 };
@@ -467,7 +467,7 @@ fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(3.0)
-        .child(headline(s, p, &one.title, project, false, one.at.0))
+        .child(headline(s, p, &one.title, project, false, one.at.0).child(unread_dot(p)))
         .children(one.text.as_ref().map(|words| text(words, p.ink2.c()).max_lines(3)))
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())));
     let main = row().w_full().gap(14.0).items_start().child(place_mark(p, project)).child(words);

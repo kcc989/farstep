@@ -331,10 +331,8 @@ pub struct State {
     /// The Threads panel's search box and filter.
     pub thread_query: rune::TextEdit,
     pub thread_filter: Filter,
-    /// The threads at rest are on show. `None` until the person folds or opens them.
-    pub idle_open: Option<bool>,
-    /// The same for the threads that wait for their reminder.
-    pub aside_open: Option<bool>,
+    /// The groups of threads that the person folded (false) or opened, by the key of the fold.
+    pub thread_folds: HashMap<&'static str, bool>,
     /// Light, dark or the system's choice.
     pub appearance: Appearance,
     /// The owner token is on show (and can be edited) in Connection details.
@@ -670,8 +668,7 @@ impl Default for State {
             open_steps: HashSet::new(),
             thread_query: rune::TextEdit::default(),
             thread_filter: Filter::Open,
-            idle_open: None,
-            aside_open: None,
+            thread_folds: HashMap::new(),
             appearance: Appearance::System,
             show_token: false,
             token_edit: rune::TextEdit::default(),
@@ -1031,8 +1028,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.data.threads.clear();
         s.thread_query = rune::TextEdit::default();
         s.thread_filter = Filter::Open;
-        s.idle_open = None;
-        s.aside_open = None;
+        s.thread_folds.clear();
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();

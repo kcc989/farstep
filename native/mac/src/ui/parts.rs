@@ -163,6 +163,16 @@ pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
         .children(time)
 }
 
+/// `.unread-dot`: gray is to read, blue is to do.
+pub fn dot(fill: Color) -> El {
+    el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill)
+}
+
+/// An answer that nobody has read yet (`unreadDot`).
+pub fn unread_dot(p: &Palette) -> El {
+    dot(p.ink3.c()).help("Unread")
+}
+
 /// The state glyph every view uses (`stateGlyph` in Icons.ts), 15px.
 pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) -> El {
     if sign_in {
