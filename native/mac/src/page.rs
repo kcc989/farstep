@@ -150,6 +150,8 @@ pub struct Frame {
     /// What failed in the page's own code. The text comes from the page.
     pub fault: Option<String>,
     pub asked: Asked,
+    /// Esc was pressed in the page. The page can say so by itself: it may only end full screen.
+    escaped: bool,
     /// The comments and the edit, when the page is a document.
     pub document: Pane,
     sender: Sender<News>,
@@ -259,6 +261,11 @@ fn fault_of(message: &Value) -> Option<String> {
     let fault = message.get("fault").filter(|_| message.get("farstep") == Some(&json!(1)))?;
     let text = fault.get("text")?.as_str()?;
     (fault.get("kind")?.as_str()? == "script").then(|| text.chars().take(FAULT_LIMIT).collect())
+}
+
+/// The page has the focus and passes Esc on (`EscapeMessage`).
+fn is_escape(message: &Value) -> bool {
+    message.get("farstep") == Some(&json!(1)) && message.get("key") == Some(&json!("Escape"))
 }
 
 /// What the agent is told of the fault, in the words of the web app.
@@ -418,6 +425,7 @@ impl Frame {
             work: Work::default(),
             fault: None,
             asked: Asked::No,
+            escaped: false,
             document: Pane::default(),
             sender,
             inbox,
@@ -479,6 +487,7 @@ impl Frame {
                     }
                     Some(Err((id, failure))) => self.post(&refusal(&id, &failure)),
                     None => {
+                        self.escaped |= is_escape(&message);
                         if let Some(fault) = fault_of(&message).filter(|_| self.fault.is_none()) {
                             self.fault = Some(fault);
                             changed = true;
@@ -770,7 +779,9 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     }
     let changed = frame.read();
     frame.mount(tx);
-    changed
+    let leaves = std::mem::take(&mut frame.escaped) && s.page.full;
+    s.page.full &= !leaves;
+    changed || leaves
 }
 
 /// How many comments on documents the agents of the chat answered (`dataChanges`).

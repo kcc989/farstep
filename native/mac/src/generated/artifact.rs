@@ -287,6 +287,10 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
   window.addEventListener("securitypolicyviolation", (event) =>
     tell("load", "The page policy stopped " + (event.blockedURI || "a request") + " (" + event.effectiveDirective + ")"));
 })();`;
+  var ESCAPE_REPORT = `window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]")) return;
+  setTimeout(() => event.defaultPrevented || window.parent.postMessage({ farstep: 1, key: "Escape" }, "*"));
+});`;
   var ARTIFACT_CSP = [
     "default-src 'none'",
     "script-src 'unsafe-inline' 'unsafe-eval' https:",
@@ -317,9 +321,9 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
   var sandboxDocument = (html, theme = null) => {
     const bridge = usesArtifactBridge(html);
     const styled = usesArtifactStyle(html);
-    const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}`;
+    const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}<script>${ESCAPE_REPORT}`;
     const report = linesOf(faultReport(0));
-    return `${head}<script>${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
+    return `${head}${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
   };
 
   // scripts/native/artifact-host.ts
@@ -333,7 +337,7 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
     window.addEventListener("message", (event) => {
       if (event.source !== frame.contentWindow || event.data?.farstep !== 1)
         return;
-      if (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script")
+      if (event.data.key === "Escape" || (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script"))
         window.ipc.postMessage(JSON.stringify(event.data));
     });
     document.body.appendChild(frame);

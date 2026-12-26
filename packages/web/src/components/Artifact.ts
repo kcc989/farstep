@@ -42,6 +42,8 @@ const Message = UiSchema.TaggedEnum({
   Copied: {},
   ClickedClose: {},
   ClickedFull: {},
+  /** Esc was pressed in the page, which has the focus. */
+  Escaped: {},
   /** Show the page as a tab in the project's side panel, or take the tab away. */
   ClickedTab: { on: Schema.Boolean, title: Schema.String, document: Schema.Boolean },
   ChangedTab: {},
@@ -239,6 +241,7 @@ const eventMessage = (event: BridgeEvent) =>
     Question: ({ question }) => Message.Asked({ question }),
     Allowed: ({ server, tool }) => Message.Allowed({ name: nameOf({ server, tool }) }),
     Failed: ({ text }) => Message.Failed({ text }),
+    Escaped: () => Message.Escaped(),
   });
 
 const FAULT_TEXT = {
@@ -449,6 +452,7 @@ export const ArtifactPanel = Html.component({
       SentFix: ($, { sent }) => $.evolve({ asked: sent ? "sent" : "failed" }),
       ClickedClose: ($) => $.emit(Events.Closed()),
       ClickedFull: ($) => $.emit(Events.ToggledFull()),
+      Escaped: ($) => ($.props.full === true ? $.emit(Events.ToggledFull()) : $.model),
       ClickedTab: ($, { on, title, document }) =>
         $.evolve({ tabFailed: false }).run(
           SetArtifactTab.make({

@@ -33,8 +33,11 @@ const start = async () => {
   window.addEventListener("message", (event) => {
     if (event.source !== frame.contentWindow || event.data?.farstep !== 1) return;
 
-    // A file that did not load can be the reader's own network or ad filter.
-    if (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script")
+    // Each page tells of Esc. A file that did not load can be the reader's own network or ad filter.
+    if (
+      event.data.key === "Escape" ||
+      (event.data.fault === undefined ? bridge : event.data.fault?.kind === "script")
+    )
       // oxlint-disable-next-line unicorn/require-post-message-target-origin -- the app, not a window
       window.ipc.postMessage(JSON.stringify(event.data));
   });

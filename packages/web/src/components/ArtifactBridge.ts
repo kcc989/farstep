@@ -45,6 +45,8 @@ export const BridgeEvent = UiSchema.TaggedEnum({
   Allowed: { server: Schema.String, tool: Schema.String },
   /** The page's own code failed. The text comes from the page. */
   Failed: { text: Schema.String },
+  /** Esc was pressed in the page. The page can say so by itself: it may only end full screen. */
+  Escaped: {},
 });
 
 export type BridgeEvent = typeof BridgeEvent.Type;
@@ -60,6 +62,11 @@ const PageMessage = Schema.Struct({
 const FaultMessage = Schema.Struct({
   farstep: Schema.Literal(1),
   fault: Schema.Struct({ kind: Schema.String, text: Schema.String }),
+});
+
+const EscapeMessage = Schema.Struct({
+  farstep: Schema.Literal(1),
+  key: Schema.Literal("Escape"),
 });
 
 const KeyParams = Schema.Struct({ key: Schema.String });
@@ -385,11 +392,14 @@ export const ArtifactBridge = Mount.makeStream(
           });
 
         const faults = Schema.decodeUnknownOption(FaultMessage);
+        const escapes = Schema.is(EscapeMessage);
 
         yield* Stream.fromEventListener<MessageEvent>(window, "message").pipe(
           Stream.filter((event) => event.source === frame.contentWindow),
           Stream.runForEach((event) =>
             Effect.sync(() => {
+              if (escapes(event.data)) Queue.offerUnsafe(queue, BridgeEvent.Escaped());
+
               const found = Option.getOrNull(faults(event.data));
 
               // A file that did not load can be the reader's own network or ad filter.
