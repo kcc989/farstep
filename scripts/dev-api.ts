@@ -2801,7 +2801,7 @@ unreadThread(
   "thr_fonts",
   "Compare two ways to load fonts",
   52,
-  "Keep the fonts on your own server. It saves one connection, and the first page shows its text 200 ms sooner.",
+  "Keep the fonts on your own server.\n\n- It saves one connection.\n- The first page shows its text 200 ms sooner.\n\nI changed nothing yet.",
 );
 
 /** A thread with two merged pull requests. It closed by itself before anyone read its answer. */
