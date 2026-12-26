@@ -1,9 +1,10 @@
 import { CheckSummary } from "./Checks.ts";
+import { MergeAllowed, type QueuedMerge } from "./Merge.ts";
 import { Review } from "./ReviewAgent.ts";
 import { type ThreadChange, ThreadSummary } from "./Thread.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { changeStatus } from "./ChangeStatus.ts";
+import { changeStatus, chipStatus } from "./ChangeStatus.ts";
 
 const threadWith = (url: string | null, checks: ThreadChange["checks"] | null = null) =>
   Schema.decodeUnknownSync(ThreadSummary)({
@@ -88,4 +89,27 @@ it("says ready to merge only when the checks passed and no serious problem is op
   expect(says(stored, checks("success"), [review("low", "running")], 2)).toBe("In review");
   expect(says(stored, checks("failure"), [], 2)).toBe("Checks failed");
   expect(says(stored, checks("none"), [], 2)).toBe("Ready for review");
+});
+
+it("says over the message box that a change merges, whatever its checks and reviews say", () => {
+  const thread = threadWith(null);
+
+  const queued = (state: QueuedMerge["state"]): QueuedMerge => ({
+    id: "t:notes",
+    threadId: thread.id,
+    title: "t",
+    repository: "notes",
+    state,
+    note: "Merges when its checks pass",
+    allowed: MergeAllowed.cases.Rule.make({}),
+    at: 1,
+  });
+
+  const chip = (queue: ReadonlyArray<QueuedMerge>, state: string) =>
+    chipStatus(thread, checks(state), [], queue, 2)?.text;
+
+  expect(chip([queued("merging")], "failure")).toBe("Merging");
+  expect(chip([queued("waiting")], "success")).toBe("Waiting to merge");
+  expect(chip([], "failure")).toBe("Checks failed");
+  expect(chip([], "success")).toBeUndefined();
 });

@@ -798,10 +798,19 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
             </div>
           </div>
           <div slot="dock" class="pr-chips">
-            <span class="pr-chip pr-chip-open" data-unless="merged">
+            <button
+              class="pr-chip pr-chip-open"
+              type="button"
+              title="Show the pull request"
+              data-unless="merged"
+              data-part="pulls"
+            >
               <Icon name="pullRequest" size={15} />
               <span>#48</span>
-            </span>
+              <span class="pr-chip-status" data-if="testing" hidden>
+                In review
+              </span>
+            </button>
             <span class="pr-chip" data-if="merged" hidden>
               <Icon name="pullRequest" size={15} />
               <span>#48</span>
@@ -812,21 +821,6 @@ const logos = ["claude", "claude", "chatgpt", "antigravity", "openrouter"] as co
                 Merge
               </button>
             </span>
-            <button class="pr-chip" type="button" data-if="testing" data-part="verifier" hidden>
-              <Working />
-              <span>Verifier is testing this change</span>
-            </button>
-            <button
-              class="pr-chip review-result"
-              type="button"
-              title="Show what the reviews found"
-              data-if="verified"
-              data-part="pulls"
-            >
-              <Icon name="ready" size={15} />
-              <span>Verifier</span>
-              <span class="pr-chip-status">{scenarios.length} passed</span>
-            </button>
           </div>
           <div slot="parts" class="thread-main thread-pulls" data-if="pulls" hidden>
             <div class="pulls-column">

@@ -90,9 +90,9 @@ const FLOWS = {
     data: { FARSTEP_DEV_MERGE: "asked" },
   },
   // A change stored in Farstep merges from the thread beside the chat, when its review passes.
-  "merge-beside": { scene: "chat", shows: "Merges when its review passes", size: "1440x1000" },
+  "merge-beside": { scene: "chat", shows: "Waiting to merge", size: "1440x1000" },
   // The menu beside that button has the merge that does not wait for the review.
-  "merge-now": { scene: "chat", shows: "Waits for its place", size: "1440x1000" },
+  "merge-now": { scene: "chat", shows: "Waiting to merge", size: "1440x1000" },
   "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
@@ -128,13 +128,13 @@ const FLOWS = {
   "second-card": { scene: "chat", shows: "Change #5 · field-notes", size: "1440x1000" },
   "second-changes": { scene: "chat", shows: "Change #5 · field-notes", size: "1440x1000" },
   reviews: { scene: "finding-open", shows: "Farstep" },
-  // The chip of a review that runs opens the reviewer's thread.
+  // The tab Reviews shows a problem first. Its list leads to the review that runs.
   "running-review": {
     scene: "chat",
     shows: "I read the change now.",
     size: "1440x1000",
   },
-  // The tab Chat leads back to the thread, whose chip with the result shows again beside the chat.
+  // The tab Chat leads back to the thread, whose chip shows again beside the chat.
   // From one reviewer to the next, and to the diff: the bar and its tabs stay.
   "thread-tabs": { scene: "reviewer", shows: "Click a line to comment on it.", size: "1440x900" },
   // The bar of the side panel stays over a thread: a press on a tab gives the panel its place back.
@@ -148,7 +148,7 @@ const FLOWS = {
   "verifier-runs": { scene: "verifier", shows: "The first version exports each list." },
   // On a reviewer's page the same tab shows them, and the reviewer's own tab goes back to its chat.
   "pull-requests-chat": { scene: "verifier", shows: "This thread is read only.", size: "1440x900" },
-  // The chip with the result opens the tab with the change's card.
+  // The chip of the change opens the tab with the change's card.
   "review-result": { scene: "chat", shows: "Import a title with a comma", size: "1440x1000" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
   // From Home, with no project open.

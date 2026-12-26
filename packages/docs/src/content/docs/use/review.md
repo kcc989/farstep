@@ -23,13 +23,13 @@ With nothing to say, merge from the same pane. The button is there when the chan
 
 A review agent reads each new commit of a thread's change and lists what is wrong. It cannot change code. The ones that read are off at first. Ask for one in the project chat, such as "turn on the security review". There are three: **Code review**, **Slop** (code that does not need to be there) and **Security**. You can also describe one of your own, such as "review each change in packages/web for accessibility". **Project settings > General** lists the ones that are on, with a button to turn each one off. With one of them on, **Run a review** on a change's card starts it at once.
 
-While a review runs, a chip over the thread's message box says so. Press it to watch the review.
+While a review runs, the button of the change over the thread's message box says **In review**. To watch the review, open the agent's tab at the top of the thread.
 
 The thread of a review agent is read only: you see each step and the result. **Stop** ends the review, **Run again** checks the newest commit, and **Message the main thread** opens the thread that can change the work.
 
 Your agent starts a missing review itself and does not ask you to. With no review agent on, it does not wait for a review or ask you for one.
 
-When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, a chip over the message box says how the review ended. Press it to open the tab.
+When a review ends, its result is on the change's card, on the tab **Pull requests** of the thread. Each agent has one line there, with the commit that it checked. Press it to read all that the agent found. Serious findings and scenarios that failed are on show at once. Below the line are the agent's earlier runs on the same change. In the chat, the button of the change over the message box says so when a problem is open. Press it to open the tab.
 
 A thread that opened several pull requests shows all of them on that tab. The ones that were merged or closed before are at the end, each with its own runs.
 
@@ -109,7 +109,7 @@ The change merges at once when its checks passed, else as soon as they pass. It 
 
 Changes that merge by a rule or a grant, with no yes from you, go one at a time. Each is brought up to date and checked again first.
 
-If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
+If there is a conflict or a check fails, the thread fixes it and the change goes on. The button of the change over the message box says how the merge goes. Press it to see the change's card, which says what the merge waits for. Press **Take out of the queue** there to stop it.
 
 After **Merge now**, `/land` or a yes in a chat, the change does not wait for a review that still runs. To wait for it, say so: "merge it when the Verifier passes". If a review finds a serious problem before the merge, the thread fixes that first. When the change merges, a Verifier that still runs stops. An agent that reads the change goes on, and if it finds a serious problem, the project chat tells you. If the code changes substantially after your yes, Farstep asks you again and says what is different. If something stops the merge, the project chat tells you what it is.
 

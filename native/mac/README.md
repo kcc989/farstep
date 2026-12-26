@@ -207,8 +207,8 @@ Review agents: the card of a thread's change shows what they found, with Ask for
 Dismiss, and the scenarios that the verifier played (`--scene proof-open`; `src/reviews.rs`, `src/ui/reviews.rs`).
 While a review runs, Merge waits for it: `parity/flows/merge-beside.json` presses that button, and
 `merge-now.json` the menu beside it.
-`parity/flows/running-review.json` presses the chip of a review that runs, and
-`parity/flows/review-result.json` the chip that says how they ended.
+`parity/flows/running-review.json` goes to a review that runs, by the tab Reviews, and
+`parity/flows/review-result.json` the chip of the change, which opens its card.
 `parity/flows/reviews.json` (on `--scene finding-open`) is its scripted check; `--scene finding-open`,
 `--scene change` and `--scene reviewer` render it.
 

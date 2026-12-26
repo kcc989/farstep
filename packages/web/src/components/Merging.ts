@@ -255,7 +255,7 @@ export const MergeButton = Html.component({
     title: Schema.String,
     /** A review of the change runs: the merge waits for it, unless the person picks "Merge now". */
     reviewing: Schema.Boolean,
-    /** Over the message box, beside the chip of the change. */
+    /** Over the message box. The chip of the change beside it says how its merge goes. */
     chip: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
@@ -305,7 +305,10 @@ export const MergeButton = Html.component({
         state === "ReadyForReview" ||
         (state === "WaitingOnYou" && held.some((kept) => kept.threadId === threadId));
 
-      if (item === undefined && !isReady) return h.span.class("merge-none");
+      const chip = h.props.chip === true;
+      const canPress = chip ? item === undefined && isReady : item !== undefined || isReady;
+
+      if (!canPress && (!chip || model.error === null)) return h.span.class("merge-none");
 
       const busy = h.isRunning(QueueMerge) || h.isRunning(LandThread);
 
@@ -325,20 +328,22 @@ export const MergeButton = Html.component({
             ? act("verified", `${label} when verified`, AFTER_REVIEW_TITLE)
             : act("now", label, title, true);
 
-      return h.span.class(h.props.chip === true ? "merge-chip" : "merge-ready").children(
-        item === undefined
+      return h.span.class(chip ? "merge-chip" : "merge-ready").children(
+        item === undefined || chip
           ? null
           : h.span.class("change-base").attr("role", "status").children(item.note),
         // A change that merges already waits for no review.
-        reviewing && (item === undefined || item.state === "waiting")
-          ? h.span.class("merge-split").children(
-              main,
-              MergeNow(h, {
-                props: { label: `${label} now`, disabled: busy },
-                onEmit: { Picked: () => MergeMessage.Clicked({ what: "now" }) },
-              }),
-            )
-          : main,
+        !canPress
+          ? null
+          : reviewing && (item === undefined || item.state === "waiting")
+            ? h.span.class("merge-split").children(
+                main,
+                MergeNow(h, {
+                  props: { label: `${label} now`, disabled: busy },
+                  onEmit: { Picked: () => MergeMessage.Clicked({ what: "now" }) },
+                }),
+              )
+            : main,
         model.error === null
           ? null
           : h.span.class("save-notice bad").attr("role", "alert").children(model.error),

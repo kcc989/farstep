@@ -3,15 +3,14 @@
 
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
-use super::parts::{elevate, icon, label, spinner, step_link};
+use super::parts::{elevate, icon, label, spinner};
 use super::thread::show_pulls;
 use crate::app::State;
 use crate::beside::on_side;
 use crate::changes;
-use crate::generated::contract::{BackgroundTask, BackgroundTaskKind, CheckState, Entry, Review, ThreadState};
+use crate::generated::contract::{BackgroundTask, BackgroundTaskKind, Entry, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::reviews;
 use crate::tasks::{Progress, tasks_of};
 use crate::theme::sans;
 use crate::web::{duration, steps_summary};
@@ -95,124 +94,51 @@ fn jump(s: &State, p: &Palette) -> El {
         .on_press(move |_: &mut State, tx: &mut Tx| tx.scroll_to_bottom(transcript.clone()))
 }
 
-/// `.pr-chip`: the thread's pull request, or its change to a stored repository, always in view.
+/// `.pr-chip`: the thread's change, with one status. It opens the tab with all the rest: reviews,
+/// checks, the way out of the merge queue and the page on the Git host (`changeChip`).
 fn pr_chip(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
     let change = changes::main_of(thread)?;
-    let status = changes::word(thread, &change);
-    let style = sans(tokens::TYPE_CONTROL, 19.5, 500.0);
+    let all = changes::of(thread);
+    let open = changes::has_open(thread);
+    let status = if open {
+        let queue = s.data.merges.as_ref().map(|merges| merges.queue.as_slice()).unwrap_or_default();
+        changes::chip_status(thread, &s.data.change_checks, &s.data.reviews, queue, s.now)
+    } else {
+        Some(changes::ChipStatus { text: changes::word(thread, &change).to_owned(), danger: false, note: None })
+    };
+    let style = || sans(tokens::TYPE_CONTROL, 19.5, 500.0);
+    let words = |text: String, ink: rune::Color| label(text, style(), ink);
+    let kind = super::pulls::name(all.iter()).to_lowercase();
     let name = match (&change.url, change.number) {
-        (Some(url), _) => label(format!("#{}", changes::number(url)), style, p.ink.c()),
-        (None, Some(number)) => label(format!("#{}", number.0), style, p.ink.c()),
+        _ if all.len() > 1 => words(format!("{} {kind}", all.len()), p.ink.c()),
+        (Some(url), _) => words(format!("#{}", changes::number(url)), p.ink.c()),
+        (None, Some(number)) => words(format!("#{}", number.0), p.ink.c()),
         // A change from before Farstep gave numbers has its size for a name.
         (None, None) => row()
             .gap(4.0)
-            .child(label(format!("+{}", change.insertions.0), style, p.diff_add_ink.c()))
-            .child(label(format!("−{}", change.deletions.0), style, p.danger.c())),
+            .child(words(format!("+{}", change.insertions.0), p.diff_add_ink.c()))
+            .child(words(format!("−{}", change.deletions.0), p.danger.c())),
     };
-    // A pull request has its checks on its host, one press away.
-    let checks = changes::checks_of(&s.data.change_checks, &change).filter(|_| change.url.is_none());
-    let word = if status == "Open" { checks.and_then(|found| changes::checks_word(found.state)) } else { Some(status) };
-    let failed: Vec<&str> = checks
-        .iter()
-        .flat_map(|found| &found.checks)
-        .filter(|check| check.state == CheckState::Failure)
-        .map(|check| check.name.as_str())
-        .collect();
-    let help = if failed.is_empty() {
-        "Review changes".to_owned()
-    } else {
-        format!("Failed: {}. Review changes", failed.join(", "))
-    };
-    let ink = if status == "Merged" || status == "Closed" { p.ink3.c() } else { p.primary.c() };
-    let chip = row()
-        .h(36.0)
-        .px(14.0)
-        .gap(7.0)
-        .items_center()
-        .radius(tokens::RADIUS_PILL)
-        .fill(p.raised.c())
-        .child(icon(&icons::PULL_REQUEST_W2, 15.0, ink))
-        .child(name)
-        .children(word.map(|word| label(word, style, if word == "Checks failed" { p.danger.c() } else { p.ink3.c() })));
-    let chip = elevate(chip, p.lift).key(s.at("pr-chip"));
-    Some(match change.url {
-        Some(url) => {
-            chip.hover_fill(p.sunken.c()).help("View on GitHub").on_press(move |_: &mut State, tx: &mut Tx| {
-                let _ = tx.open_url_redacted(&url);
-            })
-        }
-        None => {
-            let first = crate::review::repositories(thread).into_iter().next();
-            chip.hover_fill(p.sunken.c())
-                .help(&help)
-                .on_press(move |s: &mut State| crate::review::open(s, crate::review::Place::of(first.clone())))
-        }
-    })
-}
-
-/// `.review-result`: how the reviews ended, the worst first. It opens the tab that has them.
-fn result_chip(s: &State, p: &Palette) -> Option<El> {
-    let thread = s.data.thread.as_ref().filter(|thread| changes::has_open(thread))?;
-    let result = reviews::worst_result(thread, &s.data.reviews, s.now)?;
+    let help = status.as_ref().and_then(|status| status.note.clone()).unwrap_or_else(|| format!("Show the {kind}"));
     let right = s.right;
-    let style = || sans(tokens::TYPE_CONTROL, 19.5, 500.0);
-    let glyph = if result.good { &icons::READY_W2 } else { &icons::INFO_W2 };
     let chip = row()
         .h(36.0)
-        .max_w_full()
-        .min_w(0.0)
         .px(14.0)
         .gap(7.0)
         .items_center()
         .radius(tokens::RADIUS_PILL)
         .fill(p.raised.c())
         .hover_fill(p.sunken.c())
-        .child(icon(glyph, 15.0, p.ink3.c()))
-        .child(label(result.name, style(), p.ink.c()).shrink().min_w(0.0).truncate())
-        .child(label(result.label, style(), p.ink3.c()).shrink().min_w(0.0).truncate())
-        .children((result.more > 0).then(|| label(format!("+{}", result.more), style(), p.ink3.c())));
+        .child(icon(&icons::PULL_REQUEST_W2, 15.0, if open { p.primary.c() } else { p.ink3.c() }))
+        .child(name)
+        .children(status.map(|status| words(status.text, if status.danger { p.danger.c() } else { p.ink3.c() })));
     Some(
         elevate(chip, p.lift)
-            .key(s.at("review-result"))
-            .help("Show what the reviews found")
+            .key(s.at("pr-chip"))
+            .help(&help)
             .on_press(move |s: &mut State| on_side(s, right, show_pulls)),
     )
-}
-
-/// `.review-chip`: each review that runs, and the way to the setting that turned it on
-/// (`ReviewChips`).
-fn review_chips(s: &State, p: &Palette) -> Vec<El> {
-    let Some(thread) = s.data.thread.as_ref().filter(|thread| changes::has_open(thread)) else { return Vec::new() };
-    let chip = |review: &Review| {
-        let watch = row()
-            .h_full()
-            .px(14.0)
-            .gap(7.0)
-            .items_center()
-            .shrink()
-            .min_w(0.0)
-            .child(spinner(13.0, p, p.ink.c()))
-            .child(
-                label(reviews::running_text(review), sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c())
-                    .shrink()
-                    .min_w(0.0)
-                    .truncate(),
-            )
-            .key(s.at(&format!("review-chip-{}", review.id)))
-            .help("Watch the review");
-        let chip = row()
-            .h(36.0)
-            .max_w_full()
-            .min_w(0.0)
-            .items_center()
-            .radius(tokens::RADIUS_PILL)
-            .fill(p.raised.c())
-            .hover_fill(p.sunken.c())
-            .child(step_link(watch, s, &thread.project_id, &review.reviewer_id));
-        elevate(chip, p.lift)
-    };
-    s.data.reviews.iter().filter(|review| reviews::is_running(review, s.now)).map(chip).collect()
 }
 
 /// What the agent left running, or nothing.
@@ -306,13 +232,7 @@ fn chips(s: &State, p: &Palette) -> Option<El> {
     // The review pane has a Merge of its own.
     let thread = s.data.thread.as_ref().filter(|thread| s.review.is_none() && changes::has_open(thread));
     let merge = thread.and_then(|thread| super::merging::merge_chip(s, p, thread));
-    Some(
-        line.children(background)
-            .children(chip)
-            .children(merge)
-            .children(result_chip(s, p))
-            .children(review_chips(s, p)),
-    )
+    Some(line.children(background).children(chip).children(merge))
 }
 
 /// `.dock-status`: the task the agent does now, and the pull request. The chip and the arrow

@@ -262,24 +262,21 @@ pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary, on: Actions)
     )
 }
 
-/// `.merge-chip`: Merge over the message box, for a thread beside a chat.
+/// `.merge-chip`: Merge over the message box, while a person can press it. The chip of the change
+/// beside it says how the merge goes, and the tab Pull requests has the way out of the queue.
 pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let (note, act) = merge_parts(s, p, thread, s.at("merge-chip"), tokens::RADIUS_PILL)?;
-    let says = |text: &str, ink: rune::Color| {
-        let words = label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), ink).shrink().min_w(0.0).truncate();
+    let queued = s.data.merges.as_ref()?.queue.iter().any(|entry| entry.thread_id == thread.id);
+    let parts = if queued { None } else { merge_parts(s, p, thread, s.at("merge-chip"), tokens::RADIUS_PILL) };
+    let failed = s.merging.notice.as_ref().map(|text| {
+        let words = label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.danger.c()).shrink().min_w(0.0).truncate();
         let pill = row().h(36.0).px(14.0).min_w(0.0).shrink().items_center().radius(tokens::RADIUS_PILL);
         elevate(pill.fill(p.raised.c()).child(words), p.lift)
-    };
-    Some(
-        row()
-            .min_w(0.0)
-            .shrink()
-            .gap(8.0)
-            .items_center()
-            .children(note.map(|note| says(&note, p.ink2.c())))
-            .child(elevate(act, p.lift))
-            .children(s.merging.notice.as_ref().map(|text| says(text, p.danger.c()))),
-    )
+    });
+    if parts.is_none() && failed.is_none() {
+        return None;
+    }
+    let act = parts.map(|(_, act)| elevate(act, p.lift));
+    Some(row().min_w(0.0).shrink().gap(8.0).items_center().children(act).children(failed))
 }
 
 /// What allowed a merge (`allowedLabel`).

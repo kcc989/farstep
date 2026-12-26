@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use crate::generated::contract::{
-    ChangeRequestState, CheckState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, Review, ThreadChange,
-    ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
+    ChangeRequestState, CheckState, CheckSummary, InboxChange, InboxChangeTone, Merges, Num, QueuedMerge,
+    QueuedMergeState, Review, ThreadChange, ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
 };
 use crate::thread_menu::is_aside;
 
@@ -123,16 +123,6 @@ pub fn checks_result(states: &[CheckState]) -> (CheckState, String) {
     }
 }
 
-/// What the checks of one change say (`checksWord`).
-pub fn checks_word(state: Checks) -> Option<&'static str> {
-    match state {
-        Checks::Pending => Some("Checks running"),
-        Checks::Success => Some("Checks passed"),
-        Checks::Failure => Some("Checks failed"),
-        _ => None,
-    }
-}
-
 /// Finished, and a person says what happens to the change: it is not in the merge queue yet
 /// (`isForReview`).
 pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
@@ -200,6 +190,41 @@ fn status_of(
     }
     let passed = states.iter().all(|state| *state == Some(Checks::Success));
     Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Some(InboxChangeTone::Signal)))
+}
+
+/// The one status of a thread's open change over the message box.
+pub struct ChipStatus {
+    pub text: String,
+    pub danger: bool,
+    pub note: Option<String>,
+}
+
+/// How its merge goes, else a problem or what still runs (`chipStatus`). `None`: nothing to say,
+/// because the Merge button beside it says that it is ready.
+pub fn chip_status(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    queue: &[QueuedMerge],
+    now: f64,
+) -> Option<ChipStatus> {
+    let calm = |text: &str, note| Some(ChipStatus { text: text.to_owned(), danger: false, note });
+    if let Some(queued) = queue.iter().find(|item| item.thread_id == thread.id) {
+        let text = match queued.state {
+            QueuedMergeState::Merging => "Merging",
+            QueuedMergeState::Fixing => "Fixing before merge",
+            QueuedMergeState::Waiting => "Waiting to merge",
+        };
+        return calm(text, Some(queued.note.clone()));
+    }
+    if thread.state == ThreadState::Landing {
+        return calm("Merging", None);
+    }
+    // A problem counts also while the thread works on it or waits for a person.
+    let at_rest = ThreadSummary { state: ThreadState::ReadyForReview, ..thread.clone() };
+    let (text, tone) = status_of(&at_rest, checks, reviews, now)?;
+    let danger = tone == Some(InboxChangeTone::Danger);
+    (tone != Some(InboxChangeTone::Signal)).then_some(ChipStatus { text, danger, note: None })
 }
 
 /// The open changes of a thread in one line (`openChangeOf`).
