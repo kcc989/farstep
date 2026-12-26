@@ -183,13 +183,20 @@ const waitFor = async (address: string) => {
   throw new Error(`${address} does not answer.`);
 };
 
+/** What `patient` reads of a step. The rest of it is for the app. */
+interface Step {
+  /** The element that it presses. */
+  readonly key?: string;
+  readonly wait_s?: number;
+}
+
 /**
  * The script of a flow, where each step waits until its element is there. The window has a clock
  * of its own, which runs faster than the one of the sample server: without the wait, a step can
  * come before the answer that it needs.
  */
 const patient = (name: string) => {
-  const steps: ReadonlyArray<Readonly<Record<string, unknown>>> = JSON.parse(
+  const steps: ReadonlyArray<Step> = JSON.parse(
     readFileSync(`native/mac/parity/flows/${name}.json`, "utf8"),
   );
 
