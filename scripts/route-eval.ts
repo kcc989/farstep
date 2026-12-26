@@ -23,6 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Memory from "../packages/server/src/lib/Memory.ts";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
 import {
@@ -70,6 +71,7 @@ const systemOf = (
   kind: "orchestrator" | "worker",
   threads: ReadonlyArray<ThreadFixture>,
   timeZone: string | null,
+  memory: string | undefined,
 ) =>
   Prompts.render(
     Prompts.sections({ kind, model, workspace: kind === "worker", now: new Date(), timeZone }, [
@@ -78,6 +80,12 @@ const systemOf = (
         text: `# Your role\n${kind === "orchestrator" ? ORCHESTRATOR_ROLE : WORKER_ROLE}`,
       },
       { key: "project", text: PROJECT },
+      ...(memory === undefined
+        ? []
+        : [
+            { key: "memory", text: Memory.MEMORY_GUIDE },
+            { key: "memory-project", text: Memory.renderIndex("Project memory", memory) },
+          ]),
       {
         key: "threads",
         text: `# ${kind === "orchestrator" ? "Worker threads" : "Other threads"}\n${listOf(threads)}`,
@@ -114,13 +122,14 @@ const promptOf = (testCase: Case): Prompt => {
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
-      system: systemOf("orchestrator", all, zone),
+      system: systemOf("orchestrator", all, zone, testCase.memory),
       turns: [...(testCase.history ?? []), { role: "user", text }],
       caller: {
         kind: "orchestrator",
         words: from === undefined ? testCase.message : "",
         waiting: testCase.waiting,
         busy: testCase.busy,
+        answers: testCase.answers,
         threads: testCase.threads,
         merges,
       },
@@ -130,7 +139,7 @@ const promptOf = (testCase: Case): Prompt => {
   const others = all.filter((thread) => thread.id !== testCase.self);
 
   return {
-    system: systemOf("worker", others, zone),
+    system: systemOf("worker", others, zone, testCase.memory),
     caller: {
       kind: "worker",
       words: "",
@@ -138,6 +147,7 @@ const promptOf = (testCase: Case): Prompt => {
       self: testCase.self,
       threads: testCase.threads,
       merges,
+      answers: testCase.answers,
     },
     turns: [
       ...(testCase.history ?? []),
