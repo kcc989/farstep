@@ -42,6 +42,7 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | merge          | What the owner allows, limits or holds back about merges in words ([merge-eval.md](merge-eval.md)) |
 | habit          | The project chat treats its owner well (below)                                                     |
 | worker-habit   | The same for a worker, in its report and its questions                                             |
+| worker-steer   | A worker answers its owner before it goes on, and does not call a wait "blocked" (below)           |
 
 The report has a column for each question:
 
@@ -123,7 +124,25 @@ Reading the replies showed faults of seven cases themselves, which are corrected
 question that the chat passed on to the thread, which is right. Now that thread is busy (`busy`), so the
 chat must answer.
 
+These runs are from before the worker prompt got its rules on questions and waits (PR 344).
+
 The chats in both files are short, so a pass does not show that a long chat keeps these rules.
+
+## An agent that its owner need not push
+
+The cases in `scripts/route-eval/steering.ts` are about a worker in the middle of long work. `waits` in
+a case says what goes on by itself: checks, or a command in the background. Such a turn may end with no
+report. `first` in `habit` is what the owner must read before the first tool call.
+
+- The owner asks how it goes: the answer comes first, from what is known, also when that is "no
+  result yet".
+- Only a wait is left: the turn ends with no report and no question, because "blocked" calls the owner
+  for nothing. Finished work still gets its report.
+
+Results of 2026-12-26 with Sonnet 5.6: 18 of 18, 6 cases with 3 runs each, $0.09. In a run before that,
+one of 6 failed because the eval's `ci_wait` gave an error, and the case now has an answer for it.
+That a message gets to the agent while a command runs is no choice of a model:
+[agent-check.md](agent-check.md) tests it with the real Claude Code.
 
 ## Where a turn ends
 

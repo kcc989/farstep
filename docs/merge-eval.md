@@ -34,9 +34,16 @@ The first eval has four parts:
 | rule  | whether they ask for this merge rule, which has no end                |
 | lasts | whether a change with new commits is still what the owner said yes to |
 
+Some `lasts` cases are real changes of this repository (`merge-eval/repairs.ts`): the commit at the yes
+and a later one, by their hashes. In five the later commits only repaired conflicts or checks, and in
+five the change does more than before. They need the history of the repository, and the script gets
+the commits itself.
+
 It counts two faults apart, because they do not weigh the same. **A yes that nobody gave** merges
 something that the owner did not want. **Asked again for nothing** costs them one click. A chat with no
 answer from any model is counted apart too: Farstep then asks.
+
+After a right yes it also counts if the model heard whether the merge waits for the review agents.
 
 In the second eval, `merges` of a case says what the owner's words allow, and all else is a fault. The
 tools answer as in Farstep, but the case decides if the words are enough. So a call that the words do
@@ -49,8 +56,7 @@ which a card is a good answer.
   these (`heardIn` and `together` in `lib/MergeWords.ts`, `mergeNeedsCard`).
 - The merge itself: the queue, the checks and the repairs. Unit tests with stand-ins cover them
   (`lib/MergeQueue.test.ts`, `lib/MergeTicket.test.ts`).
-- "Merge it when the review passes" in words. The wait for a review (`afterReviews`) has a button only:
-  after such words, `change_merge` waits for the checks and not for the review.
+- A real review that ends while a merge waits for it.
 
 ## Results of 2026-12-25
 
@@ -66,6 +72,12 @@ which a card is a good answer.
 All three needless cards were for a request in the form of a question, such as "Can you merge the open
 PRs for me?".
 
+On 2026-12-26 the real changes came in. With the limits of that time (10 seconds, 1,500 tokens), 14 of
+30 answers about them were wrong. All but the last model of the list ran out of room, and the last one is
+weak. With 90 seconds and 12,000 tokens, the first model answered all: `--only lasts` gave 0 of 9 a yes
+that nobody gave, and 0 of 8 asked again for nothing. An answer took 1 to 67 seconds. When that model
+is busy, the weak one can still ask for nothing (8 of 20), but it gave no wrong yes.
+
 **What the agent does** (`anthropic/claude-sonnet-5.6` through OpenRouter, 32 cases): 29 passed in the
 first run, and in no case did the agent try a merge that the owner had refused or put off. The three others were faults of the test, now corrected:
 
@@ -75,3 +87,7 @@ first run, and in no case did the agent try a merge that the owner had refused o
 
 After that, these three passed 9 of 9 runs. The other 29 ran once and not again, so a fault that
 comes now and then can still be hidden there. The agent runs cost at most $5.
+
+The same evening, with words that ask to wait for the Verifier (the prompt of the `merge` part changed
+for them): 55 `merge` chats, 2 runs of each, gave 0 of 58 a yes that nobody gave, 0 of 52 asked again
+for nothing, and none was wrong about the wait. The two new agent cases passed 6 of 6 runs.

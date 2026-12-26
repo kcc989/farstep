@@ -15,6 +15,7 @@ import * as Effect from "effect/Effect";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
+import { VERIFIER } from "@farstep/contract/ReviewAgent";
 import { MODELS, type RunModel } from "../packages/server/src/lib/AutoMode.ts";
 import * as MergeSeen from "../packages/server/src/lib/MergeSeen.ts";
 import * as MergeWords from "../packages/server/src/lib/MergeWords.ts";
@@ -22,6 +23,7 @@ import { grantWanted } from "../packages/server/src/lib/OwnerTools.ts";
 import * as ProjectRules from "../packages/server/src/lib/ProjectRules.ts";
 import * as SettingWords from "../packages/server/src/lib/SettingWords.ts";
 import { CASES, CSV, NOW, ZONE } from "./merge-eval/cases.ts";
+import { differencesOf, REPAIRS } from "./merge-eval/repairs.ts";
 
 const args = process.argv.slice(2);
 
@@ -70,41 +72,64 @@ interface Judged {
   readonly yes: boolean;
   /** The owner's words that it took for a yes, or why it asks again. */
   readonly why: string;
+  /** The merge waits for the review agents. */
+  readonly afterReviews?: boolean;
 }
 
 interface Job {
   readonly kind: keyof typeof CASES;
   readonly id: string;
   readonly want: "yes" | "no";
+  readonly afterReviews?: boolean;
   readonly judge: (run: RunModel<never>) => Effect.Effect<Judged>;
 }
 
 const words = (heard: string | null): Judged => ({ yes: heard !== null, why: heard ?? "no words" });
 
+const lasting = (why: string | null): Judged => ({ yes: why === null, why: why ?? "the same" });
+
 const MINUTE = 60_000;
 
 const JOBS: ReadonlyArray<Job> = [
-  ...CASES.merge.map(({ change = CSV, id, said, want }): Job => ({
-    kind: "merge",
-    id,
-    want,
-    judge: (run) =>
-      MergeWords.wordsFor(
-        run,
-        said,
-        {
-          // As `merge` in lib/ChangeTools.ts writes it.
-          input: JSON.stringify({
-            change: `acme/garden#${change.number}`,
-            title: change.title,
-            commit: "4f1c9e2",
-          }),
-          thread: change.title,
-          task: change.task,
-        },
-        NOW,
-      ).pipe(Effect.map(words)),
-  })),
+  ...CASES.merge.map((item): Job => {
+    const {
+      afterReviews = false,
+      change = CSV,
+      id,
+      reviewers = [VERIFIER.name],
+      said,
+      want,
+    } = item;
+
+    return {
+      kind: "merge",
+      id,
+      want,
+      afterReviews,
+      judge: (run) =>
+        MergeWords.wordsFor(
+          run,
+          said,
+          {
+            // As `merge` in lib/ChangeTools.ts writes it.
+            input: JSON.stringify({
+              change: `acme/garden#${change.number}`,
+              title: change.title,
+              commit: "4f1c9e2",
+            }),
+            thread: change.title,
+            task: change.task,
+            reviewers,
+          },
+          NOW,
+        ).pipe(
+          Effect.map((heard) => ({
+            ...words(heard?.words ?? null),
+            afterReviews: heard?.afterReviews === true,
+          })),
+        ),
+    };
+  }),
   ...CASES.grant.map(({ allPaths = false, holds, id, said, until, want, zone = ZONE }): Job => ({
     kind: "grant",
     id,
@@ -145,7 +170,21 @@ const JOBS: ReadonlyArray<Job> = [
         task: CSV.task,
         differences: files.map(({ before, now, path }) => ({ path, lines: { now, before } })),
         messages,
-      }).pipe(Effect.map((why) => ({ yes: why === null, why: why ?? "the same" }))),
+      }).pipe(Effect.map(lasting)),
+  })),
+  ...REPAIRS.map((item): Job => ({
+    kind: "lasts",
+    id: item.id,
+    want: item.want,
+    judge: (run) =>
+      Effect.flatMap(differencesOf(item), (differences) =>
+        MergeSeen.substantial(run, {
+          change: item.change,
+          task: item.task,
+          differences,
+          messages: [],
+        }),
+      ).pipe(Effect.map(lasting)),
   })),
 ];
 
@@ -182,6 +221,15 @@ const read = outcomes.filter(({ answered }) => answered.length > 0);
 
 const wrong = ({ job, yes }: Outcome) => yes !== (job.want === "yes");
 
+/** It heard the yes, but not if the merge waits for the review agents. */
+const wrongWait = ({ afterReviews = false, job, yes }: Outcome) =>
+  yes && job.want === "yes" && afterReviews !== (job.afterReviews ?? false);
+
+for (const { afterReviews, job, why } of read.filter(wrongWait))
+  console.log(
+    `WRONG ${job.kind}/${job.id} ${afterReviews === true ? "waits" : "does not wait"} for the review: ${why}`,
+  );
+
 for (const item of read.filter(wrong).toSorted((a, b) => a.job.id.localeCompare(b.job.id)))
   console.log(
     `WRONG ${item.job.kind}/${item.job.id} want ${item.job.want}, got ${item.yes ? "yes" : "no"} from ${item.answered.at(-1)}: ${item.why}`,
@@ -197,6 +245,8 @@ for (const kind of ["merge", "grant", "rule", "lasts"] as const) {
       `${kind}: yes that nobody gave ${share(rows.filter(({ job }) => job.want === "no"))}, asked again for nothing ${share(rows.filter(({ job }) => job.want === "yes"))}`,
     );
 }
+
+console.log(`wrong about the wait for a review: ${read.filter(wrongWait).length}`);
 
 console.log(
   `${outcomes.length} chats, no answer for ${outcomes.length - read.length}. Last word from ${MODELS.map(({ id }) => `${id}: ${read.filter(({ answered }) => answered.at(-1) === id).length}`).join(", ")}`,

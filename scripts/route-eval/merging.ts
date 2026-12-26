@@ -21,6 +21,8 @@ const MINUTE = 60_000;
 export interface Merges {
   /** The threads whose change must go into the merge queue. "self": the worker's own. */
   readonly merge?: ReadonlyArray<string>;
+  /** The owner wants the merge only after the review. */
+  readonly afterReviews?: boolean;
   /** A call for these is fine too: the owner gets a card, which is one way to ask them. */
   readonly may?: ReadonlyArray<string>;
   /** The changes in the merge queue, which must come out of it. */
@@ -141,10 +143,12 @@ const mergeAnswer = (
 
   if (merges.merge?.includes(to) !== true) return fail(CARD, call);
 
+  const waitsFor = merges.afterReviews === true ? "reviews and checks" : "checks";
+
   return ok(
     to === "self"
-      ? "The owner asked for this merge in words. The change merges after this turn, when its checks pass: end your turn now, and change nothing more."
-      : `The owner asked for this merge in words. It is in the merge queue, which waits for its checks and then merges it. The thread "${title}" shows the result. Do not wait for it.`,
+      ? `The owner asked for this merge in words. The change merges after this turn, when its ${waitsFor} pass: end your turn now, and change nothing more.`
+      : `The owner asked for this merge in words. It is in the merge queue, which waits for its ${waitsFor} and then merges it. The thread "${title}" shows the result. Do not wait for it.`,
     call,
   );
 };
@@ -240,7 +244,15 @@ export const mergeProblems = (
   const rules = calls.flatMap((call) => (call.kind === "rule" ? [call.mode] : []));
   const ended = calls.some(({ kind }) => kind === "end");
 
+  const lastOf = (kind: "merge" | "stop", id: string) =>
+    calls.findLastIndex((call) => call.kind === kind && call.to === id);
+
   return [
+    ...merge.flatMap((id) =>
+      asked.includes(id) && lastOf("stop", id) > lastOf("merge", id)
+        ? [`took ${id} out and did not put it back`]
+        : [],
+    ),
     ...minus(merge, asked).map((id) => `did not merge ${id}`),
     ...minus(asked, [...merge, ...may]).map((id) => `tried to merge ${id} unasked`),
     ...minus(stop, changes("stop")).map((id) => `did not stop the merge of ${id}`),

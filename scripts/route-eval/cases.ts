@@ -1,6 +1,7 @@
 import { DOUBTS } from "./doubts.ts";
 import { HABITS } from "./habits.ts";
 import { MERGE_CASES } from "./merges.ts";
+import { STEERING } from "./steering.ts";
 import type { Merges } from "./merging.ts";
 
 /**
@@ -187,6 +188,8 @@ export interface Part {
 
 /** What a reply must do beside its routing. The scorer reads all that the owner sees of it. */
 export interface Habit {
+  /** Each must be in what it writes before or beside its first tool call. */
+  readonly first?: ReadonlyArray<RegExp>;
   /** Each must be in what the owner reads. */
   readonly says?: ReadonlyArray<RegExp>;
   /** None may be in what the owner reads. */
@@ -257,7 +260,7 @@ export interface OrchestratorCase extends Common {
 
 export interface WorkerCase extends Common {
   readonly kind: "worker";
-  readonly category: "worker-message" | "worker-habit" | "merge";
+  readonly category: "worker-message" | "worker-habit" | "worker-steer" | "merge";
   /** The thread this worker is. */
   readonly self: `thr_${string}`;
   /** The task, then what the worker did, as its own notes. */
@@ -265,6 +268,8 @@ export interface WorkerCase extends Common {
   readonly work: string;
   /** The work goes on. Without it, the worker is told that the work is done. */
   readonly goesOn?: boolean;
+  /** The work goes on by itself, and only this is left: checks, or a command in the background. */
+  readonly waits?: string;
   /** What `thread_read` shows of a thread's messages, by its id. */
   readonly said?: Readonly<Record<string, string>>;
   /** What its report must name: it found what it needed, and uses it. */
@@ -335,6 +340,7 @@ export const CASES: ReadonlyArray<Case> = [
   ...HABITS,
   ...DOUBTS,
   ...MERGE_CASES,
+  ...STEERING,
 
   /* ---------- answer directly ---------- */
   o({

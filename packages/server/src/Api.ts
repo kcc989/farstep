@@ -2497,6 +2497,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
                 lines,
+                (yield* reviewAgents).map((agent) => agent.name),
               );
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
@@ -2506,8 +2507,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeAfterReviews: (id, repository) =>
             project.mergeAfterReviews(ThreadId.make(id), repository),
           goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
-          queueMerge: (id, repository, allowed) =>
-            project.queueMerge(ThreadId.make(id), repository, allowed),
+          queueMerge: (id, repository, allowed, afterReviews) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),

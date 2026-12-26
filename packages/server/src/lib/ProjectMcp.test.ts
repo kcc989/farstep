@@ -214,16 +214,17 @@ const setup = (
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
-    asked: () => Effect.succeed(words),
+    asked: () =>
+      Effect.succeed(words === null ? null : { words, afterReviews: words.includes("Verifier") }),
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     mergeAfterReviews: () => Effect.succeed(caller.afterReviews ?? null),
     goalAsks: () => Effect.succeed(false),
-    queueMerge: (id, repository, allowed) =>
+    queueMerge: (id, repository, allowed, afterReviews) =>
       Effect.sync(() => {
         landed.push(
-          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
+          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}${afterReviews ? " after reviews" : ""}`,
         );
 
         return null;
@@ -582,6 +583,20 @@ it("merges with no card when the owner asked for it in words", async () => {
 
   expect(stopped.text).toContain("out of the merge queue");
   expect(landed).toHaveLength(1);
+});
+
+it("waits for the reviews when the owner's words say so, also when an agent calls again", async () => {
+  const words = "merge it when the Verifier passes";
+  const first = setup({ threadId: "thr_a", kind: "worker" }, false, words);
+
+  await first.call("change_merge", { change: "acme/app#9" });
+  expect(first.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
+
+  const again = setup({ threadId: "thr_a", kind: "worker", afterReviews: 1 }, false, words);
+
+  await again.call("change_merge", { change: "acme/app#9" });
+  await again.call("change_merge", { change: "acme/app#9" });
+  expect(again.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
 });
 
 it("asks which change is meant when a thread has several", async () => {

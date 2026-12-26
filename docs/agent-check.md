@@ -30,13 +30,14 @@ Each agent has its own mounts and a network with nothing but the stand-in, so no
 work. A check with no `not` has to pass on all four. When a check differs, correct Farstep, or
 correct the docs and `not` together.
 
-## Result (2026-12-25, Claude Code 2.1.356, Antigravity 1.6.4)
+## Result (2026-12-26, Claude Code 2.1.356, Antigravity 1.6.4)
 
 | Check                                                                | Claude | ChatGPT | Antigravity    | OpenRouter |
 | -------------------------------------------------------------------- | ------ | ------- | -------------- | ---------- |
 | The answer shows while the model writes it                           | yes    | yes     | yes            | yes        |
 | The whole answer stays in the chat, once                             | yes    | yes     | yes            | yes        |
 | A command shows while it runs, and then its output                   | yes    | yes     | yes            | yes        |
+| A message reaches the agent while a long command runs                | yes    | no      | no             | no         |
 | Stop ends an answer, and the model stops too                         | yes    | yes     | yes            | yes        |
 | Stop ends the command that runs                                      | yes    | yes     | yes            | yes        |
 | The message after a stopped first answer goes on in the conversation | yes    | yes     | yes            | yes        |

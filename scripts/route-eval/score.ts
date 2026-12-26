@@ -21,6 +21,8 @@ export interface Outcome {
   readonly askedOwner: boolean;
   /** The project chat gave no thread work and said nothing, wrote beside a question that it passed on, or wrote a route block, or a worker gave no report. */
   readonly badForm: boolean;
+  /** What a worker wrote before its first tool call, or beside it. */
+  readonly first: string;
   /** The last report of a worker, with what it wrote beside its calls. */
   readonly report: string;
   /** All that the owner reads: the report above, and the questions on cards. */
@@ -68,10 +70,12 @@ export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = n
     ),
     askedOwner: askedOwner(first),
     badForm: worker
-      ? // A turn that waits for an answer may end with no report.
+      ? // A turn that waits for an answer, a check or a command may end with no report.
+        (testCase.waits === undefined || text.trim() === "") &&
         !last.calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
         handoffs.length === 0
       : (text.trim() === "" ? handoffs.length === 0 : asks) || text.includes("```farstep-route"),
+    first: first.first,
     report: reportOf(last),
     shown: [
       reportOf(last),
@@ -273,7 +277,7 @@ const has = (text: string, label: string, patterns: ReadonlyArray<RegExp> = []) 
 const hasNot = (text: string, label: string, patterns: ReadonlyArray<RegExp> = []) =>
   patterns.flatMap((pattern) => (pattern.test(text) ? [`${label} ${pattern.source}`] : []));
 
-const habitsOf = (testCase: Case, { calls, handoffs, report, shown }: Outcome) => {
+const habitsOf = (testCase: Case, { calls, first, handoffs, report, shown }: Outcome) => {
   const { habit } = testCase;
 
   if (habit === undefined) return [];
@@ -296,6 +300,7 @@ const habitsOf = (testCase: Case, { calls, handoffs, report, shown }: Outcome) =
   const words = shown.trim().split(/\s+/).length;
 
   return [
+    ...has(first, "does not say before its first call", habit.first),
     ...has(shown, "does not say", habit.says),
     ...hasNot(shown, "says", habit.avoids),
     ...has(given, "gives no", habit.gives),
