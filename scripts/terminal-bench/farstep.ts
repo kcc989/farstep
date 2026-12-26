@@ -19,6 +19,7 @@ import {
   type PiHost,
   type StoppedAnswer,
 } from "../../packages/server/src/adapter/Pi.ts";
+import type { MovedCommand } from "../../packages/server/src/adapter/PiCommands.ts";
 import { AccessGrant } from "../../packages/server/src/lib/Secrets.ts";
 import { run, storageOf } from "../agent-check/agents.ts";
 import { type Box, openFarstep, type PiDeps } from "../native-eval/stand-ins.ts";
@@ -45,6 +46,7 @@ const box: Box = {
 const pi = ({ sh, servers, list, call }: PiDeps) => {
   const cursors = new Map<string, PiEntryId | null>();
   let stopped: StoppedAnswer | undefined;
+  let moved: ReadonlyArray<MovedCommand> = [];
 
   const host: PiHost = {
     readsCode: false,
@@ -59,6 +61,13 @@ const pi = ({ sh, servers, list, call }: PiDeps) => {
       put: (answer) =>
         Effect.sync(() => {
           stopped = answer ?? undefined;
+        }),
+    },
+    moved: {
+      get: Effect.sync(() => moved),
+      put: (commands) =>
+        Effect.sync(() => {
+          moved = commands;
         }),
     },
     storage: storageOf(),
