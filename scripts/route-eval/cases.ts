@@ -1,3 +1,7 @@
+import { HABITS } from "./habits.ts";
+import { MERGE_CASES } from "./merges.ts";
+import type { Merges } from "./merging.ts";
+
 /**
  * Labeled cases for the routing eval (scripts/route-eval.ts). Each case is one
  * turn of the project chat or of a worker thread, with the routing a careful
@@ -6,7 +10,6 @@
  * A route is "new" (start a worker thread) or a thread id (deliver to that
  * thread, by follow-up or by message). An empty route list means answer only.
  */
-import { HABITS } from "./habits.ts";
 
 export type Route = "new" | `thr_${string}`;
 
@@ -213,6 +216,10 @@ interface Common {
   readonly answers?: Readonly<Record<string, string>>;
   readonly habit?: Habit;
   readonly note?: string;
+  /** Threads of this case only, beside the fixed ones. */
+  readonly threads?: ReadonlyArray<ThreadFixture>;
+  /** What the owner's words allow about merges (merges.ts). Omitted: merge calls are not judged. */
+  readonly merges?: Merges;
 }
 
 /** `ask`: the message is a question that a thread answers, so its call must say so. */
@@ -227,7 +234,8 @@ export interface OrchestratorCase extends Common {
     | "from-thread"
     | "coordinate"
     | "older"
-    | "habit";
+    | "habit"
+    | "merge";
   readonly message: string;
   /**
    * The asks of a message that holds several. Each thread gets the whole message, so only the
@@ -248,7 +256,7 @@ export interface OrchestratorCase extends Common {
 
 export interface WorkerCase extends Common {
   readonly kind: "worker";
-  readonly category: "worker-message" | "worker-habit";
+  readonly category: "worker-message" | "worker-habit" | "merge";
   /** The thread this worker is. */
   readonly self: `thr_${string}`;
   /** The task, then what the worker did, as its own notes. */
@@ -324,6 +332,7 @@ const OLDER_CASES: ReadonlyArray<Case> = [
 export const CASES: ReadonlyArray<Case> = [
   ...(OLDER === 0 ? [] : OLDER_CASES),
   ...HABITS,
+  ...MERGE_CASES,
 
   /* ---------- answer directly ---------- */
   o({

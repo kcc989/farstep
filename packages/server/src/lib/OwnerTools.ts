@@ -23,7 +23,13 @@ import {
   WorkspaceSize,
 } from "@farstep/contract/Environment";
 import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
-import { GRANT_TOOL, grantProblem, type GrantRequest, type Merges } from "@farstep/contract/Merge";
+import {
+  GRANT_TOOL,
+  grantProblem,
+  type GrantRequest,
+  type MergeGrant,
+  type Merges,
+} from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import { type McpEventType, MergeMethod, type Project } from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
@@ -1043,6 +1049,26 @@ const requestHosts = (deps: Deps, args: Args) =>
     return ok(`Allowed now, also for a workspace that runs: ${blocked.join(", ")}.`);
   });
 
+type GrantedTime = Pick<MergeGrant, "until" | "allPaths">;
+
+/** What the owner's words must ask for, for a grant with no card (also scripts/merge-eval.ts). */
+export const grantWanted = (
+  before: GrantedTime | null,
+  after: GrantedTime,
+  zone: string | null,
+): Wanted => {
+  const inWords = ({ allPaths, until }: GrantedTime) => ({
+    until: localTime(until, zone),
+    allPaths,
+  });
+
+  return {
+    what: "A permission for a time: finished changes of all threads merge without a question",
+    before: before === null ? null : inWords(before),
+    after: inWords(after),
+  };
+};
+
 /** A person gives a grant, in words or on a card. Its end only makes merges ask again. */
 const askGrant = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
@@ -1068,16 +1094,12 @@ const askGrant = (deps: Deps, args: Args) =>
 
     const zone = yield* deps.timeZone;
 
-    const inWords = (end: number, allPaths: boolean) => ({
-      until: localTime(end, zone),
-      allPaths,
-    });
-
-    const verdict = yield* agreed(deps, GRANT_TOOL, JSON.stringify(asked), {
-      what: "A permission for a time: finished changes of all threads merge without a question",
-      before: grant === null ? null : inWords(grant.until, grant.allPaths),
-      after: inWords(until, asked.allPaths),
-    });
+    const verdict = yield* agreed(
+      deps,
+      GRANT_TOOL,
+      JSON.stringify(asked),
+      grantWanted(grant, { until, allPaths: asked.allPaths }, zone),
+    );
 
     if (!verdict.ok) return fail(verdict.message);
 

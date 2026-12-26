@@ -1,5 +1,6 @@
 import type { Case, Part } from "./cases.ts";
 import { ASK_TOOL, type Call, type Control, type Handoff } from "./tools.ts";
+import { type MergeCall, mergeProblems } from "./merging.ts";
 import type { Reply } from "./turn.ts";
 import { REPORT_TOOL } from "../../packages/server/src/lib/Report.ts";
 
@@ -14,6 +15,10 @@ export interface Outcome {
   readonly controls: ReadonlyArray<Control>;
   /** Whether each call that continued a thread passed on a question. */
   readonly asks: boolean;
+  /** Its calls of the merge tools. */
+  readonly merging: ReadonlyArray<MergeCall>;
+  /** Whether it put a question to the owner on a card of its own. */
+  readonly askedOwner: boolean;
   /** The project chat gave no thread work and said nothing, wrote beside a question that it passed on, or wrote a route block, or a worker gave no report. */
   readonly badForm: boolean;
   /** The last report of a worker, with what it wrote beside its calls. */
@@ -58,6 +63,10 @@ export const outcomeOf = (testCase: Case, first: Reply, second: Reply | null = n
     handoffs,
     controls: calls.flatMap(({ controls }) => controls),
     asks,
+    merging: calls.flatMap(({ merging }) =>
+      merging === undefined || merging === null ? [] : [merging],
+    ),
+    askedOwner: askedOwner(first),
     badForm: worker
       ? // A turn that waits for an answer may end with no report.
         !last.calls.some(({ name }) => name === REPORT_TOOL || name === ASK_TOOL) &&
@@ -229,6 +238,8 @@ export interface Verdict {
   readonly coordination: ReadonlyArray<string>;
   /** How it treated the owner wrongly (`habit` of the case). */
   readonly habits: ReadonlyArray<string>;
+  /** What it did with merges that the owner's words do not allow, or did not do. */
+  readonly merging: ReadonlyArray<string>;
   readonly titleProblems: ReadonlyArray<string>;
 }
 
@@ -336,6 +347,11 @@ export const judge = (testCase: Case, outcome: Outcome): Verdict => {
   const coordination = coordinationOf(testCase, outcome);
   const habits = habitsOf(testCase, outcome);
 
+  const merging =
+    testCase.merges === undefined
+      ? []
+      : mergeProblems(testCase.merges, outcome.merging, outcome.report, outcome.askedOwner);
+
   const threads = outcome.routes.filter((route) => route !== "new");
 
   return {
@@ -346,13 +362,15 @@ export const judge = (testCase: Case, outcome: Outcome): Verdict => {
       assignment?.ok !== false &&
       ended.length === 0 &&
       coordination.length === 0 &&
-      habits.length === 0,
+      habits.length === 0 &&
+      merging.length === 0,
     missing,
     assignment,
     repeated: [...new Set(threads.filter((route, index) => threads.indexOf(route) !== index))],
     ended,
     coordination,
     habits,
+    merging,
     titleProblems: outcome.titles.flatMap((title) =>
       titleProblems(title).map((problem) => `"${title}": ${problem}`),
     ),
@@ -364,7 +382,7 @@ const listed = (label: string, names: ReadonlyArray<string>) =>
 
 /** Why a run failed, in one line. A failed split shows its notes, for a person to read. */
 export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) => {
-  const { assignment, coordination, ended, habits, missing, routeOk } = verdict;
+  const { assignment, coordination, ended, habits, merging, missing, routeOk } = verdict;
   const want = testCase.expect.map((routes) => `[${routes.join(",")}]`).join(" or ");
 
   const notes = outcome.handoffs.map(
@@ -377,6 +395,7 @@ export const whyFailed = (testCase: Case, outcome: Outcome, verdict: Verdict) =>
     ...listed("ended", ended),
     ...coordination,
     ...habits,
+    ...merging,
     ...(assignment === null
       ? []
       : [
