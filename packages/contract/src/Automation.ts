@@ -209,6 +209,10 @@ export const Automation = Schema.Struct({
   lastError: Schema.NullOr(Schema.String),
   /** Why the event that it waits for may not come, such as a connection that needs sign-in. */
   problem: Schema.optionalKey(Schema.String),
+  /** The file in `repository` whose code runs, in place of the prompt. Only its switch can change. */
+  file: Schema.optionalKey(Schema.String),
+  /** It hears only of events about this repository, and of those about none. */
+  repository: Schema.optionalKey(Schema.String),
 });
 
 export type Automation = typeof Automation.Type;

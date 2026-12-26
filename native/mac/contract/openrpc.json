@@ -40607,6 +40607,12 @@
                   },
                   "problem": {
                     "type": "string"
+                  },
+                  "file": {
+                    "type": "string"
+                  },
+                  "repository": {
+                    "type": "string"
                   }
                 },
                 "required": [
@@ -41397,6 +41403,12 @@
             },
             "problem": {
               "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
             }
           },
           "required": [
@@ -41818,6 +41830,12 @@
             },
             "problem": {
               "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
             }
           },
           "required": [
@@ -42127,6 +42145,12 @@
               ]
             },
             "problem": {
+              "type": "string"
+            },
+            "file": {
+              "type": "string"
+            },
+            "repository": {
               "type": "string"
             }
           },

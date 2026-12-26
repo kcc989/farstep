@@ -89,9 +89,10 @@ const automationText = (automation: Automation, now: number) => {
 
   return [
     describeTrigger(automation.on),
+    automation.file === undefined ? null : `From ${automation.file}`,
     automation.enabled ? next : null,
     last,
-    automation.problem ?? null,
+    automation.problem ?? (automation.file === undefined ? null : automation.lastError),
   ]
     .filter((part) => part !== null)
     .join(" · ");

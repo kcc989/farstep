@@ -48,6 +48,10 @@ This works with the [MCP connections](/connect/mcp/) that this project uses. Far
 
 Farstep cannot use an event that a server sends only over a connection that stays open.
 
+## Code in place of an agent
+
+For work that needs no agent, or to set a check on a change, write an action that [reacts to the same events](/agents/checks/#react-to-other-events).
+
 ## Limits
 
 An automation does not run on an event that its own work led to. Only after a failure, such as a failed deploy, it may try again: three times at most. A chain of automations stops after five.

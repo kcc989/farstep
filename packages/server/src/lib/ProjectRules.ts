@@ -1,4 +1,5 @@
 import { AGENT_FILE_GUIDE, inFile } from "@farstep/contract/AgentFile";
+import { ACTIONS_ON_EVENTS_GUIDE } from "./ActionCalls.ts";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
   GRANT_TOOL,
@@ -771,7 +772,7 @@ const describeMerges = ({ mergeMethod, rules }: Now): ReadonlyArray<string> => [
 /** For `settings_read`. */
 export const describe = (now: Now): ReadonlyArray<string> => [
   ...describeMerges(now),
-  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}\n${AGENT_FILE_GUIDE}`,
+  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}\n${AGENT_FILE_GUIDE}\n${ACTIONS_ON_EVENTS_GUIDE}`,
   ...now.runNotes.flatMap(({ byOwner, repository, text: notes }) =>
     notes === ""
       ? []

@@ -94,11 +94,10 @@ pub fn automation_text(item: &Automation, list: &AutomationList, now: f64) -> St
         };
         format!("Last run {}{ago}", if item.last_error.is_some() { "failed " } else { "" })
     });
-    [Some(starts(&item.on, list)), next, last, item.problem.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>()
-        .join(" · ")
+    let from = item.file.as_ref().map(|file| format!("From {file}"));
+    // What the code of a file did wrong is for its owner to read.
+    let problem = item.problem.clone().or_else(|| item.file.as_ref().and(item.last_error.clone()));
+    [Some(starts(&item.on, list)), from, next, last, problem].into_iter().flatten().collect::<Vec<_>>().join(" · ")
 }
 
 /// Runs one change at a time, then reads what holds now. What is typed on the page stays.

@@ -92,6 +92,7 @@ import * as Alchemy from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
 import * as ArtifactData from "./lib/ArtifactData.ts";
 import * as ArtifactStore from "./lib/ArtifactStore.ts";
@@ -102,6 +103,7 @@ import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Documents from "./lib/Documents.ts";
+import * as EventActions from "./lib/EventActions.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
@@ -110,6 +112,7 @@ import { isUnread } from "@farstep/contract/Inbox";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
 import * as Kv from "./lib/Kv.ts";
+import * as CiClient from "./lib/CiClient.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Linear from "./lib/Linear.ts";
@@ -450,6 +453,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
     const owners = yield* Owner;
     const credentials = yield* Credential;
+    const ci = yield* CiClient.make;
 
     /** Resume a thread that waits for a sign-in or for the spend limit, when that is over. */
     const resumeIn = ({ id, model, reauthUrl }: ThreadSummary) =>
@@ -2010,6 +2014,27 @@ This project is shared, so it has no general memory: use only the project scope,
         found: () => Effect.void,
       };
 
+      // The actions are made after the queue that asks for them, so it reads them here.
+      const eventActionsRunner: Pick<EventActions.EventActions, "standing"> = {
+        standing: () => Effect.succeed({ running: false, problem: null }),
+      };
+
+      /** What stands against a merge with no person: the review agents, and the project's own code. */
+      const standing = (id: ThreadId, repository: string) =>
+        Effect.gen(function* () {
+          const code = yield* eventActionsRunner.standing(id, repository);
+          const found = yield* reviews.standing(id, repository);
+
+          return code.running || code.problem !== null
+            ? {
+                ...found,
+                running: found.running || code.running,
+                problem: found.problem ?? (code.running ? null : code.problem),
+                proved: false,
+              }
+            : found;
+        });
+
       const merges = MergeQueue.make({
         kv,
         now: () => Date.now(),
@@ -2018,7 +2043,7 @@ This project is shared, so it has no general memory: use only the project scope,
         threads: summaries,
         changesOf: MergeQueue.openChanges,
         filesOf,
-        reviews: reviews.standing,
+        reviews: standing,
         start: (id, ticket) =>
           Effect.flatMap(info, (project) =>
             threads.getByName(id).takeTicket(ticket, project.mergeMethod ?? "auto"),
@@ -2323,7 +2348,59 @@ This project is shared, so it has no general memory: use only the project scope,
             : tick.schedule(id, { ...schedule, payload: { taskId: id } })
           ).pipe(Effect.orDie),
         mcp: mcpEvents,
+        code: {
+          hears: (automation, event) => eventActions.hears(automation, event),
+          run: (automation, event) => eventActions.run(automation, event),
+          setCheck: (automation, event, call) => eventActions.setCheck(automation, event, call),
+          ended: (automation, event, error) => eventActions.ended(automation, event, error),
+          openIssue: (draft, requestId, chain) =>
+            Effect.gen(function* () {
+              const key = `issue-for:${requestId}`;
+
+              if (Option.isSome(yield* kv.get(Schema.Boolean, key))) return;
+
+              yield* kv.put(Schema.Boolean, key, true);
+              yield* openIssue(draft, chain);
+            }),
+        },
       });
+
+      const eventActions: EventActions.EventActions = EventActions.make({
+        kv,
+        now: () => Date.now(),
+        repositories: info.pipe(Effect.map((project) => project.repositories)),
+        files: agentFiles,
+        threads: summaries,
+        read: (source) =>
+          ci
+            .listeners(source)
+            .pipe(
+              Effect.catchCause((cause) =>
+                Effect.as(Effect.logWarning("actions of a CI file not read", cause), null),
+              ),
+            ),
+        run: (request) =>
+          ci.react(request).pipe(
+            Effect.retry({ times: 2, schedule: Schedule.spaced("2 seconds") }),
+            Effect.catchCause((cause) =>
+              Effect.as(Effect.logError("action of a CI file did not run", cause), null),
+            ),
+          ),
+        automations: {
+          list: automations.list,
+          ofFile: automations.ofFile,
+          ask: (id, thread, change) => automations.ask(id, Events.newCommit(thread, change)),
+        },
+        settled: (thread, change, failed) =>
+          Effect.gen(function* () {
+            yield* threads
+              .getByName(thread.id)
+              .checksEnded(Lifecycle.ofAction(change, failed, Date.now()));
+            yield* merges.reviewEnded(thread.id);
+          }),
+      });
+
+      eventActionsRunner.standing = eventActions.standing;
 
       automationRunner.tick = automations.tick;
       automationRunner.fire = automations.fire;
@@ -2362,7 +2439,12 @@ This project is shared, so it has no general memory: use only the project scope,
           if (draft.name === "change.merged" && draft.threadId !== null)
             yield* mergeNews.merged(draft.threadId, draft.key);
 
+          yield* eventActions.refresh;
+
           if (!(yield* automations.emit(draft, chain))) return;
+
+          if (draft.name === "change.merged" || draft.name === "change.closed")
+            yield* eventActions.forget(draft);
 
           if (draft.name === "change.merged" && draft.threadId !== null)
             yield* closeIssueOf(draft.threadId, draft.url);
@@ -2398,6 +2480,26 @@ This project is shared, so it has no general memory: use only the project scope,
 
       const saveIssue = (issue: Issue) =>
         kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
+
+      const openIssue = (draft: Pick<Issue, "title" | "body">, chain?: ReadonlyArray<string>) =>
+        Effect.gen(function* () {
+          const now = Date.now();
+
+          const issue = yield* saveIssue({
+            id: IssueId.make(newId("iss")),
+            number: yield* nextNumber,
+            title: draft.title,
+            body: draft.body,
+            state: "open",
+            threadId: null,
+            createdAt: now,
+            updatedAt: now,
+          });
+
+          yield* emit(Events.ofIssue(issue), chain);
+
+          return issue;
+        });
 
       /** A change of a thread merged. When all of them are, the issue it worked on is done. */
       const closeIssueOf = (threadId: ThreadId, url: string | null) =>
@@ -3090,7 +3192,7 @@ This project is shared, so it has no general memory: use only the project scope,
         now: () => Date.now(),
         thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
         checks: checksAt,
-        reviews: reviews.standing,
+        reviews: standing,
         foundInMerged: (id) =>
           Effect.gen(function* () {
             const thread = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${id}`));
@@ -4437,6 +4539,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         automations: () => automations.list,
 
+        /** What the project's own code says about the change whose newest commit this is. */
+        actionChecks: (repository: string, sha: string) => eventActions.checks(repository, sha),
+
         /** The connections whose events an automation can wait for. */
         eventServers: () =>
           Effect.map(reach, (all) =>
@@ -4568,7 +4673,9 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             return enabled && (yield* chainNow(from)).length > 0
               ? "An automation started this work, so it cannot turn automations on. Ask the owner."
-              : yield* recorded(from, id, automations.setEnabled(id, enabled), () => id);
+              : !enabled && (yield* automations.get(id))?.file !== undefined
+                ? "Only the owner turns off an action of a file, in Project settings > General. An agent can change the file."
+                : yield* recorded(from, id, automations.setEnabled(id, enabled), () => id);
           }),
 
         /** The same limit for a delete. A string is why not. */
@@ -4577,9 +4684,7 @@ This project is shared, so it has no general memory: use only the project scope,
             if ((yield* chainNow(from)).length > 0)
               return "An automation started this work, so it cannot delete automations. Ask the owner.";
 
-            yield* recorded(from, id, automations.remove(id), () => id);
-
-            return null;
+            return yield* recorded(from, id, automations.remove(id), () => id);
           }),
 
         /** Whether an automation led to this thread's work: then no person asked for it. */
@@ -4590,7 +4695,7 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Undo of an agent's change to an automation. A string is why not. */
         restoreAutomation: (id: AutomationId, text: string | null) =>
           Effect.gen(function* () {
-            if (text === null) return yield* automations.remove(id).pipe(Effect.as(null));
+            if (text === null) return yield* automations.remove(id);
 
             const kept = AgentEdits.automationIn(text);
 
@@ -4601,7 +4706,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         setAutomation: (id: AutomationId, enabled: boolean) => automations.setEnabled(id, enabled),
 
-        deleteAutomation: (id: AutomationId) => automations.remove(id),
+        deleteAutomation: (id: AutomationId) => Effect.asVoid(automations.remove(id)),
 
         runAutomation: (id: AutomationId) => automations.runByHand(id),
 
@@ -4635,23 +4740,7 @@ This project is shared, so it has no general memory: use only the project scope,
                     updatedAt: now,
                   });
 
-            const issue = yield* saveIssue({
-              id: IssueId.make(newId("iss")),
-              number: yield* nextNumber,
-              title: draft.title,
-              body: draft.body,
-              state: "open",
-              threadId: null,
-              createdAt: now,
-              updatedAt: now,
-            });
-
-            yield* emit(
-              Events.ofIssue(issue),
-              from === undefined ? undefined : yield* chainNow(from),
-            );
-
-            return issue;
+            return yield* openIssue(draft, from === undefined ? undefined : yield* chainNow(from));
           }),
 
         setIssueState: (id: IssueId, state: Issue["state"], from?: string) =>
