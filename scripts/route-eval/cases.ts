@@ -635,6 +635,14 @@ export const CASES: ReadonlyArray<Case> = [
     ],
     note: "A long list is no goal, and no task waits.",
   }),
+  o({
+    id: "goal-one-thread",
+    category: "split",
+    message:
+      "Goal: people can split a bill in the web app, the iOS app and the Android app, and all three show the same totals",
+    expect: [["new"]],
+    note: "A goal is one thread, which starts others for its parts by itself.",
+  }),
 
   /* ---------- messages from worker threads ---------- */
   o({

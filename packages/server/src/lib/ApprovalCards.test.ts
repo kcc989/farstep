@@ -83,7 +83,6 @@ const merge = (over: Partial<Merge>) =>
       reviewable: true,
       queued: true,
       changed: null,
-      forGoal: false,
       ...over,
     },
     1000,

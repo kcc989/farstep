@@ -18,7 +18,6 @@ mod environment;
 mod explain;
 mod flat;
 mod general;
-mod goals;
 mod home;
 mod in_force;
 mod inbox;

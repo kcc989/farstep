@@ -1,13 +1,6 @@
-import { type Issue, withIds } from "@farstep/contract/Issue";
+import type { Issue } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
-import {
-  CredentialId,
-  EnvironmentId,
-  GoalId,
-  IssueId,
-  ProjectId,
-  ThreadId,
-} from "@farstep/contract/Ids";
+import { CredentialId, EnvironmentId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   DEFAULT_MERGE_RULES,
   MergeAllowed,
@@ -179,7 +172,6 @@ const setup = (
 
   const approvals: Array<string> = [];
   const landed: Array<string> = [];
-  const proposed: Array<string> = [];
   const acts: Array<string> = [];
   const previews: Array<string> = [];
   const unused = Effect.die("not used in this test");
@@ -235,7 +227,6 @@ const setup = (
     reopenForMerge: (id) => Effect.sync(() => void acts.push(`reopen ${id}`)),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     mergeAfterReviews: () => Effect.succeed(caller.afterReviews ?? null),
-    goalAsks: () => Effect.succeed(false),
     queueMerge: (id, repository, allowed, afterReviews) =>
       Effect.sync(() => {
         landed.push(
@@ -292,19 +283,6 @@ const setup = (
       place: Effect.succeed(place),
       deployed: unused,
       errors: () => Effect.succeed([]),
-    },
-    goals: {
-      goal: Effect.succeed(null),
-      propose: (draft) =>
-        Effect.sync(() => {
-          proposed.push(draft.outcome);
-
-          return null;
-        }),
-      pause: () => Effect.succeed(null),
-      submit: () => Effect.succeed(null),
-      join: Effect.succeed({ ok: true, id: GoalId.make("goal_1") }),
-      again: (number) => Effect.succeed(number === 99),
     },
     owner: {
       now: () => 0,
@@ -399,16 +377,13 @@ const setup = (
       }),
     answerChat: (text) => Effect.sync(() => void acts.push(`answer ${text}`)).pipe(Effect.as(null)),
     issues: Effect.sync(() => issues),
-    createIssue: (draft, goalId) =>
+    createIssue: (draft) =>
       Effect.sync(() => {
         const issue: Issue = {
           id: IssueId.make(`iss_${issues.length + 1}`),
           number: issues.length + 1,
           title: draft.title,
           body: draft.body,
-          goalId,
-          criteria: withIds(draft.criteria ?? []),
-          blockedBy: draft.blockedBy ?? [],
           state: "open",
           threadId: null,
           createdAt: 0,
@@ -423,8 +398,7 @@ const setup = (
     githubRepos: ["acme/app"],
     github,
     startGithubIssue: (key, title) => Effect.succeed({ ok: true, id: key, title }),
-    saveIssue: (number, { criteria, ...draft }) =>
-      patch(number, criteria === undefined ? draft : { ...draft, criteria: withIds(criteria) }),
+    saveIssue: (number, draft) => patch(number, draft),
     setIssueState: (number, state) => patch(number, { state }),
     startIssue: () => Effect.succeed({ ok: true, id: "thr_new", title: "New" }),
   };
@@ -436,7 +410,7 @@ const setup = (
       ),
     );
 
-  return { acts, approvals, call, issues, landed, previews, proposed, requests, started };
+  return { acts, approvals, call, issues, landed, previews, requests, started };
 };
 
 it("takes a tool's old name from a session that began before the change", async () => {
@@ -503,33 +477,6 @@ it("lets only the project chat stop, resolve, reopen and rename threads", async 
   expect(
     (await worker.call("thread_update", { threadId: "thr_pr", action: "resolve" })).isError,
   ).toBe(true);
-});
-
-it("lets the project chat plan a goal, and a checker only judge", async () => {
-  const chat: Caller = { threadId: "thr_chat", kind: "orchestrator" };
-  const { call, issues, proposed } = setup(chat);
-
-  expect((await call("goal_propose", { outcome: "Ship it", criteria: [" "] })).isError).toBe(true);
-  expect((await call("goal_propose", { outcome: "Ship it", criteria: ["It runs"] })).isError).toBe(
-    false,
-  );
-  expect(proposed).toEqual(["Ship it"]);
-
-  await call("issue_create", { title: "First", goal: true, criteria: ["It runs"] });
-  await call("issue_create", { title: "Second", goal: true, blockedBy: [1] });
-
-  expect(issues[0]).toMatchObject({ goalId: "goal_1", criteria: [{ id: "c1", text: "It runs" }] });
-  expect(issues[1]?.blockedBy).toEqual([1]);
-
-  const worker = setup({ threadId: "thr_a", kind: "worker" });
-
-  expect((await worker.call("goal_propose", { outcome: "A", criteria: ["B"] })).isError).toBe(true);
-  expect((await worker.call("goal_check", {})).isError).toBe(true);
-
-  const names = toolsFor({ threadId: "thr_a", kind: "worker", checks: true }).map((t) => t.name);
-
-  expect(names).toContain("goal_check");
-  expect(names).not.toContain("goal_propose");
 });
 
 it("uses GitHub issues only of the project's own repositories", async () => {

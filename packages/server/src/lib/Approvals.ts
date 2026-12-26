@@ -731,9 +731,9 @@ export const make = (deps: Deps) => {
   /**
    * A person said yes to the merge of this change, on a card or with a Merge button: the open
    * cards about it are answered. With `repository` null, all changes of the thread. Without
-   * `wake` the agent gets no turn for it. `forGoal`: they allowed the goal's other merges too.
+   * `wake` the agent gets no turn for it.
    */
-  const merging = (threadId: ThreadId, repository: string | null, wake: boolean, forGoal = false) =>
+  const merging = (threadId: ThreadId, repository: string | null, wake: boolean) =>
     Effect.gen(function* () {
       for (const { approvalId, card, merge } of yield* waits) {
         if (merge?.threadId !== threadId) continue;
@@ -745,13 +745,11 @@ export const make = (deps: Deps) => {
           at: 0,
           approvalId,
           decision: "once",
-          said: saidOf(card, forGoal ? "always" : "once", ""),
+          said: saidOf(card, "once", ""),
         });
 
         yield* deps.kv.remove(key(approvalId));
-        const text = forGoal ? `${MERGING} ${GOAL_MERGES}` : MERGING;
-
-        yield* wake ? deps.enqueue(`appr-${approvalId}`, text, done) : deps.append(done);
+        yield* wake ? deps.enqueue(`appr-${approvalId}`, MERGING, done) : deps.append(done);
       }
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
@@ -827,9 +825,6 @@ const NO_ANSWER =
 
 const MERGING =
   "The owner said yes to the merge that you asked for. Farstep does it now: it merges by itself when its checks and reviews pass, and its thread shows the result. Do not call change_merge for it again, and do not wait for it. If it is your own change, change nothing more in it. Go on with what is left of your task, or end your turn.";
-
-const GOAL_MERGES =
-  "They also allowed the other merges of this goal: its finished changes go into the merge queue by themselves, so call change_merge only for one that Farstep says it left to the owner.";
 
 const PLAIN_ANSWERS: Readonly<Record<Decision, string>> = {
   once: "Allow it once",

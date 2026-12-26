@@ -114,8 +114,6 @@ export interface Deps {
     threadId: string,
     repository: string,
   ) => Effect.Effect<number | null, never, RuntimeContext>;
-  /** Whether the thread works for a goal that asks before each merge. */
-  readonly goalAsks: (threadId: string) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Put a thread's change in the merge queue. A string is why not. */
   readonly queueMerge: (
     threadId: string,
@@ -837,7 +835,6 @@ const merge = (deps: Deps, target: Target) =>
           reviewable: on.length > 0,
           queued: thread !== undefined,
           changed: changed?.reason ?? null,
-          forGoal: thread !== undefined && (yield* deps.goalAsks(thread.id)),
         },
         Date.now(),
       );

@@ -254,15 +254,8 @@ fn status(s: &State, p: &Palette) -> Option<El> {
 pub fn over_composer(s: &State, p: &Palette, room: bool) -> Vec<El> {
     let in_line = task_list(s, p).is_none() && chips(s, p).is_some();
     let jump = (s.far_up && !in_line).then(|| row().w_full().justify_center().mb(8.0).child(jump(s, p)));
-    [
-        jump,
-        super::goals::card(s, p, room),
-        super::auto_notice::card(s, p),
-        super::principles::offer(s, p, room),
-        background_list(s, p),
-        status(s, p),
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    [jump, super::auto_notice::card(s, p), super::principles::offer(s, p, room), background_list(s, p), status(s, p)]
+        .into_iter()
+        .flatten()
+        .collect()
 }

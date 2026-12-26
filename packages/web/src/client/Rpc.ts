@@ -845,34 +845,6 @@ export class StartIssue extends UiRpc.CommandService<StartIssue>()("farstep/Star
   invalidates: () => [IssuesTag, ThreadsTag],
 }) {}
 
-/* Goals. */
-
-export const GoalTag = Query.Tag("goal");
-
-/** A turn that ends or a thread that moves changes the goal, so it reads again with them. */
-export class GetGoal extends UiRpc.QueryService<GetGoal>()("farstep/GetGoal", {
-  group: Api,
-  client: ApiClient,
-  tag: "GetGoal",
-  tags: [GoalTag, IssuesTag, ThreadsTag],
-  staleTime: "5 seconds",
-  refetchInterval: "10 seconds",
-}) {}
-
-export class SaveGoal extends UiRpc.CommandService<SaveGoal>()("farstep/SaveGoal", {
-  group: Api,
-  client: ApiClient,
-  tag: "SaveGoal",
-  invalidates: () => [GoalTag],
-}) {}
-
-export class ActOnGoal extends UiRpc.CommandService<ActOnGoal>()("farstep/ActOnGoal", {
-  group: Api,
-  client: ApiClient,
-  tag: "ActOnGoal",
-  invalidates: () => [GoalTag],
-}) {}
-
 /* Principles. */
 
 export const PrinciplesTag = Query.Tag("principles");

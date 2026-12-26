@@ -24,9 +24,7 @@ tell the other thread", and then no other turn would come to do it.
 "At once" is 10 seconds later, so that threads which end together make one turn.
 
 No news: the same end of a thread again, a thread that a person talks with directly (unless its
-change gets ready), a thread that somebody stopped, a thread that works again, and the threads of an
-open goal, which has a planner of its own (`goals.md`). One end of theirs is news all the same: a
-finished change that waits for the owner's merge, because only the owner moves it on.
+change gets ready), a thread that somebody stopped, and a thread that works again.
 
 ## Silence
 

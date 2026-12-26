@@ -91,7 +91,6 @@ import {
 } from "@farstep/contract/GitHosts";
 import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
 import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
-import { cleanGoal, goalProblem } from "@farstep/contract/Goal";
 import {
   MAX_REVIEW_AGENTS,
   type Proof,
@@ -2507,7 +2506,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
           mergeAfterReviews: (id, repository) =>
             project.mergeAfterReviews(ThreadId.make(id), repository),
-          goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
           queueMerge: (id, repository, allowed, afterReviews) =>
             project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
           mergePull: (slug, number, head) =>
@@ -2774,17 +2772,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`, question),
             answerChat: (said) => project.answerChat(threadId, said),
             issues: project.issues(),
-            goals: {
-              goal: project.goal(),
-              propose: (draft) => project.proposeGoal(threadId, draft),
-              pause: (reason) => project.pauseGoal(threadId, reason),
-              submit: (verdicts) => project.submitCheck(threadId, verdicts),
-              join: project.joinGoal(threadId),
-              again: (number) => project.startGoalIssue(threadId, number),
-            },
-            createIssue: (draft, goalId) =>
+            createIssue: (draft) =>
               project
-                .saveIssue(null, draft, threadId, goalId)
+                .saveIssue(null, draft, threadId)
                 .pipe(
                   Effect.flatMap((issue) =>
                     issue === null
@@ -2793,12 +2783,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   ),
                 ),
             countIssue: project.countAgentIssue(threadId),
-            saveIssue: (number, draft, goalId) =>
+            saveIssue: (number, draft) =>
               idOf(number).pipe(
                 Effect.flatMap((id) =>
-                  id === undefined
-                    ? Effect.succeed(null)
-                    : project.saveIssue(id, draft, threadId, goalId),
+                  id === undefined ? Effect.succeed(null) : project.saveIssue(id, draft, threadId),
                 ),
               ),
             setIssueState: (number, state) =>
@@ -2822,7 +2810,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
             reviews:
               (self.kind === "worker" || self.kind === "orchestrator") &&
               (yield* reviewAgents).length > 0,
-            checks: self.kind === "worker" && (yield* project.checksGoal(threadId)),
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
           },
           body,
@@ -6404,15 +6391,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
               const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
-              const forGoal = decision === "always" ? { by: (yield* teamAuthor) ?? null } : null;
 
               // The queue takes the change now, so every list shows it. That answers the card too.
               if (asked !== null)
-                yield* (yield* projectOf(summary.projectId)).approveMerge(
-                  asked,
-                  summary.id,
-                  forGoal,
-                );
+                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
 
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.
@@ -6998,37 +6980,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               return { offer: false, threadId };
             }),
 
-          GetGoal: (payload) =>
-            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.goal())),
-
-          SaveGoal: (payload) =>
-            Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-
-              if ((yield* stub.get()).kind === "conversation")
-                return yield* new Invalid({ message: "A chat has no threads for a goal." });
-
-              const draft = cleanGoal(payload);
-              const problem = goalProblem(draft);
-
-              if (problem !== null) return yield* new Invalid({ message: problem });
-
-              const saved = yield* stub.saveGoal(
-                payload.goalId,
-                draft,
-                payload.start,
-                yield* teamAuthor,
-              );
-
-              return saved.ok ? saved.goal : yield* new Invalid({ message: saved.reason });
-            }),
-
-          ActOnGoal: (payload) =>
-            Effect.gen(function* () {
-              const stub = yield* projectOf(payload.projectId);
-
-              return yield* stub.actOnGoal(payload.goalId, payload.action, yield* teamAuthor);
-            }),
+          GetGoal: () => Effect.succeed(null),
 
           ListFiles: (payload) =>
             storageOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.storage())),

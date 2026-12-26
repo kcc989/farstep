@@ -54,7 +54,6 @@ const FLOWS = {
   "forwarded-note": { scene: "thread", shows: "not the usage export", size: "1280x1500" },
   // A new secret, a variable and a host that is only typed are saved, and the script goes away.
   environment: { scene: "environment", shows: '"Saved"', size: "1280x1500" },
-  goal: { scene: "chat", shows: "Resume", data: { FARSTEP_DEV_GOAL: "proposed" } },
   inbox: { scene: "home", shows: "Later · 1" },
   // One item answered and one dismissed: both are in the history.
   "inbox-history": { scene: "home", shows: "Dismissed, still open · 1" },

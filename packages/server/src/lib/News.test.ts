@@ -72,7 +72,6 @@ const project = () => {
     queued: false,
     held: "",
     found: "",
-    goal: false,
   };
 
   const kv: Deps["kv"] = {
@@ -94,7 +93,6 @@ const project = () => {
     kv,
     now: () => world.now,
     thread: (id) => Effect.sync(() => threads.get(id) ?? null),
-    lookedAfter: () => Effect.sync(() => world.goal),
     checks: () => Effect.sync(() => world.checks),
     reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
     foundInMerged: () => Effect.sync(() => (world.found === "" ? null : world.found)),

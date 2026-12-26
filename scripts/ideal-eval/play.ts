@@ -9,7 +9,6 @@ import * as Schema from "effect/Schema";
 import * as AgentEdits from "../../packages/server/src/lib/AgentEdits.ts";
 import { claudeArgs } from "../../packages/server/src/lib/Approvals.ts";
 import { ARTIFACT_PROMPT, ARTIFACTS_SERVER } from "../../packages/server/src/lib/Artifacts.ts";
-import { GOAL_GUIDE } from "../../packages/server/src/lib/Goals.ts";
 import * as Memory from "../../packages/server/src/lib/Memory.ts";
 import { newsText } from "../../packages/server/src/lib/News.ts";
 import * as Prompts from "../../packages/server/src/lib/Prompt.ts";
@@ -228,7 +227,6 @@ const promptOf = (world: World, story: Story, model: string) => {
       },
       [
         { key: "role", text: `# Your role\n${orchestrator ? ORCHESTRATOR_ROLE : WORKER_ROLE}` },
-        ...(orchestrator ? [{ key: "goals", text: GOAL_GUIDE }] : []),
         {
           key: "project",
           text: `# Project: Splitly\n\n${world.setup.get(INSTRUCTIONS_TARGET) ?? ""}`.trim(),

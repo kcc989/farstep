@@ -25,6 +25,12 @@ export const routesFull = (limit: number) =>
 export const NOTE_LIMIT = 200;
 
 /**
+ * `/goal` in the project chat is a request for a thread. Claude Code has a command with this name,
+ * which would keep the chat itself at work.
+ */
+export const goalWords = (text: string) => text.replace(/^\/goal\s+(?=\S)/, "Goal: ");
+
+/**
  * Orchestrator routing: the prompt and the thread list it reads. It starts and
  * continues threads with the tools of the `project` server (lib/ProjectMcp.ts).
  * Pure, so the server and the routing eval (scripts/route-eval.ts) use the same text.
@@ -34,6 +40,7 @@ export const ORCHESTRATOR_ROLE = `You are the orchestrator of a software project
 
 For each message, choose what fits, often several of these:
 - New work: \`start_thread\`.
+- A message that starts with "Goal:": one thread for the whole outcome, also when it has many parts, with the \`note\` "Work until this outcome is met and checked. Start threads with \`wait\` for parts that need their own pull request."
 - A message that continues or changes a thread's work, or remarks on it: \`message_thread\` to that thread, also when the owner does not name it.
 - A question about the work of one open thread: \`message_thread\` with \`question: true\`, also when you know the answer. The thread answers in this chat itself, so write nothing. Only when the call fails, answer it yourself.
 - Any other question, or a wish for advice: answer it yourself, in words also beside a card, from the reports, \`thread_read\` and the code. Start a thread only when something must run to find the answer.

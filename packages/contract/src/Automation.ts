@@ -47,8 +47,6 @@ const EVENTS = {
   "deploy.failed": { label: "A deploy fails", facts: ["repository", "branch", "trigger"] },
   "preview.ready": { label: "A preview is ready", facts: ["repository", "branch"] },
   "preview.failed": { label: "A preview fails", facts: ["repository", "branch"] },
-  "goal.finished": { label: "A goal is reached", facts: ["title"] },
-  "goal.waiting": { label: "A goal stops and waits for you", facts: ["title", "reason"] },
   "production.error": { label: "Production reports an error", facts: ["title", "source"] },
   // The trigger's own `mcp` says which server and event, and the server filters.
   "mcp.event": { label: "A connected server reports an event", facts: [] },
@@ -72,8 +70,6 @@ export const EventName = Schema.Literals([
   "deploy.failed",
   "preview.ready",
   "preview.failed",
-  "goal.finished",
-  "goal.waiting",
   "production.error",
   "mcp.event",
 ]);
