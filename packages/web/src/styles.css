@@ -12852,7 +12852,8 @@ button.ask-choice:hover {
   width: 4px;
   height: 4px;
   border-radius: var(--pill);
-  animation: working-dot 1.2s ease-in-out infinite;
+  /* "backwards": a dot that still waits for its delay starts small, so it does not snap. */
+  animation: working-dot 1.2s ease-in-out infinite backwards;
   background: currentcolor;
 }
 
