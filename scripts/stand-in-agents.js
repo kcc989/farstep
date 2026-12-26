@@ -1,0 +1,135 @@
+// A model with a script, for the check `busy` of scripts/acceptance.ts: in Gemini's format for
+// Antigravity, and in OpenRouter's for our own agent. The first runs in the workspace (`serve`), from
+// the setup script. The second runs in the server of a test deployment (`answerHere`), because our
+// own agent asks its model from there: scripts/test-deploy.ts puts this file into pi-ai for the deploy.
+//
+// "HOLD <seconds>" waits for a command. "SAY <word>" gets the answer ANSWER-<word>, and the
+// output of the command gets GOT-RESULT.
+
+const command = (seconds) => `sleep ${seconds}; echo HELD-RESULT`;
+
+/** What the model says to all that came after its last words. */
+const answer = (heard) => {
+  const said = [...heard.matchAll(/\bSAY (\w+)/g)].map(([, word]) => `ANSWER-${word}`);
+
+  // The command itself has the word too, and an agent can name the command.
+  if (/(?<!echo )HELD-RESULT/.test(heard)) said.push("GOT-RESULT");
+
+  if (said.length > 0) return { text: said.join(" ") };
+
+  const seconds = [...heard.matchAll(/\bHOLD (\d+)/g)].at(-1)?.[1];
+
+  return seconds === undefined ? { text: "HEARD-OTHER" } : { command: command(seconds) };
+};
+
+/** All that a message holds, whatever its form. */
+const heardIn = (messages, role) =>
+  JSON.stringify(
+    messages.slice(messages.findLastIndex((message) => message.role === role) + 1),
+  ).replaceAll("\\n", " ");
+
+const lines = (events) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
+
+const openrouter = (asked) => {
+  const hasShell = asked.tools?.some((tool) => tool.function?.name === "bash");
+  const does = hasShell ? answer(heardIn(asked.messages, "assistant")) : { text: "Stand-in" };
+
+  const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+
+  const chunk = (delta, finish) => ({
+    id: "gen-1",
+    object: "chat.completion.chunk",
+    created: 1,
+    model: asked.model,
+    choices: [{ index: 0, delta, finish_reason: finish }],
+    usage: finish === null ? undefined : usage,
+  });
+
+  if (asked.stream !== true)
+    return Response.json({
+      ...chunk({}, "stop"),
+      object: "chat.completion",
+      choices: [
+        { index: 0, message: { role: "assistant", content: "Stand-in" }, finish_reason: "stop" },
+      ],
+    });
+
+  const call = {
+    index: 0,
+    id: `call_${crypto.randomUUID()}`,
+    type: "function",
+    function: { name: "bash", arguments: JSON.stringify({ command: does.command }) },
+  };
+
+  const events =
+    does.command === undefined
+      ? [chunk({ role: "assistant", content: does.text }, null), chunk({}, "stop")]
+      : [chunk({ role: "assistant", tool_calls: [call] }, null), chunk({}, "tool_calls")];
+
+  return new Response(`${lines(events)}data: [DONE]\n\n`, {
+    headers: { "content-type": "text/event-stream" },
+  });
+};
+
+const gemini = (asked) => {
+  const hasShell = JSON.stringify(asked.tools ?? "").includes('"run_command"');
+  const does = hasShell ? answer(heardIn(asked.contents, "model")) : { text: "Stand-in" };
+
+  const call = {
+    name: "run_command",
+    // The longest that this CLI waits for a command before it goes on beside it.
+    args: { CommandLine: does.command, WaitMsBeforeAsync: 10_000, toolSummary: "Wait" },
+  };
+
+  return lines([
+    {
+      candidates: [
+        {
+          index: 0,
+          content: {
+            role: "model",
+            parts: [does.command === undefined ? { text: does.text } : { functionCall: call }],
+          },
+          finishReason: "STOP",
+        },
+      ],
+      usageMetadata: { promptTokenCount: 10, candidatesTokenCount: 5, totalTokenCount: 15 },
+    },
+  ]);
+};
+
+/** In the workspace: a Gemini address on this machine. */
+export const serve = () =>
+  process
+    .getBuiltinModule("node:http")
+    .createServer((request, response) => {
+      let body = "";
+
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        const streams = request.url?.includes(":streamGenerateContent") === true;
+
+        response.setHeader("content-type", streams ? "text/event-stream" : "application/json");
+        response.end(streams ? gemini(JSON.parse(body)) : "{}");
+      });
+    })
+    .listen(8787, "127.0.0.1");
+
+let here = false;
+
+/** In the server: what goes to OpenRouter's models is answered here, and all else goes on. */
+export const answerHere = () => {
+  if (here) return;
+
+  here = true;
+
+  const send = globalThis.fetch;
+
+  globalThis.fetch = async (input, init) => {
+    const request = new Request(input, init);
+
+    if (request.url !== "https://openrouter.ai/api/v1/chat/completions") return send(input, init);
+
+    return openrouter(await request.json());
+  };
+};
