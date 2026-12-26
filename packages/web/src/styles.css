@@ -11714,6 +11714,18 @@ button.ask-choice:hover {
   --dock-side: 20px;
 }
 
+/* The same beside the panel: the chat must not wrap again when a thread opens or closes. */
+@media (width >= 1100px) {
+  .thread:has(> .thread-head > .panel-head) .thread-scroll {
+    padding-right: 24px;
+    padding-left: 24px;
+  }
+
+  .thread:has(> .thread-head > .panel-head) .composer-dock {
+    --dock-side: 20px;
+  }
+}
+
 .beside {
   position: relative;
   border-left: 1px solid var(--bar-line);

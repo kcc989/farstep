@@ -32,9 +32,62 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.select, &mut other.select);
     std::mem::swap(&mut s.thread_menu, &mut other.thread_menu);
     std::mem::swap(&mut s.alone, &mut other.alone);
+    std::mem::swap(&mut s.spot, &mut other.spot);
     (s.appearance, s.pointer, s.behind) = (other.appearance, other.pointer, other.behind);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
+}
+
+/// What one side shows.
+#[derive(Debug, Clone, PartialEq)]
+struct View {
+    route: Route,
+    page: Option<String>,
+    review: bool,
+    pulls: bool,
+    browser: bool,
+    issues: bool,
+    context: bool,
+    panel_hidden: bool,
+    panel_full: bool,
+}
+
+/// What the page and the thread beside it show.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Spot(View, Option<View>);
+
+impl Spot {
+    fn of(s: &State) -> Self {
+        let view = |s: &State| View {
+            route: s.route.clone(),
+            page: s.page.open.clone(),
+            review: s.review.is_some(),
+            pulls: s.pulls,
+            browser: s.browser.is_some(),
+            issues: s.issues.open,
+            context: s.context.open,
+            panel_hidden: s.panel_hidden,
+            panel_full: s.panel_full,
+        };
+        // A window over the page changes nothing of the page.
+        let s = s.under.as_deref().unwrap_or(s);
+        match s.beside.as_deref() {
+            Some(other) if s.right => Self(view(other), Some(view(s))),
+            other => Self(view(s), other.map(view)),
+        }
+    }
+}
+
+/// Each frame: a new place shows at once. Else Rune moves and fades all that the two places have
+/// different, for most of a second after each press.
+pub fn arrive(s: &mut State, tx: &mut rune::Tx) {
+    let spot = Some(Spot::of(s));
+    if s.spot != spot {
+        if s.spot.is_some() {
+            tx.instant();
+        }
+        s.spot = spot;
+    }
 }
 
 /// Puts the side `right` in use. With one chat on show this does nothing.
