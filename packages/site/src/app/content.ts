@@ -37,6 +37,7 @@ export const topics = [
 
 export const questions = [
   { id: "cost", title: "What does it cost?" },
+  { id: "devices", title: "Can I use it on my Mac and phone?" },
   { id: "team", title: "Can my team use it?" },
   { id: "install", title: "How do I install it?" },
 ] as const;
@@ -47,8 +48,16 @@ export const safariChoices = [
   { label: "30 days", says: "Fewer sign-ins. Most shops do this.", best: true },
 ] as const;
 
+/** One line of a change. Some lines are only there before or after the comment in the browser. */
+type DiffRow = readonly [
+  kind: "context" | "add" | "del",
+  line: number,
+  text: string,
+  when?: "before" | "after",
+];
+
 /** The change in the sample thread "Make search faster". */
-export const diff = [
+export const diff: ReadonlyArray<{ file: string; rows: ReadonlyArray<DiffRow> }> = [
   {
     file: "src/search/schema.sql",
     rows: [
@@ -59,13 +68,15 @@ export const diff = [
   {
     file: "src/search/SearchBox.ts",
     rows: [
-      ["context", 20, 'const input = field("Search products");'],
+      ["context", 20, 'const input = field("Search products");', "before"],
+      ["del", 20, 'const input = field("Search products");', "after"],
+      ["add", 20, 'const input = field("Search 2,400 products");', "after"],
       ["del", 21, 'input.on("input", search);'],
       ["add", 21, "// Wait for a pause, so one word is one question."],
       ["add", 22, 'input.on("input", debounce(search, 150));'],
     ],
   },
-] as const;
+];
 
 /** What the verifier did with the change in "Make search faster". */
 export const scenarios = [
@@ -76,4 +87,7 @@ export const scenarios = [
   "Open a product and go back to the results",
 ] as const;
 
-export const efforts = ["Default", "Low", "Medium", "High", "Extra high", "Max"] as const;
+export const efforts = ["Low", "Medium", "High", "Extra high", "Max"] as const;
+
+/** The level that the sample starts at: the one that the maker of the first model suggests. */
+export const EFFORT = efforts[1];

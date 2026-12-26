@@ -357,8 +357,10 @@
     flex-direction: column;
   }
 
-  /* Under the chat, nobody would see that the changes opened. */
-  .view[data-kind="thread"] .thread-body:has(> .review:not([hidden])) > .thread-main {
+  /* Under the chat, nobody would see that the changes or the browser opened. */
+  .view[data-kind="thread"]
+    .thread-body:has(> :is(.review, .browser):not([hidden]))
+    > .thread-main {
     display: none;
   }
 
@@ -402,6 +404,7 @@
   /* The name of the thread needs the room. */
   .view[data-kind="thread"] .thread-head > .button-quiet,
   .sample-pill,
+  .view .browser-control[data-tip],
   .shell .voice-input {
     display: none;
   }
@@ -659,9 +662,68 @@
   padding-inline: 8px;
 }
 
-.msg .artifact-card-tab,
-.block [data-if="learned"] {
+.msg .artifact-card-tab {
   margin-top: 12px;
+}
+
+/* ---------- The browser of the sample thread ---------- */
+
+.view .browser-url {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop {
+  display: grid;
+  width: 100%;
+  min-height: 100%;
+  align-content: start;
+  padding: 24px 28px;
+  background: var(--raised);
+  gap: 10px;
+}
+
+.shop-part {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--ink);
+  gap: 8px;
+  text-align: left;
+}
+
+.shop-name {
+  font-size: 20px;
+  font-weight: 600;
+  justify-self: start;
+}
+
+.shop-field {
+  border: 1px solid var(--line);
+  color: var(--ink-3);
+}
+
+.shop-product {
+  justify-content: space-between;
+}
+
+/* The outline of the part under the pointer, and of the one that the comment is about. */
+.browser:has([data-clear="commenting"]:not([hidden])) .shop-part {
+  cursor: crosshair;
+}
+
+.browser:has([data-clear="commenting"]:not([hidden])) .shop-part:hover {
+  background: color-mix(in srgb, var(--signal) 14%, transparent);
+  box-shadow: 0 0 0 2px var(--signal);
+}
+
+.browser:has(.browser-comments:not([hidden])) .shop-part.picked {
+  box-shadow: 0 0 0 2px var(--signal);
 }
 
 /* The count and the fourth tab leave no room for all the names. */
