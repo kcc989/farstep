@@ -190,6 +190,7 @@ import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import { levelsOf } from "./lib/ModelEfforts.ts";
+import { MERGES_SECTION } from "./lib/ProjectRules.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Conversation from "./lib/Conversation.ts";
 import * as Routing from "./lib/Routing.ts";
@@ -400,6 +401,8 @@ const Turn = Schema.Struct({
   prefix: Schema.optionalKey(Schema.String),
   /** What changed in the system prompt since the model last heard it, sent ahead of all else. */
   update: Schema.optionalKey(Schema.String),
+  /** What the agent knows of what allows a merge (`MERGES_SECTION`). It can change in a turn. */
+  merges: Schema.optionalKey(Schema.String),
   /** The newest entry id when the turn began: a reply is an agent entry after it. */
   startSeq: Schema.optionalKey(Schema.Number),
   /** When the turn asked for its credential: a rejection says nothing about a later sign-in. */
@@ -796,6 +799,10 @@ const startsFresh = (current: Meta, { requestId, text }: Pick<Turn, "requestId" 
 /** The project chat gets its thread list with each message, after the recent turns. */
 const threadsIn = (current: Meta) =>
   current.context?.sections.find(({ key }) => key === "threads")?.text ?? "";
+
+/** What allows a merge now, as the project last said it. */
+const mergesOf = (current: Meta) =>
+  current.context?.sections.find(({ key }) => key === MERGES_SECTION)?.text ?? "";
 
 /** Below this share of the last context size, the provider summarized the conversation. */
 const COMPACTED_SHARE = 0.6;
@@ -3416,6 +3423,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
       );
 
+      /** What to tell the running agent when the permission to merge changed in its turn. */
+      const mergesUpdate = (current: Meta) => {
+        const before = current.turn?.merges;
+        const now = mergesOf(current);
+
+        return before === undefined || now === before || now === ""
+          ? ""
+          : Prompt.changes(
+              [{ key: MERGES_SECTION, text: before }],
+              [{ key: MERGES_SECTION, text: now }],
+            );
+      };
+
       /** Put a message that waited in the transcript: the agent has it now. */
       const showWaited = (item: Queued) =>
         append(
@@ -3454,7 +3474,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
 
           const taken = yield* session.join({
-            text: `${clockAt(waits, Date.now())}${spoken(next)}`,
+            text: `${mergesUpdate(waits)}${clockAt(waits, Date.now())}${spoken(next)}`,
             requestId: next.requestId,
             attachments: next.attachments ?? [],
             patience: now === null ? COMMAND_PATIENCE : 0,
@@ -3475,7 +3495,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* saveMeta({
             ...after,
             queue: after.queue.filter((item) => item.requestId !== next.requestId),
-            turn: { ...after.turn, joined: [...(after.turn.joined ?? []), next] },
+            turn: {
+              ...after.turn,
+              merges: mergesOf(waits),
+              joined: [...(after.turn.joined ?? []), next],
+            },
           });
           yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
@@ -3504,6 +3528,35 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* kv.remove(REPORTED);
           yield* state.storage.put(FULL_TOLD, turn.requestId).pipe(Effect.orDie);
+        }).pipe(Semaphore.withPermit(offering));
+
+      /** Tells a worker in the middle of its work that the permission to merge changed. */
+      const tellMerges = (session: AgentSession, turn: Turn) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const update = mergesUpdate(current);
+
+          if (
+            session.join === undefined ||
+            update === "" ||
+            current.summary.kind !== "worker" ||
+            current.turn?.requestId !== turn.requestId ||
+            // It is at its end: the next turn starts with the news.
+            (yield* reportedIn(turn)) !== null
+          )
+            return;
+
+          const taken = yield* session.join({
+            text: `${update}Farstep wrote this, not the owner. Go on with your work, and write nothing about it now.`,
+            requestId: `merges:${turn.requestId}:${Date.now()}`,
+            attachments: [],
+          });
+
+          const after = yield* meta;
+
+          if (!taken || after.turn?.requestId !== turn.requestId) return;
+
+          yield* saveMeta({ ...after, turn: { ...after.turn, merges: mergesOf(current) } });
         }).pipe(Semaphore.withPermit(offering));
 
       const relatedMemory = (goal: string) =>
@@ -3935,6 +3988,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
           const grantedAt = turn.grantedAt ?? Date.now();
+          const allows = turn.merges ?? mergesOf(current);
 
           const clock =
             turn.text.startsWith("/") || follow || current.summary.kind === "reviewer"
@@ -3974,7 +4028,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* saveMeta({
             ...now,
-            turn: { ...turn, attempt: turn.attempt + 1, startSeq, update, grantedAt },
+            turn: {
+              ...turn,
+              attempt: turn.attempt + 1,
+              startSeq,
+              update,
+              grantedAt,
+              merges: allows,
+            },
           });
 
           // A chat that runs in this object alone has no workspace that can stop under it.
@@ -4087,6 +4148,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 return record(event).pipe(
                   Effect.andThen(joinWaiting(session, turn)),
                   Effect.andThen(tellFull(session, turn)),
+                  Effect.andThen(tellMerges(session, turn)),
                 );
 
               if (!AgentEvent.guards.TurnEnded(event)) return record(event);
@@ -4109,11 +4171,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A summary keeps the first prompt only, so what came later is told again too.
           if (keeps && !failed && (yield* stands(turn))) {
             const told = yield* toldAt(promptKey);
+            const known = (yield* meta).turn?.merges ?? allows;
+
+            const heardNow = promptOfTurn.map((section) =>
+              section.key === MERGES_SECTION ? { ...section, text: known } : section,
+            );
 
             if (told !== null)
               yield* kv.put(Prompt.Told, promptKey, {
                 ...told,
-                now: compacted ? told.first : tells ? promptOfTurn : told.now,
+                now: compacted ? told.first : tells ? heardNow : told.now,
               });
           }
 
@@ -7206,6 +7273,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               text,
               notice === null ? null : Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
             );
+          }),
+
+        /** What allows a merge changed: the agent hears it in this turn, or ahead of the next message. */
+        mergesChanged: (text: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.context === null || mergesOf(current) === text) return;
+
+            const section = { key: MERGES_SECTION, text };
+            const { sections } = current.context;
+
+            yield* saveMeta({
+              ...current,
+              context: {
+                ...current.context,
+                sections: sections.some(({ key }) => key === MERGES_SECTION)
+                  ? sections.map((item) => (item.key === MERGES_SECTION ? section : item))
+                  : [...sections, section],
+              },
+            });
           }),
 
         /** Wait for the result of a thread that this one's agent starts. A string is why not. */

@@ -56,6 +56,9 @@ message, in a `<farstep-update>` block. For lists (threads, files, artifacts) it
 changed lines, so a new attachment or a new report of another thread sends nothing. After a compaction it sends again all that differs from the first prompt. A
 message that starts with `/` carries no update: a command must open the message.
 
+What allows a merge now (`mergesPrompt` in `lib/ProjectRules.ts`) also reaches a worker in the middle of
+a turn: see [merging.md](merging.md#what-the-agents-know).
+
 The time is not in the prompt either, because it would change with each message. In every chat, also
 the project chat, a `<farstep-time>` line with the owner's day, time and zone goes ahead of the message
 (`clock` in `lib/Prompt.ts`). So a rule such as "after 3 PM on Tuesdays" can work.
