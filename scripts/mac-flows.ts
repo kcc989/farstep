@@ -70,6 +70,8 @@ const FLOWS = {
     data: { FARSTEP_DEV_HOLDS: "1" },
   },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
+  // The app's own menus: of a right click in the message box, then of a project, worked by keys.
+  menu: { scene: "chat", shows: "hue-Gray" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   // Settings name merging only while changes merge by themselves. One press ends that.

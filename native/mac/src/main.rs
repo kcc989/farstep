@@ -41,6 +41,7 @@ mod layer;
 mod mcp_app;
 mod mcp_input;
 mod memory;
+mod menu;
 mod merging;
 mod model_menu;
 mod models;
@@ -354,7 +355,7 @@ fn probe(url: &str, token: Option<String>) -> std::process::ExitCode {
     }
 }
 
-/// The fonts, the frame and the keys that all windows of the app have.
+/// The fonts, the frame, the keys and the menus that all windows of the app have.
 fn with_look(spec: AppSpec<State>) -> App<State> {
     App::new(AppSpec {
         fonts: FONTS,
@@ -367,6 +368,9 @@ fn with_look(spec: AppSpec<State>) -> App<State> {
     // The weight the web app draws: macOS smoothing makes light text on dark look bold.
     .font_smoothing(rune::FontSmoothing::Off)
     .on_key_capture(keys::first)
+    // No menu of the system: the app draws each one, also those that Rune opens on a text.
+    .in_window_popup_menus(true)
+    .on_popup_menu(menu::opened)
     .on_focus(app::focused)
     .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
 }
