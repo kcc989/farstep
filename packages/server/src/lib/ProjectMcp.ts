@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as AgentEdits from "./AgentEdits.ts";
+import { wordsOf } from "./Feedback.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
@@ -907,6 +908,7 @@ const readIssue = (deps: Deps, wanted: number) =>
       [
         issueLine(issue, yield* deps.threads).slice(2),
         issue.body.trim() === "" ? "(no description)" : issue.body,
+        ...(issue.feedback === undefined ? [] : [wordsOf(issue.feedback)]),
       ].join("\n\n"),
     );
   });

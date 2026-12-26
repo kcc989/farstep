@@ -1344,7 +1344,11 @@ const ListProjectEvents = Rpc.make("ListProjectEvents", {
  */
 const GetErrorAddress = Rpc.make("GetErrorAddress", {
   payload: { projectId: ProjectId, reset: Schema.Boolean },
-  success: Schema.Struct({ url: Schema.String }),
+  success: Schema.Struct({
+    url: Schema.String,
+    /** Where people send feedback. Public: a page can hold it. Older servers have none. */
+    feedbackUrl: Schema.optionalKey(Schema.String),
+  }),
   error: ApiError,
 });
 

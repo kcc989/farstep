@@ -40526,6 +40526,9 @@
                       }
                     ]
                   },
+                  "feedback": {
+                    "type": "boolean"
+                  },
                   "enabled": {
                     "type": "boolean"
                   },
@@ -40782,6 +40785,9 @@
                         ]
                       }
                     ]
+                  },
+                  "feedback": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -40981,6 +40987,9 @@
                         ]
                       }
                     ]
+                  },
+                  "feedback": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -41167,6 +41176,9 @@
                     ]
                   }
                 ]
+              },
+              "feedback": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -41321,6 +41333,9 @@
                   ]
                 }
               ]
+            },
+            "feedback": {
+              "type": "boolean"
             },
             "enabled": {
               "type": "boolean"
@@ -41566,6 +41581,9 @@
                     ]
                   }
                 ]
+              },
+              "feedback": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -41748,6 +41766,9 @@
                   ]
                 }
               ]
+            },
+            "feedback": {
+              "type": "boolean"
             },
             "enabled": {
               "type": "boolean"
@@ -42064,6 +42085,9 @@
                   ]
                 }
               ]
+            },
+            "feedback": {
+              "type": "boolean"
             },
             "enabled": {
               "type": "boolean"
@@ -42433,6 +42457,9 @@
           "type": "object",
           "properties": {
             "url": {
+              "type": "string"
+            },
+            "feedbackUrl": {
               "type": "string"
             }
           },
@@ -43227,6 +43254,81 @@
                     ]
                   }
                 ]
+              },
+              "feedback": {
+                "type": "object",
+                "properties": {
+                  "count": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "latest": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "from": {
+                          "type": "string"
+                        },
+                        "source": {
+                          "type": "string"
+                        },
+                        "url": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "at": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "text",
+                        "from",
+                        "source",
+                        "url",
+                        "at"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "count",
+                  "latest"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -43371,6 +43473,81 @@
                   ]
                 }
               ]
+            },
+            "feedback": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "latest": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "from",
+                      "source",
+                      "url",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "count",
+                "latest"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -43523,6 +43700,81 @@
                   ]
                 }
               ]
+            },
+            "feedback": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "latest": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "from",
+                      "source",
+                      "url",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "count",
+                "latest"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -43699,6 +43951,81 @@
                   ]
                 }
               ]
+            },
+            "feedback": {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "latest": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string"
+                      },
+                      "from": {
+                        "type": "string"
+                      },
+                      "source": {
+                        "type": "string"
+                      },
+                      "url": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "text",
+                      "from",
+                      "source",
+                      "url",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "count",
+                "latest"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [

@@ -854,6 +854,22 @@ const automations: Array<Automation> = [
   },
   {
     ...madeBefore,
+    id: AutomationId.make("preset-feedback"),
+    title: "Sort feedback",
+    prompt: "Join feedback that says the same, and open an issue for what is new.",
+    on: Trigger.cases.Event.make({
+      event: "feedback.received",
+      where: [{ fact: "from", like: "*" }],
+    }),
+    target: "chat",
+    enabled: true,
+    by: "farstep",
+    createdAt: now - 12 * 24 * 60 * MINUTE,
+    runs: 4,
+    lastRunAt: now - 30 * MINUTE,
+  },
+  {
+    ...madeBefore,
     id: AutomationId.make("auto_bugs"),
     title: "Reproduce new bugs",
     prompt: "Write a failing test for the bug. If you cannot reproduce it, say what is missing.",
@@ -1030,6 +1046,25 @@ const issues: Array<Issue> = [
     threadId: null,
     createdAt: now - 30 * MINUTE,
     updatedAt: now - 30 * MINUTE,
+    feedback: {
+      count: 3,
+      latest: [
+        {
+          text: "At night the white flash hurts my eyes each time I open the app.",
+          from: "Noor",
+          source: "form",
+          url: null,
+          at: now - 32 * MINUTE,
+        },
+        {
+          text: "White flash on load in dark mode\n\nChrome 144 on Windows.",
+          from: "",
+          source: "GitHub",
+          url: "https://github.com/kcc989/farstep/issues/41",
+          at: now - 5 * 60 * MINUTE,
+        },
+      ],
+    },
   },
   {
     id: IssueId.make("iss_readme"),
@@ -5890,6 +5925,7 @@ const handlers = Api.toLayer({
   GetErrorAddress: ({ projectId: key, reset }) =>
     Effect.succeed({
       url: `https://api.example.com/hooks/${key}/${(reset ? "b" : "a").repeat(64)}`,
+      feedbackUrl: `https://api.example.com/feedback/${key}/${"a".repeat(32)}`,
     }),
   // For clients from before automations; no client in this repository calls them.
   ListScheduledTasks: () => Effect.succeed([]),

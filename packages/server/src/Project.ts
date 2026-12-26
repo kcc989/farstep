@@ -133,6 +133,7 @@ import * as McpConnections from "./lib/McpConnections.ts";
 import * as Gateway from "./lib/McpGateway.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import type { FileChange as GitFileChange } from "./lib/Git.ts";
+import * as Feedback from "./lib/Feedback.ts";
 import * as Learn from "./lib/Learn.ts";
 import * as Memory from "./lib/Memory.ts";
 import * as MemoryRepo from "./lib/MemoryRepo.ts";
@@ -2338,9 +2339,9 @@ This project is shared, so it has no general memory: use only the project scope,
             ),
             Effect.as(id),
           ),
-        later: (job) =>
+        later: (job, afterMs = 0) =>
           fire
-            .schedule(`${job.automationId}:${job.eventId}`, { after: 0, payload: job })
+            .schedule(`${job.automationId}:${job.eventId}`, { after: afterMs, payload: job })
             .pipe(Effect.orDie),
         arm: (id, schedule) =>
           (schedule === null
@@ -2348,6 +2349,11 @@ This project is shared, so it has no general memory: use only the project scope,
             : tick.schedule(id, { ...schedule, payload: { taskId: id } })
           ).pipe(Effect.orDie),
         mcp: mcpEvents,
+        feedback: {
+          add: (draft, chain) => feedback.add(draft, chain),
+          isWaiting: Effect.suspend(() => feedback.isWaiting),
+          sort: (automation, chain) => feedback.sort(automation, chain),
+        },
         code: {
           hears: (automation, event) => eventActions.hears(automation, event),
           run: (automation, event) => eventActions.run(automation, event),
@@ -2363,6 +2369,31 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* openIssue(draft, chain);
             }),
         },
+      });
+
+      const feedback: Feedback.Feedback = Feedback.make({
+        kv,
+        now: () => Date.now(),
+        emit: (draft, chain) => emit(draft, chain),
+        ask: (prompt, accept) =>
+          Effect.gen(function* () {
+            const ids = yield* owner.credentialIds();
+
+            return (
+              (yield* SmallModel.ask(credentials, ids, null, prompt, accept)) ??
+              (yield* SmallModel.askWorkersAi(ai, prompt, accept))
+            );
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("project: feedback not sorted", cause).pipe(Effect.as(null)),
+            ),
+          ),
+        issues: Effect.suspend(() => issues),
+        saveIssue: (issue) => saveIssue(issue),
+        openIssue: (draft, chain) => openIssue(draft, chain),
+        startIssue: (issue, chain) =>
+          startIssueThread(issue, undefined, chain).pipe(Effect.map(({ summary }) => summary.id)),
+        threads: summaries,
       });
 
       const eventActions: EventActions.EventActions = EventActions.make({
@@ -2450,6 +2481,40 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* closeIssueOf(draft.threadId, draft.url);
         });
 
+      /** The owner can turn the sorting off, and then nothing is taken. */
+      const takesFeedback = automations.list.pipe(
+        Effect.map((all) =>
+          all.some(({ id, enabled }) => id === Feedback.AUTOMATION_ID && enabled),
+        ),
+      );
+
+      const takeFeedback = (draft: Feedback.Draft) =>
+        Effect.gen(function* () {
+          if (yield* takesFeedback) yield* feedback.add(draft);
+        });
+
+      /** The part of the address that names this project's form. A page can show it. */
+      const feedbackKey = Effect.gen(function* () {
+        const own = yield* kv.get(Schema.String, "feedback-key");
+
+        if (Option.isSome(own)) return own.value;
+
+        const next = crypto.randomUUID().replaceAll("-", "");
+
+        yield* kv.put(Schema.String, "feedback-key", next);
+
+        return next;
+      });
+
+      /** Where people send feedback; null: no person used this deployment's address yet. */
+      const feedbackAddress = Effect.gen(function* () {
+        const origin = Option.getOrNull(yield* kv.get(Schema.String, "public-origin"));
+
+        return origin === null || !(yield* takesFeedback)
+          ? null
+          : `${origin}${Feedback.PATH}${(yield* info).id}/${yield* feedbackKey}`;
+      });
+
       /** The automations that led to what a thread's agent does now. */
       const chainNow = (from: string) =>
         Effect.gen(function* () {
@@ -2481,7 +2546,10 @@ This project is shared, so it has no general memory: use only the project scope,
       const saveIssue = (issue: Issue) =>
         kv.put(Issue, `issue:${issue.id}`, issue).pipe(Effect.as(issue));
 
-      const openIssue = (draft: Pick<Issue, "title" | "body">, chain?: ReadonlyArray<string>) =>
+      const openIssue = (
+        { feedback: said, ...draft }: Pick<Issue, "title" | "body" | "feedback">,
+        chain?: ReadonlyArray<string>,
+      ) =>
         Effect.gen(function* () {
           const now = Date.now();
 
@@ -2494,6 +2562,7 @@ This project is shared, so it has no general memory: use only the project scope,
             threadId: null,
             createdAt: now,
             updatedAt: now,
+            ...(said === undefined ? undefined : { feedback: said }),
           });
 
           yield* emit(Events.ofIssue(issue), chain);
@@ -2948,6 +3017,12 @@ This project is shared, so it has no general memory: use only the project scope,
           if (sender === undefined) return refused("the caller is not a thread of this project");
 
           if (project.kind === "conversation") return refused("this chat belongs to no project");
+
+          if (
+            sender.kind === "orchestrator" &&
+            (yield* chainNow(from)).includes(Feedback.AUTOMATION_ID)
+          )
+            return refused(Feedback.NEEDS_YES);
 
           return { ok: true as const, sender };
         });
@@ -3629,6 +3704,18 @@ This project is shared, so it has no general memory: use only the project scope,
             if (thread === undefined) {
               yield* emit(draft);
 
+              if (draft.name === "issue.opened" && draft.facts["from"] === OUTSIDE)
+                yield* takeFeedback({
+                  key: draft.url ?? draft.key,
+                  text: `${draft.facts["title"] ?? ""}\n\n${draft.text}`.slice(
+                    0,
+                    Feedback.TEXT_LIMIT,
+                  ),
+                  from: "",
+                  source: "GitHub",
+                  url: draft.url,
+                });
+
               // A card can ask to merge a pull request that no thread made.
               if (draft.name === "change.merged" || draft.name === "change.closed")
                 yield* settleAll(true);
@@ -3793,6 +3880,22 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return true;
           }),
+
+        /** The project's name when the address for feedback is this one, and it takes feedback. */
+        feedbackPage: (key: string) =>
+          Effect.gen(function* () {
+            return key === (yield* feedbackKey) && (yield* takesFeedback)
+              ? (yield* info).name
+              : null;
+          }),
+
+        /** Feedback on the public address, which `feedbackPage` checked. False: too much came in. */
+        receiveFeedback: (draft: Pick<Feedback.Draft, "text" | "from" | "url">) =>
+          feedback.receive({ ...draft, key: newId("fb"), source: "form" }),
+
+        feedbackKey: () => feedbackKey,
+
+        feedbackAddress: () => feedbackAddress,
 
         /** The secret part of the address for error reports; `reset` makes a new one. */
         hookKey: (reset: boolean) =>

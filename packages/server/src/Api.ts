@@ -209,6 +209,7 @@ import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
+import * as Feedback from "./lib/Feedback.ts";
 import * as GitGuard from "./lib/GitGuard.ts";
 import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
@@ -417,6 +418,9 @@ const MCP_CLIENT = "/mcp/client.json";
 
 /** Where services POST errors from production: /hooks/{projectId}/{key}. */
 const ERROR_HOOKS = "/hooks/";
+
+/** Bytes of one item of feedback, as a form sends it. */
+const FEEDBACK_LIMIT = 32_000;
 
 /** The most characters of one error report. */
 const ERROR_LIMIT = 256 * 1024;
@@ -2625,6 +2629,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           remind: (minutes, note) => stub.remind(minutes, note),
           timeZone: project.timeZoneOf(threadId),
           automations: project.automations(),
+          feedbackAddress: project.feedbackAddress(),
           saveAutomation: (id, draft) => project.agentAutomation(threadId, id, draft),
           setAutomation: (id, enabled) => project.agentSetAutomation(threadId, id, enabled),
           deleteAutomation: (id) => project.agentDeleteAutomation(threadId, id),
@@ -3123,6 +3128,53 @@ export default class Api extends Cloudflare.Worker<Api>()(
           .productionError(key, body.slice(0, ERROR_LIMIT), source);
 
         return taken ? HttpServerResponse.empty({ status: 202 }) : gone;
+      });
+
+    /** Feedback about a project's product, from its own form or from this page. Public. */
+    const feedbackPage = (url: URL, request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const [projectId = "", key = ""] = url.pathname.slice(Feedback.PATH.length).split("/");
+        const gone = HttpServerResponse.text("not found\n", { status: 404 });
+
+        if (!/^[a-f0-9]{32}$/.test(key) || !(yield* knownProject(projectId))) return gone;
+
+        const project = projects.getByName(projectId);
+        const name = yield* project.feedbackPage(key);
+
+        if (name === null) return gone;
+
+        const show = (said: Parameters<typeof Feedback.page>[1], status = 200) =>
+          HttpServerResponse.html(Feedback.page(name, said)).pipe(
+            HttpServerResponse.setStatus(status),
+            HttpServerResponse.setHeaders({
+              "cache-control": "no-store",
+              "content-security-policy":
+                "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+              "referrer-policy": "no-referrer",
+            }),
+          );
+
+        if (request.method === "GET") return show("form");
+
+        // A form of a page goes back to a page. An app reads the status.
+        const type = request.headers["content-type"] ?? "";
+        const isPage = type.includes("application/x-www-form-urlencoded");
+
+        const answer = (said: Parameters<typeof Feedback.page>[1], status: number) =>
+          isPage ? show(said, status) : HttpServerResponse.empty({ status });
+
+        if (Number(request.headers["content-length"] ?? 0) > FEEDBACK_LIMIT)
+          return answer("empty", 413);
+
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+        const sent = body.length > FEEDBACK_LIMIT ? null : Feedback.sentIn(body, type);
+
+        if (sent === null) return answer("empty", 400);
+
+        // A robot learns nothing from this.
+        const taken = sent.robot || (yield* project.receiveFeedback(sent));
+
+        return taken ? answer("thanks", isPage ? 200 : 202) : answer("full", 429);
       });
 
     /* ---------- GitHub App: manifest flow, install redirect, webhooks ---------- */
@@ -6945,9 +6997,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetErrorAddress: (payload, { headers }) =>
             projectOf(payload.projectId).pipe(
-              Effect.flatMap((stub) => stub.hookKey(payload.reset)),
-              Effect.map((key) => ({
+              Effect.flatMap((stub) =>
+                Effect.all({ key: stub.hookKey(payload.reset), feedback: stub.feedbackKey() }),
+              ),
+              Effect.map(({ key, feedback }) => ({
                 url: `${apiOrigin(headers)}${ERROR_HOOKS}${payload.projectId}/${key}`,
+                feedbackUrl: `${apiOrigin(headers)}${Feedback.PATH}${payload.projectId}/${feedback}`,
               })),
             ),
 
@@ -8171,6 +8226,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       if (url.pathname.startsWith(ERROR_HOOKS) && request.method === "POST")
         return yield* errorReport(url, request);
+
+      if (
+        url.pathname.startsWith(Feedback.PATH) &&
+        (request.method === "GET" || request.method === "POST")
+      )
+        return withCors(yield* feedbackPage(url, request));
 
       if (url.pathname.startsWith(McpEvents.PATH) && request.method === "POST") {
         return yield* mcpEventDelivery(url, request);
