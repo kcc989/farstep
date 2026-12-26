@@ -882,7 +882,6 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.map(([list, project]) => {
           const guide: ReadonlyArray<Prompt.Section> = [
             { key: "artifacts", text: Artifacts.ARTIFACT_PROMPT },
-            { key: "artifact-read", text: Artifacts.ARTIFACT_READ_GUIDE, workspace: true },
           ];
 
           const made: ReadonlyArray<Prompt.Section> = [
@@ -1052,7 +1051,7 @@ This project is shared, so it has no general memory: use only the project scope,
         .list(ProjectFile, "file:")
         .pipe(Effect.map((rows) => rows.map(([, file]) => file)));
 
-      const filesPrompt = Effect.gen(function* () {
+      const filesPrompt = Effect.fnUntraced(function* (kind: "orchestrator" | "worker") {
         const all = yield* files;
 
         const pinned = yield* Effect.forEach(
@@ -1108,12 +1107,13 @@ This project is shared, so it has no general memory: use only the project scope,
                 )}${rest.length > FILE_LIST_LIMIT ? `\n- and ${rest.length - FILE_LIST_LIMIT} more` : ""}`;
 
         const out: ReadonlyArray<Prompt.Section> = [
-          { key: "files", text: usage, workspace: true },
-          {
-            key: "files-chat",
-            workspace: false,
-            text: `# Project files\nThe project keeps files in project storage. List, read and save them with the tools of the "${FILES_SERVER}" MCP server. Read a listed file when the question needs it. Save files there only when the owner asks or when a later thread will need them.`,
-          },
+          // One way for each: curl carries any bytes, and a project chat can be without a shell.
+          kind === "worker"
+            ? { key: "files", text: usage }
+            : {
+                key: "files-chat",
+                text: `# Project files\nThe project keeps files in project storage. List, read and save them with the tools of the "${FILES_SERVER}" MCP server. Read a listed file when the question needs it. Save files there only when the owner asks or when a later thread will need them.`,
+              },
           ...sections,
           { key: "file-list", text: listing, list: true },
         ];
@@ -1319,7 +1319,7 @@ This project is shared, so it has no general memory: use only the project scope,
               artifactPrompt,
               linearAuth,
               threadsPrompt(kind),
-              filesPrompt,
+              filesPrompt(kind),
               effectiveCustomization,
               controlLayers(kind),
               // A chat (no project) and a project's orchestrator answer the owner; workers work on code.

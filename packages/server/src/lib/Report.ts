@@ -67,7 +67,7 @@ export const wordsOf = (report: Complete) => textOf(report.reply) ?? report.summ
 export const TOOL = {
   name: REPORT_TOOL,
   description:
-    'Report the result of your turn to the owner and the project chat. Call it once at the end of every turn, after your last commit: Farstep ends your turn there. `summary` tells the project chat what the work gives; `reply` answers the owner in this chat. Your first report needs only a `summary`, unless the owner asked to see something, such as a plan: that goes whole in `reply`. Later, a turn that did not change the work, such as "Merge it" or a question, needs only a `reply`. When the owner needs a longer answer, write it ahead of the call, in the same step; this chat then shows it in place of both. When the outcome is done, Farstep pushes your commits and opens the pull request if there is none yet, so you need no other call for that. If you did more work after a call, call it again: the last one counts.',
+    'Report the result of your turn, once, after your last commit: Farstep ends the turn there. `summary` tells what the work gives, and `reply` answers the owner in this chat. A first report needs a `summary`. A later turn that did not change the work, such as "Merge it" or a question, needs only a `reply`. When the owner needs a longer answer, write it ahead of the call, in the same step: this chat then shows it in place of both. With "done", Farstep pushes your commits and opens the pull request.',
   inputSchema: {
     type: "object",
     properties: {
@@ -75,27 +75,27 @@ export const TOOL = {
         type: "string",
         enum: ["done", "blocked", "failed"],
         description:
-          "done: you did what the message asked, all of it and not something easier, or answered it. blocked: you need something from the owner first. failed: you could not do it.",
+          "done: you did all that the message asked, and not something easier, or answered it. blocked: you need something from the owner first. failed: you could not do it.",
       },
       reply: {
         type: "string",
         description:
-          'Your answer to the message that started this turn, when you have reported on this work before. Most often one short sentence, such as "It merges by itself in a few minutes." for "Merge it". The owner has read your earlier messages, so say only what is new. When the owner asked to see something, such as a plan or a list, put all of it here, also in your first report. Without it, this chat shows the summary.',
+          'Your answer in this chat, when you have reported on this work before: only what is new, most often one short sentence, such as "It merges by itself in a few minutes." for "Merge it". What the owner asked to see, such as a plan or a list, goes here whole, also in a first report. Without it, this chat shows the summary.',
       },
       summary: {
         type: "string",
         description:
-          'What the work gives, for the owner, who has not seen it and may not know the code: one to three short, plain sentences. Start with what they can do or see now, or the answer to the question: "Photos open at once now, also in large albums.", not "Added a thumbnail cache, which cut the load time from 900 to 40 ms; all 31 tests pass." Then only what they must know, decide or do, such as a choice that you made for them, a case that it leaves out or a part that does not work. A reader who does not know the code must understand each word, so how it works inside, measurements, files and tests go in `body` and the test fields. When something that matters was not tested, test it before you report. When you cannot, say that it is not proved, and what the owner can try. When blocked: the question for the owner. Omit it when the work gives the same as in your last report, such as after a merge or checks that passed: that report then stands.',
+          'One to three short sentences for an owner who does not know the code. Start with what they can do or see now, or the answer: "Photos open at once now, also in large albums.", not "Added a thumbnail cache; all 31 tests pass." Then only what they must know or do: a choice that you made, what is left out, does not work or is not proved. How it works inside, files and tests go in `body`. When blocked: the question. Omit it when your last report still stands.',
       },
       title: {
         type: "string",
         description:
-          "The title of the pull request that this report opens. Omit it when the thread's title says the same, or when the pull request is open.",
+          "The title of the pull request that this report opens. Omit it when the thread's title is right.",
       },
       body: {
         type: "string",
         description:
-          "The text of the pull request that this report opens, for its reviewer: what was wrong or missing, what you changed, and how you checked it. Omit it when the summary tells a reviewer enough: it is then used.",
+          "The text of that pull request, for its reviewer: what was wrong, what you changed and how you checked it. Without it, the summary is used.",
       },
       prUrl: { type: "string", description: "The address of the pull request, if there is one." },
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },

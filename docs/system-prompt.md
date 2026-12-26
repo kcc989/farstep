@@ -83,6 +83,23 @@ From the guides of [Anthropic](https://platform.claude.com/docs/en/build-with-cl
 - One text for two readers serves neither. The report of a worker was also its answer in the chat, so
   "Merge it" got two paragraphs about the work. Give each reader a field of its own.
 - Add a rule for a fault you saw, with a case in the eval, and check it on more than one maker's models.
+  First try to correct a sentence that is there, or to take one out.
+
+On 2026-12-26 the texts were written again, short, because in six days most faults had added a rule. A
+rule came back only where a case failed without it ([routing-eval.md](routing-eval.md)):
+
+| Text, characters                      | Before | After |
+| ------------------------------------- | ------ | ----- |
+| Role of the project chat              | 9,365  | 3,462 |
+| Role of a worker                      | 4,996  | 2,157 |
+| Memory guide                          | 3,027  | 1,497 |
+| How to work                           | 2,023  | 1,451 |
+| How to write                          | 1,577  | 724   |
+| Code                                  | 1,418  | 887   |
+| Reactions                             | 672    | 438   |
+| Message with news of threads          | 376    | 773   |
+| Definition of the tool `work_report`  | 3,555  | 2,554 |
+| Definition of the tool `change_merge` | 1,916  | 1,388 |
 
 ## Eval
 

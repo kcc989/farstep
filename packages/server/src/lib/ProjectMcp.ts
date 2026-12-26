@@ -155,7 +155,7 @@ const CHAT_ONLY_TOOLS = [
   {
     name: QUIET_TOOL,
     description:
-      "End your turn with no word to the owner. Only for a message that Farstep sent, such as news of the threads, a reminder or an automation, when the owner asked not to hear of such a thing and nothing needs them. Write nothing before it. Never use it for a message of the owner.",
+      "End your turn with no word to the owner. Only for a message that Farstep sent, such as news of the threads, a reminder or an automation, when nothing needs the owner and they did not ask to hear of it. Write nothing before it. Never use it for a message of the owner.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
   },

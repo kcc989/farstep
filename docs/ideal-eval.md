@@ -82,6 +82,21 @@ correction.
 - 26 stories ran only before the player ended turns as Farstep does. They could lose words that a
   second answer gave the owner there.
 
+### With the short texts (2026-12-26, Sonnet 5.6)
+
+Eight stories, once each, for $1.21, after the roles and guides became less than half as long. All checks were
+right in `answered-before`, `one-card`, `seven-small-things`, `taste-for-all` and `what-is-the-proposal`.
+
+- `night-shift`: the chat asked the sleeping owner whether a CSV file has commas. Now it settles a small choice
+  while the owner is away, and in a second run it did. That run failed on another point: the played report
+  names a switch that the played code does not have, the chat saw that, and held the merge. The story is
+  not corrected yet.
+- `only-when-needed`: the agent called `stay_quiet`, which the player did not know, and then had to
+  write. A second run showed that the player's hook did not end the turn at that call, as Farstep's does.
+  Both are corrected, and the story did not run after that.
+- `three-interruptions`: the answer to a question in the middle of work went into a progress update, which the
+  owner does not see. It failed with the long texts too.
+
 ### First results (2026-12-26, Sonnet 5.6)
 
 "Before" is commit cbd0f32, "after" is with the worker rules about the example, the picture and the

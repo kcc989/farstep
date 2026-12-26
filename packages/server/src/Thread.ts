@@ -140,6 +140,7 @@ import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
+import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
@@ -1926,9 +1927,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         const linearOn = linearAccess(controls).read;
 
+        // A worker's prompt names curl for the project's files, which carries any bytes. One way is enough.
+        const curls = current.summary.kind === "worker" && decide(controls, "bash") === "allow";
+
         return (current.context?.mcp ?? []).filter(
           (name, index) =>
-            index === 0 || (serverOn(controls, name) && (name !== LINEAR_SERVER || linearOn)),
+            index === 0 ||
+            (serverOn(controls, name) &&
+              (name !== LINEAR_SERVER || linearOn) &&
+              (name !== FILES_SERVER || !curls)),
         );
       };
 
