@@ -636,7 +636,7 @@ A project's standing context is its instructions, its repositories and its files
 - Files live in project storage. A pinned text file up to 100 KB goes into every prompt; the prompt lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.
-- The built-in `files` MCP server (`lib/FilesMcp.ts`) gives the project chat `files_list`, `files_read` and `files_write`, because it can be without a workspace. A worker has the address above in place of them, and gets them only when its shell is not allowed freely. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
+- The built-in `files` MCP server (`lib/FilesMcp.ts`) gives the project chat `files_list`, `files_read` and `files_write`, because it can be without a workspace. With one, its prompt names the address above, which also gives a PDF or a picture. A worker has only the address, and gets these tools when its shell is not allowed freely. Text only; reads are never asked about, a write follows the chat's rules, and nothing under `.claude/` can be written with it.
 - The panel reads and edits text files, shows images, searches paths, sorts, and uploads files or a whole folder. One upload is at most 100 MB (Cloudflare's request limit); each project has 10 GB.
 - Clients send bytes over `PUT` and `GET /files/<projectId>/<path>` with the owner token; listing, pinning and deleting are RPCs.
 

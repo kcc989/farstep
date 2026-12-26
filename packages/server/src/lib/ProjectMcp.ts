@@ -10,6 +10,7 @@ import * as AgentEdits from "./AgentEdits.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
+import { toolName } from "./Mcp.ts";
 import * as McpServer from "./McpServer.ts";
 import * as Memory from "./Memory.ts";
 import * as GoalTools from "./GoalTools.ts";
@@ -597,6 +598,10 @@ export const FETCH_TOOL = {
 };
 
 const nameOf = (tool: string) => `mcp__${PROJECT_SERVER}__${tool}`;
+
+/** Whether a call is of this tool of the server. Claude Code puts `mcp__` ahead of its name, and Pi does not. */
+export const isCallOf = (tool: string, called: string) =>
+  called === nameOf(tool) || called === toolName(PROJECT_SERVER, tool);
 
 /** Tools that change nothing, a review, and the agent's own report and answers: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [

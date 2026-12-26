@@ -91,7 +91,7 @@ rule came back only where a case failed without it ([routing-eval.md](routing-ev
 | Text, characters                      | Before | After |
 | ------------------------------------- | ------ | ----- |
 | Role of the project chat              | 9,365  | 3,462 |
-| Role of a worker                      | 4,996  | 2,157 |
+| Role of a worker                      | 4,996  | 2,375 |
 | Memory guide                          | 3,027  | 1,497 |
 | How to work                           | 2,023  | 1,451 |
 | How to write                          | 1,577  | 724   |

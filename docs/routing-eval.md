@@ -191,6 +191,10 @@ These six failed. The missing words went back, and then each ran two or three ti
 The miss of `habit-what-waits` was another one: a card, and no answer in words. A few words more in the role
 are for that, and the last run is with them. Except for the `from-thread` cases, the cases that passed did not run again after these corrections.
 
+One run hid a fault: `habit-worker-easier-task` passed, and then the Verifier saw "done" in 14 of 21 runs, against 0
+of 17 with the long texts. The rule on "done" and its example went back into the worker's role, and 4 of 4 were
+right. So a case that passes once can still fail most of the time, and other faults can be hidden here.
+
 The eval did not play `stay_quiet` before, so a chat that wanted to be silent had to write. Now it
 does. `later-merged` must be silent beside its message, 2 of 2, and `later-nothing-to-say` is new: a merge
 that needs nobody brings no word, 1 of 1. A first form of that case was about the search API. There the chat told
