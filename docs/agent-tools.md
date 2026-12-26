@@ -192,6 +192,11 @@ gets the person's message word for word, with its files and author, and clients 
 most 200 characters, folded behind that line: which ask is the thread's part, or a fact from the chat. When a thread's
 message started the turn there are no words to forward, so the note is the whole message.
 
+A thread that a worker starts gets the worker's own task, with a first line that names the worker's
+thread (`taskFrom` in the contract). Clients take that line off and show the task as a card with a
+link to that thread (`originOf`, and `origin_of` in the Mac app). They trust the line only on a
+message with `relayed`, because a person can type it too.
+
 `Project.routeFromChat` runs the call for the message that is answered now. The chat learns in
 the same turn when a call fails. A call starts the work at once: a Stop after it does not take
 it back. The chat's controls apply, so a rule that turns `start_thread` off stops the project

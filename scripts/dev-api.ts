@@ -168,6 +168,7 @@ import {
   withChanges,
   mcpAppMessage,
   takesMessages,
+  taskFrom,
   PUSH_PATH,
 } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -1209,7 +1210,7 @@ addThread(
     Entry.cases.User.make({
       id: "e4",
       at: now - 12 * MINUTE,
-      text: "What does the retry policy do for container crashes?",
+      text: "What does the **retry policy** do for container crashes?\nI want to know for `Thread.ts`:\n\n- how often it tries again\n- if <Banner> shows the last error",
     }),
     Entry.cases.Assistant.make({
       id: "e5",
@@ -1903,7 +1904,11 @@ addThread(
     Entry.cases.User.make({
       id: "k1",
       at: now - 6 * MINUTE,
-      text: "Run the kill test 20 times on Mode B.",
+      relayed: "thread",
+      text: taskFrom(
+        { id: ThreadId.make("thr_safari"), title: "Fix Safari export button" },
+        "Run the kill test **20 times** on Mode B. The export now appends a link before the click, and I want to know that a container that stops in the middle loses no file.\n\nWhat I found, all under `packages/server/src/`:\n- `lib/Export.ts`: `writeFile` and `FLUSH_LIMIT` decide when a part is saved.\n- `Thread.ts`: `keepWriting` runs after a stop. Look if it still needs `flushed`.\n\nWrite down each run that fails.",
+      ),
     }),
     ...killStep(
       "k2",

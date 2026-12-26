@@ -312,7 +312,7 @@ The heart of the product. One raised box with round 18px corners that grows with
 
 ### Messages
 
-The owner's message is a bubble at the right in the project's color. The agent's answer has no bubble and no label: it is text on the page. Its steps fold into one gray line in the past tense ("Ran 2 commands"), which opens on a press.
+The owner's message is a bubble at the right in the project's color, as Markdown with the line breaks that they typed. A task that another agent gave to the thread is no bubble: it is a sunken card across the column, and its head has the fork mark, "Started by the agent in" and a link to that thread. The agent's answer has no bubble and no label: it is text on the page. Its steps fold into one gray line in the past tense ("Ran 2 commands"), which opens on a press.
 
 ### Status
 

@@ -6,6 +6,7 @@ import { AppRoute } from "../routes.ts";
 import { Ticking } from "../client/Ticking.ts";
 import { icon, workingDots } from "../ui/Icons.ts";
 import { stagedFiles } from "./Attachments.ts";
+import { bubble } from "./Bubble.ts";
 
 /** A chat's first message, shown while the server makes the chat and takes the message. */
 export const PendingMessage = Schema.Struct({
@@ -29,7 +30,7 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
         .class("msg-user-body")
         .children(
           stagedFiles(h, "", pending.files),
-          pending.text.trim() === "" ? null : h.div.class("bubble").children(pending.text),
+          pending.text.trim() === "" ? null : bubble(h, "pending", pending.text),
         ),
     );
 

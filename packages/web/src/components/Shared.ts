@@ -6,6 +6,7 @@ import { Component, Query, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { accessHeaders, apiUrl } from "../client/Session.ts";
 import { icon } from "../ui/Icons.ts";
+import { bubble } from "./Bubble.ts";
 
 /**
  * A shared thread, read with no owner token. Null when the link is off or never existed.
@@ -76,7 +77,7 @@ const linesOf = (h: H, entries: ReadonlyArray<SharedEntry>) => {
           h.div
             .key(value.id)
             .class("block block-user")
-            .children(h.div.class("bubble").children(value.text)),
+            .children(bubble(h, value.id, value.text)),
         Assistant: (value) =>
           h.div
             .key(value.id)
