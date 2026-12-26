@@ -995,19 +995,20 @@ const program = Effect.gen(function* () {
 
     case "types": {
       // Type errors after an edit (workspace/bin/type-errors), and the memory that they take.
-      const project = yield* standInProject("types", ["github.com", "codeload.github.com"]);
+      const project = yield* standInProject("types", ["github.com"]);
       const hears = listener();
 
       yield* client.CreateCodeRepo({
         projectId: project.id,
         name: `types-${Date.now().toString(36)}`,
+        importUrl: "https://github.com/kcc989/farstep",
       });
 
       const issue = yield* client.SaveIssue({
         projectId: project.id,
         issueId: null,
         title: "Look at types",
-        body: "TYPES",
+        body: "TYPES\n\nInstall bun and the packages of this repository. Then add small TypeScript files, some of them in a folder of /tmp, and run the full type check in the background.",
       });
 
       const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });

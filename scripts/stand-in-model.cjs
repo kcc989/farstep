@@ -90,28 +90,26 @@ const look = (word, { messages, system }) => {
 const LAB = "/tmp/types";
 
 const write = (path) =>
-  tool("Write", { file_path: `${LAB}/${path}`, content: 'export const a: number = "x";\n' });
+  tool("Write", { file_path: path, content: 'export const a: number = "x";\n' });
 
 const long = (command) => tool("Bash", { command, description: "Prepare", timeout: 600_000 });
 
-/** One call a step. The last one waits for a full check of a large project, which ran beside the edit. */
+/** One call a step. The thread's repository is the large project, and the last step waits for its full check. */
 const TYPES = [
   () =>
     long(
       `mkdir -p ${LAB}/small ${LAB}/plain; cd ${LAB}/small; echo '{"compilerOptions":{"strict":true,"types":[]}}' > tsconfig.json; cp tsconfig.json ../plain; npm init -y > /dev/null; npm install typescript@7 2>&1 | tail -n 2`,
     ),
-  () => write("small/a.ts"),
-  () => write("plain/a.ts"),
+  () => write(`${LAB}/small/a.ts`),
+  () => write(`${LAB}/plain/a.ts`),
+  () => long("npm install -g bun@1.4.4 2>&1 | tail -n 1"),
+  () => long("bun install 2>&1 | tail -n 2"),
+  () => write(`${process.cwd()}/packages/server/src/alone.ts`),
   () =>
     long(
-      `git clone -q --depth 1 https://github.com/kcc989/farstep ${LAB}/large 2>&1; npm install -g bun@1.4.4 2>&1 | tail -n 1; cd ${LAB}/large && bun install 2>&1 | tail -n 1`,
+      `(while sleep 0.2; do sed -n "s/MemAvailable: *//p" /proc/meminfo; done > ${LAB}/free 2>&1 &) ; (sh -c 'node_modules/.bin/tsc --noEmit -p .; echo "ended $?"' > ${LAB}/full 2>&1 &) ; sleep 3; echo STARTED`,
     ),
-  () => write("large/packages/server/src/alone.ts"),
-  () =>
-    long(
-      `cd ${LAB}/large; nohup sh -c 'while sleep 0.2; do sed -n "s/MemAvailable: *//p" /proc/meminfo; done' > ${LAB}/free 2>&1 & cd ${LAB}/large; nohup sh -c 'node_modules/.bin/tsc --noEmit -p .; echo "ended $?"' > ${LAB}/full 2>&1 & sleep 3; echo STARTED`,
-    ),
-  () => write("large/packages/server/src/beside.ts"),
+  () => write(`${process.cwd()}/packages/server/src/beside.ts`),
   () =>
     long(
       `until grep -q ended ${LAB}/full; do sleep 1; done; echo "MEMORY total=$(sed -n 's/MemTotal: *//p' /proc/meminfo) least=$(sort -n ${LAB}/free | head -n 1) full=$(tail -n 1 ${LAB}/full) errors=$(grep -c TS2322 ${LAB}/full)."`,
