@@ -143,7 +143,6 @@ import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
 import * as Turns from "./lib/Turns.ts";
-import * as Speaker from "./lib/Speaker.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as CodeSource from "./lib/CodeSource.ts";
 import * as GitServers from "./lib/GitServers.ts";
@@ -1737,9 +1736,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   UpcallBody.cases.Keep.make({
                     threadId: summary.id,
                     turns: recentOf(part.flatMap(({ entries }) => entries)),
-                    person: part.some(({ entries }) =>
-                      entries.some((entry) => Entry.guards.User(entry) && Speaker.isRequest(entry)),
-                    ),
                   }),
                 ),
                 (answer) => answer === KEPT,
@@ -3416,19 +3412,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { discard: true },
         );
 
-      /** Hand the finished turn to the project, whose memory learns from it. */
-      const learnTurn = (current: Meta, turn: Turn, answer: string) =>
-        upcall(
-          current.summary.projectId,
-          UpcallBody.cases.Turn.make({
-            threadId: current.summary.id,
-            user: askedIn(turn).text,
-            person: [turn, ...(turn.joined ?? [])]
-              .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
-              .join("\n\n"),
-            assistant: Routing.withoutMessageBlocks(Report.withoutReportBlock(answer)),
-          }),
-        );
+      /** Hand a finished turn in which a person wrote to the project, whose memory learns from it. */
+      const learnTurn = (current: Meta, turn: Turn, answer: string) => {
+        const person = [turn, ...(turn.joined ?? [])]
+          .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
+          .join("\n\n");
+
+        return person.trim() === ""
+          ? Effect.void
+          : upcall(
+              current.summary.projectId,
+              UpcallBody.cases.Turn.make({
+                threadId: current.summary.id,
+                person,
+                assistant: Routing.withoutMessageBlocks(Report.withoutReportBlock(answer)),
+              }),
+            );
+      };
 
       /**
        * False once the owner stopped, rewound or resolved the thread under this turn. Storage
