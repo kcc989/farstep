@@ -6164,6 +6164,7 @@ input.search-input:focus {
   flex-direction: column;
   border-left: 1px solid var(--line);
   background: var(--sheet);
+  container: artifact / inline-size;
 }
 
 .artifact-standalone {
@@ -6993,14 +6994,43 @@ input.search-input:focus {
     row-gap: 4px;
   }
 
+  /* An artifact has the chat's place here already. */
   .artifact-head > .spacer,
   .artifact-external,
+  .artifact-full:not(.artifact-full-on),
   .artifact-sub {
     display: none;
   }
 
   .artifact-title-block {
     flex: 1 1 calc(100% - 60px);
+  }
+}
+
+/* Beside two chats: the title with Full screen and Close, then the other buttons under them. */
+@container artifact (width < 480px) {
+  .artifact:not(.artifact-in-tab) .artifact-head {
+    flex-wrap: wrap;
+    padding-right: 6px;
+    gap: 0 2px;
+  }
+
+  .artifact:not(.artifact-in-tab) .artifact-head > * {
+    order: 1;
+  }
+
+  .artifact:not(.artifact-in-tab)
+    .artifact-head
+    > :is(.icon, .artifact-title-block, .artifact-full, .artifact-close) {
+    order: 0;
+  }
+
+  .artifact:not(.artifact-in-tab) .artifact-head > .spacer {
+    display: none;
+  }
+
+  .artifact:not(.artifact-in-tab) .artifact-title-block {
+    flex: 1 1 calc(100% - 110px);
   }
 }
 
@@ -11945,6 +11975,37 @@ button.ask-choice:hover {
   .sheet-split:has(.panel-head) .beside-close {
     top: calc(var(--bar-height) + 4px);
   }
+}
+
+/* An artifact in full screen: in place of its chat, and of another chat beside it. */
+.page-full > .thread-head,
+.page-full > .thread-tabs,
+.page-full .thread-main,
+.beside:has(.page-full) > :not(.thread),
+.sheet-split:has(.page-full)
+  > :not(.page-full, .expand-sidebar, .resizer-sidebar, :has(> .page-full)) {
+  display: none;
+}
+
+.page-full .artifact {
+  width: 100%;
+  border-left: 0;
+}
+
+.page-full .artifact-head {
+  min-height: var(--bar-height);
+  padding-top: 0;
+  padding-bottom: 0;
+}
+
+.shell.collapsed .page-full .artifact-head {
+  padding-left: 56px;
+}
+
+.sheet-split > .beside:has(> .page-full) {
+  flex: 1 1 0;
+  padding-top: 0;
+  border-left: 0;
 }
 
 /*

@@ -191,7 +191,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
         let body = if let Some(id) = page::on_show(s) {
-            super::page::panel(s, p, width, id)
+            super::page::panel(s, p, width, id, None)
         } else if s.issues.open {
             super::issues::panel(s, p, width, room)
         } else if s.context.open {

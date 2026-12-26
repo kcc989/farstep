@@ -731,7 +731,7 @@ Recents and keep them out of the project lists.
 
 An artifact is a self-contained HTML page an agent makes: a report, chart,
 dashboard, calculator or prototype. It belongs to a project, keeps up to 50
-versions, opens in a panel beside the chat, and has its own link
+versions, opens in a panel beside the chat or in full screen in its place, and has its own link
 (`/p/<projectId>/a/<artifactId>`).
 
 - **Making one.** The built-in `artifacts` MCP server (`lib/ArtifactsMcp.ts`), which every
@@ -753,6 +753,8 @@ versions, opens in a panel beside the chat, and has its own link
   name the page in progress, so the chat says "Making Reading list".
 - **When it fails for the owner.** The page tells the app of an error in its own code. The
   panel shows it, with a button that sends it to the thread that made the page.
+- **Esc.** A page that has the focus keeps the keys, so it tells the app of Esc when it does not use
+  the key itself. The app trusts that only to end full screen.
 - **Reading one.** Agents see the list of artifacts in the system prompt. A
   workspace can also read a page with `curl http://artifacts.farstep.internal/<id>`; the
   `Egress` entrypoint answers from the thread's own project and nothing else. The Context

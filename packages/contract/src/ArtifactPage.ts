@@ -96,6 +96,15 @@ const faultReport = (before: number) => `(() => {
 })();`;
 
 /**
+ * Tells the app of Esc, which ends full screen: a frame that has the focus keeps its keys. A key
+ * that the page uses itself, or that closes its dialog, stays with the page.
+ */
+const ESCAPE_REPORT = `window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" || event.isComposing || document.querySelector("dialog[open]")) return;
+  setTimeout(() => event.defaultPrevented || window.parent.postMessage({ farstep: 1, key: "Escape" }, "*"));
+});`;
+
+/**
  * What an artifact page may do inside its sandboxed frame: run its own scripts
  * and styles, load scripts, styles, fonts and images over HTTPS, and nothing
  * else. No fetch, no forms, no frames. The frame also has an opaque origin, so
@@ -159,9 +168,9 @@ export const sandboxDocument = (html: string, theme: "light" | "dark" | null = n
   const bridge = usesArtifactBridge(html);
   const styled = usesArtifactStyle(html);
 
-  const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}`;
+  const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}<script>${ESCAPE_REPORT}`;
 
   const report = linesOf(faultReport(0));
 
-  return `${head}<script>${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
+  return `${head}${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
 };

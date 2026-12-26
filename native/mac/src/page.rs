@@ -54,6 +54,8 @@ pub struct Panel {
     pub open: Option<String>,
     /// The page was opened from the Context tab, so it needs no tab of its own.
     pub listed: bool,
+    /// The page beside a chat has the place of all chats.
+    pub full: bool,
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
@@ -148,6 +150,8 @@ pub struct Frame {
     /// What failed in the page's own code. The text comes from the page.
     pub fault: Option<String>,
     pub asked: Asked,
+    /// Esc was pressed in the page. The page can say so by itself: it may only end full screen.
+    escaped: bool,
     /// The comments and the edit, when the page is a document.
     pub document: Pane,
     sender: Sender<News>,
@@ -257,6 +261,11 @@ fn fault_of(message: &Value) -> Option<String> {
     let fault = message.get("fault").filter(|_| message.get("farstep") == Some(&json!(1)))?;
     let text = fault.get("text")?.as_str()?;
     (fault.get("kind")?.as_str()? == "script").then(|| text.chars().take(FAULT_LIMIT).collect())
+}
+
+/// The page has the focus and passes Esc on (`EscapeMessage`).
+fn is_escape(message: &Value) -> bool {
+    message.get("farstep") == Some(&json!(1)) && message.get("key") == Some(&json!("Escape"))
 }
 
 /// What the agent is told of the fault, in the words of the web app.
@@ -416,6 +425,7 @@ impl Frame {
             work: Work::default(),
             fault: None,
             asked: Asked::No,
+            escaped: false,
             document: Pane::default(),
             sender,
             inbox,
@@ -477,6 +487,7 @@ impl Frame {
                     }
                     Some(Err((id, failure))) => self.post(&refusal(&id, &failure)),
                     None => {
+                        self.escaped |= is_escape(&message);
                         if let Some(fault) = fault_of(&message).filter(|_| self.fault.is_none()) {
                             self.fault = Some(fault);
                             changed = true;
@@ -607,6 +618,29 @@ pub fn show_listed(s: &mut State, artifact_id: String) {
     crate::review::close(s);
     s.page.open = Some(artifact_id);
     s.page.listed = true;
+    s.page.full = false;
+}
+
+/// The page that has the place of all chats. The diff and the browser stand over it.
+pub fn in_full(s: &State) -> Option<&str> {
+    s.page.open.as_deref().filter(|_| s.page.full && s.review.is_none() && s.browser.is_none())
+}
+
+pub fn toggle_full(s: &mut State, tx: &mut Tx) {
+    s.page.full = !s.page.full;
+    // A message box that is no longer on show must not take what the person types.
+    tx.blur();
+}
+
+/// Shows the chats again, whichever side the page belongs to. `true`: a page had their place.
+pub fn leave_full(s: &mut State) -> bool {
+    let mut left = false;
+    for right in [false, true] {
+        let side = s.side(right);
+        left |= in_full(side).is_some();
+        side.page.full = false;
+    }
+    left
 }
 
 /// Reads the page on show again.
@@ -620,6 +654,7 @@ pub fn read_again(s: &mut State) {
 pub fn close(s: &mut State) {
     s.page.open = None;
     s.page.listed = false;
+    s.page.full = false;
 }
 
 /// Asks the thread that made the page to correct it.
@@ -744,7 +779,9 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     }
     let changed = frame.read();
     frame.mount(tx);
-    changed
+    let leaves = std::mem::take(&mut frame.escaped) && s.page.full;
+    s.page.full &= !leaves;
+    changed || leaves
 }
 
 /// How many comments on documents the agents of the chat answered (`dataChanges`).
