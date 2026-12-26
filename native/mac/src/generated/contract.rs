@@ -3076,6 +3076,8 @@ pub struct Run {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ListPlanUsagePayload {
     pub refresh: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub glance: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4526,6 +4528,11 @@ pub enum CloudflareConnected {
     Connected { status: CloudflareStatus },
     #[serde(rename = "PickAccount")]
     PickAccount { accounts: Vec<CloudflareAccount> },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetCloudflareCostPayload {
+    pub refresh: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6971,8 +6978,6 @@ impl Rpc for DisconnectCloudflare {
     type Success = CloudflareStatus;
 }
 
-pub type GetCloudflareCostPayload = ListPlanUsagePayload;
-
 /// The `GetCloudflareCost` RPC.
 pub struct GetCloudflareCost;
 
@@ -7002,7 +7007,7 @@ impl Rpc for DisconnectCloudflareCost {
     type Success = CloudflareCost;
 }
 
-pub type GetUpdatePayload = ListPlanUsagePayload;
+pub type GetUpdatePayload = GetCloudflareCostPayload;
 
 /// The `GetUpdate` RPC.
 pub struct GetUpdate;

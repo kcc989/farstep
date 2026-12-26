@@ -1,11 +1,11 @@
-//! Merging (`Merging.ts`): the merge rule in the project's settings, and the grant and the queue in
-//! the Threads panel. What they hold, and the calls that change it. The server checks all of it.
+//! Merging (`Merging.ts`): the merge rule in the project's settings, and the queue in the
+//! Threads panel. What they hold, and the calls that change it. The server checks all of it.
 
 use crate::app::{State, Update, run_jobs};
 use crate::generated::contract::{
     AnswerBrokenMerge, AnswerBrokenMergePayload, AnswerBrokenMergePayloadAnswer, GetMerges, GetProjectPayload,
-    GrantMerges, GrantMergesPayload, LandThread, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, MergeRules,
-    Merges, QueueMerge, QueueMergePayload, SaveMergeRule, SaveMergeRulePayload, WatchThreadPayload,
+    LandThread, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, MergeRules, Merges, QueueMerge,
+    QueueMergePayload, SaveMergeRule, SaveMergeRulePayload, WatchThreadPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -125,13 +125,6 @@ pub fn rule_text(rule: &MergeRule) -> String {
     let does = "A change merges by itself when its thread is done, its checks passed and no review has an open high \
                 finding.";
     if asks.is_empty() { does.to_owned() } else { format!("{does} It still asks you when it {}.", asks.join(", or ")) }
-}
-
-pub fn end_grant(s: &mut State) {
-    change(s, move |client, project_id| {
-        let payload = GrantMergesPayload { project_id, until: None, all_paths: false };
-        client.call::<GrantMerges>(&payload).map_err(|e| error_text(e, FAILED))
-    });
 }
 
 /// Merges a thread's changes, for a person who sees their checks and reviews.

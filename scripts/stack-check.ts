@@ -1,6 +1,6 @@
 /**
  * Stack check: fails when the repo holds a file or dependency the spec forbids,
- * or the banned vocabulary word.
+ * the banned vocabulary word, or a menu, select or dialog of the browser or the system.
  */
 import { readFileSync } from "node:fs";
 import { Glob } from "bun";
@@ -78,6 +78,64 @@ for (const path of new Glob("**/*.{ts,md,json,yml,yaml,html,css}").scanSync({ do
   lines.forEach((line, index) => {
     if (banned.test(line)) problems.push(`banned word at ${path}:${index + 1}`);
   });
+}
+
+// Design rule (DESIGN.md, "Menus and windows"): the apps draw their own menus, selects and dialogs,
+// never those of the browser or the system.
+const nativeInWeb = [
+  /\bh\s*\.\s*(?:select|option|optgroup|datalist)\b/,
+  /<(?:select|datalist)\b/,
+  /createElement\(\s*["'`](?:select|datalist)["'`]/,
+  /(?<![\w.$]|function )(?:alert|confirm|prompt)\(/,
+  /\b(?:window|globalThis|self)\s*\.\s*(?:alert|confirm|prompt)\b/,
+  /\btype["'`]?\s*[=:,]\s*\{?\s*["'`](?:date|datetime-local|time|month|week|color|range)["'`]/,
+  /\bshowPicker\b/,
+];
+
+const nativeInMac = [
+  /\bNS(?:Menu|Alert|Popover|PopUpButton|ComboBox|DatePicker|ColorPanel|SharingServicePicker)\b/,
+  /\.in_window_popup_menus\(\s*false\s*\)/,
+  /\.system_context_menu(?:_handler)?\(/,
+  /\btx\s*\.\s*share\(/,
+  /\bdisplay (?:dialog|alert)\b/,
+];
+
+const nativeUses: ReadonlyArray<readonly [string, ReadonlyArray<RegExp>]> = [
+  ["packages/{web,site,docs}/src/**/*.{ts,tsx,js,astro,html,mdx}", nativeInWeb],
+  ["native/mac/src/**/*.rs", nativeInMac],
+];
+
+const isComment = (line: string) => /^\s*(?:\/\/|\/?\*)/.test(line);
+
+for (const [pattern, uses] of nativeUses) {
+  for (const path of new Glob(pattern).scanSync()) {
+    if (isSkipped(path) || path.includes(".test.")) continue;
+
+    const lines = readFileSync(path, "utf8").split("\n");
+
+    lines.forEach((line, index) => {
+      if (!isComment(line) && uses.some((use) => use.test(line)))
+        problems.push(
+          `native menu, select or dialog at ${path}:${index + 1}: use Farstep's own (DESIGN.md)`,
+        );
+    });
+  }
+}
+
+// Rune opens the system's menus in each app that does not take them over. `with_look` does that for
+// all windows, so no other file makes an app. The two here are self-tests with no menu.
+const makesApps = ["main.rs", "mcp_app.rs", "page.rs"].map((name) => `native/mac/src/${name}`);
+
+for (const path of new Glob("native/mac/src/**/*.rs").scanSync()) {
+  if (!makesApps.includes(path) && /\bApp::new\(/.test(readFileSync(path, "utf8")))
+    problems.push(`${path} makes an app of its own: use with_look, which draws the menus`);
+}
+
+const look = readFileSync("native/mac/src/main.rs", "utf8");
+
+for (const call of [".in_window_popup_menus(true)", ".on_popup_menu(menu::opened)"]) {
+  if (!look.includes(call))
+    problems.push(`native/mac/src/main.rs has no ${call}: Rune would open menus of the system`);
 }
 
 if (problems.length > 0) {

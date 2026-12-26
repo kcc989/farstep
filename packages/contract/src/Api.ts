@@ -1213,10 +1213,11 @@ const ListThreadSpend = Rpc.make("ListThreadSpend", {
 
 /**
  * Usage left on each signed-in plan. Readings are cached for a few minutes;
- * refresh reads them again now.
+ * refresh reads them again now. A glance is for what shows all the time: a plan that
+ * needs a workspace for its reading gives the last one.
  */
 const ListPlanUsage = Rpc.make("ListPlanUsage", {
-  payload: { refresh: Schema.Boolean },
+  payload: { refresh: Schema.Boolean, glance: Schema.optionalKey(Schema.Boolean) },
   success: Schema.Array(PlanUsage),
   error: ApiError,
 });

@@ -107,7 +107,7 @@ While a review runs, the button says **Merge when verified**. The change then me
 
 The change merges at once when its checks passed, else as soon as they pass. It does not wait for other changes, and newer work on the default branch does not start its checks again. Only when it cannot merge without that work, Farstep brings the change up to date and runs its checks again. If the default branch fails after a merge, you can press **Revert**. To have each change tested with the newest work first, turn on "Require branches to be up to date before merging" on GitHub.
 
-Changes that merge by a rule or a grant, with no yes from you, go one at a time. Each is brought up to date and checked again first.
+Changes that merge by a rule go one at a time. Each is brought up to date and checked again first. Changes that you allow for a time merge as soon as their reviews and checks pass.
 
 If there is a conflict or a check fails, the thread fixes it and the change goes on. The change's card says what it waits for. Press **Take out of the queue** to stop it.
 
@@ -123,7 +123,7 @@ If you see on the card that a check failed or a review found a problem, **Merge*
 
 At first, you say yes to each merge. To change that, tell the project chat. There is no setting for it.
 
-**For a time**, write for example "you are free to merge for the next 6 hours", for at most 24 hours. It ends by itself. To end it sooner, say so, or press **End now** over the list of threads.
+**For a time**, write for example "you are free to merge for the next 6 hours", for at most 24 hours. It ends by itself. To end it sooner, or to know until when it holds, say so in the project chat.
 
 **From now on**, write for example "merge finished changes by yourself". A change then merges with no question when its thread reports that it is done, its checks pass and its review has no open high finding. It still asks you when:
 

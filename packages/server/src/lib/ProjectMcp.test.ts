@@ -185,6 +185,11 @@ const setup = (
     thread("thr_a", "worker"),
     { ...thread("thr_busy", "worker"), state: "Working" as const },
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+    {
+      ...thread("thr_closed", "worker"),
+      state: "Resolved" as const,
+      prUrl: "https://github.com/acme/app/pull/9",
+    },
     withChanges(thread("thr_two", "worker"), [
       { ...STORED, repository: "notes", url: null, number: 12 },
       { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
@@ -223,6 +228,7 @@ const setup = (
       Effect.succeed(words === null ? null : { words, afterReviews: words.includes("Verifier") }),
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
+    reopenForMerge: (id) => Effect.sync(() => void acts.push(`reopen ${id}`)),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     mergeAfterReviews: () => Effect.succeed(caller.afterReviews ?? null),
     goalAsks: () => Effect.succeed(false),
@@ -571,7 +577,7 @@ it("gets missing proof from the verifier, and asks the owner only when there is 
 });
 
 it("merges with no card when the owner asked for it in words", async () => {
-  const { approvals, call, landed } = setup(
+  const { acts, approvals, call, landed } = setup(
     { threadId: "thr_a", kind: "worker" },
     false,
     "merge it when it passes",
@@ -588,6 +594,12 @@ it("merges with no card when the owner asked for it in words", async () => {
 
   expect(stopped.text).toContain("out of the merge queue");
   expect(landed).toHaveLength(1);
+
+  // The queue takes nothing from a resolved thread, so that one opens again first.
+  expect(acts).toEqual([]);
+  await call("change_merge", { change: "thr_closed" });
+  expect(acts).toEqual(["reopen thr_closed"]);
+  expect(landed.at(-1)).toBe(`thr_closed acme/app ${SHA}`);
 });
 
 it("waits for the reviews when the owner's words say so, also when an agent calls again", async () => {

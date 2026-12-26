@@ -1871,7 +1871,15 @@ button.side-row {
   gap: 10px;
 }
 
-.usage-panel .plan-meter-fill {
+.foot-usage.plan circle + circle {
+  stroke: var(--signal);
+}
+
+.foot-usage.low circle + circle {
+  stroke: var(--danger);
+}
+
+.usage-panel .plan-meter-fill.context {
   background: var(--ink-3);
 }
 
@@ -2840,6 +2848,58 @@ textarea {
   resize: vertical;
 }
 
+/* The parts of a field that the browser would draw in its own look. */
+input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  border: 1px solid var(--ink-3);
+  border-radius: 4px;
+  margin: 0;
+  appearance: none;
+  background: var(--raised);
+  cursor: pointer;
+}
+
+input[type="checkbox"]:checked {
+  display: grid;
+  border-color: var(--ink);
+  background: var(--ink);
+  place-content: center;
+}
+
+input[type="checkbox"]:checked::before {
+  width: 12px;
+  height: 12px;
+  background: var(--on-ink);
+  content: "";
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m5 12 5 5 9-10'/%3E%3C/svg%3E");
+}
+
+input[type="checkbox"]:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+input[type="number"] {
+  appearance: textfield;
+}
+
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+input[type="search"]::-webkit-search-cancel-button {
+  width: 14px;
+  height: 14px;
+  appearance: none;
+  background: var(--ink-3);
+  cursor: pointer;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E");
+}
+
 /* ---------- Dropdown ---------- */
 
 .dropdown {
@@ -3107,10 +3167,6 @@ textarea:focus,
   gap: 8px 20px;
 }
 
-.plug-tool input {
-  accent-color: var(--ink);
-}
-
 .plug-tool {
   display: inline-flex;
   align-items: center;
@@ -3210,27 +3266,6 @@ textarea:focus,
   align-items: center;
   justify-content: space-between;
   gap: 8px 16px;
-}
-
-.merge-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 12px;
-}
-
-.merge-grant-text {
-  min-width: 0;
-  flex: 1;
-}
-
-/* A time grant, over the list of threads. */
-.merge-strip {
-  flex-wrap: nowrap;
-  margin: 4px 12px 0;
-  padding: 8px 10px;
-  border-radius: var(--radius-control);
-  background: var(--sunken);
 }
 
 .merge-ready {
@@ -7273,14 +7308,17 @@ input.search-input:focus {
 
 /* ---------- Home: a new chat with no project ---------- */
 
+/* As wide and high as the sheet, because all of it takes files. */
 .new-chat {
+  position: relative;
   display: flex;
   width: 100%;
-  max-width: 720px;
+  max-width: none;
+  min-height: 100%;
   flex-direction: column;
   align-items: stretch;
-  margin: 0 auto;
-  padding-top: 24vh;
+  margin: 0;
+  padding: 24vh max(32px, calc(50% - 328px)) 72px;
   gap: 20px;
 }
 
@@ -8027,29 +8065,41 @@ button.msg-answered:hover {
   clip-path: inset(50%);
 }
 
-/* Files are dragged over the window: the message box says that they go here. */
+/* Files are dragged over the window: a line around each chat that takes them. */
 .drop-hint {
   position: absolute;
-  z-index: 1;
+  z-index: 28;
   display: flex;
   align-items: center;
   justify-content: center;
   margin: 0;
   border: 2px dashed var(--ink-3);
-  border-radius: inherit;
-  background: var(--raised);
-  color: var(--ink-2);
+  border-radius: var(--radius-card);
   font: 500 14px/1 var(--font-sans);
   gap: 8px;
-  inset: 0;
+  inset: 6px;
   pointer-events: none;
 }
 
 .drop-hint-over {
   border-style: solid;
   border-color: var(--ink);
-  background: var(--sunken);
+  background: color-mix(in srgb, var(--sheet) 85%, transparent);
   color: var(--ink);
+}
+
+/* What stands behind an open menu lets the files through to the chat under it, and so does a page
+   in a frame, which would keep them. */
+[data-files]
+  :is(
+    .menu-scrim,
+    .model-menu-scrim,
+    .dropdown-scrim,
+    [data-menu-blocker],
+    [data-select-blocker],
+    iframe
+  ) {
+  pointer-events: none !important;
 }
 
 /* ---------- A file of a message, over the app ---------- */
@@ -11799,6 +11849,11 @@ button.ask-choice:hover {
     height: var(--bar-height);
     border-bottom: 1px solid var(--bar-line);
     margin: 0;
+  }
+
+  /* It is placed in the sheet too, and ends where the other side starts. */
+  .sheet-split > .thread:has(.panel-head) > .drop-hint {
+    right: calc(max(360px, min(var(--beside-size, 50%), 100% - 360px)) + 6px);
   }
 
   .sheet-split:has(.panel-head) .beside {

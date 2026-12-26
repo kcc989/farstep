@@ -136,7 +136,7 @@ import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
-import type * as Prompt from "./lib/Prompt.ts";
+import * as Prompt from "./lib/Prompt.ts";
 import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
 import * as MergeSeen from "./lib/MergeSeen.ts";
@@ -1316,7 +1316,7 @@ This project is shared, so it has no general memory: use only the project scope,
           // together: a message waits for the slowest one, not for their sum.
           const [
             environment,
-            mem,
+            remembered,
             preferences,
             fast,
             art,
@@ -1356,6 +1356,11 @@ This project is shared, so it has no general memory: use only the project scope,
             ],
             { concurrency: "unbounded" },
           );
+
+          const mem = remembered.map((section) => ({
+            ...section,
+            text: Memory.withoutEnded(section.text, new Date(), person?.timeZone ?? null),
+          }));
 
           const prefs = preferencesPrompt(preferences);
           const refusing = { key: "refusing", text: Pages.refusalGuide(refusals, Date.now()) };
@@ -1635,6 +1640,9 @@ This project is shared, so it has no general memory: use only the project scope,
           if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
+
+          // Opened again for its merge (`reopenForMerge`): nothing new is ready.
+          if (next.state === "ReadyForReview" && previous?.state === "Resolved") return;
 
           const openPulls = changesOf(next).flatMap((change) =>
             change.state === "open" && change.url !== null ? [change.url] : [],
@@ -2121,6 +2129,15 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       mergeRunner.run = merges.advance;
+
+      /** The queue takes nothing from a resolved thread, and its change can still be open. */
+      const reopenForMerge = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const found = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+
+          if (found?.state === "Resolved" && MergeQueue.openChanges(found).length > 0)
+            yield* threads.getByName(threadId).reopen(true);
+        });
 
       /**
        * A person said yes to a merge: every chat with an open card about it has its answer.
@@ -2688,7 +2705,10 @@ This project is shared, so it has no general memory: use only the project scope,
           : MemoryRepo.open(memoryRepos, project.id, memory);
 
         const known = yield* repo.files;
-        const prompt = Learn.promptOf(scope, known, exchanges);
+        const person = yield* personOf(undefined);
+
+        const clock = Prompt.clock({ now: new Date(), timeZone: person?.timeZone ?? null });
+        const prompt = Learn.promptOf(scope, known, exchanges, clock);
 
         if (prompt === null) return { lessons: [], repeats: [] };
 
@@ -3920,6 +3940,8 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             if (forGoal !== null) yield* goals.allowMerges(asked.threadId, forGoal.by);
 
+            yield* reopenForMerge(asked.threadId);
+
             const problem = yield* merges.approve(asked);
 
             if (problem === null)
@@ -3930,6 +3952,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return problem;
           }),
+
+        reopenForMerge,
 
         mergeAllowed: (threadId: ThreadId, repository: string) =>
           merges.allowed(threadId, repository),

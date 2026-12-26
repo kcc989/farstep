@@ -19,7 +19,6 @@ import {
   DeleteThread,
   GetMerges,
   GetThreadShare,
-  GrantMerges,
   HideAttachments,
   ListArtifacts,
   ListChecks,
@@ -48,7 +47,7 @@ import {
 } from "../ui/ThreadMenu.ts";
 import { ago, unreadDot } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
-import { grantText, mergeFailure } from "./Merging.ts";
+import { mergeFailure } from "./Merging.ts";
 
 /**
  * The threads of a project by whose turn it is: the person's first. Each thread is there once, also
@@ -89,7 +88,6 @@ const PanelMessage = UiSchema.TaggedEnum({
   ClickedPage: { artifactId: Schema.String, version: Schema.Number },
   Queued: { threadId: Schema.String, on: Schema.Boolean },
   Answered: { recordId: Schema.String, answer: Schema.Literals(["revert", "dismiss"]) },
-  EndedGrant: {},
   OpenedMenu: { threadId: Schema.String },
   ClosedMenu: {},
   ToggledSide: { side: Side },
@@ -575,14 +573,6 @@ export const ThreadsPanel = Html.component({
             answer,
           }).pipe(saved),
         ),
-      EndedGrant: ($) =>
-        $.run(
-          GrantMerges.make({
-            projectId: ProjectId.make($.props.projectId),
-            until: null,
-            allPaths: false,
-          }).pipe(saved),
-        ),
       Saved: ($, { error }) => $.evolve({ error }),
       OpenedMenu: ($, { threadId }) =>
         $.evolve({ context: { threadId, open: true, confirm: false, side: null }, error: null }),
@@ -812,15 +802,6 @@ export const ThreadsPanel = Html.component({
 
       return h.div.class("threads-panel").children(
         searchRow(h, model.query, model.filter, model.menu),
-        merges.grant === null
-          ? null
-          : h.div
-              .class("merge-strip")
-              .children(
-                icon(h, "clock", 15),
-                h.span.class("merge-grant-text").children(grantText(merges.grant, now)),
-                small(h, "End now", PanelMessage.EndedGrant()),
-              ),
         model.error === null
           ? null
           : h.p.class("save-notice bad").attr("role", "alert").children(model.error),
@@ -893,7 +874,6 @@ export const ThreadsPanel = Html.component({
       ListReviews.layer,
       QueueMerge.layer,
       AnswerBrokenMerge.layer,
-      GrantMerges.layer,
       GetThreadShare.layer,
       ShareThread.layer,
       UnshareThread.layer,

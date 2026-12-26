@@ -30,10 +30,10 @@ import * as Rule from "./MergeRule.ts";
 import * as MergeSeen from "./MergeSeen.ts";
 
 /**
- * The merge queue of one project. It decides which finished change may merge. Of those that no
- * person looked at, one merges at a time in each repository. The thread of the change does the
- * merge itself: it gets a ticket, brings the change up to date (not for a person's yes, which
- * is `direct`), waits for the checks, asks here once more (`mayMerge`) and says how it ended
+ * The merge queue of one project. It decides which finished change may merge. Of those that only
+ * the rule allows, one merges at a time in each repository. The thread of the change does the
+ * merge itself: it gets a ticket, brings the change up to date (not for a person's yes or grant,
+ * which is `direct`), waits for the checks, asks here once more (`mayMerge`) and says how it ended
  * (`ended`). A durable job runs `advance`, and nothing
  * else starts a merge, so two never start at once.
  */
@@ -67,7 +67,7 @@ export const Ticket = Schema.Struct({
   needsChecks: Schema.Boolean,
   /** A person knows what is wrong with it and wants it in: no update and no wait for checks. */
   asIs: Schema.optionalKey(Schema.Boolean),
-  /** A person said yes to it: this commit merges when its checks pass, also behind its base. */
+  /** A yes or a grant of a person: this commit merges when its checks pass, also behind its base. */
   direct: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -474,8 +474,20 @@ export const make = (deps: Deps) => {
       const id = idOf(thread.id, change.repository);
       const before = yield* itemAt(id);
 
+      // An agent asks again for what is in the queue. What allowed it stays: the last question
+      // before the merge (`mayMerge`) reads that, and a grant is no rule.
+      if (
+        before !== null &&
+        MergeAllowed.guards.Rule(allowed) &&
+        (byItself(before.allowed) || before.ticket !== null)
+      )
+        return;
+
       // "Merge now" ends the wait for the reviews, so its words go too.
       const note = before?.note === AFTER_REVIEWS ? undefined : before?.note;
+
+      // An agent can ask for a merge that runs by itself. What allowed that one still counts.
+      const runs = before !== null && before.ticket !== null && byItself(before.allowed);
 
       const item: Item = {
         id,
@@ -484,7 +496,7 @@ export const make = (deps: Deps) => {
         repository: change.repository,
         state: before?.state ?? "waiting",
         note: note ?? (afterReviews ? AFTER_REVIEWS : "Waits for its place"),
-        allowed,
+        allowed: runs && byItself(allowed) ? before.allowed : allowed,
         at: before?.at ?? deps.now(),
         ticket: before?.ticket ?? null,
         startedAt: before?.startedAt ?? 0,
@@ -572,7 +584,7 @@ export const make = (deps: Deps) => {
     });
 
   /** Look at the first change of one repository that can go on. */
-  const next = (item: Item, broken: MergeRecord | undefined) =>
+  const next = (item: Item, broken: MergeRecord | undefined, isBusy: boolean) =>
     Effect.gen(function* () {
       const note = (text: string) =>
         text === item.note
@@ -680,6 +692,8 @@ export const make = (deps: Deps) => {
         }
 
         allowed = verdict.allowed;
+
+        if (isBusy && MergeAllowed.guards.Rule(allowed)) return yield* note("Waits for its place");
       }
 
       const latest = changeOf(yield* deps.thread(item.threadId), item.repository);
@@ -694,7 +708,8 @@ export const make = (deps: Deps) => {
           MergeAllowed.guards.Rule(allowed) &&
           mergeRuleOf(yield* rules, item.repository).needsChecks,
         asIs: item.asIs === true,
-        direct: !byItself(allowed),
+        // Also for a grant: its person said yes, and the reviews are about this commit.
+        direct: !MergeAllowed.guards.Rule(allowed),
       };
 
       const started: Item = {
@@ -704,7 +719,7 @@ export const make = (deps: Deps) => {
         note:
           item.asIs === true
             ? "Merges it now"
-            : byItself(allowed)
+            : MergeAllowed.guards.Rule(allowed)
               ? "Brings it up to date and runs its checks"
               : "Merges when its checks pass",
         ticket: ticket.id,
@@ -1153,9 +1168,11 @@ export const make = (deps: Deps) => {
         yield* hold(
           item,
           changeOf(thread, repository)?.head ?? "",
-          MergeAllowed.guards.Grant(item.allowed) && item.allowed.goal === true
-            ? "The goal no longer allows merges without a question."
-            : "The time to merge without a question ended before it was ready.",
+          MergeAllowed.guards.Rule(item.allowed)
+            ? "The merge rule asks you each time."
+            : MergeAllowed.guards.Grant(item.allowed) && item.allowed.goal === true
+              ? "The goal no longer allows merges without a question."
+              : "The time to merge without a question ended before it was ready.",
         );
 
         return "Nothing allows this merge any more.";
@@ -1422,11 +1439,15 @@ export const make = (deps: Deps) => {
           (record) => record.repository === repository && isBroken(record),
         );
 
-        // One that cannot start now holds nobody up, and what a person said yes to waits for no other.
+        // One that cannot start now holds nobody up, and what a yes or a grant of a person allows
+        // waits for no other.
         for (const item of here) {
-          if (item.state !== "waiting" || (isBusy && byItself(item.allowed))) continue;
+          if (item.state !== "waiting") continue;
 
-          if (yield* next(item, broken)) isBusy = true;
+          if (isBusy && byItself(item.allowed) && (yield* grantOf(item.threadId)) === null)
+            continue;
+
+          if (yield* next(item, broken, isBusy)) isBusy = true;
         }
       }
 

@@ -22,6 +22,11 @@ use crate::ui::controls::chat_effort;
 use crate::ui::look;
 use crate::web::duration;
 
+/// A menu over the app: files that are dragged over it go to the chat below.
+pub fn lets_files_through(s: &State, menu: El) -> El {
+    if s.files_near { menu.inert() } else { menu }
+}
+
 /// Adds a shadow token's layers to an element.
 pub fn elevate(mut element: El, layers: &[Shadow]) -> El {
     for layer in theme::shadows(layers) {

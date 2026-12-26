@@ -546,13 +546,6 @@ export class SaveMergeRule extends UiRpc.CommandService<SaveMergeRule>()("farste
   invalidates: () => [MergesTag],
 }) {}
 
-export class GrantMerges extends UiRpc.CommandService<GrantMerges>()("farstep/GrantMerges", {
-  group: Api,
-  client: ApiClient,
-  tag: "GrantMerges",
-  invalidates: () => [MergesTag],
-}) {}
-
 export class QueueMerge extends UiRpc.CommandService<QueueMerge>()("farstep/QueueMerge", {
   group: Api,
   client: ApiClient,

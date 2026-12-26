@@ -344,6 +344,8 @@ Rows of 34px with an icon and a name. Hover and the chosen row are gray fills, n
 
 Raised, with the float shadow. A menu grows from its button (0.96 to 1), a window settles (0.97 to 1), and both close at once. Settings are one window with a search field and few pages. Do not add a page when a row does it.
 
+**The Own Parts Rule.** Farstep draws each menu, select, popover and dialog itself, never with those of the browser or the system. In the Mac app, `Tx::popup_menu` is right: `menu.rs` gets each of its menus and `ui/menu.rs` draws it, also the menu of a right click in a text field. Only what an app cannot draw stays native: the menu bar, the panels to open and save a file, Quick Look for a type of file that Farstep has no preview for, notifications, and what a web page inside the app shows. `bun run stack:check` finds the rest, and CI runs it.
+
 ### Errors and empty states
 
 An error is a sunken box with a small red icon: what failed, what to do, and the technical text behind "Details". An empty state says what will be here and gives the action that starts it.
@@ -368,6 +370,7 @@ An error is a sunken box with a small red icon: what failed, what to do, and the
 
 ### Don't:
 
+- **Don't** use a menu, select, popover or dialog of the browser or the system.
 - **Don't** use a sparkle icon for AI.
 - **Don't** put a colored line on the left edge of a comment, card or notice.
 - **Don't** use a serif font.
