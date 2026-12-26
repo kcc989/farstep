@@ -470,6 +470,8 @@ pub struct State {
     /// The view found that the thread beside this page has all of its place: `panel_full`, or a
     /// window with no room for two.
     pub whole: std::cell::Cell<bool>,
+    /// Where the person was at the last frame (`beside::arrive`).
+    pub spot: Option<crate::beside::Spot>,
     /// The person opened or closed the panel of a thread; `None`: it shows where it has a place.
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
@@ -718,6 +720,7 @@ impl Default for State {
             panel_hidden: false,
             panel_full: false,
             whole: std::cell::Cell::default(),
+            spot: None,
             details: None,
             pulls: false,
             run: None,
@@ -1842,6 +1845,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);
     let sides = poll_sides(s, clock, tx);
+    crate::beside::arrive(s, tx);
     note_read(s) || sides || under || signed_in || version
 }
 

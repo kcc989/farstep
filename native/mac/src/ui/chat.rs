@@ -184,7 +184,8 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         .min_w(0.0)
         .h_full()
         .child(header(s, p, split, title_at))
-        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split)));
+        // One width of text beside the panel and beside a thread: it must not wrap again on the way back.
+        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split || shown)));
     let space = window - sizes::sidebar(s);
     let width = sizes::panel(s, space);
     let full = shown && s.panel_full;

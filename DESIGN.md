@@ -354,6 +354,7 @@ An error is a sunken box with a small red icon: what failed, what to do, and the
 
 - 150ms for a hover, a press and a menu, 200ms for a window, 300ms for a sheet on a phone. Only opacity and transform move.
 - Nothing that a key opens moves, and closing is always at once.
+- Another place (a page, a thread, a tab, the way back) shows at once: nothing slides or fades in (`beside::arrive` in the Mac app).
 - With reduced motion nothing moves or loops. Signs of work pulse in place.
 
 ## Do's and Don'ts
