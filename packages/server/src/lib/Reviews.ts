@@ -19,7 +19,9 @@ import {
   RunNotes,
   runOf,
   VERIFIER,
+  wasBy,
 } from "@farstep/contract/ReviewAgent";
+import type { Run } from "@farstep/contract/Run";
 import {
   type Attachment,
   changesOf,
@@ -406,6 +408,9 @@ export const make = (deps: Deps) => {
         ...(change.key === "" ? undefined : { change: change.key }),
         ...(runs.length === 0 ? undefined : { runs: runs.slice(-MAX_REVIEW_RUNS) }),
         ...(full ? { full } : undefined),
+        ...(retry === null || before?.containerUsd === undefined
+          ? undefined
+          : { containerUsd: before.containerUsd }),
       };
 
       // The last proof stays on show until this run gives its own. That of another change does not.
@@ -947,6 +952,29 @@ export const make = (deps: Deps) => {
       }),
 
     advance,
+
+    /** A turn of a reviewer ended: what its container cost goes to the run that it was for. */
+    charge: ({ containerUsd: usd, startedAt, threadId }: Run) =>
+      Effect.gen(function* () {
+        const stored = usd === undefined ? null : yield* ofReviewer(threadId);
+
+        if (stored === null || usd === undefined) return;
+
+        const { runs = [], ...now } = stored;
+        const more = { containerUsd: (now.containerUsd ?? 0) + usd };
+
+        // A run that was stopped for newer work can end after the next one began.
+        if (wasBy(now, startedAt)) return yield* save({ ...stored, ...more });
+
+        const index = runs.findLastIndex((run) => wasBy(run, startedAt));
+        const run = runs[index];
+
+        if (run !== undefined)
+          yield* save({
+            ...stored,
+            runs: runs.with(index, { ...run, containerUsd: (run.containerUsd ?? 0) + usd }),
+          });
+      }),
 
     /**
      * What the review agents say about a merge with no person: still at work (also when the

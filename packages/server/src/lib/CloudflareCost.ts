@@ -1,4 +1,4 @@
-import type { CloudflareCostLine, CloudflareCostReport } from "@farstep/contract/Cloudflare";
+import type { CloudflareCostReport } from "@farstep/contract/Cloudflare";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -35,7 +35,7 @@ const MILLION = 1_000_000;
  * Workers, Containers, Durable Objects, R2, Artifacts and Workflows
  * (developers.cloudflare.com). `price` is US dollars for one unit.
  */
-const METERS = {
+export const METERS = {
   "containers-memory": {
     product: "Containers",
     label: "Memory",
@@ -295,23 +295,58 @@ export const namespacesOf = (at: Deployment, usage: Pick<Usage, "objects">) => [
   ),
 ];
 
-/** The month's bill so far, meter by meter. `applications` are this Farstep's container applications. */
-export const linesOf = (
+/** The Worker of each Durable Object namespace. Cloudflare leaves it out on some rows. */
+const workersOf = (usage: Pick<Usage, "objects">) =>
+  new Map(
+    usage.objects
+      .filter(({ dimensions }) => dimensions.scriptName !== "")
+      .map(({ dimensions }) => [dimensions.namespaceId, dimensions.scriptName] as const),
+  );
+
+/** The test deployments of this Farstep (scripts/test-stage.ts) count as one: there are many, for hours. */
+const nameIn = (at: Deployment, name: string) =>
+  name.startsWith(`${at.prefix}-`) && /-test-[0-9a-z]{5}-[0-9a-f]{4}(?:-|$)/.test(name)
+    ? "Farstep's test deployments"
+    : name;
+
+/** What costs less than half a cent is not worth a line. */
+const SHOWN_USD = 0.005;
+
+/**
+ * The month's bill so far: this Farstep's part meter by meter, and the rest of the account by name.
+ * `applications` are this Farstep's container applications, and `runs` says which Worker another
+ * one belongs to.
+ */
+export const billOf = (
   at: Deployment,
   usage: Usage,
   applications: ReadonlySet<string>,
   day: string,
-): ReadonlyArray<CloudflareCostLine> => {
+  runs: ReadonlyMap<string, string> = new Map(),
+) => {
   const used = new Map<MeterId, { ours: number; account: number }>();
+  const rest = new Map<string, Map<MeterId, number>>();
 
-  const add = (id: MeterId, ours: boolean, amount: number) => {
+  const add = (id: MeterId, ours: boolean, amount: number, owner: string) => {
     const before = used.get(id) ?? { ours: 0, account: 0 };
 
     used.set(id, {
       ours: before.ours + (ours ? amount : 0),
       account: before.account + amount,
     });
+
+    if (ours) return;
+
+    const name = nameIn(at, owner);
+    const meters = rest.get(name) ?? new Map<MeterId, number>();
+
+    rest.set(name, meters.set(id, (meters.get(id) ?? 0) + amount));
   };
+
+  const workers = workersOf(usage);
+
+  const workerOf = (namespace: string) =>
+    workers.get(namespace) ?? `Durable Objects ${namespace.slice(0, 8)}`;
 
   const namespaces = new Set(namespacesOf(at, usage));
 
@@ -323,8 +358,8 @@ export const linesOf = (
   for (const row of usage.workers) {
     const ours = WORKERS.some((id) => isResource(at, id, row.dimensions.scriptName));
 
-    add("workers-requests", ours, row.sum.requests);
-    add("workers-cpu", ours, row.sum.cpuTimeUs / 1000);
+    add("workers-requests", ours, row.sum.requests, row.dimensions.scriptName);
+    add("workers-cpu", ours, row.sum.cpuTimeUs / 1000, row.dimensions.scriptName);
   }
 
   // By namespace: Cloudflare does not know the Worker of every request.
@@ -335,37 +370,46 @@ export const linesOf = (
       dimensions.type === "hibernation"
         ? amounts.requests / MESSAGES_PER_REQUEST
         : amounts.requests,
+      workerOf(dimensions.namespaceId),
     );
 
   for (const { dimensions, sum: amounts } of usage.periodic) {
     const ours = namespaces.has(dimensions.namespaceId);
+    const owner = workerOf(dimensions.namespaceId);
 
-    add("objects-requests", ours, amounts.inboundWebsocketMsgCount / MESSAGES_PER_REQUEST);
-    add("objects-duration", ours, amounts.duration);
-    add("objects-reads", ours, amounts.rowsRead);
-    add("objects-writes", ours, amounts.rowsWritten);
+    add("objects-requests", ours, amounts.inboundWebsocketMsgCount / MESSAGES_PER_REQUEST, owner);
+    add("objects-duration", ours, amounts.duration, owner);
+    add("objects-reads", ours, amounts.rowsRead, owner);
+    add("objects-writes", ours, amounts.rowsWritten, owner);
   }
 
-  for (const row of usage.objectStorage)
-    add("objects-storage", namespaces.has(row.dimensions.namespaceId), stored(row.max.storedBytes));
+  for (const { dimensions, max: peak } of usage.objectStorage)
+    add(
+      "objects-storage",
+      namespaces.has(dimensions.namespaceId),
+      stored(peak.storedBytes),
+      workerOf(dimensions.namespaceId),
+    );
 
   for (const { dimensions, sum: amounts } of usage.containers) {
-    const ours = applications.has(dimensions.applicationId);
+    const id = dimensions.applicationId;
+    const ours = applications.has(id);
+    const owner = runs.get(id) ?? `Container application ${id.slice(0, 8)}`;
 
-    add("containers-memory", ours, amounts.allocatedMemory / 2 ** 30 / 3600);
-    add("containers-cpu", ours, amounts.cpuTimeSec / 60);
-    add("containers-disk", ours, amounts.allocatedDisk / 1e9 / 3600);
-    add("containers-egress", ours, amounts.txBytes / 1e9);
+    add("containers-memory", ours, amounts.allocatedMemory / 2 ** 30 / 3600, owner);
+    add("containers-cpu", ours, amounts.cpuTimeSec / 60, owner);
+    add("containers-disk", ours, amounts.allocatedDisk / 1e9 / 3600, owner);
+    add("containers-egress", ours, amounts.txBytes / 1e9, owner);
   }
 
   const isBucket = (name: string) => BUCKETS.some((id) => isResource(at, id, name));
 
   for (const { dimensions, sum: amounts } of usage.bucketOperations) {
     if (R2_WRITES.has(dimensions.actionType))
-      add("r2-writes", isBucket(dimensions.bucketName), amounts.requests);
+      add("r2-writes", isBucket(dimensions.bucketName), amounts.requests, dimensions.bucketName);
 
     if (R2_READS.has(dimensions.actionType))
-      add("r2-reads", isBucket(dimensions.bucketName), amounts.requests);
+      add("r2-reads", isBucket(dimensions.bucketName), amounts.requests, dimensions.bucketName);
   }
 
   for (const { dimensions, max: peak } of usage.bucketStorage)
@@ -373,6 +417,7 @@ export const linesOf = (
       "r2-storage",
       isBucket(dimensions.bucketName),
       stored(peak.payloadSize + peak.metadataSize),
+      dimensions.bucketName,
     );
 
   for (const { dimensions, count } of usage.repoOperations)
@@ -380,6 +425,7 @@ export const linesOf = (
       "artifacts-operations",
       repos.has(dimensions.repositoryNamespace),
       count * (ARTIFACTS_WEIGHT.get(dimensions.eventType) ?? 0),
+      dimensions.repositoryNamespace,
     );
 
   for (const { dimensions, max: peak } of usage.repoStorage)
@@ -387,6 +433,7 @@ export const linesOf = (
       "artifacts-storage",
       repos.has(dimensions.repositoryNamespace),
       stored(peak.repositorySizeBytes),
+      dimensions.repositoryNamespace,
     );
 
   // A Workflow's name starts with its Worker's: `<worker>-pipelineworkflow-<hash>`.
@@ -395,12 +442,20 @@ export const linesOf = (
       "workflows-steps",
       isResource(at, "ci", dimensions.workflowName.replace(/-pipelineworkflow-[a-z0-9]+$/, "")),
       amounts.stepCount,
+      dimensions.workflowName,
     );
 
-  return METER_IDS.map((id) => {
+  /** The part of the account's charge for a meter that belongs to this much of its use. */
+  const costOf = (id: MeterId, amount: number) => {
+    const account = used.get(id)?.account ?? 0;
+    const charge = Math.max(0, account - METERS[id].included) * priceOf(id, day);
+
+    return account === 0 ? 0 : (charge * amount) / account;
+  };
+
+  const lines = METER_IDS.map((id) => {
     const { ours, account } = used.get(id) ?? { ours: 0, account: 0 };
     const { product, label, unit, included } = METERS[id];
-    const charge = Math.max(0, account - included) * priceOf(id, day);
 
     return {
       id,
@@ -410,9 +465,29 @@ export const linesOf = (
       used: ours,
       accountUsed: account,
       included,
-      costUsd: account === 0 ? 0 : (charge * ours) / account,
+      costUsd: costOf(id, ours),
     };
   });
+
+  const others = [...rest]
+    .flatMap(([name, meters]) => {
+      const products = new Map<string, number>();
+
+      for (const [id, amount] of meters) {
+        const { product } = METERS[id];
+
+        products.set(product, (products.get(product) ?? 0) + costOf(id, amount));
+      }
+
+      const [most] = [...products].toSorted(([, a], [, b]) => b - a);
+
+      const costUsd = [...products.values()].reduce((total, usd) => total + usd, 0);
+
+      return costUsd < SHOWN_USD ? [] : [{ name, product: most?.[0] ?? "", costUsd }];
+    })
+    .toSorted((a, b) => b.costUsd - a.costUsd);
+
+  return { lines, others } satisfies Pick<CloudflareCostReport, "lines" | "others">;
 };
 
 /* ---------- asking Cloudflare ---------- */
@@ -511,6 +586,74 @@ const Applications = Schema.Struct({
     Schema.Struct({ dimensions: Schema.Struct({ applicationId: Schema.String }) }),
   ),
 });
+
+/** Other namespaces, and objects of each, that are asked which container application they run. */
+const OTHERS = 25;
+const OTHERS_SAMPLE = 20;
+
+/**
+ * The Worker of each container application of the rest of the account, by its id. It is only for the
+ * names, so with no answer there are none.
+ */
+const applicationsOfOthers = (
+  access: Access,
+  usage: Usage,
+  ours: ReadonlySet<string>,
+  days: string,
+) =>
+  Effect.gen(function* () {
+    const workers = workersOf(usage);
+
+    // An object is awake while its container runs, so the busiest namespaces have them.
+    const busiest = usage.periodic
+      .filter(({ dimensions }) => !ours.has(dimensions.namespaceId))
+      .toSorted((a, b) => b.sum.duration - a.sum.duration)
+      .slice(0, OTHERS)
+      .flatMap(({ dimensions: { namespaceId: id } }) => {
+        const worker = workers.get(id);
+
+        return worker === undefined ? [] : [{ id, worker }];
+      });
+
+    if (busiest.length === 0) return new Map<string, string>();
+
+    const objects = yield* ask(
+      access,
+      Objects,
+      busiest
+        .map(
+          ({ id }, index) =>
+            `n${index}: durableObjectsPeriodicGroups(limit: ${OTHERS_SAMPLE}, filter: { ${days}, namespaceId: "${id}" }, orderBy: [sum_duration_DESC]) { dimensions { objectId } }`,
+        )
+        .join("\n"),
+    );
+
+    const found = yield* ask(
+      access,
+      Schema.Record(Schema.String, Applications.fields.found),
+      busiest
+        .map((_, index) => {
+          const ids = (objects[`n${index}`] ?? []).map(({ dimensions }) => dimensions.objectId);
+
+          return `n${index}: containersUsageAdaptiveGroups(limit: ${OTHERS_SAMPLE}, filter: { ${days}, instanceId_in: ${JSON.stringify(ids)} }) { dimensions { applicationId } }`;
+        })
+        .join("\n"),
+    );
+
+    return new Map(
+      busiest.flatMap(({ worker }, index) =>
+        (found[`n${index}`] ?? []).map(
+          ({ dimensions }) => [dimensions.applicationId, worker] as const,
+        ),
+      ),
+    );
+  }).pipe(
+    Effect.catch((error) =>
+      Effect.logWarning("containers of the rest of the account not named", error).pipe(
+        Effect.as(new Map<string, string>()),
+      ),
+    ),
+  );
 
 /** Read the month so far, up to `now`. */
 export const read = (access: Access, at: Deployment, now: number) =>
@@ -624,10 +767,12 @@ export const read = (access: Access, at: Deployment, now: number) =>
             ),
           )).found.map(({ dimensions }) => dimensions.applicationId);
 
+    const runs = yield* applicationsOfOthers(access, usage, new Set(namespaces), days);
+
     const report: CloudflareCostReport = {
       from,
       checkedAt: now,
-      lines: linesOf(at, usage, new Set(applications), today),
+      ...billOf(at, usage, new Set(applications), today, runs),
     };
 
     return report;

@@ -283,8 +283,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
   /** The person types: the new text, and when. */
   TypedDraft: { text: Schema.String, at: Schema.Number },
-  /** The message box got the focus, at this time. */
-  FocusedComposer: { at: Schema.Number },
   Warmed: {},
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
   SubmittedDraft: {},
@@ -3340,6 +3338,9 @@ const workerRail = (
       .children(
         h.h2.class("rail-label").children("Spend"),
         factRow(h, "Cost", summary.spend === undefined ? "None yet" : money(summary.spend.costUsd)),
+        summary.spend?.containerUsd === undefined
+          ? null
+          : factRow(h, "Container", money(summary.spend.containerUsd)),
         factRow(
           h,
           "Tokens",
@@ -4911,7 +4912,7 @@ export const ThreadPageNoDeps = Html.component({
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
-    // The message box can hold the focus for longer than the workspace stays up.
+    // The workspace boots while the person types. Once a minute is enough: it stays up for longer.
     TypedDraft: ($, { text, at }) => {
       const typed = $.evolve({ draft: text, slashIndex: 0, slashClosed: false });
 
@@ -4920,11 +4921,6 @@ export const ThreadPageNoDeps = Html.component({
         : typed.evolve({ warmedAt: at }).run(warmWorkspace($.props.threadId));
     },
     Warmed: ($) => $,
-    // The workspace boots while the person types. Once a minute is enough: it stays up for longer.
-    FocusedComposer: ($, { at }) =>
-      at - $.model.warmedAt < WARM_EVERY_MS
-        ? $
-        : $.evolve({ warmedAt: at }).run(warmWorkspace($.props.threadId)),
     // Voice input: the words join the draft, and the person reads them before sending.
     Dictated: ($, { text, error }) =>
       $.evolve({ draft: (draft) => withHeard(draft, text), notice: error }).run(
@@ -6133,9 +6129,6 @@ export const ThreadPageNoDeps = Html.component({
                                       .value(model.draft)
                                       .on("input", ({ value: text }) =>
                                         ThreadPageMessage.TypedDraft({ text, at: Date.now() }),
-                                      )
-                                      .on("focus", () =>
-                                        ThreadPageMessage.FocusedComposer({ at: Date.now() }),
                                       )
                                       .on(
                                         "paste",

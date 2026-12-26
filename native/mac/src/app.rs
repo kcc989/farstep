@@ -1136,11 +1136,6 @@ pub fn navigate(s: &mut State, route: Route) {
     if crate::first::unmade(s) {
         return;
     }
-    // Someone opened this chat: its workspace starts while they read. A load of the same
-    // screen again does not start a workspace that stopped unused.
-    if opened && !s.data.entries.is_empty() {
-        warm_thread(s);
-    }
     if !opened {
         crate::review::read_again(s);
         crate::workspace_browser::read_again(s);

@@ -474,6 +474,9 @@ export const UsageRing = Html.component({
                     h.span.children("This chat"),
                     h.span.class("usage-value").children(money(spend?.costUsd ?? 0)),
                   ),
+                spend?.containerUsd === undefined
+                  ? null
+                  : line("Its container", money(spend.containerUsd)),
                 plan === undefined || plan.balance === null
                   ? null
                   : line("Balance", `${money(plan.balance.remainingUsd)} left`),

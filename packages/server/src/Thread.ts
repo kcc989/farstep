@@ -189,6 +189,7 @@ import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
+import * as Meter from "./lib/Meter.ts";
 import { levelsOf } from "./lib/ModelEfforts.ts";
 import { MERGES_SECTION } from "./lib/ProjectRules.ts";
 import * as Prompt from "./lib/Prompt.ts";
@@ -688,11 +689,14 @@ const SNAP_AFTER_MS = 20_000;
 /** At most one save in this time; each one is a new stored filesystem. */
 const SNAP_EVERY_MS = 5 * 60 * 1000;
 
-/** A workspace where a command still runs is looked at again after this time. */
-const BUSY_AGAIN_MS = 5 * 60 * 1000;
+/**
+ * A workspace that is still at work is looked at again after this time. Soon at first: the load that
+ * says so goes down slowly, so a turn that built something looks like work for some minutes.
+ */
+const busyAgain = (since: number) => (Date.now() - since < 10 * 60_000 ? 60_000 : 5 * 60_000);
 
-/** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
-const RESTED_KEY = "box:rested";
+/** The last count of what the container costs (`Meter.ts`). */
+const METER_KEY = "box:meter";
 
 /** What the agent waits for in the background with no turn (`BackgroundWork.Left`). */
 const LEFT = "background:left";
@@ -1256,19 +1260,48 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Looks at the workspace after its idle time; the callback is made further down. */
       const idleArm: IdleArm = { look: () => Effect.void };
 
-      /** The workspace is in use now, and may stop after this time with no use. */
-      const stay = (idleMs: number) =>
-        Effect.suspend(() => {
-          usedAt = Date.now();
-
-          return idleArm.look(idleMs, usedAt);
-        });
-
       /** The workspace is in use now: its idle time starts again. */
-      const touch = stay(Box.IDLE_MS);
+      const touch = Effect.suspend(() => {
+        usedAt = Date.now();
+
+        return idleArm.look(Box.IDLE_MS, usedAt);
+      });
 
       /** `touch` for input that comes many times a second. */
       const touchOften = Effect.suspend(() => (Date.now() - usedAt < 60_000 ? Effect.void : touch));
+
+      const meterLock = yield* Semaphore.make(1);
+
+      /**
+       * Bill what the container used since the last count: to the thread, and to the run in progress.
+       * A container that stops by itself takes what was not counted yet with it.
+       */
+      const countBox = Effect.gen(function* () {
+        const last = yield* kv.get(Meter.Reading, METER_KEY);
+
+        if (Option.isNone(last) || !(yield* box.running)) return;
+
+        const cpuSeconds = yield* Meter.read(box);
+
+        if (cpuSeconds === null) return;
+
+        const at = Date.now();
+        const used = Meter.between(last.value, at, cpuSeconds);
+
+        yield* kv.put(Meter.Reading, METER_KEY, { ...last.value, at, cpuSeconds });
+        yield* changeRun((draft) => Runs.metered(draft, used));
+        yield* changeSummary((summary) => {
+          const spend = summary.spend ?? NO_SPEND;
+
+          return {
+            ...summary,
+            spend: { ...spend, containerUsd: (spend.containerUsd ?? 0) + used.usd },
+          };
+        }, true);
+      }).pipe(
+        Semaphore.withPermit(meterLock),
+        Effect.catchCause((cause) => Effect.logWarning("container cost not counted", cause)),
+      );
 
       /** Stop the container; the next start sets everything up again. */
       const dropBox = Effect.suspend(() => {
@@ -2377,6 +2410,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const disk = own ?? ready;
 
+          const machine =
+            probeSize ??
+            Box.machineFor(
+              current.context?.size ?? DEFAULT_SIZE,
+              disk?.bytes ?? 0,
+              isProjectChat(current),
+            );
+
+          const startsAt = Date.now();
+
           const { started, restored, times } = yield* Box.startTimed(
             box,
             {
@@ -2394,14 +2437,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               ),
             },
-            probeSize ??
-              Box.machineFor(
-                current.context?.size ?? DEFAULT_SIZE,
-                disk?.bytes ?? 0,
-                isProjectChat(current),
-              ),
+            machine,
             disk?.id,
           );
+
+          if (started) yield* kv.put(Meter.Reading, METER_KEY, Meter.begin(machine, startsAt));
 
           const preparing = Date.now();
 
@@ -2490,7 +2530,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* followForTurn;
           yield* showReviewed(started);
           prepared = { armed, config };
-          yield* state.storage.delete(RESTED_KEY).pipe(Effect.ignore);
           yield* touch;
 
           yield* Effect.logInfo(
@@ -2831,6 +2870,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The run in progress, opened when a turn is taken from the queue. */
       const openRun = (turn: Turn) =>
         Effect.gen(function* () {
+          // The time before the turn is the thread's, not this run's.
+          yield* countBox;
+
           const current = yield* meta;
           const choice = choiceOf(current);
 
@@ -2865,6 +2907,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** End the run in progress: its record goes to the project's run history. */
       const closeRun = (stopped: boolean) =>
         Effect.gen(function* () {
+          yield* countBox;
+
           const draft = yield* kv.get(Runs.Draft, "run");
 
           if (Option.isNone(draft)) return;
@@ -4419,10 +4463,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           return yield* Effect.gen(function* () {
-            // A save takes seconds: a message or a person can have come.
+            yield* countBox;
+
+            // A save and the count take time: a message or a person can have come.
             if (usedAt > from || needsBox(yield* meta)) return false;
 
-            yield* state.storage.put(RESTED_KEY, true).pipe(Effect.orDie);
             yield* dropBox;
 
             return true;
@@ -4518,7 +4563,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Too busy to answer, for example. With no next look, the platform stops it soon.
           if (Option.isNone(seen)) {
             if (yield* stays({ busy: true, waits: true }))
-              yield* idleArm.look(BUSY_AGAIN_MS, since);
+              yield* idleArm.look(busyAgain(since), since);
 
             return;
           }
@@ -4540,7 +4585,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );
 
-            return yield* idleArm.look(BUSY_AGAIN_MS, since);
+            return yield* idleArm.look(busyAgain(since), since);
           }
 
           const stopped = yield* restBox(saved).pipe(
@@ -4865,10 +4910,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // A chat that runs outside the workspace has none to stop.
           if (yield* box.running.pipe(Effect.orElseSucceed(() => false)))
-            yield* Effect.andThen(
-              current.summary.kind === "reviewer" ? stay(Box.REVIEWED_MS) : touch,
-              after.turn === null ? Effect.void : noteLeft(turn),
-            );
+            yield* Effect.andThen(touch, after.turn === null ? Effect.void : noteLeft(turn));
 
           const now = yield* meta;
           const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
@@ -5162,8 +5204,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /**
-       * Start the workspace of a thread that someone opened, so the platform's boot (up to
-       * 20 s and more) runs while they read and type, not after they send. Only for an
+       * Start the workspace of a thread that someone writes to, so the platform's boot (up to
+       * 20 s and more) runs while they type, not after they send. Opening a thread does not start
+       * it: most are only read, and a container costs money while it is up. Only for an
        * agent that runs in the workspace, and only after a first turn: that turn's context
        * says what to clone. An unused workspace stops again after its idle time.
        */
@@ -7469,12 +7512,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* kickEarlier;
 
               const current = yield* meta;
-
-              // A workspace that stopped unused waits for a person: a chat left open connects
-              // again by itself. Opening the chat or its message box starts it (`warm`).
-              if ((yield* state.storage.get<boolean>(RESTED_KEY).pipe(Effect.orDie)) !== true)
-                yield* kickWarm;
-
               const beat = ThreadEvent.cases.Beat.make({});
 
               const news = beats

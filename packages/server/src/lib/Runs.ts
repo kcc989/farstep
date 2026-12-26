@@ -9,6 +9,7 @@ import {
 import { Author, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AgentEvent } from "../adapter/Adapter.ts";
+import type * as Meter from "./Meter.ts";
 import * as Repeats from "./RepeatedCalls.ts";
 import { sourceOf } from "./Source.ts";
 
@@ -35,6 +36,9 @@ export const Draft = Schema.Struct({
   cacheReadTokens: Schema.Number,
   cacheWriteTokens: Schema.Number,
   costUsd: Schema.Number,
+  /** Missing until the container was counted: a run can need none. */
+  containerUsd: Schema.optionalKey(Schema.Number),
+  containerCpuSeconds: Schema.optionalKey(Schema.Number),
   calls: Schema.Number,
   tools: Schema.Record(Schema.String, Schema.Number),
   toolErrors: Schema.Number,
@@ -131,6 +135,13 @@ export const follow = (draft: Draft, watched: Repeats.State | null, event: Agent
   };
 };
 
+/** The draft with what its container used since the last count. */
+export const metered = (draft: Draft, used: Meter.Used): Draft => ({
+  ...draft,
+  containerUsd: (draft.containerUsd ?? 0) + used.usd,
+  containerCpuSeconds: (draft.containerCpuSeconds ?? 0) + used.cpuSeconds,
+});
+
 /** The run is picked up again: its events may have a gap from here. */
 export const resumed = (draft: Draft, watched: Repeats.State | null) => {
   const now = Repeats.restart(watchOf(draft, watched));
@@ -187,6 +198,10 @@ export const finish = (draft: Draft, end: End): Run => {
     cacheReadTokens: draft.cacheReadTokens,
     cacheWriteTokens: draft.cacheWriteTokens,
     costUsd: draft.costUsd,
+    ...(draft.containerUsd === undefined ? undefined : { containerUsd: draft.containerUsd }),
+    ...(draft.containerCpuSeconds === undefined
+      ? undefined
+      : { containerCpuSeconds: draft.containerCpuSeconds }),
     calls: draft.calls,
     tools: Object.entries(draft.tools)
       .map(([name, count]) => ({ name, count }))

@@ -59,7 +59,7 @@ import {
   type CloudflareStatus,
   type PreviewKey,
 } from "@farstep/contract/Cloudflare";
-import { type Usage, linesOf } from "@farstep/server/lib/CloudflareCost";
+import { billOf, type Usage } from "@farstep/server/lib/CloudflareCost";
 import { entryOf } from "../packages/server/src/lib/Changelog.ts";
 import { newPushKey } from "../packages/server/src/lib/WebPush.ts";
 import { defaultsOf } from "../packages/server/src/lib/DefaultModels.ts";
@@ -1160,6 +1160,8 @@ const addThread = (thread: ThreadSummary, entries: Array<Entry>) => {
       cacheReadTokens: 182_000,
       cacheWriteTokens: 12_000,
       costUsd: sample.cost,
+      containerUsd: sample.minutes * 0.0018,
+      containerCpuSeconds: sample.minutes * 55,
       calls: 4 + index,
       tools: sample.tools,
       toolErrors: sample.outcome === "failed" ? 2 : 0,
@@ -1178,6 +1180,7 @@ const addThread = (thread: ThreadSummary, entries: Array<Entry>) => {
         inputTokens: picked.length * 198_000,
         outputTokens: picked.length * 3400,
         runs: picked.length,
+        containerUsd: picked.reduce((sum, sample) => sum + sample.minutes * 0.0018, 0.004),
       },
     },
     entries,
@@ -3713,8 +3716,21 @@ const DEV_USAGE: Usage = {
       },
       sum: { requests: 1_240_000 },
     },
+    {
+      dimensions: { scriptName: "field-notes", namespaceId: "rooms", type: "jsrpc" },
+      sum: { requests: 9_100_000 },
+    },
   ],
   periodic: [
+    {
+      dimensions: { namespaceId: "rooms" },
+      sum: {
+        duration: 1_900_000,
+        rowsRead: 0,
+        rowsWritten: 0,
+        inboundWebsocketMsgCount: 0,
+      },
+    },
     {
       dimensions: { namespaceId: "threads" },
       sum: {
@@ -3770,7 +3786,13 @@ const devCostReport = () => {
     report: {
       from: `${day.slice(0, 8)}01`,
       checkedAt: Date.now(),
-      lines: linesOf({ prefix: "farstep", stage: "dev" }, DEV_USAGE, new Set(["workspaces"]), day),
+      ...billOf(
+        { prefix: "farstep", stage: "dev" },
+        DEV_USAGE,
+        new Set(["workspaces"]),
+        day,
+        new Map([["other", "farstep-api-test-hueb3-4aff-aaaaaaaaaaaaaaaa"]]),
+      ),
     },
     problem: null,
   } satisfies CloudflareCost;
@@ -4131,6 +4153,7 @@ const devRuns = (found: string): NonNullable<Review["runs"]> => [
     result: "failed",
     startedAt: now - 45 * MINUTE,
     endedAt: now - 38.2 * MINUTE,
+    containerUsd: 0.034,
   },
   {
     change: "https://github.com/kcc989/farstep/pull/12",
@@ -4192,6 +4215,7 @@ let devReviews: ReadonlyArray<Review> = [
     reviewerId: ThreadId.make("thr_verifier"),
     change: "https://github.com/kcc989/farstep/pull/12",
     runs: devRuns("1 of 2 failed"),
+    containerUsd: 0.021,
     summary: "I started the app and exported two lists. Both files open.",
     proofHead: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
     proof: [

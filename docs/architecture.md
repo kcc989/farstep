@@ -295,6 +295,14 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
   dies, the DO starts a new container, restores the workspace from git (snapshot if
   present), and runs the CLI again with `--resume <session-id>`.
+- A workspace that nobody uses is saved and stopped after 2 minutes (`Box.IDLE_MS`, `stopUnused`),
+  because its memory costs money for all the time that it is up. It starts again when a person types in
+  the message box (`WarmThread`) or a message comes. Opening or reading a thread does not start it.
+- The thread counts what its container costs at list prices (`lib/Meter.ts`): it reads the container's
+  own processor time at the start and the end of each turn and before a stop, and adds memory and disk
+  for the time between. A run has its own part, the time between runs is only in the thread's total, and a
+  verifier's turn also goes to its run on the change's card (`charge` in `lib/Reviews.ts`). What a
+  container used after the last count is missing when it stops by itself, so the real cost can be higher.
 - Claude Code goes on by itself when a command or a helper that it left in the background ends, also
   between two turns. `bin/chat-turn` writes that work to a log of its own and tells the thread
   (`lib/BackgroundWork.ts`), which follows it as one more turn. A message that comes before the thread

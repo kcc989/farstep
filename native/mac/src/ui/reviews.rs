@@ -2,6 +2,7 @@
 
 use rune::{El, col, el, row};
 
+use super::composer::money;
 use super::parts::{button, elevate, icon, label, quiet_button, shared_files, spinner, step_link};
 use crate::app::{State, ago, thread_on_show};
 use crate::changes;
@@ -229,10 +230,15 @@ fn past_runs(s: &State, p: &Palette, project_id: &str, review: &Review, runs: &[
             .child(label(&run.label, small, ink).shrink().min_w(0.0).truncate())
             .child(el().grow(1.0))
             .child(label(
-                match run.ended_at {
-                    Some(end) => format!("{} · {started}", duration(end.0 - at)),
-                    None => started,
-                },
+                [
+                    run.ended_at.map(|end| duration(end.0 - at)),
+                    run.container_usd.map(|usd| money(usd.0)),
+                    Some(started),
+                ]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · "),
                 small,
                 p.ink3.c(),
             ))

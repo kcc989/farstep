@@ -106,9 +106,9 @@ const threadHref = (run: Run, lookup: Lookup) =>
     ? AppRoute.Chat.href({ params: { projectId: run.projectId } })
     : AppRoute.Thread.href({ params: { projectId: run.projectId, threadId: run.threadId } });
 
-/** A chat's thread is named by its project; a worker thread by its own title. */
+/** A chat's thread is named by its project; a worker or a reviewer by its own title. */
 const titleOf = (run: Run, lookup: Lookup) =>
-  run.threadKind === "worker"
+  run.threadKind !== "orchestrator"
     ? run.threadTitle
     : (lookup.projects.find((project) => project.id === run.projectId)?.name ?? run.threadTitle);
 
@@ -183,6 +183,13 @@ const runRow = (h: H, run: Run, lookup: Lookup) => {
               `${run.cacheReadTokens.toLocaleString()} read, ${run.cacheWriteTokens.toLocaleString()} written`,
             ),
             fact(h, "Output tokens", run.outputTokens.toLocaleString()),
+            run.containerUsd === undefined
+              ? null
+              : fact(
+                  h,
+                  "Container",
+                  `${money(run.containerUsd)}, ${duration((run.containerCpuSeconds ?? 0) * 1000)} of processor time`,
+                ),
             fact(h, "Usage reports", String(run.calls)),
             fact(h, "Tool errors", String(run.toolErrors)),
             run.resumes === 0 ? null : fact(h, "Resumed", count(run.resumes, "time", "times")),
@@ -278,6 +285,7 @@ export const RunsPage = Html.component({
 
       const first = runs[0];
       const cost = runs.reduce((sum, run) => sum + run.costUsd, 0);
+      const containers = runs.reduce((sum, run) => sum + (run.containerUsd ?? 0), 0);
       const input = runs.reduce((sum, run) => sum + inputOf(run), 0);
       const output = runs.reduce((sum, run) => sum + run.outputTokens, 0);
 
@@ -316,6 +324,7 @@ export const RunsPage = Html.component({
               [
                 ["Runs shown", String(runs.length)],
                 ["Cost", money(cost)],
+                ["Containers", money(containers)],
                 ["Input tokens", tokenCount(input)],
                 ["Output tokens", tokenCount(output)],
               ].map(([label = "", value = ""]) =>

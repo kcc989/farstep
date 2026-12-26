@@ -172,6 +172,8 @@ export const ReviewRun = Schema.Struct({
   startedAt: Schema.Number,
   /** Missing: not known, as for runs from before this was kept. */
   endedAt: Schema.optionalKey(Schema.Number),
+  /** What its container cost at list prices. Missing: not measured. */
+  containerUsd: Schema.optionalKey(Schema.Number),
 });
 
 export type ReviewRun = typeof ReviewRun.Type;
@@ -209,6 +211,8 @@ export const Review = Schema.Struct({
   rounds: Schema.Number,
   startedAt: Schema.Number,
   endedAt: Schema.NullOr(Schema.Number),
+  /** What the container of this run cost at list prices. Missing: not measured yet. */
+  containerUsd: Schema.optionalKey(Schema.Number),
   /** The change that `head` belongs to, as `changeKey` names it. Missing: not known. */
   change: Schema.optionalKey(Schema.String),
   /** The runs before this one, oldest first; missing when there are none. */
@@ -337,6 +341,7 @@ export const runOf = (review: Review, now: number): ReviewRun | null => {
     result: failed ? "failed" : good ? "passed" : "partial",
     startedAt: review.startedAt,
     ...(endedAt === null ? undefined : { endedAt }),
+    ...(review.containerUsd === undefined ? undefined : { containerUsd: review.containerUsd }),
   };
 };
 
@@ -386,6 +391,10 @@ const TASK_COMMIT = /^The commit ([0-9a-f]{7,64}) is checked out/m;
 /** The clocks of two servers differ by less than this. */
 const CLOCKS_MS = 5000;
 
+/** Whether the run had started at this time, which another server's clock gave. */
+export const wasBy = (run: { readonly startedAt: number }, at: number) =>
+  run.startedAt <= at + CLOCKS_MS;
+
 /** The runs in a reviewer's chat, oldest first: `tasks` are the messages that Farstep sent there. */
 export const chatRuns = (
   tasks: ReadonlyArray<{ readonly id: string; readonly at: number; readonly text: string }>,
@@ -407,7 +416,7 @@ export const chatRuns = (
     const head = TASK_COMMIT.exec(text)?.[1] ?? null;
     const same = known.filter((run) => head !== null && run.head.startsWith(head));
     // One commit can have several runs. A task that was sent again came before its start.
-    const run = same.findLast(({ startedAt }) => startedAt <= at + CLOCKS_MS) ?? same[0];
+    const run = same.findLast((item) => wasBy(item, at)) ?? same[0];
 
     const change = changes.find((item) => head !== null && item.head?.startsWith(head) === true);
 

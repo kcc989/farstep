@@ -91,12 +91,25 @@ export const CloudflareCostLine = Schema.Struct({
 
 export type CloudflareCostLine = typeof CloudflareCostLine.Type;
 
+/** Something else in the same account that costs money. */
+export const CloudflareCostOther = Schema.Struct({
+  /** The Worker, bucket or other resource, as the account names it. */
+  name: Schema.String,
+  /** What most of its cost is for, such as "Durable Objects". */
+  product: Schema.String,
+  costUsd: Schema.Number,
+});
+
+export type CloudflareCostOther = typeof CloudflareCostOther.Type;
+
 export const CloudflareCostReport = Schema.Struct({
   /** The first UTC day counted, such as 2026-12-01. */
   from: Schema.String,
   /** Epoch milliseconds when the usage was read. */
   checkedAt: Schema.Number,
   lines: Schema.Array(CloudflareCostLine),
+  /** The rest of the account, the most expensive first. Missing on a report from before it was read. */
+  others: Schema.optionalKey(Schema.Array(CloudflareCostOther)),
 });
 
 export type CloudflareCostReport = typeof CloudflareCostReport.Type;

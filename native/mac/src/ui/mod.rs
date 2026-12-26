@@ -8,7 +8,7 @@ pub mod ask;
 mod auto_notice;
 mod cards;
 mod chat;
-mod composer;
+pub(crate) mod composer;
 mod context;
 pub(crate) mod controls;
 mod cost;

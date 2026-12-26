@@ -101,6 +101,17 @@ export const instanceFor = (size: Machine) => {
   return size;
 };
 
+/** What Cloudflare bills for a machine while it is up. */
+export const billedSize = (size: Machine) => {
+  const instance = instanceFor(size);
+
+  if (instance === "basic") return { memoryGib: 1, diskGb: 4 };
+
+  if (instance === "standard-4") return { memoryGib: 12, diskGb: 20 };
+
+  return { memoryGib: instance.memoryMib / 1024, diskGb: instance.diskMb / 1000 };
+};
+
 /** Room for the image and for new files next to what a save holds. */
 const SPARE_GB = 3;
 
@@ -128,10 +139,11 @@ export const machineFor = (
 
 /**
  * How long a workspace stays up with nothing to do. An open chat or a timer keeps the Durable
- * Object awake, so the Thread counts this time itself (Thread.ts, `stopUnused`). Opening the chat
- * starts the workspace again from its save.
+ * Object awake, so the Thread counts this time itself (Thread.ts, `stopUnused`). The next message
+ * starts the workspace again from its save. A container that waits is billed for its memory, so this
+ * is short; it must be longer than the save after a turn.
  */
-export const IDLE_MS = 5 * 60 * 1000;
+export const IDLE_MS = 2 * 60 * 1000;
 
 /**
  * When the platform stops a container by itself, counted from when the Durable Object went quiet.
@@ -152,12 +164,6 @@ export const keepUp = (box: ContainerClient) =>
     Effect.timeout("10 seconds"),
     Effect.catchCause((cause) => Effect.logWarning("workspace idle timeout not set", cause)),
   );
-
-/**
- * The same after the turn of a reviewer. Its result is delivered, and nobody waits for the next
- * round. It is long enough for the save after the turn.
- */
-export const REVIEWED_MS = 2 * 60 * 1000;
 
 const SYSTEM_BUNDLE = "/etc/ssl/certs/ca-certificates.crt";
 const TRUSTED_COPY = "/usr/local/share/ca-certificates/cloudflare-containers-ca.crt";
