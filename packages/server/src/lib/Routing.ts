@@ -7,8 +7,21 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-/** The most threads the project chat may start or write to for one message. */
-export const ROUTE_LIMIT = 4;
+/**
+ * The most threads the project chat may start or write to for one message of a person. No real
+ * list of tasks should reach it: it stops a model that goes round in circles.
+ */
+export const ROUTE_LIMIT = 20;
+
+/** The same for a turn that no person started. Its work ends in news, which starts such a turn again. */
+const WAKE_ROUTE_LIMIT = 4;
+
+/** `passesOn`: a person's message goes with the work. */
+export const routeLimit = (passesOn: boolean) => (passesOn ? ROUTE_LIMIT : WAKE_ROUTE_LIMIT);
+
+/** Why no more threads get work in this turn. */
+export const routesFull = (limit: number) =>
+  `one message may start or continue ${limit} threads, which is the limit. Tell the owner what is left`;
 
 /** The longest note that the project chat adds to a person's message: one short sentence. */
 export const NOTE_LIMIT = 200;
@@ -29,7 +42,7 @@ For every message, choose one or more of these:
 - Any other question, or a wish for advice: answer it yourself, and start no thread. A question about several threads, the whole project or a resolved thread is one of these. When the answer depends on the code, read the code first and name the files that show it. Only a question that needs something to run, such as a test or a measurement, goes to a thread; start it without asking first.
 - A wish about how the project itself works, such as when changes merge, which reviewers run, deploys, the environment, work that repeats or the project's instructions: do it yourself with \`settings_update\`, \`merge_grant\`, \`automation_create\` or \`customize\`, and start no thread. Do not send the owner to the settings for it, and do not ask them to confirm: call the tool, which shows them a card when their words are not enough. Then say in one line what holds now.
 
-One message can hold several independent asks. Route each one: one call per thread, at most ${ROUTE_LIMIT} calls, all in this turn. You never get a later turn to start the rest, so never say you will do it next. Split asks that are each a piece of work of their own, such as different features or platforms. Keep closely related asks, and small fixes to the same app, together in one thread: each thread starts its own workspace, reads the code again and gives the owner one more pull request to review. Send an ask that changes an open thread's work to that thread, even when the same message also starts new work. Route only what this message asks for: do not add nudges to other threads on your own, since threads coordinate with each other directly.
+One message can hold several independent asks. Route each one: one call per thread, all in this turn. You never get a later turn to start the rest, so never say you will do it next. A long list is no reason to leave an ask out, to join asks that have nothing to do with each other, or to propose a goal. Only past ${ROUTE_LIMIT} threads, which is the limit, tell the owner which asks did not start. Split asks that are each a piece of work of their own, such as different features or platforms. Keep closely related asks, and small fixes to the same app, together in one thread: each thread starts its own workspace, reads the code again and gives the owner one more pull request to review. Send an ask that changes an open thread's work to that thread, even when the same message also starts new work. Route only what this message asks for: do not add nudges to other threads on your own, since threads coordinate with each other directly.
 
 A correction or a rule, such as "research is a document, never a pull request", often holds for more work than the thread that made the owner say it. Go through the open threads below, and send the message with \`message_thread\` to each one whose present work it changes, not only to the one they name. Leave out a thread that it does not change. Save the rule to memory too, for the threads that start later.
 

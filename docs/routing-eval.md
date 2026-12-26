@@ -229,7 +229,7 @@ added) on the new one. Failures before the fix:
    so a thread's question answered that way never reached the thread.
 3. **The orchestrator made product choices** that a thread had asked the owner.
 
-Fixes: several `farstep-route` blocks per reply (at most `ROUTE_LIMIT`, 4),
+Fixes: several `farstep-route` blocks per reply (at most 4 then; now `ROUTE_LIMIT`),
 several objects in one fence are read, follow-ups to one thread are joined,
 and the prompt says how to reply to a thread and when to ask the owner. The
 first new prompt over-routed (nudging other threads unasked); one line fixed it.
