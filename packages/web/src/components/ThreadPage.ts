@@ -2838,6 +2838,15 @@ const mergedLine = (
     .children(`${recordLabel(record)} · ${when}${when === "now" ? "" : " ago"}`);
 };
 
+/** The last row of a change's card: the change on its Git host. */
+const hostLink = (h: H, url: string) =>
+  h.a
+    .class("pr-card-link")
+    .attr("href", url)
+    .attr("target", "_blank")
+    .attr("rel", "noreferrer")
+    .children(`View on ${hostName(url)}`, icon(h, "external", 13, 2));
+
 /** Where the card of a change is. */
 interface CardPlace {
   /** The reviewer whose thread is on show; null: the thread that made the change is. */
@@ -2960,13 +2969,8 @@ const changeCard = (
                   params: { projectId: summary.projectId, repository: change.repository },
                 }),
               )
-              .children("View the logs of the checks")
-        : h.a
-            .class("pr-card-link")
-            .attr("href", url)
-            .attr("target", "_blank")
-            .attr("rel", "noreferrer")
-            .children(`View on ${hostName(url)}`),
+              .children("View the logs of the checks", icon(h, "chevronRight", 12, 2))
+        : hostLink(h, url),
     );
 };
 
@@ -3071,14 +3075,7 @@ const earlierCard = (
             }),
           ),
       ),
-      change.url === null
-        ? null
-        : h.a
-            .class("pr-card-link")
-            .attr("href", change.url)
-            .attr("target", "_blank")
-            .attr("rel", "noreferrer")
-            .children(`View on ${hostName(change.url)}`),
+      change.url === null ? null : hostLink(h, change.url),
     );
 };
 

@@ -10031,13 +10031,25 @@ button.review-row:focus-visible .review-add-mark {
 }
 
 .pr-card-link {
-  align-self: center;
-  color: var(--ink-3);
-  font-size: var(--text-meta);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 500;
+  gap: 8px;
+  text-decoration: none;
 }
 
 .pr-card-link:hover {
-  color: var(--ink);
+  text-decoration: underline;
+}
+
+.pr-card-link .icon {
+  flex: none;
+  color: var(--ink-3);
 }
 
 .rail-review {

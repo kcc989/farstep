@@ -95,7 +95,7 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
     let link = label(format!("View on {name}"), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
     row().w_full().justify_center().child(link.key(s.at(&format!("pr-link-{url}"))).on_press(
         move |_: &mut State, tx: &mut Tx| {
-            let _ = tx.open_url_redacted(&host);
+            eprintln!("TEMP opens {host} {:?}", tx.open_url_redacted(&host));
         },
     ))
 }
