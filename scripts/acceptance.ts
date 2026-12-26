@@ -13,6 +13,7 @@
  *   … bun scripts/acceptance.ts ready
  *   … bun scripts/acceptance.ts rewind
  *   … bun scripts/acceptance.ts background
+ *   … bun scripts/acceptance.ts busy   (a test deployment made for this check only)
  *   … bun scripts/acceptance.ts context   (a test deployment only: deletes the accounts)
  *   … bun scripts/acceptance.ts threads
  *   … bun scripts/acceptance.ts types
@@ -46,6 +47,7 @@ import {
   ThreadEvent,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
+import { execFileSync } from "node:child_process";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { TASKS as AGENT_TASKS, pushApp, transcriptText } from "./agent-work/tasks.ts";
 import { Task } from "./fix/rules.ts";
@@ -212,6 +214,19 @@ const FAKE_CLAUDE_CODE = `${"farstepprobe".repeat(8)}#${"probestate".repeat(4)}`
 /** Shaped like a `claude setup-token` token; the diag stage stores it and is then destroyed. */
 const FAKE_CLAUDE_TOKEN = `sk-ant-oat01-${"farstepprobe".repeat(6)}`;
 
+/** With this setting the CLI asks a Gemini address in place of a Google sign-in. */
+const AGY_STAND_IN_FOLDER = execFileSync(
+  "sh",
+  [
+    "-ec",
+    `cd "$(mktemp -d)"; mkdir -p .gemini/antigravity-cli; echo '{"modelProvider":"gemini"}' > .gemini/antigravity-cli/settings.json; tar -czf - .gemini | base64 | tr -d '\\n'`,
+  ],
+  { encoding: "utf8" },
+);
+
+/** The CLI refuses a name that it does not have (`agy models`). */
+const AGY_STAND_IN_MODEL = "gemini-3.1-pro-low";
+
 /** The probe adds a fake secret for the listed host and expects the other host to be refused. */
 const PROBE_LISTED_HOST = "example.com";
 const PROBE_UNLISTED_HOST = "example.org";
@@ -373,10 +388,37 @@ const program = Effect.gen(function* () {
     yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
   });
 
+  /** Stores a sign-in that no provider knows, for an agent whose model is a stand-in. */
+  const standInAccount = Effect.fn(function* (
+    provider: "claude-subscription" | "antigravity-subscription",
+    secret: string,
+  ) {
+    const signedIn = yield* client.StartAuth({ provider, label: "stand-in", method: "token" }).pipe(
+      Stream.tap((step) =>
+        AuthStep.guards.NeedInput(step)
+          ? client.AuthInput({ sessionId: step.sessionId, text: secret })
+          : Effect.void,
+      ),
+      Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+      Stream.runLast,
+      Effect.timeout(4 * MINUTE),
+    );
+
+    if (!Option.exists(signedIn, AuthStep.guards.Done))
+      throw new Error("stand-in: the sign-in was not stored.");
+
+    const credential = (yield* client.ListCredentials()).find((item) => item.provider === provider);
+
+    if (credential === undefined) throw new Error(`stand-in: no account for ${provider}.`);
+
+    return credential;
+  });
+
   /**
    * A new project whose agents run the real Claude Code in a real workspace, with a model that
    * follows a script (stand-in-model.cjs) and a sign-in that no provider knows.
    */
+<<<<<<< HEAD
   const standInProject = Effect.fn(function* (name: string, hosts: ReadonlyArray<string> = []) {
     const signedIn = yield* client
       .StartAuth({ provider: "claude-subscription", label: "stand-in", method: "token" })
@@ -400,6 +442,10 @@ const program = Effect.gen(function* () {
 
     if (credential === undefined) throw new Error("stand-in: no Claude account.");
 
+=======
+  const standInProject = Effect.fn(function* (name: string) {
+    const credential = yield* standInAccount("claude-subscription", FAKE_CLAUDE_TOKEN);
+>>>>>>> origin/main
     const model = readFileSync(new URL("stand-in-model.cjs", import.meta.url)).toString("base64");
 
     const environment = yield* client.SaveEnvironment({
@@ -994,6 +1040,7 @@ const program = Effect.gen(function* () {
       return;
     }
 
+<<<<<<< HEAD
     case "types": {
       // Type errors after an edit (workspace/bin/type-errors), and the memory that they take.
       const project = yield* standInProject("types", ["github.com"]);
@@ -1033,6 +1080,134 @@ const program = Effect.gen(function* () {
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+=======
+    case "busy": {
+      // A message that comes while a long command runs, on our own agent and on Antigravity
+      // (stand-in-agents.js). For Claude Code, `background` does it.
+      if (!isTestApi(apiUrl)) throw new Error(`busy: ${apiUrl} is not a test deployment.`);
+
+      const own = (yield* client.ListCredentials()).find(
+        ({ provider }) => provider === "openrouter-key",
+      );
+
+      if (own === undefined) throw new Error("busy: no OpenRouter key is stored.");
+
+      const agy = yield* standInAccount("antigravity-subscription", AGY_STAND_IN_FOLDER);
+
+      const script = readFileSync(new URL("stand-in-agents.js", import.meta.url), "utf8");
+      const loaded = Buffer.from(`${script}\nawait serveBeside();\n`).toString("base64");
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Stand-in Gemini",
+        setupScript: "",
+        envVars: [
+          "GEMINI_API_KEY=none",
+          "GOOGLE_GEMINI_BASE_URL=http://127.0.0.1:8787",
+          `NODE_OPTIONS=--import=data:text/javascript;base64,${loaded}`,
+        ].join("\n"),
+        network: "limited",
+        packageManagers: false,
+        allowedHosts: [],
+        secrets: [],
+        secretValues: {},
+      });
+
+      const settings = yield* client.GetModelSettings({});
+
+      const play = Effect.fn(function* (
+        name: string,
+        model: { readonly credentialId: CredentialId; readonly model: string },
+      ) {
+        const project = yield* newProject(`acceptance-busy-${name}-${Date.now()}`);
+
+        yield* client.UpdateProject({
+          projectId: project.id,
+          environmentId: environment.id,
+          model,
+        });
+        yield* client.CreateCodeRepo({
+          projectId: project.id,
+          name: `busy-${name}-${Date.now().toString(36)}`,
+        });
+
+        const issue = yield* client.SaveIssue({
+          projectId: project.id,
+          issueId: null,
+          title: "Wait for a command",
+          body: "SAY start",
+        });
+
+        const { threadId } = yield* client.StartIssue({ projectId: project.id, issueId: issue.id });
+
+        if (threadId === null) throw new Error(`busy: no thread started for ${name}.`);
+
+        const hears = listener();
+        const starts = yield* hears(threadId, 0, ["ANSWER-start"], 6 * MINUTE);
+
+        const saidSince = (from: number) =>
+          transcript(threadId).pipe(Effect.map((entries) => spoken(entries.slice(from))));
+
+        const held = yield* sendFrom(threadId, "HOLD 75");
+
+        // Longer than Antigravity itself waits for a command.
+        yield* Effect.sleep("20 seconds");
+        yield* send(threadId, "SAY two");
+
+        const first = yield* hears(threadId, held, ["ANSWER-two"], MINUTE / 2);
+
+        yield* send(threadId, "SAY three");
+
+        const second = yield* hears(threadId, held, ["ANSWER-three"], MINUTE / 2);
+        const before = !(yield* saidSince(held)).includes("GOT-RESULT");
+        const result = yield* hears(threadId, held, ["GOT-RESULT"], 2 * MINUTE);
+
+        const early = yield* sendFrom(threadId, "HOLD 60");
+
+        yield* Effect.sleep("4 seconds");
+        yield* send(threadId, "SAY four");
+
+        const atOnce = yield* hears(threadId, early, ["ANSWER-four"], MINUTE / 2);
+
+        yield* client.StopThread({ threadId });
+
+        const stopped = yield* sendFrom(threadId, "SAY five");
+        const afterStop = yield* hears(threadId, stopped, ["ANSWER-five"], MINUTE);
+
+        // The stopped command would have ended by now.
+        yield* Effect.sleep("60 seconds");
+
+        const stays = !(yield* saidSince(early)).includes("GOT-RESULT");
+
+        const checks = {
+          starts,
+          first,
+          second,
+          before,
+          result,
+          atOnce,
+          afterStop,
+          stays,
+        };
+
+        console.log(`busy ${name}: ${JSON.stringify(checks)}`);
+
+        return Object.values(checks).every(Boolean);
+      });
+
+      const passed = yield* Effect.all(
+        [
+          play("own", {
+            credentialId: own.id,
+            model: pickerModels(settings, own.provider)[0] ?? DEFAULT_MODEL[own.provider],
+          }),
+          play("antigravity", { credentialId: agy.id, model: AGY_STAND_IN_MODEL }),
+        ],
+        { concurrency: "unbounded" },
+      );
+
+      if (!passed.every(Boolean)) process.exitCode = 1;
+>>>>>>> origin/main
 
       return;
     }
@@ -3272,7 +3447,11 @@ process.exit(1);
 
     default:
       console.log(
+<<<<<<< HEAD
         "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+=======
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+>>>>>>> origin/main
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

@@ -4,11 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  awaitCommandsScript,
   commandScript,
   commandText,
   editScript,
   endCommandScript,
   thenTypeErrors,
+  endedIn,
 } from "./WorkspaceTools.ts";
 
 /** As `Box.sh` runs a script. */
@@ -42,6 +44,23 @@ describe("a command", () => {
 
     expect(commandText(out, 1)).toMatch(/^exit 124\nup\n[\s\S]*Stopped after 1 seconds/);
   });
+
+  it("tells how it ended to an agent that did not wait, also when it was cut off", () => {
+    const id = crypto.randomUUID();
+    const lost = crypto.randomUUID();
+
+    spawn("sh", ["-c", commandScript(id, "sleep 1; echo up; exit 3")], { stdio: "ignore" });
+    // It has a file, or it would be the lost one.
+
+    while (!existsSync(`/tmp/running-${id}`)) sh("sleep 0.05");
+
+    expect(endedIn(sh(awaitCommandsScript([id])).output)).toEqual({
+      id,
+      exitCode: 3,
+      output: "up\n",
+    });
+    expect(endedIn(sh(awaitCommandsScript([lost])).output)).toMatchObject({ exitCode: null });
+  }, 15_000);
 
   it("is ended with what it started, and leaves the servers of earlier commands", async () => {
     const folder = mkdtempSync(join(tmpdir(), "ends-"));

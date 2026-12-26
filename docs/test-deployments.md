@@ -95,7 +95,14 @@ in the background that ends, a message at that time or during a long command, a 
 and whether the thread shows as working while it waits. It takes about 19
 minutes and runs only when it is named: `{"checks":[{"name":"background"}]}`.
 
-The check `context` uses the same model for a long project chat: the owner decides something, the chat
+The check `busy` does the part with a message during a long command for our own agent and for
+Antigravity, with `scripts/stand-in-agents.js` as their model. Two messages must be answered while the
+command runs, its result must come after them, and Stop must end it. Antigravity asks the stand-in in
+its workspace. Our own agent asks its model from the server, so a deployment for this check is made with
+the stand-in in the place of OpenRouter: do not name a check beside it that needs a real model. It
+needs a stored OpenRouter key, which it does not spend. It runs only when it is named.
+
+The check `context` uses the same model as `background` for a long project chat: the owner decides something, the chat
 grows past its limit, Workers AI saves the decision, and the old turns are cut. Then the decision must
 be in memory and `search_history` must find it. It deletes the accounts of the deployment first, and
 runs only when it is named.

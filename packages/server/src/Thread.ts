@@ -112,6 +112,7 @@ import {
   type StoppedAnswer,
   sample,
 } from "./adapter/Pi.ts";
+import type { MovedCommand } from "./adapter/PiCommands.ts";
 import Credential from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
@@ -287,6 +288,8 @@ const QUIET_CALL = `mcp__${PROJECT_SERVER}__${QUIET_TOOL}`;
 
 /** The answer that was stopped last, for the next message to an agent on the Pi harness. */
 const PI_STOPPED = "pi:stopped";
+
+const PI_MOVED = "pi:moved";
 
 /** How the project wants the merge done (`MergeMethod`), as it was when it was asked for. */
 const LAND_METHOD = "land-method";
@@ -2532,6 +2535,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : state.storage.put(PI_STOPPED, answer)
               ).pipe(Effect.asVoid, Effect.orDie),
           },
+          moved: {
+            get: state.storage.get<ReadonlyArray<MovedCommand>>(PI_MOVED).pipe(
+              Effect.orDie,
+              Effect.map((commands) => commands ?? []),
+            ),
+            put: (commands) =>
+              (commands.length === 0
+                ? state.storage.delete(PI_MOVED)
+                : state.storage.put(PI_MOVED, commands)
+              ).pipe(Effect.asVoid, Effect.orDie),
+          },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
           code: codeAt,
@@ -4189,8 +4203,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               const next = (yield* meta).queue.find(({ waiting }) => waiting === true)?.requestId;
 
+              // Our own agent has no open step while its turn waits for a command in the background.
               // Once the agent has it, the thread must know, also when the turn ends just then.
-              if (next !== undefined && next === seen && open.size > 0)
+              if (
+                next !== undefined &&
+                next === seen &&
+                (open.size > 0 || (session.waits !== undefined && (yield* session.waits)))
+              )
                 yield* Effect.uninterruptible(joinWaiting(session, turn));
 
               seen = next;

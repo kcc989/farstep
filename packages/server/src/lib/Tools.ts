@@ -4,6 +4,7 @@
  * new image, and saved workspaces, which restore only on their own image, stay good.
  */
 import AGY_GATE from "../../workspace/bin/agy-gate?raw";
+import AGY_MAIL from "../../workspace/bin/agy-mail?raw";
 import BROWSER from "../../workspace/bin/browser?raw";
 import CHAT_TURN from "../../workspace/bin/chat-turn?raw";
 import END_TURN from "../../workspace/bin/end-turn?raw";
@@ -20,6 +21,7 @@ export const TOOLS_DIR = "/opt/farstep";
 /** Each file by its path under TOOLS_DIR. */
 export const TOOLS = {
   "bin/agy-gate": AGY_GATE,
+  "bin/agy-mail": AGY_MAIL,
   "bin/browser": BROWSER,
   "bin/chat-turn": CHAT_TURN,
   "bin/end-turn": END_TURN,
