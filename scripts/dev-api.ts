@@ -155,6 +155,7 @@ import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contra
 import {
   asRead,
   type Attachment,
+  BEAT_EVERY_MS,
   Entry,
   RESUMED_NOTICE,
   type Notification,
@@ -176,6 +177,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServerResponse } from "effect/http";
 import { RpcSerialization, RpcServer } from "effect/rpc";
@@ -3064,6 +3066,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         at: Date.now(),
         text: message.text,
         attachments: [...message.attachments],
+        requestId: message.requestId,
         ...(message.author && { author: message.author }),
         ...Replies.kept(message.replyTo),
         ...(!answers && { unanswered: true }),
@@ -4581,16 +4584,26 @@ const handlers = Api.toLayer({
         ]),
       ),
     })),
-  WatchThread: ({ threadId }) =>
+  WatchThread: ({ beats, threadId }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
+      const beat: ThreadEvent = ThreadEvent.cases.Beat.make({});
 
-      const live = Stream.fromPubSub(hub).pipe(
+      const events = Stream.fromPubSub(hub).pipe(
         Stream.filter((item) => item.threadId === threadId),
         Stream.map((item) => item.event),
       );
 
+      const live =
+        beats === true
+          ? Stream.merge(
+              events,
+              Stream.fromSchedule(Schedule.spaced(BEAT_EVERY_MS)).pipe(Stream.map(() => beat)),
+            )
+          : events;
+
       const replay: Array<ThreadEvent> = [
+        ...(beats === true ? [beat] : []),
         ThreadEvent.cases.Summary.make({ thread: thread.summary }),
         ...thread.entries.map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
       ];

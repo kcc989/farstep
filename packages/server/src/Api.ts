@@ -5297,7 +5297,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.tap(({ stub }) =>
                   exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore)),
                 ),
-                Effect.map(({ stub }) => stub.watch(0)),
+                Effect.map(({ stub }) => stub.watch(0, payload.beats === true)),
               ),
             ),
 

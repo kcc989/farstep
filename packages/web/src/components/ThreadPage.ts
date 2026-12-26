@@ -268,6 +268,16 @@ type RailTab = typeof RailTab.Type;
 
 const WARM_EVERY_MS = 60_000;
 
+/** A message on its way to the server. It shows at once, until the server sends it back. */
+const Sending = Schema.Struct({
+  text: Schema.String,
+  files: Schema.Array(StagedFile),
+  answering: Schema.NullOr(Answering),
+  requestId: Schema.String,
+});
+
+type Sending = typeof Sending.Type;
+
 export const ThreadPageMessage = UiSchema.TaggedEnum({
   ChangedDraft: { text: Schema.String },
   /** The person types: the new text, and when. */
@@ -279,15 +289,10 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SubmittedDraft: {},
   /** Up in an empty composer: the last message again, or the one that still waits. */
   RecalledLast: {},
-  SucceededSend: {},
+  SucceededSend: { requestId: Schema.String },
   FailedSend: { reason: Schema.String },
   /** A send failed: the text and the files go back in the composer. */
-  FailedSendFiles: {
-    reason: Schema.String,
-    text: Schema.String,
-    files: Schema.Array(StagedFile),
-    answering: Schema.NullOr(Answering),
-  },
+  FailedSendFiles: { reason: Schema.String, ...Sending.fields },
   ClickedSendNow: { requestId: Schema.String },
   /** Take a waiting message back; with `edit`, its text and files go in the composer. */
   ClickedTakeBack: { message: WaitingMessage, edit: Schema.Boolean },
@@ -4216,6 +4221,23 @@ const waitingMessages = (
       );
   });
 
+/** Messages on their way to the server, the same markup as a sent one. */
+const sendingMessages = (h: H, projectId: string, sending: ReadonlyArray<Sending>) =>
+  sending.map(({ answering, files, requestId, text }) =>
+    h.div
+      .key(`sending-${requestId}`)
+      .class("block", "block-user")
+      .children(
+        h.div
+          .class("msg-user-body")
+          .children(
+            answeredLine(h, answering === null ? null : { ...answering, from: "agent" }),
+            stagedFiles(h, projectId, files),
+            text.trim() === "" ? null : bubble(h, requestId, text),
+          ),
+      ),
+  );
+
 /** The time of a message today, or its date before that. */
 const clockTime = (at: number) => {
   const date = new Date(at);
@@ -4569,9 +4591,7 @@ const land = (threadId: ThreadId, now: boolean) => {
 
 const sendMessage = (
   chat: { readonly projectId: string; readonly threadId: ThreadId },
-  text: string,
-  files: ReadonlyArray<StagedFile>,
-  answering: Answering | null = null,
+  { answering, files, requestId, text }: Sending,
 ) =>
   SendWithFiles.make({
     projectId: chat.projectId,
@@ -4579,17 +4599,36 @@ const sendMessage = (
     text,
     files,
     answering,
+    requestId,
   }).pipe(
     Command.map((result) =>
       result.ok
-        ? ThreadPageMessage.SucceededSend()
+        ? ThreadPageMessage.SucceededSend({ requestId })
         : ThreadPageMessage.FailedSendFiles({
             reason: result.error ?? "Send failed",
             text,
             files,
             answering,
+            requestId,
           }),
     ),
+  );
+
+const newMessage = (
+  text: string,
+  files: ReadonlyArray<StagedFile> = [],
+  answering: Answering | null = null,
+): Sending => ({ text, files, answering, requestId: crypto.randomUUID() });
+
+/** The messages that the server has not sent back yet: neither in the transcript nor waiting. */
+const notBack = (sending: ReadonlyArray<Sending>, view: ThreadView | undefined) =>
+  sending.filter(
+    ({ requestId }) =>
+      view === undefined ||
+      !(
+        view.entries.some((entry) => Entry.guards.User(entry) && entry.requestId === requestId) ||
+        (view.summary?.waiting ?? []).some((message) => message.requestId === requestId)
+      ),
   );
 
 const showMessage = (threadId: string, id: string, drawing = false) =>
@@ -4674,6 +4713,7 @@ export const ThreadPageNoDeps = Html.component({
     files: Schema.Array(StagedFile),
     /** The message that the next one answers. */
     answering: Schema.NullOr(Answering),
+    sending: Schema.Array(Sending),
     /** A file drag is over the chat. */
     dragging: Schema.Boolean,
     /** Files are dragged somewhere over the window. */
@@ -4868,6 +4908,7 @@ export const ThreadPageNoDeps = Html.component({
     notice: null,
     files: [],
     answering: readAnswering(props.threadId),
+    sending: [],
     dragging: false,
     filesNear: false,
     signIn: null,
@@ -5184,11 +5225,17 @@ export const ThreadPageNoDeps = Html.component({
     SubmittedDraft: ($) => {
       const { answering, files, draft: text } = $.model;
 
-      return text.trim() === "" && files.length === 0
-        ? $.model
-        : $.evolve({ draft: "", notice: null, files: [], answering: null }).run(
-            sendMessage($.props, text, files, answering),
-          );
+      if (text.trim() === "" && files.length === 0) return $.model;
+
+      const message = newMessage(text, files, answering);
+
+      return $.evolve({
+        draft: "",
+        notice: null,
+        files: [],
+        answering: null,
+        sending: (all) => [...all, message],
+      }).run(sendMessage($.props, message));
     },
     RecalledLast: ($) => {
       const view = viewOf($.queries.feed);
@@ -5208,11 +5255,13 @@ export const ThreadPageNoDeps = Html.component({
             answering: (current) => current ?? answeringAgain(last.replyTo),
           }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop));
     },
-    SucceededSend: ($) => $.model,
+    // Mostly it is back by now. One that is not stays on the page until the feed has it.
+    SucceededSend: ($) => $.evolve({ sending: (all) => notBack(all, viewOf($.queries.feed)) }),
     FailedSend: ($, { reason }) => $.evolve({ notice: reason }),
-    FailedSendFiles: ($, { reason, text, files, answering }) =>
+    FailedSendFiles: ($, { reason, text, files, answering, requestId }) =>
       $.evolve({
         notice: `Not sent. ${reason}`,
+        sending: (all) => all.filter((message) => message.requestId !== requestId),
         answering: (current) => current ?? answering,
         draft: (draft) => joinDrafts(text, draft),
         files: (current) => [...files, ...current],
@@ -5231,9 +5280,12 @@ export const ThreadPageNoDeps = Html.component({
     TookBack: ($, { message, edit, removed }) => {
       if (!removed) return $.evolve({ notice: "The agent already has this message." });
 
-      if (!edit) return $.model;
+      const sending = $.model.sending.filter((item) => item.requestId !== message.requestId);
+
+      if (!edit) return $.evolve({ sending });
 
       return $.evolve({
+        sending,
         draft: (draft) => joinDrafts(message.text, draft),
         answering: (current) => current ?? answeringAgain(message.replyTo),
         files: (current) => [...stagedAgain(message.attachments), ...current],
@@ -5331,8 +5383,13 @@ export const ThreadPageNoDeps = Html.component({
         SaveDetail.make({ detail: next }).pipe(Command.asNoop),
       );
     },
-    ClickedButton: ($, { message }) =>
-      $.evolve({ notice: null }).run(sendMessage($.props, message, [])),
+    ClickedButton: ($, { message: text }) => {
+      const message = newMessage(text);
+
+      return $.evolve({ notice: null, sending: (all) => [...all, message] }).run(
+        sendMessage($.props, message),
+      );
+    },
     ClickedCompact: ($) =>
       $.evolve({ notice: null }).run(
         SendWithFiles.make({
@@ -5343,7 +5400,7 @@ export const ThreadPageNoDeps = Html.component({
         }).pipe(
           Command.map((result) =>
             result.ok
-              ? ThreadPageMessage.SucceededSend()
+              ? ThreadPageMessage.FinishedAction()
               : ThreadPageMessage.Failed({ reason: "Could not compact. Try again." }),
           ),
         ),
@@ -5503,7 +5560,12 @@ export const ThreadPageNoDeps = Html.component({
     },
     ClickedTryAgain: ($) =>
       $.evolve({ notice: null }).run(resumeThread($.props.threadId, "Could not try again")),
-    Rewound: ($, { text, files }) => $.run(sendMessage($.props, text, files)),
+    // What was sent before went with the old message.
+    Rewound: ($, { text, files }) => {
+      const message = newMessage(text, files);
+
+      return $.evolve({ sending: [message] }).run(sendMessage($.props, message));
+    },
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
@@ -5681,6 +5743,8 @@ export const ThreadPageNoDeps = Html.component({
       onSuccess: ({ value, waiting }) => {
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
+
+        const sending = notBack(model.sending, value);
 
         const summary = value.summary;
         const starting = h.props.pending ?? null;
@@ -5936,7 +6000,7 @@ export const ThreadPageNoDeps = Html.component({
                               pending === null || summary?.state === "Working"
                                 ? null
                                 : activityLine(h, "Thinking"),
-                              value.entries.length === 0 && pending === null
+                              value.entries.length === 0 && pending === null && sending.length === 0
                                 ? orchestrator && project !== null
                                   ? projectStart(h, project, me?.name ?? "")
                                   : h.div
@@ -5994,6 +6058,7 @@ export const ThreadPageNoDeps = Html.component({
                                 summary?.waiting ?? [],
                                 me?.id ?? null,
                               ),
+                              ...sendingMessages(h, h.props.projectId, sending),
                             ),
                         ),
                       h.form

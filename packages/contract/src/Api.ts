@@ -272,7 +272,11 @@ const ListInboxHistory = Rpc.make("ListInboxHistory", { success: InboxHistory, e
 
 /** The transcript so far, then live events, until the client stops reading. */
 const WatchThread = Rpc.make("WatchThread", {
-  payload: { threadId: ThreadId },
+  payload: {
+    threadId: ThreadId,
+    /** The client knows `Beat` events and wants them. */
+    beats: Schema.optionalKey(Schema.Boolean),
+  },
   success: RpcSchema.Stream(ThreadEvent, ApiError),
   error: ApiError,
 });

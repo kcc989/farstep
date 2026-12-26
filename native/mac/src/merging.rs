@@ -4,8 +4,8 @@
 use crate::app::{State, Update, run_jobs};
 use crate::generated::contract::{
     AnswerBrokenMerge, AnswerBrokenMergePayload, AnswerBrokenMergePayloadAnswer, GetMerges, GetProjectPayload,
-    LandThread, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, MergeRules, Merges, QueueMerge,
-    QueueMergePayload, SaveMergeRule, SaveMergeRulePayload, WatchThreadPayload,
+    LandThread, LandThreadPayload, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, MergeRules, Merges,
+    QueueMerge, QueueMergePayload, SaveMergeRule, SaveMergeRulePayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::Client;
@@ -130,7 +130,7 @@ pub fn rule_text(rule: &MergeRule) -> String {
 /// Merges a thread's changes, for a person who sees their checks and reviews.
 pub fn merge(s: &mut State, thread_id: String) {
     change(s, move |client, project_id| {
-        client.call::<LandThread>(&WatchThreadPayload { thread_id }).map_err(|e| error_text(e, FAILED))?;
+        client.call::<LandThread>(&LandThreadPayload { thread_id }).map_err(|e| error_text(e, FAILED))?;
         client.call::<GetMerges>(&GetProjectPayload { project_id }).map_err(|e| error_text(e, FAILED))
     });
 }

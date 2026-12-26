@@ -1,6 +1,11 @@
 import { Entry, ThreadEvent } from "@farstep/contract/Thread";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Stream from "effect/Stream";
+import { TestClock } from "effect/testing";
 import { expect, test } from "vitest";
-import { applyLive, emptyLive, applyEvent } from "./Feeds.ts";
+import { applyLive, emptyLive, applyEvent, SILENT_AFTER_MS, whileAlive } from "./Feeds.ts";
 
 const delta = (text: string, offset: number) =>
   ThreadEvent.cases.Delta.make({ entryId: "3", text, offset });
@@ -31,4 +36,35 @@ test("a replay fills in the kept messages and adds the new ones", () => {
   expect(view.entries).toEqual([said("1", "One"), said("2", "Two"), said("3", "Three")]);
   // The same again is no news, so nothing is drawn or kept again.
   expect(replay.reduce(applyEvent, view)).toBe(view);
+});
+
+/** Whether the feed is over after a long time with no event. */
+const ends = (...first: ReadonlyArray<ThreadEvent>) =>
+  Effect.gen(function* () {
+    const seen: Array<ThreadEvent> = [];
+
+    const fiber = yield* Stream.fromIterable(first).pipe(
+      Stream.concat(Stream.never),
+      whileAlive,
+      Stream.runForEach((event) => Effect.sync(() => seen.push(event))),
+      Effect.exit,
+      Effect.forkChild,
+    );
+
+    yield* TestClock.adjust(SILENT_AFTER_MS * 2);
+
+    const exit = fiber.pollUnsafe();
+
+    yield* Fiber.interrupt(fiber);
+
+    return { over: exit !== undefined && Exit.isSuccess(exit), seen: seen.length };
+  }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+
+test("a connection that goes silent fails, but not one of a server that sends no beats", async () => {
+  expect(await ends()).toEqual({ over: true, seen: 0 });
+  expect(await ends(ThreadEvent.cases.Beat.make({}), stored("1", "One"))).toEqual({
+    over: true,
+    seen: 1,
+  });
+  expect(await ends(stored("1", "One"))).toEqual({ over: false, seen: 1 });
 });

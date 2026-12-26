@@ -8,8 +8,8 @@ use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::notice::Notice;
 use super::parts::{
-    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, shared_files, tool_button,
-    underlined, user_message, waiting_messages, working_dots,
+    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, sending_messages, shared_files,
+    tool_button, underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -395,7 +395,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
         _ => steps_live(None),
     };
     // Nothing came yet from a chat that is still opening: only then is it empty.
-    let waits = s.data.thread.as_ref().is_some_and(|thread| thread.waiting.as_ref().is_some_and(|all| !all.is_empty()));
+    let waits = s.data.thread.as_ref().is_some_and(|thread| thread.waiting.as_ref().is_some_and(|all| !all.is_empty()))
+        || !crate::sending::on_show(s).is_empty();
     let empty = entries.is_empty() && s.opening.is_done() && !waits;
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let count = items.len();
@@ -476,7 +477,12 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: bool) -> El {
                 .children(start)
                 .children(transcript)
                 .children(working.then(|| activity_line(s, p, activity)))
-                .children(waiting_messages(s, p).into_iter().map(|(key, message)| message.key(key))),
+                .children(
+                    waiting_messages(s, p)
+                        .into_iter()
+                        .chain(sending_messages(s, p))
+                        .map(|(key, message)| message.key(key)),
+                ),
         );
     let over = over_composer(s, p, room).into_iter().chain(buttons).collect();
     let composer = composer(s, p, &format!("Message {name}"));

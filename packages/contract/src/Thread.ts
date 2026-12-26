@@ -671,6 +671,8 @@ export const Entry = Schema.TaggedUnion({
     relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
     replyTo: Schema.optionalKey(ReplyTo),
+    /** The id it was sent with: the client that sent it shows its own copy until this one is here. */
+    requestId: Schema.optionalKey(Schema.String),
     reactions,
   },
   Assistant: {
@@ -860,9 +862,17 @@ export const ThreadEvent = Schema.TaggedUnion({
   Summary: { thread: ThreadSummary },
   /** The thread was rewound: drop every entry whose id is `from` or later. */
   Rewound: { from: Schema.String },
+  /**
+   * The connection is alive. Only for a client that asks for it (`beats`), as the first event and
+   * then all the time: a connection can die without an end, and then looks like a quiet thread.
+   */
+  Beat: {},
 });
 
 export type ThreadEvent = typeof ThreadEvent.Type;
+
+/** How often a `Beat` comes. */
+export const BEAT_EVERY_MS = 10_000;
 
 /** Push-ready notification for WaitingOnYou and ReadyForReview. */
 export const Notification = Schema.Struct({

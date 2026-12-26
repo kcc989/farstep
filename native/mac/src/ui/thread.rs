@@ -11,7 +11,7 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link, quiet_button,
-    scrolling_field, shared_files, spinner, step_link, tool_button, user_message, waiting_messages,
+    scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -1065,6 +1065,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let activity = working.then(|| activity_line(s, p, activity));
     let banner = waiting_banner(s, p).filter(|_| !past);
     let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
+    let sending = sending_messages(s, p);
+    let ahead = kinds.len() + usize::from(activity.is_some()) + waiting_messages(s, p).len();
     // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
     let rows = banner
@@ -1073,9 +1075,12 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .chain(transcript)
         .chain(activity.map(|line| ("activity".to_owned(), line)))
         .chain(waiting_messages(s, p))
+        .chain(sending)
         .enumerate()
         .map(|(index, (id, row))| {
-            let kind = |index: usize| kinds.get(index).copied().unwrap_or(Turn::Other);
+            // After the last block: what goes on, what waits, and what is on its way.
+            let rest = if index < ahead { Turn::Other } else { Turn::User };
+            let kind = |index: usize| kinds.get(index).copied().unwrap_or(rest);
             let above = if index == 0 { 0.0 } else { gap(kind(index - 1), kind(index)) };
             col().key(format!("row-{id}")).w_full().pt(above).child(row)
         });

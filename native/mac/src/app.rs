@@ -34,7 +34,9 @@ use crate::generated::contract::{
     ControlsView, ForkThread, ForkThreadPayload, GetControls, GetControlsPayload, RewindThread, RewindThreadPayload,
     SetThreadModel, SetThreadModelPayload,
 };
-use crate::generated::contract::{DeleteThread, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload};
+use crate::generated::contract::{
+    DeleteThread, DeleteThreadPayload, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload,
+};
 use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
     Environment, ListCustomizations, ListEnvironments, ListMcpConnections, McpConnection, ProjectCustomization,
@@ -42,7 +44,8 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
 use crate::generated::contract::{
-    GetThreadShare, ShareThread, StopThread, ThreadShare, UnshareThread, WarmThread, WarmThreadPayload,
+    GetThreadShare, GetThreadSharePayload, ShareThread, ShareThreadPayload, StopThread, StopThreadPayload, ThreadShare,
+    UnshareThread, UnshareThreadPayload, WarmThread, WarmThreadPayload,
 };
 use crate::generated::contract::{GitHubStatus, LinearStatus};
 use crate::generated::contract::{ListPlanUsage, ListPlanUsagePayload, ListUsage, PlanUsage, UsageRow};
@@ -294,6 +297,8 @@ pub struct State {
     pub drafts: crate::drafts::Drafts,
     /// New conversations whose first message the server has not sent back yet (`first.rs`).
     pub first: Vec<crate::first::First>,
+    /// Messages that the server has not sent back yet (`sending.rs`).
+    pub sending: Vec<crate::sending::Sending>,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
     pub new_chat_model: Option<String>,
     /// Voice input: the microphone records, or a model writes out what was said.
@@ -752,6 +757,7 @@ impl Default for State {
             thread_name: None,
             alone: None,
             first: Vec::new(),
+            sending: Vec::new(),
             new_chat_model: crate::config::here().new_chat_model,
             share: None,
             models: crate::models::Page::default(),
@@ -808,9 +814,8 @@ pub enum Update {
     Heard(Result<String, String>),
     /// A send failed: why, and the text and files to put back in the composer.
     SendFailed(String, String, Vec<Staged>),
-    /// A message did not reach this chat, which may not be on show now: why, its text and files,
-    /// and what it answers.
-    Unsent(Route, String, String, Vec<Staged>, Option<Answering>),
+    /// What became of a message that this app sends, by its request id.
+    Sending(String, crate::sending::News),
     /// An attachment's bytes arrived, for the thumbnail with this key.
     Thumb(String, Vec<u8>),
     /// A small picture for a list: its key, size and RGBA pixels.
@@ -1120,6 +1125,7 @@ pub fn navigate(s: &mut State, route: Route) {
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
     s.data.entries = crate::transcripts::of_shown(s);
     crate::first::show(s);
+    crate::sending::settle(s);
     if crate::first::unmade(s) {
         return;
     }
@@ -1153,14 +1159,9 @@ pub fn navigate(s: &mut State, route: Route) {
     let follow = {
         let send = send.clone();
         move |thread_id: String| {
-            let (connection, send) = (connection.clone(), send.clone());
-            let mine = connection.fetch_add(1, Ordering::SeqCst) + 1;
             let current = current_screen.clone();
-            let on_show =
-                move || connection.load(Ordering::SeqCst) == mine && current.load(Ordering::SeqCst) == generation;
-            crate::config::spawn(move || {
-                follow_thread(&client(), &thread_id, &on_show, |event| on_show() && send(event));
-            });
+            let on_page = move || current.load(Ordering::SeqCst) == generation;
+            follow_alive(thread_id, connection.clone(), on_page, send.clone());
         }
     };
     follow_rows(&route, send.clone(), follow.clone());
@@ -1193,20 +1194,84 @@ pub fn navigate(s: &mut State, route: Route) {
     });
 }
 
+/// A connection with no event for this long is dead: the server says every 10 seconds that it is
+/// alive (`BEAT_EVERY_MS`), so two of those did not come.
+const SILENT_AFTER: Duration = Duration::from_secs(25);
+
+/// When the last event of a connection came. `None`: silence means nothing, because a server from
+/// before `Beat` says nothing while a thread is quiet.
+type Heard = std::sync::Mutex<Option<std::time::Instant>>;
+
+/// Follows a thread, and connects again when the connection goes silent: a Mac that changes its
+/// network can hold a dead connection that never ends by itself.
+fn follow_alive(
+    thread_id: String,
+    connection: Arc<AtomicU64>,
+    on_page: impl Fn() -> bool + Clone + Send + 'static,
+    send: impl Fn(Update) -> bool + Clone + Send + 'static,
+) {
+    // Counted here: the connection that was asked for last is the one that stays.
+    let mut mine = connection.fetch_add(1, Ordering::SeqCst) + 1;
+    crate::config::spawn(move || {
+        let mut client = client();
+        loop {
+            let on_show = {
+                let (connection, on_page) = (connection.clone(), on_page.clone());
+                move || connection.load(Ordering::SeqCst) == mine && on_page()
+            };
+            let heard = Arc::new(Heard::new(Some(std::time::Instant::now())));
+            {
+                let (client, thread_id, send) = (client.clone(), thread_id.clone(), send.clone());
+                let (on_show, heard) = (on_show.clone(), heard.clone());
+                crate::config::spawn(move || {
+                    follow_thread(&client, &thread_id, &on_show, &heard, |event| on_show() && send(event));
+                });
+            }
+            let silent = || last(&heard).is_some_and(|at| at.elapsed() >= SILENT_AFTER);
+            while on_show() && !silent() {
+                std::thread::sleep(SILENT_AFTER / 10);
+            }
+            let next = connection.compare_exchange(mine, mine + 1, Ordering::SeqCst, Ordering::SeqCst);
+            if next.is_err() || !on_page() {
+                return;
+            }
+            mine += 1;
+            client = client.fresh();
+        }
+    });
+}
+
+fn last(heard: &Heard) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
+    heard.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
 /// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
 /// deploy restarts the server) is made again, and the server then sends the thread once more.
-fn follow_thread(client: &Client, thread_id: &str, on_show: impl Fn() -> bool, send: impl Fn(Update) -> bool) {
+fn follow_thread(
+    client: &Client,
+    thread_id: &str,
+    on_show: impl Fn() -> bool,
+    heard: &Heard,
+    send: impl Fn(Update) -> bool,
+) {
     const SOONEST: Duration = Duration::from_millis(500);
     const LATEST: Duration = Duration::from_secs(10);
     let mut wait = SOONEST;
     while on_show() {
-        let payload = WatchThreadPayload { thread_id: thread_id.to_owned() };
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true) };
+        *last(heard) = Some(std::time::Instant::now());
+        let mut first = true;
         let ended = client.stream::<WatchThread>(&payload, |event| {
             wait = SOONEST;
-            send(Update::Event(Box::new(event)))
+            let beat = matches!(event, ThreadEvent::Beat);
+            // A server that knows `Beat` starts with one.
+            let beats = if std::mem::take(&mut first) { beat } else { last(heard).is_some() };
+            *last(heard) = beats.then(std::time::Instant::now);
+            if beat { on_show() } else { send(Update::Event(Box::new(event))) }
         });
         // The server says no: to ask again gives the same.
         if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
+            *last(heard) = None;
             return;
         }
         std::thread::sleep(wait);
@@ -1251,7 +1316,8 @@ fn follow_rows(
         _ => None,
     };
     crate::config::spawn(move || {
-        let client = client();
+        // Else a call on a dead connection waits for minutes, and nothing says that it is cut.
+        let client = client().within(Duration::from_secs(30));
         let mut cut = false;
         for round in 0_u32.. {
             // The ring below the message box.
@@ -1315,8 +1381,7 @@ fn follow_rows(
 }
 
 /// Sends the composer's text: a reply on a thread, a message in a project chat, or, on
-/// Home, a new conversation (`Pages.ts`), which shows it at once. Elsewhere the transcript shows
-/// it once the Api echoes it.
+/// Home, a new conversation (`Pages.ts`). The chat shows it at once.
 pub fn send(s: &mut State) {
     let text = s.draft.text.trim().to_owned();
     if text.is_empty() && s.staged.is_empty() {
@@ -1352,17 +1417,7 @@ fn send_answer(s: &mut State, text: String, files: Vec<Staged>, answering: Optio
         _ => None,
     };
     let Some((project_id, thread_id)) = target else { return };
-    let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    crate::config::spawn(move || {
-        let Err(reason) = deliver(&client(), &project_id, thread_id, &text, &files, answering.as_ref()) else { return };
-        let update = Update::Unsent(route, reason, text, files, answering);
-        if sender.send((generation, update)).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
-        }
-    });
+    crate::sending::start(s, project_id, thread_id, text, files, answering);
 }
 
 /// Says why a message was not sent, and puts it back in the composer before what is typed there.
@@ -1567,17 +1622,32 @@ pub fn deliver(
     client: &Client,
     project_id: &str,
     thread_id: String,
+    request_id: String,
     text: &str,
     files: &[Staged],
     answering: Option<&Answering>,
 ) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
-    client
-        .call::<SendMessage>(&SendMessagePayload {
-            reply_to: answering.map(|answering| answering.id.clone()),
-            ..message(thread_id, text.to_owned(), attachments)
-        })
-        .map_err(|_| "The message could not be sent.".to_owned())
+    let reply_to = answering.map(|answering| answering.id.clone());
+    hand_over(client, &SendMessagePayload { thread_id, text: text.to_owned(), request_id, attachments, reply_to })
+}
+
+/// Sends a message, and again on a new connection when there is no answer: the connection can be
+/// dead. The server takes a message with the same request id once.
+fn hand_over(client: &Client, message: &SendMessagePayload) -> Result<(), String> {
+    const TRIES: u32 = 3;
+    const PATIENCE: Duration = Duration::from_secs(20);
+    let mut client = client.clone().within(PATIENCE);
+    for left in (0..TRIES).rev() {
+        match client.call::<SendMessage>(message) {
+            Ok(()) => return Ok(()),
+            Err(RpcError::Transport(_)) if left > 0 => {}
+            Err(_) => break,
+        }
+        std::thread::sleep(Duration::from_millis(500));
+        client = client.fresh();
+    }
+    Err("The message could not be sent.".to_owned())
 }
 
 /// An id for one message, so that a repeat of the call does not send it twice.
@@ -1941,14 +2011,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             continue;
         }
-        // Nor does a message that was not sent: it goes back to its own chat.
-        if let Update::Unsent(route, reason, text, files, answering) = update {
+        // Nor does a message on its way: one that was not sent goes back to its own chat.
+        if let Update::Sending(id, news) = update {
             changed = true;
-            if route == s.route {
-                put_back(s, reason, text, files, answering);
-            } else {
-                crate::drafts::keep(s, &route, text, files, answering);
-            }
+            crate::sending::take(s, &id, news);
             continue;
         }
         // The person can go to another page while the server makes the chat.
@@ -1961,7 +2027,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             continue;
         }
         match update {
-            Update::Connected(..) | Update::Unsent(..) | Update::First(..) => {}
+            Update::Connected(..) | Update::Sending(..) | Update::First(..) => {}
             Update::Loaded(data) => {
                 let before = std::mem::replace(&mut s.data, *data);
                 s.data.plan_usage = s.data.plan_usage.take().or(before.plan_usage);
@@ -2184,6 +2250,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         changed = true;
     }
     crate::first::show(s);
+    crate::sending::settle(s);
     crate::layer::suggest(s);
     crate::slash::track(s);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
@@ -2331,6 +2398,7 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             data.entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
             data.entries.push(entry);
         }
+        ThreadEvent::Beat => {}
         ThreadEvent::Delta { entry_id, text, offset, making } => {
             data.making = making;
             write_draft(&mut data.entries, &entry_id, &text, offset);
@@ -2517,7 +2585,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     data_out.thread =
         thread_id.as_ref().and_then(|id| data_out.threads.iter().find(|thread| &thread.id == id).cloned());
     if let Some(thread_id) = thread_id.filter(|_| transcript) {
-        let events = client.snapshot::<WatchThread>(&WatchThreadPayload { thread_id }, Duration::from_millis(400));
+        let events =
+            client.snapshot::<WatchThread>(&WatchThreadPayload { thread_id, beats: None }, Duration::from_millis(400));
         for event in events {
             apply(&mut data_out, event);
         }
@@ -2826,7 +2895,7 @@ pub fn delete_thread(s: &mut State) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        let update = match client().call::<DeleteThread>(&WatchThreadPayload { thread_id: thread_id.clone() }) {
+        let update = match client().call::<DeleteThread>(&DeleteThreadPayload { thread_id: thread_id.clone() }) {
             Ok(()) => {
                 crate::transcripts::deleted(&thread_id);
                 Update::Open(Route::Project(project_id))
@@ -2909,7 +2978,7 @@ pub fn warm_thread(s: &mut State) {
 pub fn stop_thread(s: &mut State) {
     let Some(thread_id) = thread_on_show(s) else { return };
     crate::config::spawn(move || {
-        if client().call::<StopThread>(&WatchThreadPayload { thread_id }).is_err() {
+        if client().call::<StopThread>(&StopThreadPayload { thread_id }).is_err() {
             eprintln!("Farstep: the Api refused the stop");
         }
     });
@@ -3093,6 +3162,7 @@ mod tests {
             &client,
             "t",
             || came.borrow().len() < 2,
+            &super::Heard::default(),
             |update| {
                 if let Update::Event(event) = update
                     && let ThreadEvent::Rewound { from } = *event
@@ -3158,20 +3228,20 @@ pub fn open_share_of(s: &mut State, thread_id: String) {
 
 fn show_share(s: &mut State, of: Option<String>) {
     s.share = Some(ShareSheet { of, loading: true, ..ShareSheet::default() });
-    share_job(s, |client, thread_id| client.call::<GetThreadShare>(&WatchThreadPayload { thread_id }).map_err(drop));
+    share_job(s, |client, thread_id| client.call::<GetThreadShare>(&GetThreadSharePayload { thread_id }).map_err(drop));
 }
 
 /// Makes the link, or moves it to the newest message.
 pub fn make_share_link(s: &mut State) {
     share_job(s, |client, thread_id| {
-        client.call::<ShareThread>(&WatchThreadPayload { thread_id }).map(Some).map_err(drop)
+        client.call::<ShareThread>(&ShareThreadPayload { thread_id }).map(Some).map_err(drop)
     });
 }
 
 /// Turns the link off; the old URL stops working at once.
 pub fn unshare(s: &mut State) {
     share_job(s, |client, thread_id| {
-        client.call::<UnshareThread>(&WatchThreadPayload { thread_id }).map(|()| None).map_err(drop)
+        client.call::<UnshareThread>(&UnshareThreadPayload { thread_id }).map(|()| None).map_err(drop)
     });
 }
 
@@ -3257,29 +3327,25 @@ fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
     });
     let entry_id = entry_id.to_owned();
     s.send_error = None;
-    let kept = text.clone();
-    let generation = s.live.generation.load(Ordering::SeqCst);
-    let (sender, waker, route) = (s.live.sender.clone(), s.live.waker.clone(), s.route.clone());
-    crate::config::spawn(move || {
-        let client = client();
-        let back = client.call::<RewindThread>(&RewindThreadPayload {
-            thread_id: thread_id.clone(),
-            entry_id,
-            files: Some(Some(files_back)),
-        });
-        let update = match back {
-            Err(_) => Update::SendFailed("Could not change the message. Try again.".into(), String::new(), Vec::new()),
-            Ok(_) => match client.call::<SendMessage>(&message(thread_id, text, files.flatten())) {
-                Ok(()) => return,
-                // The old message is gone, so its text must not be.
-                Err(_) => Update::Unsent(route, "The message could not be sent.".into(), kept, Vec::new(), None),
-            },
-        };
-        if sender.send((generation, update)).is_ok()
-            && let Some(wake) = &waker
-        {
-            wake();
+    let attachments = files.flatten();
+    let mut sending = crate::sending::Sending::new(s, thread_id.clone(), text);
+    sending.attachments = attachments.clone().unwrap_or_default();
+    let route = s.route.clone();
+    run_jobs(s, move |client, send| {
+        let payload = RewindThreadPayload { thread_id, entry_id, files: Some(Some(files_back)) };
+        if client.call::<RewindThread>(&payload).is_err() {
+            let reason = "Could not change the message. Try again.";
+            send(Update::SendFailed(reason.into(), String::new(), Vec::new()));
+            return;
         }
+        let id = sending.request_id.clone();
+        let message = SendMessagePayload {
+            request_id: id.clone(),
+            ..message(payload.thread_id, sending.text.clone(), attachments)
+        };
+        // The old message is gone, so the new one shows from here on, and its text is not lost.
+        send(Update::Sending(id.clone(), crate::sending::News::Started(Box::new(sending))));
+        send(Update::Sending(id, crate::sending::sent(route, hand_over(client, &message))));
     });
 }
 

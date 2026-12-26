@@ -9,9 +9,9 @@ use rune::{Key, KeyEvent, TextEdit, Tx};
 use crate::app::{Route, State, Update, open_share_of, report};
 use crate::beside::on_side;
 use crate::generated::contract::{
-    DeleteThread, HideAttachments, HideAttachmentsPayload, Num, RemindThread, RemindThreadPayload, RenameThread,
-    RenameThreadPayload, ResolveThread, ResolveThreadPayload, StarThread, StarThreadPayload, ThreadReminder,
-    ThreadState, ThreadSummary, WatchThreadPayload,
+    DeleteThread, DeleteThreadPayload, HideAttachments, HideAttachmentsPayload, Num, RemindThread, RemindThreadPayload,
+    RenameThread, RenameThreadPayload, ResolveThread, ResolveThreadPayload, StarThread, StarThreadPayload,
+    ThreadReminder, ThreadState, ThreadSummary,
 };
 use crate::model_menu::Mark;
 use crate::rpc::{Client, RpcError};
@@ -229,7 +229,7 @@ fn delete(s: &mut State, thread_id: String) {
     s.data.threads.retain(|thread| thread.id != thread_id);
     let route = s.route.clone();
     report(s, "Could not delete the thread. Try again.", move |client| {
-        client.call::<DeleteThread>(&WatchThreadPayload { thread_id: thread_id.clone() }).map_err(drop)?;
+        client.call::<DeleteThread>(&DeleteThreadPayload { thread_id: thread_id.clone() }).map_err(drop)?;
         crate::transcripts::deleted(&thread_id);
         Ok(Some(Update::Open(route)))
     });

@@ -9,7 +9,7 @@ use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
-use crate::generated::contract::{ModelChoice, ReplyTo, ThreadState};
+use crate::generated::contract::{ModelChoice, ReplyTo, ReplyToFrom, ThreadState};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::model_menu::{Place, is_open, toggle};
@@ -648,6 +648,21 @@ pub fn staged_files(s: &State, p: &Palette) -> El {
             .pin(None, Some(-6.0), Some(-6.0), None);
         el().key(file.id.clone()).child(item).child(remove)
     }))
+}
+
+/// Messages on their way to the server, which look like sent ones (`sendingMessages`).
+pub fn sending_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
+    let view = |message: &crate::sending::Sending| {
+        let reply = message.answering.as_ref().map(|answering| ReplyTo {
+            id: Some(answering.id.clone()),
+            from: ReplyToFrom::Agent,
+            thread_id: None,
+            text: answering.text.clone(),
+        });
+        let body = user_message(s, p, &message.text, &message.attachments, reply.as_ref());
+        (format!("sending-{}", message.request_id), body)
+    };
+    crate::sending::on_show(s).into_iter().map(view).collect()
 }
 
 /// Messages the agent has not taken yet, each with Send now, Edit and Remove (`waitingMessages`).
