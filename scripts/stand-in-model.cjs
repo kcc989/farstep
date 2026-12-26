@@ -1,8 +1,9 @@
-// A model with a script, for Claude Code in a workspace. The checks `background`, `context` and `threads` of
+// A model with a script, for Claude Code in a workspace. The checks `background`, `context`, `threads` and `types` of
 // scripts/acceptance.ts give it to Node in NODE_OPTIONS, because a project chat runs no setup script. So
 // it runs in the process that keeps Claude Code open, and comes back with a workspace that stopped.
 // "LEAVE <seconds>" leaves a command in the background, and "HOLD <seconds>" waits for one. "SAY <word>" gets the answer ANSWER-<word>.
 // "LOOK <word>" says where the request has that word, and "SEARCH <word>" what `search_history` finds.
+// "TYPES" writes TypeScript files with an error, and says of which ones the agent heard and how much memory was left.
 // "HAND <word>" starts four threads: one gets an error of the model, two wait, and one fills its context.
 "use strict";
 
@@ -86,9 +87,65 @@ const look = (word, { messages, system }) => {
   return `LOOKED start=${JSON.stringify(system ?? "").includes(word)} turns=${turns} marked=${marked ?? "no"} blocks=${blocks.length}`;
 };
 
+const LAB = "/tmp/types";
+
+const write = (path) =>
+  tool("Write", { file_path: `${LAB}/${path}`, content: 'export const a: number = "x";\n' });
+
+const long = (command) => tool("Bash", { command, description: "Prepare", timeout: 600_000 });
+
+/** One call a step. The last one waits for a full check of a large project, which ran beside the edit. */
+const TYPES = [
+  () =>
+    long(
+      `mkdir -p ${LAB}/small ${LAB}/plain; cd ${LAB}/small; echo '{"compilerOptions":{"strict":true,"types":[]}}' > tsconfig.json; cp tsconfig.json ../plain; npm init -y > /dev/null; npm install typescript@7 2>&1 | tail -n 2`,
+    ),
+  () => write("small/a.ts"),
+  () => write("plain/a.ts"),
+  () =>
+    long(
+      `git clone -q --depth 1 https://github.com/kcc989/farstep ${LAB}/large 2>&1; npm install -g bun@1.4.4 2>&1 | tail -n 1; cd ${LAB}/large && bun install 2>&1 | tail -n 1`,
+    ),
+  () => write("large/packages/server/src/alone.ts"),
+  () =>
+    long(
+      `cd ${LAB}/large; nohup sh -c 'while sleep 0.2; do sed -n "s/MemAvailable: *//p" /proc/meminfo; done' > ${LAB}/free 2>&1 & cd ${LAB}/large; nohup sh -c 'node_modules/.bin/tsc --noEmit -p .; echo "ended $?"' > ${LAB}/full 2>&1 & sleep 3; echo STARTED`,
+    ),
+  () => write("large/packages/server/src/beside.ts"),
+  () =>
+    long(
+      `until grep -q ended ${LAB}/full; do sleep 1; done; echo "MEMORY total=$(sed -n 's/MemTotal: *//p' /proc/meminfo) least=$(sort -n ${LAB}/free | head -n 1) full=$(tail -n 1 ${LAB}/full) errors=$(grep -c TS2322 ${LAB}/full)."`,
+    ),
+];
+
+/** The next step of "TYPES", or what came of all; null when nobody asked for it. */
+const types = (messages) => {
+  const all = messages.flatMap(({ content }) =>
+    Array.isArray(content) ? content : [text(content)],
+  );
+
+  if (!all.some((block) => /\bTYPES\b/.test(block.text ?? ""))) return null;
+
+  const step = TYPES[all.filter((block) => block.type === "tool_use").length];
+
+  if (step !== undefined) return [step()];
+
+  const said = JSON.stringify(messages);
+
+  const heard = ["small/a", "plain/a", "server/src/alone", "server/src/beside"].map(
+    (name) => `${name}=${new RegExp(`TypeScript finds 1 error in [^ ]*${name}\\.ts`).test(said)}`,
+  );
+
+  return [text(`TYPED ${heard.join(" ")} ${/MEMORY total=\d[^.]*/.exec(said)?.[0]}`)];
+};
+
 /** What the model says to all that came after its last words. */
 const answer = (asked) => {
   const { messages } = asked;
+  const typed = types(messages);
+
+  if (typed !== null) return typed;
+
   const from = messages.findLastIndex(({ role }) => role === "assistant") + 1;
 
   const heard = messages

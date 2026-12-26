@@ -57,6 +57,7 @@ const Check = Schema.Struct({
     "background",
     "context",
     "threads",
+    "types",
     "ready",
     "flow",
     "speed",
