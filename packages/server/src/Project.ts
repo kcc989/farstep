@@ -241,9 +241,10 @@ const RELAY_SAME_MS = 600_000;
 /** When a setting last changed (`SUBJECTS` in lib/ProjectRules.ts). */
 const steeredKey = (subject: string) => `steered:${subject}`;
 
-/** Threads that one thread's agent may start in an hour, and all agents of a project together. */
-const START_LIMIT = 3;
-const PROJECT_START_LIMIT = 10;
+/** Threads that one thread's agent may start in 15 minutes, and all agents of a project in an hour. */
+const START_LIMIT = 5;
+const START_WINDOW_MS = 900_000;
+const PROJECT_START_LIMIT = 60;
 
 /** The threads that the project chat started or continued for one message, in order. */
 const TurnRoutes = Schema.Array(
@@ -3135,8 +3136,11 @@ This project is shared, so it has no general memory: use only the project scope,
           const all = yield* lastHour("starts:all", now);
 
           // The project chat acts for the owner: only the project's limit holds it.
-          if (sender.kind === "worker" && own.length >= START_LIMIT)
-            return `this thread started ${START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
+          if (
+            sender.kind === "worker" &&
+            own.filter((at) => now - at < START_WINDOW_MS).length >= START_LIMIT
+          )
+            return `this thread started ${START_LIMIT} threads in the last 15 minutes, which is the limit. Do the work yourself, or start the rest later.`;
 
           if (all.length >= PROJECT_START_LIMIT)
             return `the agents of this project started ${PROJECT_START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
