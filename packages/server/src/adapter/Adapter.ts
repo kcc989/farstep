@@ -17,7 +17,8 @@ export const AgentEvent = Schema.TaggedUnion({
   TextDelta: { text: Schema.String },
   /** The agent writes a page now, in a tool call that is not whole yet. Null: no longer. */
   Making: { title: Schema.NullOr(Schema.String) },
-  Text: { text: Schema.String },
+  /** `note`: words for the person on the way to the next step, not an answer. */
+  Text: { text: Schema.String, note: Schema.optionalKey(Schema.Boolean) },
   Thinking: { text: Schema.String },
   ToolCall: {
     callId: Schema.String,
@@ -94,6 +95,11 @@ export interface TurnInput {
    * start. `text` is for an agent whose workspace stopped meanwhile.
    */
   readonly follow?: boolean;
+  /**
+   * For `join`: how long the message may wait for a command that runs. After that, an adapter that
+   * can do it lets the command go on in the background, so that the agent reads the message.
+   */
+  readonly patience?: number;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */
@@ -160,6 +166,8 @@ export interface AgentSession {
    * step. False when the turn did not take it. Missing where the provider has no such way.
    */
   readonly join?: (input: TurnInput) => Effect.Effect<boolean, never, RuntimeContext>;
+  /** Whether the turn stays open for a command in the background, with no step that is open. */
+  readonly waits?: Effect.Effect<boolean, never, RuntimeContext>;
   /** Interrupt the running turn. */
   readonly stop: Effect.Effect<void, never, RuntimeContext>;
   /** Re-attach after DO eviction or container death; continues the running turn. */

@@ -3,7 +3,7 @@ import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
 import * as Git from "./Git.ts";
-import { appendTo, isMemoryPath, refusal, replaceOnce } from "./Memory.ts";
+import { appendTo, isMemoryPath, refusal, replaceOnce, withoutEnded } from "./Memory.ts";
 import { callTool, type Deps } from "./MemoryMcp.ts";
 import type { Repo } from "./MemoryRepo.ts";
 
@@ -14,6 +14,24 @@ const testContext = {
   get: () => Effect.succeed(undefined),
   set: (id: string) => Effect.succeed(id),
 };
+
+it("gives agents a rule until it ends, by the owner's clock", () => {
+  const index = [
+    "## Rules from the owner",
+    "- Prices are shown with tax. (2026-11-21, thr_a)",
+    "- Until 2026-12-28: titles rhyme. (2026-12-21, thr_a)",
+    "- Until 2026-12-29 17:00: no deploys. (2026-12-28, thr_a)",
+    "- Until the launch: no new pages. (2026-12-28, thr_a)",
+  ];
+
+  const at = (now: string) =>
+    withoutEnded(index.join("\n"), new Date(now), "America/New_York").split("\n");
+
+  // Still December 28 in New York.
+  expect(at("2026-12-29T04:30:00Z")).toEqual(index);
+  expect(at("2026-12-29T21:59:00Z")).toEqual(index.filter((line) => !line.includes("rhyme")));
+  expect(at("2026-12-29T22:00:00Z")).toEqual([index[0], index[1], index[4]]);
+});
 
 /** A memory repository held in a Map, with the same surface as the git one. */
 const fakeRepo = (initial: Record<string, string>) => {

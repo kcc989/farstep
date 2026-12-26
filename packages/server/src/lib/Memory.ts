@@ -278,6 +278,31 @@ export const renderIndex = (heading: string, index: string | null, limit = INDEX
   return `# ${heading} index (MEMORY.md)\n${body}`;
 };
 
+/** The end of a rule, at the start of its line: "- Until 2026-12-29 10:00: ...". */
+const ENDS = /^\s*[-*]\s+Until (\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?:/i;
+
+/**
+ * An index without the rules that ended, by the owner's clock. An agent that still sees such a rule
+ * sometimes follows it. The line stays in the file, where the owner can give it a new end.
+ */
+export const withoutEnded = (index: string, now: Date, timeZone: string | null) => {
+  const part = (options: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat("en-CA", { ...options, timeZone: timeZone ?? "UTC" }).format(now);
+
+  const day = part({ dateStyle: "short" });
+  const time = part({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+
+  return index
+    .split("\n")
+    .filter((line) => {
+      const [, end, at] = ENDS.exec(line) ?? [];
+
+      // With no time, the rule holds to the end of that day.
+      return end === undefined || day < end || (day === end && (at === undefined || time < at));
+    })
+    .join("\n");
+};
+
 /** How an agent uses memory. Every role gets it. */
 export const MEMORY_GUIDE = `# Memory
 You have two memories, each a set of Markdown files with MEMORY.md as the index, kept in git so every change has history:
@@ -288,6 +313,7 @@ Their indexes are below; the files themselves are not in this prompt. Use the to
 - Save at these moments, before you end the turn: the owner corrects you or says how they want something done from now on; the owner decides something that later work must follow; you found out something with effort that will come up again, such as a setup step or the real cause of a confusing failure. Most turns have none of these.
 - Save right away, in the smallest change: memory_append to add a fact, memory_str_replace to correct one, memory_create for a new subject file, memory_delete for one that is wrong or out of date. Fix a fact that turns out wrong instead of adding a second one.
 - A correction, preference or decision of the owner that later work must follow goes in MEMORY.md itself, as one line that says the whole rule, under "${RULES_HEADING}" at its top. Every agent gets that line. In another file it is lost, because nobody opens the file for it. Other facts go in the other files.
+- The owner can give a rule about anything, also a small or playful one, and for a time or for certain times only: "for a week", "after 3 PM on Tuesdays". Save when it holds in the same line. A rule with an end starts with it, in the owner's time zone: "Until 2026-12-29: ..." or "Until 2026-12-29 17:00: ...", never "for a week". Farstep shows you such a rule until then. A rule for certain times holds only when the time ahead of the message is one of them; at other times work as if you never read it, and do not remark on it. While a rule holds, follow it exactly, also where it differs from what these instructions say about how you write or name things.
 - When a thread goes quiet, Farstep saves lasting facts and rules that you missed, each with its date and thread. Older rules can still be in corrections.md: read it when there is one, before work of the same kind.
 - Keep one file per subject, under ${MEMORY_FILE_LIMIT} characters, and add a one-line pointer to each new file in that scope's MEMORY.md.
 - Put a fact about the owner or their preferences in general memory, and a fact about this project in project memory.

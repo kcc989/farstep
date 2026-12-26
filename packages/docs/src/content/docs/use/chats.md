@@ -45,7 +45,11 @@ The command runs in the agent's folder, with the project's environment variables
 
 ## Write while the agent works
 
-A message you send while the agent works reaches it after its current step, so you can correct its course without a stop. Until the agent has it, you can edit it, remove it, or press **Send now** to stop the current turn and run your message next. On Antigravity, and for a command that starts with `/` or `!`, the message waits for the end of the turn.
+A message you send while the agent works reaches it after its current step, so you can correct its course without a stop. It does not wait for a long command either: after some seconds the command goes on in the background, and the agent reads your message. When the command ends, the agent goes on with its result. A message that starts with `/` or `!` waits for the end of the turn.
+
+With ChatGPT, OpenRouter or an API key, a message still waits for a subagent that works. On Antigravity, steps that the agent takes while a command runs in the background show only when that command ends. Its answers show at once.
+
+Until the agent has it, you can edit your message, remove it, or press **Send now**. The agent then reads it at once if it can. If it cannot, its turn stops and your message comes next.
 
 Press Esc to stop the agent.
 
@@ -81,6 +85,6 @@ You can also export the conversation as Markdown (with or without tool calls) or
 
 ## How much context is left
 
-The ring below the message box shows how full the model's context is. Press it for the numbers, and press **Compact** to summarize the earlier conversation. A project chat has no **Compact**: each message starts from memory and the recent turns.
+Press the ring below the message box to see how full the model's context is, and press **Compact** to summarize the earlier conversation. A project chat has no **Compact**: each message starts from memory and the recent turns.
 
 A thread of a project does not need this. When its context is nearly full, the agent reports what is done and what is left, and a new session goes on from the thread's goal and that report. (Not on Antigravity.)

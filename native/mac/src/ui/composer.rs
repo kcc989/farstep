@@ -1,8 +1,8 @@
 //! The message box (`Composer.ts`): the plus menu, the text and Send or Stop on one line, and
 //! below it, as small plain text, the model with its effort, and a ring
-//! for how full the context is.
+//! for how much of the plan's weekly limit is used.
 
-use rune::{Align, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
+use rune::{Align, Color, El, LineCap, PopupItem, PopupMenu, Shape, Side, Tx, canvas, col, el, row, text_input};
 
 use super::parts::{
     answering_card, button, elevate, home_model_picker, icon, label, model_picker, ring, scrolling_field, spinner,
@@ -13,7 +13,7 @@ use crate::app::{
     start_voice, stop_thread,
 };
 use crate::beside::on_side;
-use crate::generated::contract::{ContextUsage, ThreadKind, ThreadState};
+use crate::generated::contract::{ContextUsage, PlanUsage, ThreadKind, ThreadState, UsageWindow};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::keys::in_box;
@@ -21,6 +21,9 @@ use crate::theme::{self, sans};
 
 /// Share of the window above which the chat says that the context is almost full.
 const CONTEXT_WARN: f64 = 0.8;
+
+/// Percent of a plan's limit from which it shows in red, as on the Usage page.
+const LIMIT_WARN: f64 = 90.0;
 
 /// "12k", "1.2M" (`tokenCount`).
 fn token_count(tokens: f64) -> String {
@@ -52,6 +55,38 @@ fn context_of(s: &State) -> Option<&ContextUsage> {
     s.data.thread.as_ref()?.context.as_ref()
 }
 
+/// The plan that the open chat runs on, and its model.
+fn plan_of(s: &State) -> Option<(&PlanUsage, &str)> {
+    let choice = s.data.thread.as_ref()?.model.as_ref().or_else(|| crate::app::inherited_model(s))?;
+    let plan = s.data.plan_usage.as_ref()?.iter().find(|plan| plan.credential_id == choice.credential_id)?;
+    Some((plan, &choice.model))
+}
+
+/// The limit that the ring shows (`ringWindow`): the weekly one for all models, else the one that
+/// names the model, such as "Gemini, Weekly". A plan with no weekly limit shows its first one.
+fn ring_window<'a>(windows: &'a [UsageWindow], model: &str) -> Option<&'a UsageWindow> {
+    let model = model.to_lowercase();
+    let weekly = || windows.iter().filter(|window| window.label.contains("Weekly"));
+    let names = |window: &&UsageWindow| {
+        window.label.to_lowercase().split([',', ' ']).any(|word| !word.is_empty() && model.contains(word))
+    };
+    weekly()
+        .find(|window| window.label == "Weekly")
+        .or_else(|| weekly().find(names))
+        .or_else(|| weekly().next())
+        .or_else(|| windows.first())
+}
+
+/// From 0 to 100. A reading from before the reset says nothing about the new week.
+fn used_percent(window: &UsageWindow) -> f64 {
+    if window.resets_at.is_some_and(|at| at.0 <= crate::app::now_ms()) { 0.0 } else { window.used_percent.0 }
+}
+
+/// "Weekly limit"; OpenRouter's "Key limit" has the word already.
+fn limit_name(window: &UsageWindow) -> String {
+    if window.label.contains("limit") { window.label.clone() } else { format!("{} limit", window.label) }
+}
+
 /// A project chat has nothing to compact: each message starts a new session.
 fn compacts(s: &State) -> bool {
     let orchestrator = s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Orchestrator);
@@ -74,11 +109,11 @@ fn plus_menu(s: &mut State, tx: &mut Tx) {
     let worker = has_workspace(s);
     let menu = PopupMenu::new()
         .items([
-            PopupItem::new("files", "Files or images…"),
-            PopupItem::new("skills", "Skills and commands  /"),
-            PopupItem::new("resources", "Files and resources  @"),
+            PopupItem::new("files", "Files or images"),
+            PopupItem::new("skills", "Skills and commands").badge("/"),
+            PopupItem::new("resources", "Files and resources").badge("@"),
         ])
-        .items(worker.then(|| PopupItem::new("shell", "Run a command  !")))
+        .items(worker.then(|| PopupItem::new("shell", "Run a command").badge("!")))
         .separator()
         .item(PopupItem::new("tools", "Tools and connections"));
     let right = s.right;
@@ -130,9 +165,18 @@ fn foot_button(p: &Palette, content: El) -> El {
         .child(content)
 }
 
-/// A gray ring for how full the context is; its panel has the numbers (`UsageRing`).
+/// A ring for how much of the plan's weekly limit is used; its panel has the numbers
+/// (`UsageRing`). A plan with no limit, such as an API key, shows how full the context is, in gray.
 fn usage_ring(s: &State, p: &Palette) -> El {
-    let share = context_of(s).and_then(share_of).unwrap_or(0.0);
+    let plan = plan_of(s);
+    let (share, color) = match plan.and_then(|(plan, model)| ring_window(&plan.windows, model)) {
+        Some(window) => {
+            let used = used_percent(window);
+            (used / 100.0, if used >= LIMIT_WARN { p.danger.c() } else { p.signal.c() })
+        }
+        None if plan.is_some() => (context_of(s).and_then(share_of).unwrap_or(0.0), p.ink3.c()),
+        None => (0.0, p.ink3.c()),
+    };
     let k = 14.0 / 18.0;
     let width = 2.2 * k;
     let mut shape = Shape::new().stroke_svg(&ring(9.0, 9.0, 7.0, k), width, LineCap::Butt, p.track.c());
@@ -142,7 +186,7 @@ fn usage_ring(s: &State, p: &Palette) -> El {
         let large = if angle > std::f64::consts::PI { 1 } else { 0 };
         let (x, y) = (x as f32 * k, y as f32 * k);
         let arc = format!("M{} {}A{} {} 0 {large} 1 {x} {y}", 9.0 * k, 2.0 * k, 7.0 * k, 7.0 * k);
-        shape = shape.stroke_svg(&arc, width, LineCap::Butt, p.ink3.c());
+        shape = shape.stroke_svg(&arc, width, LineCap::Butt, color);
     }
     foot_button(p, canvas(shape).size(14.0, 14.0)).key(s.at("usage-ring")).on_press(|s: &mut State| {
         s.usage_open = !s.usage_open;
@@ -152,7 +196,7 @@ fn usage_ring(s: &State, p: &Palette) -> El {
     })
 }
 
-/// `.usage-panel`: context, this chat's cost, what is left of the plan, and Compact.
+/// `.usage-panel`: the limits of the plan, context, this chat's cost, and Compact.
 pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     if !s.usage_open {
         return None;
@@ -175,12 +219,18 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         },
     };
     let share = context.and_then(share_of).unwrap_or(0.0);
-    let model = thread.model.as_ref().or_else(|| crate::app::inherited_model(s));
-    let plan = (s.data.plan_usage.as_ref())
-        .zip(model)
-        .and_then(|(plans, choice)| plans.iter().find(|plan| plan.credential_id == choice.credential_id));
-    let windows = plan.into_iter().flat_map(|plan| plan.windows.iter()).map(|window| {
-        line(format!("{} limit", window.label), format!("{}% left", (100.0 - window.used_percent.0).round()))
+    let meter = |share: f64, color: Color| {
+        el().w_full()
+            .h(6.0)
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.track.c())
+            .child(el().w((248.0 * share) as f32).h(6.0).radius(tokens::RADIUS_PILL).fill(color))
+    };
+    let plan = plan_of(s).map(|(plan, _)| plan);
+    let windows = plan.into_iter().flat_map(|plan| plan.windows.iter()).flat_map(|window| {
+        let used = used_percent(window);
+        let color = if used >= LIMIT_WARN { p.danger.c() } else { p.signal.c() };
+        [line(limit_name(window), format!("{}% used", used.round())), meter(used / 100.0, color)]
     });
     let balance = plan
         .and_then(|plan| plan.balance.as_ref())
@@ -188,12 +238,6 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let credits = plan
         .and_then(|plan| plan.credits.flatten())
         .map(|credits| line("Credits".into(), format!("{} left", super::usage::credit_count(credits.0))));
-    let meter = el()
-        .w_full()
-        .h(6.0)
-        .radius(tokens::RADIUS_PILL)
-        .fill(p.track.c())
-        .child(el().w((248.0 * share) as f32).h(6.0).radius(tokens::RADIUS_PILL).fill(p.ink3.c()));
     let mut compact = button(p, "Compact", false, 32.0).w_full().mt(4.0).key("usage-compact");
     compact = if context.is_some() {
         compact.on_press(|s: &mut State| {
@@ -210,10 +254,10 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .gap(10.0)
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c())
-        .child(line("Context used".into(), used))
-        .child(meter)
-        .child(line("This chat".into(), money(thread.spend.as_ref().map_or(0.0, |spend| spend.cost_usd.0))))
         .children(windows)
+        .child(line("Context used".into(), used))
+        .child(meter(share, p.ink3.c()))
+        .child(line("This chat".into(), money(thread.spend.as_ref().map_or(0.0, |spend| spend.cost_usd.0))))
         .children(balance)
         .children(credits)
         .children(compacts(s).then_some(compact));
@@ -342,28 +386,6 @@ fn voice_bar(s: &State, p: &Palette) -> El {
         .child(act)
 }
 
-/// `.drop-hint`: while files are dragged over the window, the message box says that they go here.
-fn drop_hint(s: &State, p: &Palette) -> Option<El> {
-    let over = s.files_over;
-    if !over && !s.files_near {
-        return None;
-    }
-    let (text, ink) =
-        if over { ("Drop to add to your message", p.ink.c()) } else { ("Drop files here to add them", p.ink2.c()) };
-    let hint = row()
-        .pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
-        .center()
-        .gap(8.0)
-        .radius(tokens::RADIUS_COMPOSER)
-        .child(icon(&icons::PLUS_W2, 16.0, ink))
-        .child(label(text, sans(14.0, 16.0, 500.0), ink));
-    Some(if over {
-        hint.fill(p.sunken.c()).border(2.0, p.ink.c())
-    } else {
-        hint.fill(p.raised.c()).border(2.0, p.ink3.c()).border_dash(6.0, 5.0)
-    })
-}
-
 /// `.composer` over `.composer-foot`. Return sends; Shift+Return starts a new line.
 pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
     let suggestion = crate::layer::suggested(s);
@@ -435,8 +457,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .children(s.answering.as_ref().map(|answering| answering_card(p, answering)))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
-            .child(line.key("composer-line"))
-            .children(drop_hint(s, p)),
+            .child(line.key("composer-line")),
         p.composer,
     )
     .key(s.at("composer-box"));

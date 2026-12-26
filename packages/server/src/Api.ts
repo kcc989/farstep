@@ -2474,6 +2474,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
           changedSince: (id, repository) => project.mergeChanged(ThreadId.make(id), repository),
+          reopenForMerge: (id) => project.reopenForMerge(ThreadId.make(id)),
           asked: (thread, repository, input, since) =>
             Effect.gen(function* () {
               if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
@@ -2497,6 +2498,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 thread.title,
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
                 lines,
+                (yield* reviewAgents).map((agent) => agent.name),
               );
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
@@ -2506,8 +2508,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeAfterReviews: (id, repository) =>
             project.mergeAfterReviews(ThreadId.make(id), repository),
           goalAsks: (id) => project.goalAsks(ThreadId.make(id)),
-          queueMerge: (id, repository, allowed) =>
-            project.queueMerge(ThreadId.make(id), repository, allowed),
+          queueMerge: (id, repository, allowed, afterReviews) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
@@ -6618,13 +6620,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetPreferences: () => owner().preferences(),
 
-          ListPlanUsage: ({ refresh }) =>
+          ListPlanUsage: ({ refresh, glance }) =>
             Effect.gen(function* () {
               const ids = yield* owner().credentialIds();
 
               const usage = yield* Effect.forEach(
                 ids,
-                (id) => credentials.getByName(id).planUsage(refresh),
+                (id) => credentials.getByName(id).planUsage(refresh, glance ?? false),
                 { concurrency: 8 },
               );
 

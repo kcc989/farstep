@@ -24,6 +24,7 @@ import {
   type PiHost,
   type StoppedAnswer,
 } from "../../packages/server/src/adapter/Pi.ts";
+import type { MovedCommand } from "../../packages/server/src/adapter/PiCommands.ts";
 import * as AgyHook from "../../packages/server/src/lib/AgyHook.ts";
 import * as Approvals from "../../packages/server/src/lib/Approvals.ts";
 import { MCP_HOST } from "../../packages/server/src/lib/Box.ts";
@@ -230,9 +231,13 @@ const cliHost = (grant: AccessGrant, sh: ReturnType<typeof shell>): CliHost => {
   };
 };
 
+/** A subagent that the project defines. */
+const HELPER = "---\nname: helper\ndescription: Helps.\n---\nYou help.";
+
 const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: Approver): PiHost => {
   const cursors = new Map<string, PiEntryId | null>();
   let stopped: StoppedAnswer | undefined;
+  let moved: ReadonlyArray<MovedCommand> = [];
 
   return {
     readsCode: false,
@@ -249,6 +254,13 @@ const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: App
           stopped = answer ?? undefined;
         }),
     },
+    moved: {
+      get: Effect.sync(() => moved),
+      put: (commands) =>
+        Effect.sync(() => {
+          moved = commands;
+        }),
+    },
     storage: storageOf(),
     grant: Effect.succeed(grant),
     code: () => Effect.succeed(null),
@@ -256,7 +268,7 @@ const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: App
     gate: approvals.gate,
     threadId: "thr_check",
     hooks: [],
-    agents: [],
+    agents: [{ name: "helper", description: "Helps.", path: ".claude/agents/helper.md" }],
     mcp: {
       servers: [],
       list: () => Effect.succeed([]),
@@ -269,7 +281,7 @@ const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: App
     sandbox: undefined as never,
     web: { search: () => Effect.succeed(""), fetch: () => Effect.succeed("") },
     runPromise: run,
-    readFile: () => Effect.succeed(null),
+    readFile: () => Effect.succeed(new TextEncoder().encode(HELPER)),
   };
 };
 

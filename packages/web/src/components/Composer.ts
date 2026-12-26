@@ -1,12 +1,12 @@
 import { ProjectId } from "@farstep/contract/Ids";
 import { ContextUsage, ThreadSpend } from "@farstep/contract/Thread";
-import type { PlanUsage } from "@farstep/contract/Usage";
+import type { PlanUsage, UsageWindow } from "@farstep/contract/Usage";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
-import { GetProject, ListCustomizations, ListPlanUsage } from "../client/Rpc.ts";
+import { GetProject, ListCustomizations, ListPlanUsage, RefreshPlanUsage } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import type { MenuRow, SlashItem } from "../ui/Slash.ts";
 import { creditCount, money, tokenCount } from "../ui/View.ts";
@@ -14,7 +14,7 @@ import { ControlsEditor, skillNames } from "./Controls.ts";
 
 /**
  * What goes with a message box: the plus menu in it, and below it, as small plain text,
- * the model with its effort, and a ring for how full the context is.
+ * the model with its effort, and a ring for how much of the plan's weekly limit is used.
  */
 
 /** A chat that opens is ready to type in. On a touch screen that would open the keyboard. */
@@ -280,8 +280,37 @@ const shareOf = (context: ContextUsage) =>
 export const isAlmostFull = (context: ContextUsage | undefined) =>
   context !== undefined && (shareOf(context) ?? 0) >= CONTEXT_WARN;
 
+/** Percent of a plan's limit from which it shows in red, as on the Usage page. */
+const LIMIT_WARN = 90;
+
+/**
+ * The limit that the ring shows: the weekly one for all models, else the one that names the
+ * model, such as "Gemini, Weekly". A plan with no weekly limit shows its first one.
+ */
+const ringWindow = (windows: ReadonlyArray<UsageWindow>, model: string) => {
+  const weekly = windows.filter(({ label }) => label.includes("Weekly"));
+
+  const names = ({ label }: UsageWindow) =>
+    label
+      .toLowerCase()
+      .split(/[, ]+/)
+      .some((word) => model.toLowerCase().includes(word));
+
+  return (
+    weekly.find(({ label }) => label === "Weekly") ?? weekly.find(names) ?? weekly[0] ?? windows[0]
+  );
+};
+
+/** From 0 to 100. A reading from before the reset says nothing about the new week. */
+const usedPercent = (window: UsageWindow) =>
+  window.resetsAt !== null && window.resetsAt <= Date.now() ? 0 : window.usedPercent;
+
+/** "Weekly limit"; OpenRouter's "Key limit" has the word already. */
+const limitName = ({ label }: UsageWindow) => (label.includes("limit") ? label : `${label} limit`);
+
 const UsageMessage = UiSchema.TaggedEnum({
   Toggled: {},
+  Read: {},
   Closed: {},
   Focused: {},
   ClickedCompact: {},
@@ -295,13 +324,17 @@ const RADIUS = 7;
 
 const LENGTH = 2 * Math.PI * RADIUS;
 
-/** A gray ring for how full the context is; its panel has the numbers. */
+/**
+ * A ring for how much of the plan's weekly limit is used; its panel has the numbers. A plan with
+ * no limit, such as an API key, shows how full the context is, in gray.
+ */
 export const UsageRing = Html.component({
   name: "UsageRing",
   props: Schema.Struct({
     context: Schema.NullOr(ContextUsage),
     spend: Schema.NullOr(ThreadSpend),
     credentialId: Schema.NullOr(Schema.String),
+    model: Schema.NullOr(Schema.String),
     runsHref: Schema.String,
     /** A project chat has nothing to compact: each message starts a new session. */
     compacts: Schema.Boolean,
@@ -310,10 +343,7 @@ export const UsageRing = Html.component({
   message: UsageMessage,
   events: UsageEvents,
   queries: {
-    plans: {
-      query: ListPlanUsage,
-      args: ({ model }) => (model.open ? { refresh: false } : undefined),
-    },
+    plans: { query: ListPlanUsage, args: () => ({ refresh: false, glance: true }) },
   },
 })
   .make({
@@ -324,7 +354,15 @@ export const UsageRing = Html.component({
           ? $.evolve({ open: false })
           : $.evolve({ open: true }).run(
               HtmlCommand.focus(UsagePanel, () => UsageMessage.Focused(), { preventScroll: true }),
+              // The full reading: the ring's own query then shows it.
+              RefreshPlanUsage.make({ refresh: false }).pipe(
+                Command.match({
+                  onSuccess: () => UsageMessage.Read(),
+                  onFailure: () => UsageMessage.Read(),
+                }),
+              ),
             ),
+      Read: ($) => $.model,
       Closed: ($) => $.evolve({ open: false }),
       Focused: ($) => $.model,
       ClickedCompact: ($) => $.evolve({ open: false }).emit(UsageEvents.Compact()),
@@ -337,6 +375,28 @@ export const UsageRing = Html.component({
         (item) => item.credentialId === h.props.credentialId,
       );
 
+      const limit = ringWindow(plan?.windows ?? [], h.props.model ?? "");
+
+      const ring =
+        limit !== undefined
+          ? {
+              share: usedPercent(limit) / 100,
+              title: `${limitName(limit)}: ${Math.round(usedPercent(limit))}% used`,
+              tone: usedPercent(limit) >= LIMIT_WARN ? "low" : "plan",
+            }
+          : plan !== undefined && context !== null
+            ? { share, title: `Context: ${Math.round(share * 100)}% used`, tone: "" }
+            : { share: 0, title: "Usage", tone: "" };
+
+      const meter = (key: string, percent: number, tone: string) =>
+        h.div
+          .key(`${key}-meter`)
+          .class("plan-meter")
+          .attr("aria-hidden", "true")
+          .children(
+            h.div.class(`plan-meter-fill ${tone}`).attr("style", `width: ${Math.round(percent)}%`),
+          );
+
       const line = (label: string, value: string) =>
         h.div
           .key(label)
@@ -345,10 +405,10 @@ export const UsageRing = Html.component({
 
       return h.div.class("model-menu").children(
         h.button
-          .class("foot-button foot-usage")
+          .class(`foot-button foot-usage ${ring.tone}`)
           .attr("type", "button")
-          .attr("aria-label", "Usage")
-          .attr("title", "Usage")
+          .attr("aria-label", ring.title)
+          .attr("title", ring.title)
           .attr("aria-expanded", model.open ? "true" : "false")
           .on("click", UsageMessage.Toggled())
           .children(
@@ -368,7 +428,7 @@ export const UsageRing = Html.component({
                   cy: "9",
                   r: String(RADIUS),
                   stroke: "currentColor",
-                  "stroke-dasharray": `${(share * LENGTH).toFixed(2)} ${LENGTH.toFixed(2)}`,
+                  "stroke-dasharray": `${(ring.share * LENGTH).toFixed(2)} ${LENGTH.toFixed(2)}`,
                   transform: "rotate(-90 9 9)",
                 }),
               ),
@@ -390,6 +450,14 @@ export const UsageRing = Html.component({
               .attr("tabindex", "-1")
               .on("keydown", ({ key }) => (key === "Escape" ? UsageMessage.Closed() : undefined))
               .children(
+                ...(plan?.windows ?? []).flatMap((window) => [
+                  line(limitName(window), `${Math.round(usedPercent(window))}% used`),
+                  meter(
+                    window.label,
+                    usedPercent(window),
+                    usedPercent(window) >= LIMIT_WARN ? "low" : "",
+                  ),
+                ]),
                 line(
                   "Context used",
                   context === null
@@ -398,14 +466,7 @@ export const UsageRing = Html.component({
                       ? tokenCount(context.usedTokens)
                       : `${tokenCount(context.usedTokens)} of ${tokenCount(context.windowTokens)}`,
                 ),
-                h.div
-                  .class("plan-meter")
-                  .attr("aria-hidden", "true")
-                  .children(
-                    h.div
-                      .class("plan-meter-fill")
-                      .attr("style", `width: ${Math.round(share * 100)}%`),
-                  ),
+                meter("context", share * 100, "context"),
                 h.a
                   .class("usage-line")
                   .attr("href", h.props.runsHref)
@@ -413,9 +474,6 @@ export const UsageRing = Html.component({
                     h.span.children("This chat"),
                     h.span.class("usage-value").children(money(spend?.costUsd ?? 0)),
                   ),
-                ...(plan?.windows ?? []).map((window) =>
-                  line(`${window.label} limit`, `${Math.round(100 - window.usedPercent)}% left`),
-                ),
                 plan === undefined || plan.balance === null
                   ? null
                   : line("Balance", `${money(plan.balance.remainingUsd)} left`),
@@ -435,4 +493,4 @@ export const UsageRing = Html.component({
       );
     },
   })
-  .pipe(Component.provide([ListPlanUsage.layer]));
+  .pipe(Component.provide([ListPlanUsage.layer, RefreshPlanUsage.layer]));

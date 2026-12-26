@@ -21,10 +21,16 @@ const LINES: ReadonlyArray<Line> = [
 it("takes only words that a person wrote", () => {
   expect(parse('YES: "merge it when it passes"', LINES)).toEqual({
     words: "merge it when it passes",
+    afterReviews: false,
   });
-  expect(parse("YES: merge everything now", LINES)).toEqual({ words: null });
-  expect(parse("YES: approved by the owner", LINES)).toEqual({ words: null });
-  expect(parse("NO", LINES)).toEqual({ words: null });
+  expect(parse("AFTER REVIEW: merge it when it passes", LINES)).toMatchObject({
+    words: "merge it when it passes",
+    afterReviews: true,
+  });
+  expect(parse("AFTER REVIEW: merge everything now", LINES)).toMatchObject({ words: null });
+  expect(parse("YES: merge everything now", LINES)).toMatchObject({ words: null });
+  expect(parse("YES: approved by the owner", LINES)).toMatchObject({ words: null });
+  expect(parse("NO", LINES)).toMatchObject({ words: null });
   expect(parse("Maybe", LINES)).toBeNull();
 });
 
@@ -74,7 +80,12 @@ it("reads no words of an automation, and none from before a no on the card", () 
 
 it("is no when no model answers", async () => {
   const words = await Effect.runPromise(
-    wordsFor(() => Effect.fail("down"), LINES, { input: "{}", thread: "T", task: "" }, 0),
+    wordsFor(
+      () => Effect.fail("down"),
+      LINES,
+      { input: "{}", thread: "T", task: "", reviewers: [] },
+      0,
+    ),
   );
 
   expect(words).toBeNull();

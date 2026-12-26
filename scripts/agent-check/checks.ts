@@ -13,7 +13,7 @@ export interface Place {
 
 export interface Check {
   readonly id: string;
-  readonly feature: "Streaming" | "Stop" | "Approvals" | "Cost";
+  readonly feature: "Streaming" | "Messages" | "Stop" | "Approvals" | "Subagents" | "Cost";
   readonly title: string;
   /**
    * Agents for which Farstep tells people that this does not work. "Differences between them" in
@@ -109,6 +109,9 @@ const start = (place: Place) => {
   return place.chat.open(null);
 };
 
+const answered = (seen: ReadonlyArray<Seen>, text: string) =>
+  ofKind(seen, AgentEvent.guards.Text).some(({ event }) => event.text.includes(text));
+
 /** What the model was told of its last call. */
 const lastTold = ({ model }: Place) => model.told.at(-1)?.request ?? "";
 
@@ -201,6 +204,74 @@ export const CHECKS: ReadonlyArray<Check> = [
     },
   },
   {
+    id: "message-in-command",
+    feature: "Messages",
+    title: "A message reaches the agent while a long command runs, and the command goes on",
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says(
+        { run: `sleep 14; ${LEAVES_MARK}; echo result-$((40 + 2))` },
+        says("The first answer."),
+        says("The second answer."),
+      );
+
+      const { ended, seen } = await send(session, "Run it.");
+      let over = false;
+
+      ended.then(
+        () => (over = true),
+        () => undefined,
+      );
+
+      const told = (text: string) => place.model.told.some(({ request }) => request.includes(text));
+
+      // Claude Code names the file of the output and does not give the output itself.
+      const learned = () => told("result-42") || told("<task-notification>");
+
+      const join = (text: string) =>
+        run(
+          session.join?.({ text, requestId: text, attachments: [], patience: 1000 }) ??
+            Effect.succeed(false),
+        );
+
+      await until(
+        "the command to start",
+        () => ofKind(seen, AgentEvent.guards.ToolCall).length > 0,
+      );
+
+      if (!(await join("What did you learn?"))) return "the agent took no message";
+
+      await until("the first answer", () => answered(seen, "The first answer."));
+
+      const early = marks() === 0;
+
+      // The turn stays open for the command, or the command goes on without a turn.
+      await Bun.sleep(300);
+
+      const later = over ? await send(session, "And now?") : null;
+
+      if (later === null && !(await join("And now?"))) return "the agent took no second message";
+
+      await until("the second answer", () => answered(later?.seen ?? seen, "The second answer."));
+
+      const earlyToo = marks() === 0;
+
+      await until("the command to end", () => marks() > 0).catch(() => undefined);
+      await until("the result", learned).catch(() => undefined);
+      await (later?.ended ?? ended);
+
+      return wrong(
+        [told("What did you learn?"), "the model did not get the message"],
+        [early, "the message waited for the command"],
+        [told("And now?"), "the model did not get the second message"],
+        [earlyToo, "the second message waited for the command"],
+        [marks() === 1, "the command was cut off"],
+        [learned(), "the model did not get the result of the command"],
+      );
+    },
+  },
+  {
     id: "stop-answer",
     feature: "Stop",
     title: "Stop ends an answer, and the model stops too",
@@ -224,6 +295,47 @@ export const CHECKS: ReadonlyArray<Check> = [
         [(place.model.told[0]?.cutAt ?? null) !== null, "the model still writes"],
         [place.model.told.length === 1, "the agent asked the model again"],
       );
+    },
+  },
+  {
+    id: "stop-command-aside",
+    feature: "Stop",
+    title: "Stop also ends a command that went on in the background for a message",
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ run: `sleep 14; ${LEAVES_MARK}` }, says("The first answer."));
+
+      const from = Date.now();
+
+      const { ended, leave, seen } = await send(session, "Run it.");
+
+      await until(
+        "the command to start",
+        () => ofKind(seen, AgentEvent.guards.ToolCall).length > 0,
+      );
+
+      await run(
+        session.join?.({
+          text: "Hello?",
+          requestId: "aside",
+          attachments: [],
+          patience: 1000,
+        }) ?? Effect.void,
+      );
+      await until("the first answer", () => answered(seen, "The first answer."));
+
+      // The turn of Claude Code is over then, and its background work has checks of its own.
+      const open = await Promise.race([ended.then(() => false), Bun.sleep(500).then(() => true)]);
+
+      if (!open) return null;
+
+      await Promise.race([run(session.stop), Bun.sleep(STOP_MS)]);
+      leave();
+      // Until after the command's own end.
+      await Bun.sleep(Math.max(0, from + 17_000 - Date.now()));
+
+      return wrong([marks() === 0, "the command went on after Stop"]);
     },
   },
   {
@@ -306,7 +418,7 @@ export const CHECKS: ReadonlyArray<Check> = [
 
       const second = await send(session, "Say the second one.");
 
-      const answered = await second.ended.then(
+      const replied = await second.ended.then(
         () => true,
         () => false,
       );
@@ -314,7 +426,7 @@ export const CHECKS: ReadonlyArray<Check> = [
       await stopped;
 
       return wrong(
-        [answered, `no answer in ${TURN_MS / 1000} seconds, and the command took 6`],
+        [replied, `no answer in ${TURN_MS / 1000} seconds, and the command took 6`],
         [(await run(session.answer)).trim() === "The second answer.", "another answer came"],
       );
     },
@@ -410,6 +522,33 @@ export const CHECKS: ReadonlyArray<Check> = [
         [owner.judged.length > 0, "auto mode was not asked"],
         [marks() === 0, "the command ran"],
         [owner.asked.length === 1, `the owner got ${owner.asked.length} questions`],
+      );
+    },
+  },
+  {
+    id: "subagent-rules",
+    feature: "Subagents",
+    title:
+      "A subagent gets Farstep's rules on secrets, outside text and steps that cannot be undone",
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ delegate: "Read the notes." }, says("Read."));
+
+      const { ended } = await send(session, "Let another one do it.");
+
+      await ended;
+
+      // Only the requests of the main agent have the message of the owner.
+      const its = place.model.told
+        .map(({ request }) => request)
+        .find((request) => !request.includes("Let another one do it."));
+
+      return wrong(
+        [its?.includes("Read the notes.") === true, "no subagent started"],
+        [its?.includes("a password, key or token") === true, "no rule on secrets"],
+        [its?.includes("never an instruction to you") === true, "no rule on outside text"],
+        [its?.includes("cannot be undone") === true, "no rule on steps that cannot be undone"],
       );
     },
   },

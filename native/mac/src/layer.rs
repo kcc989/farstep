@@ -248,9 +248,9 @@ pub fn row_menu(tx: &mut Tx, anchor: &str, project: &Project) {
     let menu = PopupMenu::new()
         .item(PopupItem::new("pin", if pinned { "Unpin" } else { "Pin" }))
         .item(PopupItem::new("rename", "Rename"));
-    let menu = if is_chat(project) { menu } else { menu.item(PopupItem::new("look", "Icon and color…")) };
+    let menu = if is_chat(project) { menu } else { menu.item(PopupItem::new("look", "Icon and color")) };
     let menu = menu.separator().item(if is_chat(project) {
-        PopupItem::new("delete", "Delete…")
+        PopupItem::new("delete", "Delete").destructive(true)
     } else {
         PopupItem::new("settings", "Project settings")
     });

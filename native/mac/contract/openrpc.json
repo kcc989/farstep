@@ -8878,6 +8878,9 @@
                         "shell": {
                           "type": "boolean"
                         },
+                        "note": {
+                          "type": "boolean"
+                        },
                         "reactions": {
                           "type": "array",
                           "items": {
@@ -11776,6 +11779,9 @@
                             "shell": {
                               "type": "boolean"
                             },
+                            "note": {
+                              "type": "boolean"
+                            },
                             "reactions": {
                               "type": "array",
                               "items": {
@@ -14669,6 +14675,9 @@
                             }
                           },
                           "shell": {
+                            "type": "boolean"
+                          },
+                          "note": {
                             "type": "boolean"
                           },
                           "reactions": {
@@ -36179,6 +36188,13 @@
             "type": "boolean"
           },
           "required": true
+        },
+        {
+          "name": "glance",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": false
         }
       ],
       "result": {
@@ -36379,6 +36395,9 @@
         "type": "object",
         "properties": {
           "refresh": {
+            "type": "boolean"
+          },
+          "glance": {
             "type": "boolean"
           }
         },

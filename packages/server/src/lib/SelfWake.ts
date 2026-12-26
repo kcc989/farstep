@@ -162,6 +162,18 @@ export const make = (deps: Deps) => {
       return null;
     }).pipe(Effect.orDie);
 
+  /** The agent waits for checks that it asked for: their end wakes it, whatever it is. */
+  const watching = kv.list(Watch, "ci:").pipe(
+    Effect.map((rows) => rows.some(([, item]) => item.quiet !== true)),
+    Effect.orDie,
+  );
+
+  /** The owner stopped the thread, so the end of checks must not start it again. */
+  const unwatch = Effect.gen(function* () {
+    for (const [key, item] of yield* kv.list(Watch, "ci:"))
+      if (item.quiet !== true) yield* kv.remove(key);
+  }).pipe(Effect.orDie);
+
   /**
    * Follow the checks of a commit that the agent handed in, so that it need not wait for them.
    * Each commit once: an agent that leaves a failure as it is must not hear of it for ever.
@@ -348,6 +360,8 @@ export const make = (deps: Deps) => {
     remind,
     ring,
     watch,
+    watching,
+    unwatch,
     follow,
     lookAtCi,
     awaitThread,

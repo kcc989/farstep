@@ -8,7 +8,12 @@ import {
   ProjectId,
   ThreadId,
 } from "@farstep/contract/Ids";
-import { DEFAULT_MERGE_RULES, MergeAllowed, type MergeRules } from "@farstep/contract/Merge";
+import {
+  DEFAULT_MERGE_RULES,
+  MergeAllowed,
+  type MergeGrant,
+  type MergeRules,
+} from "@farstep/contract/Merge";
 import { type Review, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -142,7 +147,7 @@ const RUNNING: Review = {
 
 const setup = (
   /** `afterReviews`: when the owner chose to merge after the reviews. */
-  caller: Caller & { readonly afterReviews?: number },
+  caller: Caller & { readonly afterReviews?: number; readonly grant?: MergeGrant },
   off = false,
   words: string | null = null,
   problem = "The merge rule asks each time.",
@@ -180,6 +185,11 @@ const setup = (
     thread("thr_a", "worker"),
     { ...thread("thr_busy", "worker"), state: "Working" as const },
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+    {
+      ...thread("thr_closed", "worker"),
+      state: "Resolved" as const,
+      prUrl: "https://github.com/acme/app/pull/9",
+    },
     withChanges(thread("thr_two", "worker"), [
       { ...STORED, repository: "notes", url: null, number: 12 },
       { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
@@ -214,16 +224,18 @@ const setup = (
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
-    asked: () => Effect.succeed(words),
+    asked: () =>
+      Effect.succeed(words === null ? null : { words, afterReviews: words.includes("Verifier") }),
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
+    reopenForMerge: (id) => Effect.sync(() => void acts.push(`reopen ${id}`)),
     mergeAllowed: (id) => Effect.sync(() => landed.some((item) => item.startsWith(`${id} `))),
     mergeAfterReviews: () => Effect.succeed(caller.afterReviews ?? null),
     goalAsks: () => Effect.succeed(false),
-    queueMerge: (id, repository, allowed) =>
+    queueMerge: (id, repository, allowed, afterReviews) =>
       Effect.sync(() => {
         landed.push(
-          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}`,
+          `${id} ${repository} ${MergeAllowed.guards.Approval(allowed) ? allowed.head : "rule"}${afterReviews ? " after reviews" : ""}`,
         );
 
         return null;
@@ -309,7 +321,7 @@ const setup = (
         instructions: "",
         repositories: [{ slug: "acme/app", defaultBranch: "main" }],
       }),
-      merges: Effect.succeed({ rules, grant: null }),
+      merges: Effect.succeed({ rules, grant: caller.grant ?? null }),
       saveRule: (next) => Effect.sync(() => void acts.push(`rule ${JSON.stringify(next)}`)),
       saveMergeMethod: (next) => Effect.sync(() => void acts.push(`method ${next}`)),
       reviewAgents: Effect.succeed([VERIFIER, ...REVIEW_PRESETS]),
@@ -565,7 +577,7 @@ it("gets missing proof from the verifier, and asks the owner only when there is 
 });
 
 it("merges with no card when the owner asked for it in words", async () => {
-  const { approvals, call, landed } = setup(
+  const { acts, approvals, call, landed } = setup(
     { threadId: "thr_a", kind: "worker" },
     false,
     "merge it when it passes",
@@ -582,6 +594,26 @@ it("merges with no card when the owner asked for it in words", async () => {
 
   expect(stopped.text).toContain("out of the merge queue");
   expect(landed).toHaveLength(1);
+
+  // The queue takes nothing from a resolved thread, so that one opens again first.
+  expect(acts).toEqual([]);
+  await call("change_merge", { change: "thr_closed" });
+  expect(acts).toEqual(["reopen thr_closed"]);
+  expect(landed.at(-1)).toBe(`thr_closed acme/app ${SHA}`);
+});
+
+it("waits for the reviews when the owner's words say so, also when an agent calls again", async () => {
+  const words = "merge it when the Verifier passes";
+  const first = setup({ threadId: "thr_a", kind: "worker" }, false, words);
+
+  await first.call("change_merge", { change: "acme/app#9" });
+  expect(first.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
+
+  const again = setup({ threadId: "thr_a", kind: "worker", afterReviews: 1 }, false, words);
+
+  await again.call("change_merge", { change: "acme/app#9" });
+  await again.call("change_merge", { change: "acme/app#9" });
+  expect(again.landed).toEqual([`thr_pr acme/app ${SHA} after reviews`]);
 });
 
 it("asks which change is meant when a thread has several", async () => {
@@ -600,6 +632,24 @@ it("shows names of variables and secrets, never a value", async () => {
   expect(text).toContain("MODE");
   expect(text).toContain("STRIPE_KEY for api.stripe.com");
   expect(text).not.toContain("quiet-value");
+});
+
+it("says that finished changes merge while the owner allows it for a time", async () => {
+  const until = Date.now() + 3_600_000;
+  const grant = { until, allPaths: false, by: null, at: 0 };
+  const on = setup({ threadId: "thr_chat", kind: "orchestrator", grant });
+
+  expect((await on.call("settings_read")).text).toContain(
+    `Until ${new Date(until).toISOString()} finished changes still merge`,
+  );
+
+  const over = setup({
+    threadId: "thr_chat",
+    kind: "orchestrator",
+    grant: { ...grant, until: 1 },
+  });
+
+  expect((await over.call("settings_read")).text).not.toContain("still merge");
 });
 
 it("adds variables whose values read back as they were", () => {

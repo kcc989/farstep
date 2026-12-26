@@ -327,6 +327,18 @@ const gaveBack = (result: Schema.JsonObject) =>
     AgentEvent.guards.ToolResult(event) ? [event.output] : [],
   );
 
+const thought = (thinking: string) =>
+  eventsOfLine(
+    JSON.stringify({ type: "assistant", message: { content: [{ type: "thinking", thinking }] } }),
+  );
+
+it("keeps what Claude writes to the person between two steps, and none of its reasoning", () => {
+  expect(thought("The export has 3 faults.")).toEqual([
+    AgentEvent.cases.Text.make({ text: "The export has 3 faults.", note: true }),
+  ]);
+  expect(thought("").some(AgentEvent.guards.Text)).toBe(false);
+});
+
 describe("a subagent of Claude Code", () => {
   it("keeps its steps under the call that started it, and its words out of the answer", () => {
     const call = { type: "tool_use", id: "t2", name: "Read", input: {} };

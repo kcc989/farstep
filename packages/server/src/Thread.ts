@@ -112,6 +112,7 @@ import {
   type StoppedAnswer,
   sample,
 } from "./adapter/Pi.ts";
+import type { MovedCommand } from "./adapter/PiCommands.ts";
 import Credential from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
@@ -153,7 +154,7 @@ import * as Goals from "./lib/Goals.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
-import { FETCH_TOOL, PROJECT_SERVER } from "./lib/ProjectMcp.ts";
+import { FETCH_TOOL, PROJECT_SERVER, QUIET_TOOL } from "./lib/ProjectMcp.ts";
 import { REACT_TOOL, type SecretAsked } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
@@ -283,8 +284,12 @@ const MERGE_KEY = `mcp__${PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
 
 const REACT_CALL = `mcp__${PROJECT_SERVER}__${REACT_TOOL}`;
 
+const QUIET_CALL = `mcp__${PROJECT_SERVER}__${QUIET_TOOL}`;
+
 /** The answer that was stopped last, for the next message to an agent on the Pi harness. */
 const PI_STOPPED = "pi:stopped";
+
+const PI_MOVED = "pi:moved";
 
 /** How the project wants the merge done (`MergeMethod`), as it was when it was asked for. */
 const LAND_METHOD = "land-method";
@@ -370,6 +375,9 @@ const LAST_STEPS = 60;
 
 /** How often a waiting message is offered to an agent in the middle of a step. */
 const OFFER_EVERY = "3 seconds";
+
+/** How long the owner's message then waits for a command, before that goes on in the background. */
+const COMMAND_PATIENCE = 5000;
 
 const Queued = Schema.Struct({
   requestId: Schema.String,
@@ -854,6 +862,10 @@ const spoken = (
     ? Replies.withReply(Team.withAuthor(item.text, item.author), item.replyTo)
     : item.text;
 };
+
+/** The time that goes ahead of a message, in the zone of the person. */
+const clockAt = (current: Pick<Meta, "context">, at: number) =>
+  Prompt.clock({ now: new Date(at), timeZone: current.context?.timeZone ?? null });
 
 /** Whether these are the owner's own words from the project chat, and not a question about the work. */
 const isPassedOn = (source: MessageSource, forwarded: Forwarded | undefined) =>
@@ -2527,6 +2539,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : state.storage.put(PI_STOPPED, answer)
               ).pipe(Effect.asVoid, Effect.orDie),
           },
+          moved: {
+            get: state.storage.get<ReadonlyArray<MovedCommand>>(PI_MOVED).pipe(
+              Effect.orDie,
+              Effect.map((commands) => commands ?? []),
+            ),
+            put: (commands) =>
+              (commands.length === 0
+                ? state.storage.delete(PI_MOVED)
+                : state.storage.put(PI_MOVED, commands)
+              ).pipe(Effect.asVoid, Effect.orDie),
+          },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
           code: codeAt,
@@ -2918,8 +2941,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
-      /** Calls of the `react` tool that wait for their result. */
-      const reactCalls = new Set<string>();
+      /** Calls that the chat does not show and that wait for their result. */
+      const unseenCalls = new Set<string>();
 
       const recordEvent = (event: AgentEvent) =>
         AgentEvent.match(event, {
@@ -2935,7 +2958,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return Effect.andThen(
               text === ""
                 ? Effect.void
-                : append(Entry.cases.Assistant.make({ id: "", at: 0, text })),
+                : append(
+                    Entry.cases.Assistant.make({
+                      id: "",
+                      at: 0,
+                      text,
+                      ...(value.note === true && { note: true }),
+                    }),
+                  ),
               saveArtifacts(value.text),
             );
           },
@@ -2947,9 +2977,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             // Its draft had no text yet: the next text belongs to an entry after this call.
             if (writing?.sent === "") writing = null;
 
-            // The emoji on the message shows it: a step would say it twice.
-            if (value.name === REACT_CALL) {
-              reactCalls.add(value.callId);
+            // The emoji on the message shows it: a step would say it twice. And silence is silent.
+            if (value.name === REACT_CALL || value.name === QUIET_CALL) {
+              unseenCalls.add(value.callId);
 
               return Effect.void;
             }
@@ -2966,7 +2996,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           },
           ToolResult: (value) =>
-            reactCalls.delete(value.callId)
+            unseenCalls.delete(value.callId)
               ? Effect.void
               : append(
                   Entry.cases.ToolResult.make({
@@ -3447,23 +3477,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
 
       /**
-       * Give the running agent the first message that waits, where its provider can take one
-       * between two steps. When it cannot, the message stays and is the next turn.
+       * Give the running agent the first message of the owner that waits, where its provider can
+       * take one between two steps. When it cannot, the message stays and is the next turn. News
+       * of Farstep that came before it does not hold it up. `now`: only this one, and at once.
        */
-      const joinWaiting = (session: AgentSession, turn: Turn) =>
+      const joinWaiting = (
+        session: Pick<AgentSession, "join">,
+        turn: Turn,
+        now: string | null = null,
+      ) =>
         Effect.gen(function* () {
           const waits = yield* meta;
-          const next = waits.queue[0];
 
-          if (session.join === undefined || next?.waiting !== true) return;
+          const next = waits.queue.find(
+            ({ requestId, waiting }) => waiting === true && (now === null || requestId === now),
+          );
+
+          if (session.join === undefined || next === undefined) return;
 
           // A command is a turn of its own.
           if (next.text.startsWith("/") || shellIn(waits, next) !== null) return;
 
           const taken = yield* session.join({
-            text: spoken(next),
+            text: `${clockAt(waits, Date.now())}${spoken(next)}`,
             requestId: next.requestId,
             attachments: next.attachments ?? [],
+            patience: now === null ? COMMAND_PATIENCE : 0,
           });
 
           if (!taken) return;
@@ -3473,15 +3512,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A report from before this message says nothing about it.
           yield* kv.remove(REPORTED);
 
-          const now = yield* meta;
+          const after = yield* meta;
 
           // The turn was stopped meanwhile: the message stays, for a turn of its own.
-          if (now.turn?.requestId !== turn.requestId) return;
+          if (after.turn?.requestId !== turn.requestId) return;
 
           yield* saveMeta({
-            ...now,
-            queue: now.queue.filter((item) => item.requestId !== next.requestId),
-            turn: { ...now.turn, joined: [...(now.turn.joined ?? []), next] },
+            ...after,
+            queue: after.queue.filter((item) => item.requestId !== next.requestId),
+            turn: { ...after.turn, joined: [...(after.turn.joined ?? []), next] },
           });
           yield* showWaited(next);
         }).pipe(Semaphore.withPermit(offering));
@@ -3657,6 +3696,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : [],
             ),
           );
+
+      /** The end of another thread or of checks starts this thread's next turn. */
+      const waitsForOthers = Effect.gen(function* () {
+        return (yield* selfWake.awaited).length > 0 || (yield* selfWake.watching);
+      });
+
+      /** The end of a command that the agent left in the background starts its next turn. */
+      const waitsForCommand = (turn: Turn) =>
+        Effect.gen(function* () {
+          if (!(yield* box.running)) return false;
+
+          const { waits } = yield* Box.use(box).pipe(Effect.timeout("15 seconds"));
+
+          const left = BackgroundWork.leftAfter({
+            requestId: turn.requestId,
+            before: Option.getOrNull(yield* kv.get(BackgroundWork.Left, LEFT)),
+            waits,
+            outcome: null,
+          });
+
+          return left !== null && BackgroundWork.mayTell(left);
+        }).pipe(Effect.catchCause(() => Effect.succeed(false)));
+
+      /** Nothing starts the next turn any more, so the thread must not look busy for ever. */
+      const endWait = (next: "Idle" | "WaitingOnYou", reason: string | null = null) =>
+        Effect.gen(function* () {
+          const { queue, summary, turn } = yield* meta;
+
+          if (summary.state !== "Working" || turn !== null || queue.length > 0) return;
+
+          if (yield* waitsForOthers) return;
+
+          if (Option.isSome(yield* kv.get(BackgroundWork.Left, LEFT))) return;
+
+          yield* setState(next, reason);
+        });
 
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn, failed: boolean) =>
@@ -4029,9 +4104,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const update = turn.update ?? (tells ? Prompt.changes(heard ?? [], promptOfTurn) : "");
 
+          const grantedAt = turn.grantedAt ?? Date.now();
+
+          const clock =
+            turn.text.startsWith("/") || follow || current.summary.kind === "reviewer"
+              ? ""
+              : clockAt(current, grantedAt);
+
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
-            text: compacting ? turn.text : `${update}${ahead}${turn.prefix ?? ""}${spoken(turn)}`,
+            text: compacting
+              ? turn.text
+              : `${update}${ahead}${turn.prefix ?? ""}${clock}${spoken(turn)}`,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
             newContext: fresh,
@@ -4040,7 +4124,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Check the credential before any work, so a failure lands in WaitingOnYou.
           const choice = choiceOf(current);
-          const grantedAt = turn.grantedAt ?? Date.now();
 
           if (choice !== null) {
             if (!(yield* mayUse(current, choice.credentialId)))
@@ -4100,7 +4183,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* (
                 session.join?.({
                   ...item,
-                  text: spoken(item),
+                  text: `${clockAt(current, Date.now())}${spoken(item)}`,
                   attachments: item.attachments ?? [],
                 }) ?? Effect.void
               );
@@ -4114,6 +4197,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           let failed = false;
           // Whether it used a tool other than `react`.
           let worked = false;
+          // Whether it chose to say nothing.
+          let quiet = false;
 
           compacted = compacting;
 
@@ -4128,10 +4213,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             while (true) {
               yield* Effect.sleep(OFFER_EVERY);
 
-              const next = (yield* meta).queue[0]?.requestId;
+              const next = (yield* meta).queue.find(({ waiting }) => waiting === true)?.requestId;
 
+              // Our own agent has no open step while its turn waits for a command in the background.
               // Once the agent has it, the thread must know, also when the turn ends just then.
-              if (next !== undefined && next === seen && open.size > 0)
+              if (
+                next !== undefined &&
+                next === seen &&
+                (open.size > 0 || (session.waits !== undefined && (yield* session.waits)))
+              )
                 yield* Effect.uninterruptible(joinWaiting(session, turn));
 
               seen = next;
@@ -4148,6 +4238,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
+
+              if (AgentEvent.guards.ToolCall(event) && event.name === QUIET_CALL) quiet = true;
 
               // What a subagent did between two turns comes at the start of the next one.
               if (
@@ -4215,19 +4307,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A turn that ends with nothing to show must not look like a chat that never answered.
           const silent = !compacting && !said && !(yield* repliedAfter(startSeq));
 
-          const waitsForThread =
+          const waitsByItself =
             current.summary.kind === "worker" &&
             !failed &&
             !compacting &&
             (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
             // One that ended during this turn has its result in the queue already.
-            ((yield* selfWake.awaited).length > 0 ||
-              (yield* meta).queue.some(({ requestId }) => requestId.startsWith(HAND_BACK)));
+            ((yield* waitsForOthers) ||
+              (yield* meta).queue.some(({ requestId }) => requestId.startsWith(HAND_BACK)) ||
+              (yield* waitsForCommand(turn))) &&
+            // The owner's answer comes first: these go on only with it.
+            (yield* approvals.open).length === 0 &&
+            (yield* selfWake.questions).length === 0;
 
           const reacted =
             (yield* state.storage.get<string>(REACTED_IN).pipe(Effect.orDie)) === turn.requestId;
 
-          if (silent && !reacted && !waitsForThread && !follow) yield* showFault(Fault.NO_REPLY);
+          // Only news and reminders can end with no words: a person who wrote waits for some.
+          const asked = (yield* meta).turn ?? turn;
+
+          const chosen =
+            quiet && ![asked, ...(asked.joined ?? [])].some((item) => sourceOf(item) === "person");
+
+          if (silent && !reacted && !waitsByItself && !follow && !chosen)
+            yield* showFault(Fault.NO_REPLY);
 
           if (!silent) yield* dropSeen;
 
@@ -4263,9 +4366,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ]);
           }
 
-          // The result of the thread that it waits for starts its next turn. Until then the work
-          // goes on, so the state stays Working and nobody is asked for anything.
-          if (waitsForThread) {
+          // What it waits for starts its next turn: a thread, checks, or a command in the background.
+          // Until then the work goes on, so the state stays Working and nobody is asked for anything.
+          if (waitsByItself) {
             const { changes, problems } = yield* ship(current, null, null);
 
             yield* Effect.forEach(problems, noted, { discard: true });
@@ -4448,6 +4551,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           yield* kv.remove(LEFT);
+          // It was told, and then its message waits here. Else only the owner starts it again.
+          yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false));
         });
 
       /**
@@ -4494,7 +4599,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // Its process ended, or the workspace stopped and someone started it again.
           if (gone) yield* tellCut(false);
           // All that ran has ended, and the agent knows.
-          else if (!waits) yield* Effect.andThen(kv.remove(LEFT), setBackground([]));
+          else if (!waits) {
+            yield* Effect.andThen(kv.remove(LEFT), setBackground([]));
+            yield* endWait("WaitingOnYou", BackgroundWork.ENDED);
+          }
 
           if (needsBox(yield* meta)) return;
 
@@ -5023,7 +5131,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* dropSeen;
 
           // A stopped thread must not start again by itself.
-          if (said) yield* Effect.forEach(yield* selfWake.awaited, selfWake.forget);
+          if (said) {
+            yield* Effect.forEach(yield* selfWake.awaited, selfWake.forget);
+            yield* selfWake.unwatch;
+            yield* kv.remove(LEFT);
+          }
 
           if (said)
             yield* append(
@@ -5466,7 +5578,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       });
 
       waking.ring = selfWake.ring;
-      waking.ci = selfWake.lookAtCi;
+      // Auto-fix takes a failure of its own changes, and only of a thread that does not work.
+      waking.ci = Effect.andThen(selfWake.lookAtCi, endWait("Idle"));
 
       // The poll callback is made before the MCP host that it runs, so it reads it here.
       const polling: McpPolling = { run: Effect.void };
@@ -7391,9 +7504,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return false;
           }),
 
-        /** End the running turn and run this waiting message next. */
+        /**
+         * The agent reads this waiting message now, and a command that runs goes on in the
+         * background. Where the agent cannot do that, its turn ends and the message is the next one.
+         */
         sendNow: (requestId: string) =>
           Effect.gen(function* () {
+            const { turn } = yield* meta;
+
+            if (turn !== null && active !== null) yield* joinWaiting(active, turn, requestId);
+
             const current = yield* meta;
 
             if (!current.queue.some((item) => item.requestId === requestId)) return;
@@ -7444,7 +7564,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* dropBox;
           }),
 
-        reopen: () => setState("Idle").pipe(Effect.asVoid),
+        /** `forMerge`: finished work is ready again, because the merge queue takes only that. */
+        reopen: (forMerge = false) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
+
+            yield* setState(forMerge ? PullNews.restOf(summary) : "Idle");
+          }),
 
         /** A new title or pin; the project's list follows through the upcall. */
         relabel: (patch: { readonly title?: string; readonly starred?: boolean }) =>
@@ -8207,6 +8333,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           thread: string,
           task: string,
           lines: ReadonlyArray<MergeWords.Line>,
+          reviewers: ReadonlyArray<string>,
         ) =>
           Effect.gen(function* () {
             if (Approvals.refusal(controlsOf(yield* meta), tool) !== null) return null;
@@ -8214,7 +8341,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const words = yield* MergeWords.wordsFor(
               yield* checkModel,
               lines,
-              { input, thread, task },
+              { input, thread, task, reviewers },
               Date.now(),
             );
 

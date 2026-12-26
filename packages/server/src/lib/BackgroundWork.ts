@@ -148,6 +148,10 @@ export const cutNotice = (tells: boolean) =>
     ? "The workspace stopped and cut off a command in the background. The agent goes on from there."
     : `The workspace stopped and cut off a command in the background, again. The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
 
+/** Why a thread waits for its owner when a command ended and nothing came of it. */
+export const ENDED =
+  "The command in the background ended, but the agent did not go on. Send a message to go on.";
+
 /** What the agent gets. `unused`: Farstep stopped the workspace, because no turn used it. */
 export const cutText = (unused: boolean) =>
   [

@@ -4,6 +4,7 @@
  * new image, and saved workspaces, which restore only on their own image, stay good.
  */
 import AGY_GATE from "../../workspace/bin/agy-gate?raw";
+import AGY_MAIL from "../../workspace/bin/agy-mail?raw";
 import BROWSER from "../../workspace/bin/browser?raw";
 import CHAT_TURN from "../../workspace/bin/chat-turn?raw";
 import END_TURN from "../../workspace/bin/end-turn?raw";
@@ -11,6 +12,7 @@ import INSTALL_BROWSER from "../../workspace/bin/install-browser?raw";
 import READ_TURN from "../../workspace/bin/read-turn?raw";
 import STOP_TURN from "../../workspace/bin/stop-turn?raw";
 import TURN from "../../workspace/bin/turn?raw";
+import TYPE_ERRORS from "../../workspace/bin/type-errors?raw";
 // oxlint-disable-next-line import/default -- `?raw` gives the text of the file as the default.
 import BROWSERD from "../../workspace/browser/browserd.mjs?raw";
 
@@ -19,6 +21,7 @@ export const TOOLS_DIR = "/opt/farstep";
 /** Each file by its path under TOOLS_DIR. */
 export const TOOLS = {
   "bin/agy-gate": AGY_GATE,
+  "bin/agy-mail": AGY_MAIL,
   "bin/browser": BROWSER,
   "bin/chat-turn": CHAT_TURN,
   "bin/end-turn": END_TURN,
@@ -26,6 +29,7 @@ export const TOOLS = {
   "bin/read-turn": READ_TURN,
   "bin/stop-turn": STOP_TURN,
   "bin/turn": TURN,
+  "bin/type-errors": TYPE_ERRORS,
   "browser/browserd.mjs": BROWSERD,
 } as const;
 

@@ -681,6 +681,8 @@ export const Entry = Schema.TaggedUnion({
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
     /** The output of a person's own command (`!`), which is not the agent's words. */
     shell: Schema.optionalKey(Schema.Boolean),
+    /** Written on the way to the next step, so it does not stand for the words of a report. */
+    note: Schema.optionalKey(Schema.Boolean),
     reactions,
   },
   Thinking: { id: Schema.String, at: Schema.Number, text: Schema.String },

@@ -101,7 +101,9 @@ small fix ended with four calls (`docs/native-eval.md`).
 The report ends the turn (`lib/EndTurn.ts`). Its reply, or else its summary, is the agent's last message, so
 the agent writes the result one time and there is no model call only to say goodbye. The thread adds
 it to the chat when the agent wrote nothing after its last tool call
-(`lacksLastWords`). In the project chat, the last `start_thread` or `message_thread` of a turn
+(`lacksLastWords`). A note on the way to the next step does not count: Claude Code sends what Claude
+writes to the person between two steps as a thinking block with text, and its reasoning as one with none.
+`Cli.ts` makes the first kind a message with `note`, so the chats show it and later sessions read it. In the project chat, the last `start_thread` or `message_thread` of a turn
 can have `last: true`, which ends the turn, also when the agent wrote no text: the chat shows a row for
 the thread. Before, it had to write in the same step. When a thread started only at the second try, or
 the step had no text, the model was asked again and wrote "The thread is running and will report
@@ -170,16 +172,16 @@ of the code ([explanations.md](explanations.md)). The page is saved with `page_w
 
 ## Limits
 
-| What                                                                | Limit                                                       |
-| ------------------------------------------------------------------- | ----------------------------------------------------------- |
-| Threads started by one worker's agent                               | 3 an hour                                                   |
-| Threads started by all agents of a project                          | 10 an hour (`start_thread` by the project chat not counted) |
-| Threads the project chat starts or continues                        | 4 for one message                                           |
-| Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks           |
-| Issues created by one thread                                        | 20 an hour                                                  |
-| Times a thread wakes itself (reminder, CI or a thread it waits for) | 20, until the owner writes in it again                      |
-| Changes with `customize`                                            | 20 an hour in one project; the last 100 are kept            |
-| Automations made by agents                                          | 10 in a project; a schedule at most once an hour            |
+| What                                                                | Limit                                                            |
+| ------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Threads started by one worker's agent                               | 3 an hour                                                        |
+| Threads started by all agents of a project                          | 10 an hour (`start_thread` by the project chat not counted)      |
+| Threads the project chat starts or continues                        | 20 for one message of a person, 4 for news or a thread's message |
+| Messages from one worker                                            | 6 an hour, also counting `farstep-message` blocks                |
+| Issues created by one thread                                        | 20 an hour                                                       |
+| Times a thread wakes itself (reminder, CI or a thread it waits for) | 20, until the owner writes in it again                           |
+| Changes with `customize`                                            | 20 an hour in one project; the last 100 are kept                 |
+| Automations made by agents                                          | 10 in a project; a schedule at most once an hour                 |
 
 ## The project chat
 

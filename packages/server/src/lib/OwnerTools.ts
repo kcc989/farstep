@@ -23,7 +23,14 @@ import {
   WorkspaceSize,
 } from "@farstep/contract/Environment";
 import { AutomationId, type McpConnectionId } from "@farstep/contract/Ids";
-import { GRANT_TOOL, grantProblem, type GrantRequest, type Merges } from "@farstep/contract/Merge";
+import {
+  GRANT_TOOL,
+  grantHolds,
+  grantProblem,
+  type GrantRequest,
+  type MergeGrant,
+  type Merges,
+} from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import { type McpEventType, MergeMethod, type Project } from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
@@ -664,12 +671,16 @@ const listRuns = (runs: ReadonlyArray<AutomationRun>) =>
         )
         .join("\n");
 
+/** That changes merge now whatever the rule says. */
+const grantText = ({ allPaths, until }: Pick<MergeGrant, "until" | "allPaths">) =>
+  `Until ${new Date(until).toISOString()} finished changes still merge without a question${allPaths ? ", also when the rule asks because of their files" : ""}, because the owner allowed that for a time. When they want that to stop, also for one change that they want to look at first, call ${GRANT_TOOL} with end.`;
+
 const readSettings = (deps: Deps) =>
   Effect.gen(function* () {
     const project = yield* deps.project;
     const environment = yield* deps.environment;
     const place = yield* deps.place;
-    const { rules } = yield* deps.merges;
+    const { grant, rules } = yield* deps.merges;
     const trial = yield* deps.checkPlanTrial;
 
     const about = [
@@ -683,6 +694,7 @@ const readSettings = (deps: Deps) =>
         runNotes: yield* deps.runNotes,
         learning: yield* deps.learning,
       }),
+      ...(grantHolds(grant, Date.now()) ? [grantText(grant)] : []),
       ...(trial === "" ? [] : [trial]),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
@@ -845,11 +857,7 @@ const setRule = (deps: Deps, args: ProjectRules.MergeArgs, reason: string) =>
             [
               "Saved. It holds from now on.",
               ...ProjectRules.ownRulesLeft(rules, next),
-              ...(grant === null
-                ? []
-                : [
-                    `Until ${new Date(grant.until).toISOString()} finished changes still merge without a question, because the owner allowed that for a time. When they want that to stop too, call ${GRANT_TOOL} with end.`,
-                  ]),
+              ...(grant === null ? [] : [grantText(grant)]),
             ].join("\n"),
           ),
         ),
@@ -1043,6 +1051,26 @@ const requestHosts = (deps: Deps, args: Args) =>
     return ok(`Allowed now, also for a workspace that runs: ${blocked.join(", ")}.`);
   });
 
+type GrantedTime = Pick<MergeGrant, "until" | "allPaths">;
+
+/** What the owner's words must ask for, for a grant with no card (also scripts/merge-eval.ts). */
+export const grantWanted = (
+  before: GrantedTime | null,
+  after: GrantedTime,
+  zone: string | null,
+): Wanted => {
+  const inWords = ({ allPaths, until }: GrantedTime) => ({
+    until: localTime(until, zone),
+    allPaths,
+  });
+
+  return {
+    what: "A permission for a time: finished changes of all threads merge without a question",
+    before: before === null ? null : inWords(before),
+    after: inWords(after),
+  };
+};
+
 /** A person gives a grant, in words or on a card. Its end only makes merges ask again. */
 const askGrant = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
@@ -1068,16 +1096,12 @@ const askGrant = (deps: Deps, args: Args) =>
 
     const zone = yield* deps.timeZone;
 
-    const inWords = (end: number, allPaths: boolean) => ({
-      until: localTime(end, zone),
-      allPaths,
-    });
-
-    const verdict = yield* agreed(deps, GRANT_TOOL, JSON.stringify(asked), {
-      what: "A permission for a time: finished changes of all threads merge without a question",
-      before: grant === null ? null : inWords(grant.until, grant.allPaths),
-      after: inWords(until, asked.allPaths),
-    });
+    const verdict = yield* agreed(
+      deps,
+      GRANT_TOOL,
+      JSON.stringify(asked),
+      grantWanted(grant, { until, allPaths: asked.allPaths }, zone),
+    );
 
     if (!verdict.ok) return fail(verdict.message);
 

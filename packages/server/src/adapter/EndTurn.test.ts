@@ -55,6 +55,7 @@ it("ends a turn after another call when the agent says so, with or without words
 
   expect(ends({ ...call, tool_input: { last: true } })).toBe(true);
   expect(ends({ ...call, tool_input: {} })).toBe(false);
+  expect(ends({ tool_name: "mcp__project__stay_quiet" })).toBe(true);
 });
 
 it("leaves the end of finished work to /goal until the goal is met", () => {

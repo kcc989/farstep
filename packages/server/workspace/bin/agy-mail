@@ -1,0 +1,187 @@
+#!/usr/bin/env node
+// Messages for a running turn of the Antigravity CLI, which has no input for them: with its own
+// stream input, a message waits for the end of the turn. Its hooks can add one before each model call.
+// Usage: agy-mail --join <turn-id> <message-id> <prompt>
+//        agy-mail                 (as the CLI's PreInvocation and Stop hook, with its JSON on stdin)
+// `--join` prints "taken" when the turn will read the message, or fails when the turn is over or has
+// no such hook: the caller keeps the message then. A message is given once, also when it is asked again.
+//
+// The CLI lets a command run on in the background after 10 seconds at most. Then the agent
+// answers and rests until the command ends, and in that time no hook runs. So the Stop hook does not
+// answer while something runs in the background: it waits for a message, or for the end of that.
+// The CLI also holds back the lines of all later steps until the command ends. So this hook writes the
+// agent's texts into the turn's log (`farstep_said`), and the reader skips them when they come again.
+//
+// A folder holds the messages that wait. The turn is closed when the folder is gone, and only an empty
+// folder can be removed: so no message is taken by a turn that does not read it any more.
+"use strict";
+
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const DIR = process.env.FARSTEP_TURN_DIR || "/var/farstep";
+// A turn that was just started again has not run its first hook yet.
+const OPEN_WAIT_MS = 10000;
+// `read-turn` ends a turn with no news after 30 minutes, and the hook has a time limit of its own.
+const HOLD_MS = 29 * 60 * 1000;
+const LOOK_MS = 200;
+
+const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+const list = (dir) => {
+  try {
+    return fs.readdirSync(dir).sort();
+  } catch {
+    return [];
+  }
+};
+const read = (file) => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+};
+const parse = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+const linesOf = (file) =>
+  read(file)
+    .split("\n")
+    .map(parse)
+    .filter((line) => line !== null);
+
+const placeOf = (turn) => ({
+  mail: `${DIR}/turn-${turn}.mail`,
+  given: `${DIR}/turn-${turn}.given`,
+  log: `${DIR}/turn-${turn}.jsonl`,
+  exit: `${DIR}/turn-${turn}.exit`,
+});
+
+const join = (turn, message, prompt) => {
+  const { mail, given, exit } = placeOf(turn);
+  const name = crypto.createHash("sha256").update(message).digest("hex").slice(0, 32);
+  const known = () =>
+    fs.existsSync(`${given}/${name}`) || list(mail).some((file) => file.endsWith(name));
+  const until = Date.now() + OPEN_WAIT_MS;
+  // `given` is there from the first hook on, so without it the turn is not closed but new.
+  while (!fs.existsSync(given) && !fs.existsSync(exit) && Date.now() < until) sleep(LOOK_MS);
+
+  if (known()) return console.log("taken");
+  if (fs.existsSync(exit)) process.exit(1);
+
+  const file = `${DIR}/.mail-${name}`;
+  fs.writeFileSync(file, prompt);
+  try {
+    fs.renameSync(file, `${mail}/${String(Date.now()).padStart(15, "0")}-${name}`);
+  } catch {
+    fs.rmSync(file, { force: true });
+    process.exit(1);
+  }
+  console.log("taken");
+};
+
+/** The messages that wait, which the model gets now. */
+const take = ({ mail, given }) => {
+  fs.mkdirSync(mail, { recursive: true });
+  fs.mkdirSync(given, { recursive: true });
+  return list(mail).map((file) => {
+    const to = `${given}/${file.split("-").at(-1)}`;
+    fs.renameSync(`${mail}/${file}`, to);
+    return { userMessage: read(to) };
+  });
+};
+
+/** Write what the agent said, and the CLI holds back, into the log. */
+const say = ({ log }, { conversationId, transcriptPath }) => {
+  const steps = linesOf(log)
+    .map((line) => line.step_update)
+    .filter((step) => step?.conversation_id === conversationId);
+  const first = Math.min(...steps.map((step) => step.step_index));
+  const known = new Set(
+    steps.filter((step) => step.step_type === "agent_response").map((step) => step.step_index),
+  );
+  // The other file has long texts cut.
+  const whole = path.join(path.dirname(transcriptPath), "transcript_full.jsonl");
+
+  for (const line of linesOf(fs.existsSync(whole) ? whole : transcriptPath)) {
+    if (line.type !== "PLANNER_RESPONSE" || line.status !== "DONE") continue;
+    if (typeof line.content !== "string" || line.content.trim() === "") continue;
+    if (!(line.step_index > first) || known.has(line.step_index)) continue;
+    const step = {
+      conversation_id: conversationId,
+      step_index: line.step_index,
+      step_type: "agent_response",
+      text_delta: line.content,
+    };
+    fs.appendFileSync(log, `${JSON.stringify({ event: "farstep_said", step_update: step })}\n`);
+  }
+};
+
+/** What tells that something in the background ended: the CLI's message to the agent, or its line. */
+const newsIn = ({ log }, { transcriptPath }) => {
+  const dir = path.join(path.dirname(transcriptPath), "../messages");
+  const seen = parse(read(`${dir}/read.json`)) ?? {};
+  const unread = list(dir).filter(
+    (file) => file.endsWith(".json") && file !== "read.json" && seen[file.slice(0, -5)] !== true,
+  );
+  const ended = linesOf(log).filter(
+    ({ step_update: step }) => step?.step_type === "tool" && step.state !== "ACTIVE",
+  );
+  return `${unread.join()}|${ended.length}`;
+};
+
+const GO_ON = {
+  decision: "continue",
+  reason:
+    "The person sent a message, which comes next. Answer it first. What runs in the background goes on, and you get its result when it ends.",
+};
+
+const stop = (place, input) => {
+  const waits = () => list(place.mail).length > 0;
+
+  if (input.fullyIdle !== false) {
+    try {
+      fs.rmdirSync(place.mail);
+    } catch {
+      // A message is in it.
+    }
+    return waits() ? GO_ON : {};
+  }
+
+  try {
+    say(place, input);
+  } catch {
+    // The text comes with the CLI's own lines.
+  }
+
+  const before = newsIn(place, input);
+  // One that came before this hook looked has no change to wait for.
+  if (!before.startsWith("|") && !waits()) return {};
+
+  const until = Date.now() + HOLD_MS;
+  while (!waits() && Date.now() < until && newsIn(place, input) === before) sleep(LOOK_MS);
+  return waits() ? GO_ON : {};
+};
+
+const hook = () => {
+  const input = parse(fs.readFileSync(0, "utf8"));
+  const turn = process.env.FARSTEP_TURN;
+  // A subagent has a conversation of its own, and the message is not for it.
+  if (!turn || input === null || (input.rootConversationId ?? input.conversationId) !== input.conversationId)
+    return {};
+
+  const place = placeOf(turn);
+  if (input.hookEventName === "Stop") return stop(place, input);
+
+  const injectSteps = take(place);
+  return injectSteps.length === 0 ? {} : { injectSteps };
+};
+
+const args = process.argv.slice(2);
+if (args[0] === "--join" && args.length === 4) join(args[1], args[2], args[3]);
+else console.log(JSON.stringify(hook()));

@@ -22,6 +22,21 @@ In this order, so that what changes most comes last:
 A section can be marked for agents with or without a workspace. A chat or project chat on
 an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill files.
 
+## Subagents
+
+A subagent of a CLI has the prompt of the CLI and its task, and does not see our sections. It gets
+`SUBAGENT_RULES` in `Prompt.ts`: only the rules on steps that cannot be undone, on text from outside
+and on secrets, because each subagent pays for the text.
+
+| Agent       | How its subagents get the rules                                                         |
+| ----------- | --------------------------------------------------------------------------------------- |
+| Claude Code | `--append-subagent-system-prompt`, also for subagents of the project (`.claude/agents`) |
+| Antigravity | `~/.gemini/config/rules/farstep.md`, which its main agent reads too                     |
+| Pi          | All of `WORK_RULES`, ahead of the text of the project's subagent                        |
+
+A fork in Claude Code has the prompt of the main agent. `bun scripts/agent-check.ts --check
+subagent-rules` shows what each one gets.
+
 ## Changes in a running conversation
 
 This is for all chats but the project chat, where each turn is a new session with the present prompt.
@@ -35,6 +50,10 @@ So the first prompt never changes. The thread keeps what the model was told
 message, in a `<farstep-update>` block. For lists (threads, files, artifacts) it sends only the
 changed lines. After a compaction it sends again all that differs from the first prompt. A
 message that starts with `/` carries no update: a command must open the message.
+
+The time is not in the prompt either, because it would change with each message. In every chat, also
+the project chat, a `<farstep-time>` line with the owner's day, time and zone goes ahead of the message
+(`clock` in `lib/Prompt.ts`). So a rule such as "after 3 PM on Tuesdays" can work.
 
 Before this, a chat kept the prompt of its first message: a project chat did not see threads,
 reports or settings that came later.

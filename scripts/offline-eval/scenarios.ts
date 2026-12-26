@@ -773,7 +773,10 @@ const threeTasks = scenario<typeof WORK>({
       controls: [],
     }));
 
-    const verdict = judge(THREE, outcomeOf(THREE, { text: "I start all three.", calls }));
+    const verdict = judge(
+      THREE,
+      outcomeOf(THREE, { text: "I start all three.", first: "", calls }),
+    );
 
     const plays = await Promise.all(
       trace.map(({ note, result }, index) =>

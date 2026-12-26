@@ -44,7 +44,8 @@ const FLOWS = {
   "document-beside": { scene: "chat", shows: "Third way", size: "1440x1500" },
   // A chat with no project has no side panel, but opens a document. Only the open one has this.
   "document-chat": { scene: "conversation", shows: "Comment on the whole document" },
-  // A file dropped on the project chat stays there, also after a press on the thread beside.
+  // A file dropped on the open menu of the project chat goes to that chat, also after a press on the
+  // thread beside.
   drop: { scene: "chat", shows: "dropped.md" },
   "drop-files": { scene: "home", shows: "notes.md" },
   // Only the open file shows its size.
@@ -70,6 +71,8 @@ const FLOWS = {
     data: { FARSTEP_DEV_HOLDS: "1" },
   },
   issues: { scene: "home", shows: "Add a search box to the notes list" },
+  // The app's own menus: of a right click in the message box, then of a project, worked by keys.
+  menu: { scene: "chat", shows: "hue-Gray" },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   // Settings name merging only while changes merge by themselves. One press ends that.

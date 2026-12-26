@@ -1,14 +1,12 @@
-//! Merging (`Merging.ts`): the rule in Project settings, and the buttons on a change. The grant and
-//! the queue show in the Threads panel (`threads.rs`).
+//! Merging (`Merging.ts`): the rule in Project settings, and the buttons on a change. The queue
+//! shows in the Threads panel (`threads.rs`).
 
 use rune::{El, Tx, col, el, row};
 
 use super::flat;
 use super::parts::{button, elevate, icon, label};
 use crate::app::State;
-use crate::generated::contract::{
-    MergeAllowed, MergeGrant, MergeMethod, Merges, QueuedMergeState, ThreadState, ThreadSummary,
-};
+use crate::generated::contract::{MergeAllowed, MergeMethod, Merges, QueuedMergeState, ThreadState, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::merging;
@@ -22,12 +20,6 @@ pub fn clock_of(at: f64) -> String {
     let time = stamp.to_zoned_datetime(zone.clone());
     let today = jiff::Timestamp::now().to_zoned_datetime(zone).date() == time.date();
     time.strftime(if today { "%-I:%M %p" } else { "%a %-I:%M %p" }).to_string()
-}
-
-pub fn grant_text(grant: &MergeGrant) -> String {
-    let by = grant.by.as_ref().map(|by| format!(", allowed by {}", by.name)).unwrap_or_default();
-    let all = if grant.all_paths { ". Also the files that always ask." } else { "" };
-    format!("Merges without asking until {}{by}{all}", clock_of(grant.until.0))
 }
 
 /// What a yes to an agent's request for a grant means (`grantAsked`). `None`: another tool.

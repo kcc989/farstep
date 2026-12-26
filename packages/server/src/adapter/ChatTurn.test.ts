@@ -100,6 +100,44 @@ it("gives a running turn each message once, and ends it after the last answer", 
   expect(lines.map((line) => eventsOfLine(line).length)).toEqual([0, 1]);
 }, 20_000);
 
+/** It works on a command for ever, and reads a message only when the command goes to the background. */
+const STUCK = `
+const say = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
+let asked = 0;
+let message = null;
+require("node:readline").createInterface({ input: process.stdin }).on("line", (raw) => {
+  const line = JSON.parse(raw);
+  if (line.type === "control_request") {
+    asked += 1;
+    say({ type: "control_response", response: { subtype: "success", request_id: line.request_id } });
+    // Claude Code knows a command only some seconds after its start.
+    if (asked === 2) {
+      say({ type: "command_lifecycle", state: "started", command_uuid: message });
+      setTimeout(() => say({ type: "result", result: line.request.subtype }), 3000);
+      setInterval(() => {}, 1000);
+    }
+    if (asked > 2) say({ type: "result", result: "asked again" });
+    return;
+  }
+  if (message === null) say({ type: "command_lifecycle", state: "started", command_uuid: line.uuid });
+  message = line.uuid;
+});
+`;
+
+it("asks for the background until the CLI reads the message, and not after it", async () => {
+  const stuck = join(dir, "stuck.cjs");
+
+  writeFileSync(stuck, STUCK);
+  run("t5", "first", "", process.execPath, stuck);
+  await sleep(200);
+  expect(run("--join", "t5", "m5", "hello", "0").status).toBe(0);
+
+  for (let tries = 0; tries < 100 && !existsSync(join(dir, "turn-t5.exit")); tries++)
+    await sleep(100);
+
+  expect(linesOf("t5").map((line) => JSON.parse(line).result)).toEqual(["background_tasks"]);
+}, 20_000);
+
 it("takes a prompt from stdin that is too long for an argument", async () => {
   const long = "x".repeat(200_000);
 

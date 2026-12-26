@@ -117,6 +117,12 @@ const HISTORY_TOOL = "search_history";
 
 const STOP_TOOL = "stop_thread";
 
+/**
+ * How the project chat ends a turn with no words. Claude Code asks a model that wrote nothing once
+ * more for an answer, so without it the owner got a "✓" where they asked for silence.
+ */
+export const QUIET_TOOL = "stay_quiet";
+
 /** A conversation that began before an update still knows these. */
 const OLD_NAMES = new Map([
   ["thread_start", "start_thread"],
@@ -146,6 +152,13 @@ const ANSWER_TOOL = {
 /** Tools that only the project chat has: it keeps the project's threads in order. */
 const CHAT_ONLY_TOOLS = [
   {
+    name: QUIET_TOOL,
+    description:
+      "End your turn with no word to the owner. Only for a message that Farstep sent, such as news of the threads, a reminder or an automation, when the owner asked not to hear of such a thing and nothing needs them. Write nothing before it. Never use it for a message of the owner.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: REMEMBER_TOOL,
     description:
       "Save one decision, rule or lasting fact to memory, at once. Every later turn of this chat and every thread can use it.",
@@ -155,7 +168,7 @@ const CHAT_ONLY_TOOLS = [
         text: {
           type: "string",
           description:
-            'One or two sentences that are clear without this chat: what was decided, and the reason that was given. Name things; write no "this" or "today".',
+            'One or two sentences that are clear without this chat: what was decided, and the reason that was given. Name things; write no "this" or "today". When it holds only at certain times, say which. When it has an end, start with that: "Until 2026-12-29: ..." or "Until 2026-12-29 17:00: ...".',
         },
         replaces: {
           type: "string",
@@ -593,6 +606,7 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   nameOf(ANSWER_TOOL.name),
   nameOf(REMEMBER_TOOL),
   nameOf(HISTORY_TOOL),
+  nameOf(QUIET_TOOL),
   ...GoalTools.TOOLS.map((tool) => nameOf(tool.name)),
 ];
 
@@ -1048,6 +1062,9 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
     const off = yield* deps.refusal(tool === FETCH_TOOL ? FETCH_TOOL.name : nameOf(tool.name));
 
     if (off !== null) return fail(off);
+
+    // The thread sees the call itself and shows nothing.
+    if (call.name === QUIET_TOOL) return ok("The owner sees nothing of this turn.");
 
     if (call.name === REMEMBER_TOOL) {
       const given = Schema.decodeUnknownOption(Remembered)(call.arguments ?? {});

@@ -244,8 +244,8 @@ the related notes, the last report and the checkpoint ([checkpoints.md](checkpoi
 conversation. A thread that is full when its next message comes starts a new session in the same way. The
 thread shows a line about it.
 
-Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity takes no
-message in the middle of a turn and does not say how full it is, so it compacts by itself. Reviewers and
+Compaction stays for an agent that does not follow the request: its limit is higher. Antigravity does not
+say how full it is, so it compacts by itself. Reviewers and
 chats without a project do not change.
 
 ### Code in the project chat
@@ -290,6 +290,24 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
   whatever caused it. The thread noted at the end of the turn that something still ran, so it then
   starts a turn that tells the agent (`cut:` ids). It does so 3 times in a row at most, and not when
   the agent reported its work as done: what still runs then is a server that nobody waits for.
+- The owner's message joins a turn that runs (`joinWaiting`), and Claude Code reads it between two
+  steps. A step can be a command of 20 minutes. So after 5 seconds `bin/chat-turn` asks the CLI to
+  move its commands to the background (the control request `background_tasks`, which is Ctrl+B in its
+  own screen), and again every 2 seconds until the message is read: the CLI knows a command only some
+  seconds after its start. The command goes on and its end comes to the agent as above. **Send now**
+  asks at once, and ends the turn only when the agent cannot take the message.
+- Mode A does the same (`adapter/PiCommands.ts`): the harness places a message when the tools of a step
+  have returned, so the call of the command returns early. The turn stays open after the answer, until
+  the command ends and the agent gets its result. The list of such commands is in storage and their exit
+  codes are files in the workspace, so a restart of the Durable Object loses nothing. A command of a
+  program (code mode) or of a subagent still holds a message up.
+- Antigravity's CLI has no input for a message in a turn: its `--input-format stream-json` keeps one
+  until the turn ends (tried with 1.6.4). So `bin/agy-mail` gives it as the CLI's `PreInvocation` hook,
+  before the next model call. The CLI itself lets a command go on in the background after 10 seconds at
+  most, and then rests until its end. No hook runs in that time, so the `Stop` hook does not answer
+  before a message comes or the command ends. The CLI holds back the lines of later steps meanwhile, so
+  `agy-mail` writes the agent's texts into the log from the CLI's transcript. If that file changes in a
+  later version, the texts come at the end of the command.
 - `bin/chat-turn` also says what runs in the background, with lines of its own in the log
   (`farstep_background`, `farstep_background_end`). The thread keeps it in `ThreadSummary.background`,
   and both apps show it over the message box. What came of such work is a second result of the call
@@ -319,6 +337,28 @@ that it needs installed (`lib/ReadyWorkspace.ts`). It then fetches what is new a
   read and the project chat do not use it.
 - The check `ready` ([test-deployments.md](test-deployments.md)) proves it on a real deployment. It runs
   only when it is named.
+
+## Type errors after an edit
+
+After an edit of a TypeScript file, the agent gets the type errors of that file with the result of the
+edit (`workspace/bin/type-errors`). Claude Code calls the script from a `PostToolUse` hook (`HOOKS` in
+`adapter/Cli.ts`), and Pi's `write` and `edit` run it after the change (`thenTypeErrors`). Antigravity
+does not have it yet.
+
+- It asks the language server of the project's own TypeScript: `tsc --lsp` in version 7, `tsserver`
+  before that. So it needs nothing in the image, and does nothing in a project with no TypeScript in
+  `node_modules`, or for a file that no `tsconfig.json` includes.
+- Claude Code has language server plugins of its own. They wait for errors that the server sends by
+  itself. The server of TypeScript 7 only answers when it is asked, so with version 2.1.358 they show
+  nothing, and Pi has no such part. When Claude Code asks too, a plugin can take the place of the hook.
+- The server runs only for the one check. On this repository it holds 0.8 to 1.5 GB (TypeScript 7) or
+  1.6 to 2 GB (5 and 6), and one full type check beside it takes 2.7 GB of the 4 GB.
+- It gives up after 5 seconds or when less than 500 MB is free, and does not start with less than
+  1.5 GB free. Then it says nothing, and leaves the file alone for ten minutes. A small project takes
+  0.1 s (7) or 0.7 s (5). This repository takes 1 to 5 s for most files with version 7; its largest
+  components take longer and get no answer.
+- It checks the changed file only. An error that the change causes in another file shows in the
+  project's own check.
 
 ## Runs and spend
 
@@ -638,7 +678,9 @@ the few lines worth keeping; usually there are none. Farstep checks the lines (p
 secrets, doubles) and commits them in the thread's name as `learn <path>`, each with its date
 and thread. The owner's rules (corrections, decisions, preferences) go in `MEMORY.md` itself, under
 "Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
-seldom opens another file for a rule. The thread shows a notice with
+seldom opens another file for a rule. A rule with an end starts with it ("Until 2026-12-29: ..."), and
+`withoutEnded` in `lib/Memory.ts` leaves it out of the prompts after that, by the owner's clock: a
+model that still saw such a rule followed it in 1 of 8 runs. The thread shows a notice with
 what was saved, and Activity can restore the version before. The model runs on the owner's own
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".

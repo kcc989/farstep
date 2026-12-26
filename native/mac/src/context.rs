@@ -550,10 +550,10 @@ pub fn upload(s: &mut State, paths: &[PathBuf], pinned: bool) {
 /// The + menu: upload files, upload a folder, or write a note.
 pub fn add_menu(_: &mut State, tx: &mut Tx) {
     let menu = PopupMenu::new()
-        .item(PopupItem::new("files", "Upload Files…"))
-        .item(PopupItem::new("folder", "Upload a Folder…"))
+        .item(PopupItem::new("files", "Upload files"))
+        .item(PopupItem::new("folder", "Upload a folder"))
         .separator()
-        .item(PopupItem::new("note", "New Note"));
+        .item(PopupItem::new("note", "New note"));
     tx.popup_menu(menu, "ctx-add", |s: &mut State, picked, tx| match picked {
         Some("files") => {
             let options = FileDialogOptions { title: "Add files".into(), ..Default::default() };

@@ -414,6 +414,19 @@ const usageOf = (usage: typeof NamedUsage.Type | undefined) =>
     costUsd: 0,
   });
 
+/** Marks an answer that `agy-mail` wrote into the log. The CLI's own lines of it come later. */
+const SAID = "farstep_said";
+
+/** The step of an answer's line, or null. */
+const answerStepOf = (raw: string) =>
+  Option.match(decodeNamedLine(raw), {
+    onNone: () => null,
+    onSome: ({ event, step_update: step }) =>
+      step?.step_type === "agent_response"
+        ? { said: event === SAID, id: `${step.conversation_id ?? ""}:${step.step_index ?? ""}` }
+        : null,
+  });
+
 const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArray<AgentEvent> => {
   const text = step.text_delta ?? "";
 
@@ -458,6 +471,10 @@ const eventsOfNamedLine = (raw: string): ReadonlyArray<AgentEvent> =>
         return [AgentEvent.cases.Session.make({ sessionId: conversation_id ?? "" })];
 
       if (event === "step_update" && step_update !== undefined) return eventsOfStep(step_update);
+
+      // `agy-mail` read it from the CLI's own file, before the CLI wrote its line.
+      if (event === SAID && step_update?.text_delta !== undefined)
+        return [AgentEvent.cases.Text.make({ text: step_update.text_delta })];
 
       if (event !== "result" || result === undefined) return [];
 
@@ -575,7 +592,13 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         } else if (block.type === "thinking" && block.thinking !== undefined) {
           if (parent !== null) continue;
 
-          events.push(AgentEvent.cases.Thinking.make({ text: block.thinking }));
+          // Claude Code asks for `display: "updates"`: a block with text is what the model writes
+          // to the person between two steps. Its reasoning comes as a block with no text.
+          events.push(
+            block.thinking.trim() === ""
+              ? AgentEvent.cases.Thinking.make({ text: "" })
+              : AgentEvent.cases.Text.make({ text: block.thinking, note: true }),
+          );
         } else if (block.type === "tool_use") {
           events.push(
             AgentEvent.cases.ToolCall.make({
@@ -680,6 +703,8 @@ export const turnReader = (joins: boolean) => {
   let counted = false;
   /** The calls with no result yet. */
   const open = new Set<string>();
+  /** The answers that came before the CLI's own lines of them. */
+  const said = new Set<string>();
 
   const whole = (): ReadonlyArray<AgentEvent> => {
     const text = pieces;
@@ -741,9 +766,23 @@ export const turnReader = (joins: boolean) => {
 
   return {
     read: (raw: string): ReadonlyArray<AgentEvent> => {
-      const events = eventsOfLine(raw);
+      const all = eventsOfLine(raw);
 
-      if (!joins) return events;
+      if (!joins) return all;
+
+      const answer = answerStepOf(raw);
+
+      if (answer?.said === true) {
+        said.add(answer.id);
+        joined = true;
+
+        return [...whole(), ...all];
+      }
+
+      const events =
+        answer !== null && said.has(answer.id)
+          ? all.filter((event) => !AgentEvent.guards.TextDelta(event))
+          : all;
 
       const ends = events.some(AgentEvent.guards.TurnEnded);
       const read = events.flatMap((event) => next(event, ends));
@@ -823,20 +862,33 @@ interface CliSpec {
 }
 
 /**
- * Ends the turn after the call that the agent makes last (workspace/bin/end-turn), in place of
- * one more model call with nothing left to say. An image from before the script goes on as before.
+ * Farstep's own hooks. A workspace from before a script goes on as before.
+ *
+ * `end-turn` ends the turn after the call that the agent makes last, in place of one more model
+ * call with nothing left to say. `type-errors` tells the agent the type errors of a file that it
+ * just changed.
  */
-const END_TURN = JSON.stringify({
+const HOOKS = JSON.stringify({
   hooks: {
     PostToolUse: [
       {
         matcher:
-          "mcp__project__(work_report|start_thread|message_thread|thread_start|thread_message)",
+          "mcp__project__(work_report|stay_quiet|start_thread|message_thread|thread_start|thread_message)",
         hooks: [
           {
             type: "command",
             command: "[ ! -x /opt/farstep/bin/end-turn ] || /opt/farstep/bin/end-turn",
             timeout: 5,
+          },
+        ],
+      },
+      {
+        matcher: "Edit|Write|MultiEdit",
+        hooks: [
+          {
+            type: "command",
+            command: "[ ! -x /opt/farstep/bin/type-errors ] || /opt/farstep/bin/type-errors --hook",
+            timeout: 15,
           },
         ],
       },
@@ -856,7 +908,7 @@ const claudeFlags = ({
   kind,
   runs,
 }: Omit<CommandInput, "prompt" | "sessionId" | "at">) => [
-  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", END_TURN]),
+  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", HOOKS]),
   "--output-format",
   "stream-json",
   "--verbose",
@@ -867,6 +919,9 @@ const claudeFlags = ({
   ...claudeArgs(controls, servers, kind),
   "--append-system-prompt",
   systemPrompt,
+  // Not in its help. Without it a subagent, also one that the project defines, gets none of our rules.
+  "--append-subagent-system-prompt",
+  Prompt.SUBAGENT_RULES,
   "--mcp-config",
   "/var/farstep/mcp.json",
 ];
@@ -914,6 +969,8 @@ const claude: CliSpec = {
           IS_SANDBOX: "1",
           // Farstep's memory is the agent's memory; the CLI's own would be lost with the container.
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          // The newest models get no task list by default, and then the owner sees no progress.
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
         })
       : Effect.fail(new AdapterError({ message: "wrong grant for Claude", retryable: false })),
 };
@@ -926,6 +983,14 @@ export const AGY_MCP_FILE = "/var/farstep/agy-mcp.json";
  * 2026-12), and the path that its older versions used. A missing file is not an error.
  */
 const AGY_MCP_INSTALL = `{ [ ! -f ${AGY_MCP_FILE} ] || for dir in /root/.gemini/config /root/.gemini/antigravity; do mkdir -p "$dir" && cp ${AGY_MCP_FILE} "$dir/mcp_config.json"; done; }`;
+
+/**
+ * Rules for each agent of the CLI, also for its subagents, which see no message of ours. Without
+ * the `trigger` the CLI skips the file (1.6.4).
+ */
+const AGY_RULES = `---\ntrigger: always_on\n---\n${Prompt.SUBAGENT_RULES}`;
+
+const AGY_RULES_INSTALL = `mkdir -p /root/.gemini/config/rules && printf '%s\\n' ${quote(AGY_RULES)} > /root/.gemini/config/rules/farstep.md`;
 
 /** See `CliSpec.find`. The CLI has a file `conversations/<id>.db` (1.6.4). */
 export const findAgyTalk = (sessionId: string, _at: string | null, root = "/root/.gemini") =>
@@ -958,7 +1023,7 @@ const antigravity: CliSpec = {
       ? host
           .sh(
             // The servers go in after the sign-in files, which may hold a config of their own.
-            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL} && ${AgyHook.INSTALL}`,
+            `mkdir -p /root && printf %s ${quote(grant.tarBase64)} | base64 -d | tar -C /root -xzf - && ${AGY_MCP_INSTALL} && ${AgyHook.INSTALL} && ${AGY_RULES_INSTALL}`,
           )
           .pipe(Effect.as({}))
       : Effect.fail(new AdapterError({ message: "wrong grant for Antigravity", retryable: false })),
@@ -1273,7 +1338,7 @@ const cliAdapter =
         );
 
         /**
-         * Only a turn on the open process takes a message. A container from an older image
+         * Claude Code takes a message only in a turn on its open process. A container from an older image
          * answers with its usage and an error, and the message then waits for a turn of its own.
          */
         const join = (input: TurnInput) =>
@@ -1284,7 +1349,9 @@ const cliAdapter =
             const prompt = `${input.text}${attachmentNote(files)}`;
 
             const given = yield* host.sh(
-              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}`,
+              spec.chat === null
+                ? AgyHook.joinCommand(turnId, input.requestId, prompt)
+                : `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}${input.patience === undefined ? "" : ` ${input.patience}`}`,
             );
 
             return given.exitCode === 0;
@@ -1334,6 +1401,7 @@ const cliAdapter =
               yield* launch(began ? { ...input, text: textAfterRestart(input, talk) } : input);
             }),
           stream,
+          join,
           // `stop-turn` ends the CLI and what it started, and marks the turn as over. A
           // container from an older image has only the wrapper to end.
           stop: Effect.suspend(() =>
@@ -1346,7 +1414,7 @@ const cliAdapter =
           answer: Effect.sync(() => lastText),
         };
 
-        return spec.chat === null ? session : { ...session, join };
+        return session;
       }),
   });
 

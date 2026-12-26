@@ -1,0 +1,299 @@
+#!/usr/bin/env node
+// Tells an agent the type errors of a TypeScript file that it just changed.
+// Usage: type-errors <file>    prints them, or nothing
+//        type-errors --hook    the same as a PostToolUse hook of Claude Code
+//
+// It asks the language server of the project's own TypeScript, so its answer is that of the
+// project's build. TypeScript 7 has one inside `tsc`, and older versions have `tsserver`.
+// Claude Code's own language server plugins are not used: they wait for errors that the server
+// sends by itself, and TypeScript 7 only answers when it is asked.
+//
+// The server runs only for the one check. One that stays open answers sooner, but holds 1 to 2 GB
+// on a large project, and with a build beside it the workspace (4 GB) has no memory left.
+//
+// An edit must never fail or hang because of this: with no TypeScript, no tsconfig, little memory
+// or no answer in time it says nothing. A file that was too much is then left alone for ten minutes,
+// and after three in a row its project is.
+"use strict";
+
+const { spawn } = require("node:child_process");
+const crypto = require("node:crypto");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const DIR = process.env.FARSTEP_TYPES_DIR || "/tmp/farstep-types";
+const LIMIT_MS = 5000;
+const REST_MS = 10 * 60 * 1000;
+const TRIES = 3;
+const MB = 1024 * 1024;
+// Free memory to begin with, and the least that the work beside it keeps.
+const START_FREE = 1500 * MB;
+const LEAST_FREE = 500 * MB;
+const SHOWN = 10;
+const deadline = Date.now() + LIMIT_MS;
+
+const read = (file) => {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch {
+    return "";
+  }
+};
+const parse = (text) => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** What Linux can give without swapping. No answer counts as enough. */
+const freeMemory = () => {
+  const found = /^MemAvailable:\s+(\d+) kB/m.exec(read("/proc/meminfo"));
+  return found === null ? Infinity : Number(found[1]) * 1024;
+};
+
+/** Where something about a file is written down until the next check. */
+const note = (kind, file) =>
+  path.join(DIR, `${kind}-${crypto.createHash("sha256").update(file).digest("hex").slice(0, 32)}`);
+
+/** How many checks in a row had no answer, not long ago. */
+const failsIn = (name) => {
+  const at = fs.statSync(name, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  return Date.now() - at < REST_MS ? Number(read(name)) : 0;
+};
+
+/** The nearest folder at or above `from` that has `name`. */
+const above = (from, name) => {
+  for (let dir = from; ; dir = path.dirname(dir)) {
+    if (fs.existsSync(path.join(dir, name))) return dir;
+    if (dir === path.dirname(dir)) return null;
+  }
+};
+
+/** One server process, and the messages it sends. Both protocols are JSON on stdin and stdout. */
+const start = (args, cwd, onMessage) => {
+  const { PATH, HOME, LANG } = process.env;
+  // Not the agent's own variables: they can hold a sign-in, and the project's code needs none.
+  // The memory limit makes TypeScript 7 (Go) collect sooner.
+  const env = { PATH, HOME, LANG, GOMEMLIMIT: "1GiB", NODE_COMPILE_CACHE: path.join(DIR, "cache") };
+  const child = spawn(process.execPath, args, {
+    cwd,
+    env,
+    detached: true,
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  // When memory runs out all the same, Linux ends this one first and not the agent or its work.
+  try {
+    fs.writeFileSync(`/proc/${child.pid}/oom_score_adj`, "1000");
+  } catch {}
+  child.stdin.on("error", () => {});
+  let rest = Buffer.alloc(0);
+  child.stdout.on("data", (chunk) => {
+    rest = Buffer.concat([rest, chunk]);
+    for (;;) {
+      const head = rest.indexOf("\r\n\r\n");
+      if (head < 0) return;
+      const size = Number(/Content-Length: (\d+)/i.exec(rest.subarray(0, head).toString())?.[1]);
+      const end = head + 4 + size;
+      if (!(rest.length >= end)) return;
+      const message = parse(rest.subarray(head + 4, end).toString());
+      rest = rest.subarray(end);
+      if (message !== null) onMessage(message);
+    }
+  });
+  return child;
+};
+
+/** TypeScript 7: the Language Server Protocol. */
+const withLsp = async (typescript, file, run) => {
+  const waiting = new Map();
+  let last = 0;
+  const child = run([path.join(typescript, "bin/tsc"), "--lsp", "--stdio"], (message) => {
+    if (message.method === undefined) return waiting.get(message.id)?.(message.result);
+    if (message.id === undefined) return;
+    // The server asks for settings; it has its defaults.
+    const items = message.params?.items;
+    send({ id: message.id, result: Array.isArray(items) ? items.map(() => null) : null });
+  });
+  const send = (message) => {
+    const body = JSON.stringify({ jsonrpc: "2.0", ...message });
+    child.stdin.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+  };
+  const ask = (method, params) =>
+    new Promise((resolve) => {
+      waiting.set(++last, resolve);
+      send({ id: last, method, params });
+    });
+
+  const { pathToFileURL } = require("node:url");
+  const uri = pathToFileURL(file).href;
+  const rootUri = pathToFileURL(path.dirname(file)).href;
+  const capabilities = { textDocument: { diagnostic: {} } };
+  await ask("initialize", { processId: process.pid, rootUri, capabilities });
+  send({ method: "initialized", params: {} });
+  const languageId = file.endsWith("x") ? "typescriptreact" : "typescript";
+  const textDocument = { uri, languageId, version: 1, text: read(file) };
+  send({ method: "textDocument/didOpen", params: { textDocument } });
+
+  const project = await ask("custom/projectInfo", { textDocument: { uri } });
+  if (!isProject(project?.configFilePath)) return [];
+  const found = await ask("textDocument/diagnostic", { textDocument: { uri } });
+  return (found?.items ?? [])
+    .filter((item) => item.severity === 1)
+    .map((item) => ({
+      line: item.range.start.line + 1,
+      column: item.range.start.character + 1,
+      code: item.code,
+      text: item.message,
+    }));
+};
+
+/** TypeScript 6 and older: the protocol of `tsserver`, one request a line. */
+const withTsserver = (typescript, file, run) =>
+  new Promise((resolve) => {
+    const errors = [];
+    let last = 0;
+    const args = ["--max-old-space-size=1536", path.join(typescript, "lib/tsserver.js")];
+    const child = run([...args, "--disableAutomaticTypingAcquisition"], (message) => {
+      if (message.type === "response" && message.command === "projectInfo") {
+        if (!isProject(message.body?.configFileName)) return resolve([]);
+        send("geterr", { files: [file], delay: 0 });
+      }
+      if (message.event === "syntaxDiag" || message.event === "semanticDiag")
+        for (const item of message.body.diagnostics)
+          if (item.category === "error")
+            errors.push({
+              line: item.start.line,
+              column: item.start.offset,
+              code: item.code,
+              text: item.text,
+            });
+      if (message.event === "requestCompleted") resolve(errors);
+    });
+    const send = (command, args) =>
+      child.stdin.write(`${JSON.stringify({ seq: ++last, type: "request", command, arguments: args })}\n`);
+    send("open", { file });
+    send("projectInfo", { file, needFileNameList: false });
+  });
+
+/** A file that no tsconfig includes is checked with other rules than the project's: say nothing. */
+const isProject = (config) => typeof config === "string" && /\.json$/.test(config);
+
+/** One check at a time in a workspace: subagents edit side by side, and each server needs memory. */
+const lock = async () => {
+  const file = path.join(DIR, "lock");
+  while (Date.now() < deadline) {
+    try {
+      fs.writeFileSync(file, `${process.pid}`, { flag: "wx" });
+      process.on("exit", () => fs.rmSync(file, { force: true }));
+      return true;
+    } catch {}
+    // Its owner can be killed with no time to clean up. It never has the lock for longer than this.
+    const age = Date.now() - (fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? Date.now());
+    if (age > LIMIT_MS * 1.5) fs.rmSync(file, { force: true });
+    await sleep(50);
+  }
+  return false;
+};
+
+/** The errors of a file, or null when there was no answer. */
+const check = async (typescript, file) => {
+  const major = Number.parseInt(parse(read(path.join(typescript, "package.json")))?.version, 10);
+  if (!(major >= 4)) return [];
+
+  let child = null;
+  const end = () => {
+    try {
+      process.kill(-child.pid, "SIGKILL");
+    } catch {}
+  };
+  // The agent can be stopped in the middle of an edit.
+  for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) process.on(signal, () => process.exit(0));
+  process.on("exit", end);
+
+  const over = new Promise((resolve) => {
+    const look = setInterval(() => {
+      if (Date.now() < deadline && freeMemory() > LEAST_FREE) return;
+      clearInterval(look);
+      resolve(null);
+    }, 100);
+  });
+  const ended = new Promise((resolve) => {
+    const run = (args, onMessage) => {
+      child = start(args, path.dirname(file), onMessage);
+      child.on("error", () => resolve(null));
+      child.on("exit", () => resolve(null));
+      return child;
+    };
+    void (major >= 7 ? withLsp : withTsserver)(typescript, file, run).then(resolve, () => resolve(null));
+  });
+  const errors = await Promise.race([ended, over]);
+  end();
+  return errors;
+};
+
+const say = (file, errors) => {
+  // A file can have errors from before, such as generated code that is not there. Tell each one once.
+  const told = note("told", file);
+  const keyOf = (error) => `${error.code} ${error.text}`;
+  const before = new Set(parse(read(told)) ?? []);
+  fs.writeFileSync(told, JSON.stringify(errors.map(keyOf)));
+
+  const news = errors.filter((error) => !before.has(keyOf(error)));
+  const known = errors.length - news.length;
+  const count = (number) => (number === 1 ? "1 error" : `${number} errors`);
+  if (errors.length === 0) return "";
+  if (news.length === 0) return `TypeScript still finds in ${file}: ${count(known)} that you were told of.`;
+  return [
+    `TypeScript finds ${count(news.length)} in ${file}${known > 0 ? `, and ${known} that you were told of` : ""}:`,
+    ...news.slice(0, SHOWN).map(({ line, column, code, text }) => {
+      const short = text.length > 400 ? `${text.slice(0, 400)}...` : text;
+      return `${line}:${column} TS${code} ${short}`;
+    }),
+    ...(news.length > SHOWN ? [`and ${news.length - SHOWN} more`] : []),
+    "Correct what your change caused. An error that your next edit corrects needs nothing more. Other files were not checked.",
+  ].join("\n");
+};
+
+/** What to tell the agent about the file, or "". */
+const typeErrors = async (given) => {
+  if (!/\.[cm]?tsx?$/.test(given) || !fs.existsSync(given)) return "";
+  const file = fs.realpathSync(given);
+  const dir = path.dirname(file);
+  if (file.split(path.sep).includes("node_modules")) return "";
+  const home = above(dir, "node_modules/typescript/package.json");
+  const config = above(dir, "tsconfig.json");
+  if (home === null || config === null || freeMemory() < START_FREE) return "";
+
+  fs.mkdirSync(DIR, { recursive: true });
+  const [fileFails, projectFails] = [note("fails", file), note("fails", config)];
+  if (failsIn(fileFails) > 0 || failsIn(projectFails) >= TRIES || !(await lock())) return "";
+
+  const errors = await check(fs.realpathSync(path.join(home, "node_modules/typescript")), file);
+  if (errors === null) {
+    for (const name of [fileFails, projectFails]) fs.writeFileSync(name, `${failsIn(name) + 1}`);
+    return "";
+  }
+  fs.rmSync(projectFails, { force: true });
+  return say(file, errors);
+};
+
+const main = async () => {
+  if (process.argv[2] !== "--hook") {
+    const text = await typeErrors(process.argv[2] ?? "");
+    if (text !== "") console.log(text);
+    return;
+  }
+  const { tool_input: input, cwd } = parse(fs.readFileSync(0, "utf8")) ?? {};
+  if (typeof input?.file_path !== "string") return;
+  const text = await typeErrors(path.resolve(cwd ?? ".", input.file_path));
+  const hookSpecificOutput = { hookEventName: "PostToolUse", additionalContext: text };
+  if (text !== "") console.log(JSON.stringify({ hookSpecificOutput }));
+};
+
+main().then(
+  () => process.exit(0),
+  () => process.exit(0),
+);
