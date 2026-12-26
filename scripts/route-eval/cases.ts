@@ -204,10 +204,14 @@ export interface Habit {
   /** Whether it must ask the owner something, on a card or in its text. Omitted: both are fine. */
   readonly asks?: boolean;
   readonly maxWords?: number;
+  /** Each must be in what it saves with `remember`. */
+  readonly saves?: ReadonlyArray<RegExp>;
 }
 
 interface Common {
   readonly id: string;
+  /** When the message came, for a rule that holds at some times only. The owner is in `ZONE`. */
+  readonly at?: string;
   /** Earlier turns of the same thread, oldest first. */
   readonly history?: ReadonlyArray<Turn>;
   /** Accepted route sets. A run passes when its routes equal any one of them (order ignored). */

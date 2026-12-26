@@ -197,8 +197,12 @@ The results below are from `farstep-route` blocks, which tools replaced on 2026-
 
 `ROUTE_EVAL_THREADS=493` adds old resolved threads, some with almost the same name, and three cases about
 one of the oldest. `--resolved-listed 99999` lists each with its report, as before `threadList` cut the
-list. Now the prompt has the open threads and the 10 newest resolved ones, and the agent searches for the
-others with `thread_list`. 9 cases, 3 runs each. Each case was right in each run, in both settings.
+list. Now the project chat's prompt has the open threads and the 10 newest resolved ones, and the agent
+searches for the others with `thread_list`. 9 cases, 3 runs each. Each case was right in each run, in both
+settings.
+
+Since 2026-12-25 a worker's prompt lists only the open threads, with no reports (`openThreads`), here as on
+the server. No results on this page are from after that change.
 
 | Threads | List in the prompt | List, characters | Read in a run | Cost of 27 runs | Median time |
 | ------- | ------------------ | ---------------- | ------------- | --------------- | ----------- |

@@ -284,6 +284,10 @@ const habitsOf = (testCase: Case, { calls, first, handoffs, report, shown }: Out
 
   const given = handoffs.map(({ note }) => note).join("\n");
 
+  const saved = calls
+    .flatMap(({ args, name }) => (name === "remember" ? [JSON.stringify(args)] : []))
+    .join("\n");
+
   const called = (name: string) => {
     const [tool, argument] = name.split(".");
 
@@ -305,6 +309,7 @@ const habitsOf = (testCase: Case, { calls, first, handoffs, report, shown }: Out
     ...hasNot(shown, "says", habit.avoids),
     ...has(given, "gives no", habit.gives),
     ...hasNot(given, "gives", habit.givesNot),
+    ...has(saved, "does not save", habit.saves),
     ...(habit.uses ?? []).flatMap((names) =>
       names.some(called) ? [] : [`does not call ${names.join(" or ")}`],
     ),

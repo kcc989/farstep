@@ -168,7 +168,7 @@ const CHAT_ONLY_TOOLS = [
         text: {
           type: "string",
           description:
-            'One or two sentences that are clear without this chat: what was decided, and the reason that was given. Name things; write no "this" or "today".',
+            'One or two sentences that are clear without this chat: what was decided, and the reason that was given. Name things; write no "this" or "today". When it holds only at certain times, say which. When it has an end, start with that: "Until 2026-12-29: ..." or "Until 2026-12-29 17:00: ...".',
         },
         replaces: {
           type: "string",

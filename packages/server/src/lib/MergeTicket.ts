@@ -12,7 +12,7 @@ import { type After, MergeResult, Ticket } from "./MergeQueue.ts";
  * with its base, wait for the checks of exactly that commit, ask the project once more, merge
  * that commit, and say how it ended. The ticket stays until the project knows the end.
  *
- * A `direct` ticket, which a person said yes to, merges as soon as the checks of its commit
+ * A `direct` ticket, which a yes or a grant of a person allowed, merges as soon as the checks of its commit
  * passed. It gets newer work of the base only when it does not merge without: each update
  * runs all checks again, and in a busy repository the base moves on before they end.
  */

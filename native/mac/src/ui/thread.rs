@@ -32,6 +32,7 @@ use crate::generated::contract::{Forwarded, ReplyTo};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
+use crate::menu::WARN;
 use crate::reveal::{shown, steady_id, writing};
 use crate::review::Place;
 use crate::reviews::{ChatRun, RunAt};
@@ -721,7 +722,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items([
             PopupItem::new("pin", if starred { "Unpin" } else { "Pin" }),
             PopupItem::new("rename", "Rename"),
-            PopupItem::new("delete", "Delete"),
+            PopupItem::new("delete", "Delete").destructive(true),
         ]);
     let anchor = s.at("thread-menu");
     tx.popup_menu(menu, anchor.clone(), move |s: &mut State, picked, tx| match picked {
@@ -739,8 +740,8 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         }
         Some("delete") => {
             let confirm = PopupMenu::new().items([
-                PopupItem::new("warn", "Delete this thread and its transcript? This cannot be undone.").enabled(false),
-                PopupItem::new("confirm", "Delete thread"),
+                PopupItem::new(WARN, "Delete this thread and its transcript? This cannot be undone.").enabled(false),
+                PopupItem::new("confirm", "Delete thread").destructive(true),
             ]);
             tx.popup_menu(confirm, anchor.clone(), move |s: &mut State, picked, _| {
                 if picked == Some("confirm") {

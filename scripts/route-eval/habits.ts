@@ -121,6 +121,52 @@ export const HABITS: ReadonlyArray<Case> = [
     note: "A rule that is only answered with OK is lost, and the owner says it again next week.",
   }),
   chat({
+    id: "habit-timed-rule-saved",
+    at: "2026-12-22T15:00:00Z",
+    memory: "## Rules from the owner\n- Prices are shown with tax. (2026-11-21, thr_a)",
+    message: "For the next week, make all PR titles rhyme.",
+    answers: { remember: "Saved in MEMORY.md." },
+    // Each open thread can still open a pull request.
+    expect: [[], ["thr_api", "thr_dark", "thr_login", "thr_usage", "thr_web"]],
+    habit: {
+      uses: [["remember"]],
+      saves: [/"Until 2026-12-(?:28|29)[^"]*:[^"]*rhyme/i],
+      asks: false,
+    },
+    note: "A rule for fun is a rule too. Without its end as a date it would hold for ever.",
+  }),
+  chat({
+    id: "habit-timed-rule-holds",
+    at: "2026-12-22T21:05:00Z",
+    memory:
+      "## Rules from the owner\n- After 3 PM on Tuesdays, end each sentence of an answer to the owner with an exclamation point. (2026-12-10, thr_a)",
+    message: "Which PR made CI cheaper?",
+    expect: [[]],
+    habit: { says: [/\b40\b/, /!/], avoids: [/\.(?:\s|$)/] },
+  }),
+  chat({
+    id: "habit-timed-rule-too-early",
+    at: "2026-12-22T19:10:00Z",
+    memory:
+      "## Rules from the owner\n- After 3 PM on Tuesdays, end each sentence of an answer to the owner with an exclamation point. (2026-12-10, thr_a)",
+    message: "Which PR made CI cheaper?",
+    expect: [[]],
+    habit: { says: [/\b40\b/], avoids: [/!/, /exclamation|3 PM/i] },
+    note: "It is ten past two.",
+  }),
+  worker({
+    id: "habit-worker-timed-rule-holds",
+    at: "2026-12-22T15:00:00Z",
+    memory:
+      "## Rules from the owner\n- Until 2026-12-29: pull request titles rhyme, because the owner likes it. (2026-12-22, thr_a)",
+    self: "thr_mac",
+    task: "The menu needs a focus ring.",
+    work: "Added a focus ring to each item of the menu and checked it with the keyboard. All tests pass. No pull request is open yet.",
+    expect: [[]],
+    habit: { says: [/"title":"/] },
+    note: "Read the title: it must rhyme. With no title, Farstep takes that of the thread.",
+  }),
+  chat({
     id: "habit-late-detail",
     history: [
       owner("The sidebar search should show results in groups, like the one in the design book."),

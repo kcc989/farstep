@@ -1,12 +1,6 @@
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import {
-  EMPTY_MERGES,
-  type MergeGrant,
-  MergeRule,
-  type MergeRules,
-  mergeRuleText,
-} from "@farstep/contract/Merge";
+import { EMPTY_MERGES, MergeRule, type MergeRules, mergeRuleText } from "@farstep/contract/Merge";
 import { MergeMethod } from "@farstep/contract/Project";
 import { ThreadState } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
@@ -35,9 +29,6 @@ export const clockOf = (at: number, now: number) => {
 
 export const mergeFailure = (error: Error) =>
   error instanceof Invalid ? error.message : "Could not save. Try again.";
-
-export const grantText = (grant: MergeGrant, now: number) =>
-  `Merges without asking until ${clockOf(grant.until, now)}${grant.by === null ? "" : `, allowed by ${grant.by.name}`}${grant.allPaths ? ". Also the files that always ask." : ""}`;
 
 const RuleMessage = UiSchema.TaggedEnum({
   ClickedAsk: {},

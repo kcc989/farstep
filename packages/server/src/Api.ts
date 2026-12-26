@@ -2474,6 +2474,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
           changedSince: (id, repository) => project.mergeChanged(ThreadId.make(id), repository),
+          reopenForMerge: (id) => project.reopenForMerge(ThreadId.make(id)),
           asked: (thread, repository, input, since) =>
             Effect.gen(function* () {
               if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
@@ -6619,13 +6620,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           GetPreferences: () => owner().preferences(),
 
-          ListPlanUsage: ({ refresh }) =>
+          ListPlanUsage: ({ refresh, glance }) =>
             Effect.gen(function* () {
               const ids = yield* owner().credentialIds();
 
               const usage = yield* Effect.forEach(
                 ids,
-                (id) => credentials.getByName(id).planUsage(refresh),
+                (id) => credentials.getByName(id).planUsage(refresh, glance ?? false),
                 { concurrency: 8 },
               );
 

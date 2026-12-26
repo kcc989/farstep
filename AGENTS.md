@@ -49,6 +49,8 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
   Farstep (`changelog/README.md`). For other changes, write `Changelog: none` in a commit message. CI checks it.
 - A new part of a thread gets a tab in the thread's bar (`threadTabs` in `ThreadPage.ts`, `tabs` in
   `ui/thread.rs`), not a link of its own. The bar and the panel stay the same on every tab.
+- Never use a menu, select, popover or dialog of the browser or the system. Use Farstep's own
+  (`Dropdown.ts`, `select.rs`, `menu.rs`; "Menus and windows" in `DESIGN.md`). The stack check fails on one.
 - A change of the contract must still read what older versions stored: new fields are optional.
 - The Mac app and a deployment update at different times, in either order. `bun scripts/contract-check.ts`
   finds a change of the contract that breaks one of them (`docs/versions.md`).

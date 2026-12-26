@@ -5149,7 +5149,8 @@ export const ThreadPageNoDeps = Html.component({
     AddedFiles: ($, { files }) =>
       files.length === 0
         ? $.evolve({ dragging: false })
-        : $.evolve({ dragging: false }).run(
+        : // The files show in the message box, which the tab Pull request does not have.
+          $.evolve({ dragging: false, pulls: false }).run(
             StageFiles.make({ files, already: $.model.files.length }).pipe(
               Command.map((result) => ThreadPageMessage.StagedFiles(result)),
             ),
@@ -5710,18 +5711,31 @@ export const ThreadPageNoDeps = Html.component({
         const details =
           model.artifact !== null || model.review || model.browser ? false : model.details;
 
-        // A file dropped anywhere on the chat goes to its message box, which says so (`dropHint`).
-        const column = h.div.class("thread-main");
+        const section = readOnly
+          ? h.section
+          : h.section.onMount(
+              FilesNear().pipe(Mount.map((here) => ThreadPageMessage.DraggedFiles({ here }))),
+            );
 
-        const main = readOnly
-          ? column
-          : column
+        // Under a sheet the message box takes no files.
+        const takesFiles =
+          !readOnly &&
+          model.aside === null &&
+          !model.share &&
+          !model.change &&
+          model.signIn === null;
+
+        // A file dropped anywhere on the thread, also on its bar, goes to the message box, and the
+        // thread says so (`dropHint`).
+        const thread = takesFiles
+          ? section
               .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
               .on("dragenter", ThreadPageMessage.DraggedOver({ over: true }))
               .on("dragleave", ThreadPageMessage.DraggedOver({ over: false }))
-              .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }));
+              .on("drop", ({ files }) => ThreadPageMessage.AddedFiles({ files }))
+          : section;
 
-        return h.section
+        return thread
           .class(
             "thread",
             panelShown && model.panelFull && "panel-full",
@@ -5730,6 +5744,7 @@ export const ThreadPageNoDeps = Html.component({
           )
           .attr("data-thread", h.props.threadId)
           .children(
+            takesFiles ? dropHint(h, model) : null,
             summary === null
               ? null
               : header(
@@ -5782,7 +5797,7 @@ export const ThreadPageNoDeps = Html.component({
               .children(
                 pulls && summary !== null
                   ? pullsPage(h, original ?? summary, checks, reviews, place, now)
-                  : main.children(
+                  : h.div.class("thread-main").children(
                       readOnly
                         ? runBar(h, {
                             runs,
@@ -5986,172 +6001,164 @@ export const ThreadPageNoDeps = Html.component({
                                       ),
                               )
                             : h.div.class("composer-floor").children(
-                                h.div
-                                  .class("composer")
-                                  .onMount(
-                                    FilesNear().pipe(
-                                      Mount.map((here) => ThreadPageMessage.DraggedFiles({ here })),
-                                    ),
-                                  )
-                                  .children(
-                                    model.prompt === null ? null : promptForm(h, model.prompt),
-                                    rows.length === 0
-                                      ? null
-                                      : slashMenu(h, rows, active, (item) =>
-                                          ThreadPageMessage.PickedSlash({ item }),
-                                        ),
-                                    model.answering === null
-                                      ? null
-                                      : answeringCard(h, model.answering),
-                                    stagedFiles(h, h.props.projectId, model.files, (file) =>
-                                      ThreadPageMessage.RemovedFile({ file }),
-                                    ),
-                                    h.div.class("composer-row").children(
-                                      PlusMenu(h, {
-                                        key: `plus-${h.props.threadId}`,
-                                        props: {
-                                          projectId: h.props.projectId,
-                                          threadId: h.props.threadId,
-                                          shell: summary?.kind === "worker",
-                                        },
-                                        onEmit: {
-                                          Files: ({ files }) =>
-                                            ThreadPageMessage.AddedFiles({ files }),
-                                          Started: ({ text }) =>
-                                            ThreadPageMessage.StartedToken({ text }),
-                                        },
-                                      }),
-                                      h.textarea
-                                        .class("composer-input")
-                                        .onMount(ComposerFocus())
-                                        .attr("rows", "1")
-                                        .attr(
-                                          "placeholder",
-                                          suggestion ??
-                                            (orchestrator
-                                              ? project?.sharing?.replies === "mention"
-                                                ? `Message ${projectName}, or @Farstep for an answer`
-                                                : `Message ${projectName}`
-                                              : conversation
-                                                ? "Reply"
-                                                : "Reply to this thread"),
-                                        )
-                                        .attr(
-                                          "aria-label",
-                                          orchestrator
-                                            ? `Message ${projectName}`
-                                            : "Reply to this thread",
-                                        )
-                                        .value(model.draft)
-                                        .on("input", ({ value: text }) =>
-                                          ThreadPageMessage.TypedDraft({ text, at: Date.now() }),
-                                        )
-                                        .on("focus", () =>
-                                          ThreadPageMessage.FocusedComposer({ at: Date.now() }),
-                                        )
-                                        .on(
-                                          "paste",
-                                          ({ files }) =>
-                                            files.length > 0
-                                              ? ThreadPageMessage.AddedFiles({ files })
-                                              : undefined,
-                                          { preventDefault: true },
-                                        )
-                                        .on(
-                                          "keydown",
-                                          ({ key, shift, composing }) => {
-                                            const row = rows[active];
-
-                                            if (row !== undefined && !composing) {
-                                              if (key === "ArrowDown")
-                                                return ThreadPageMessage.MovedSlash({ delta: 1 });
-
-                                              if (key === "ArrowUp")
-                                                return ThreadPageMessage.MovedSlash({ delta: -1 });
-
-                                              if (key === "Escape")
-                                                return ThreadPageMessage.ClosedSlash();
-
-                                              if ((key === "Enter" && !shift) || key === "Tab")
-                                                return ThreadPageMessage.PickedSlash({
-                                                  item: row.item,
-                                                });
-                                            }
-
-                                            if (key === "Escape" && !composing) {
-                                              if (model.menu !== null)
-                                                return ThreadPageMessage.ClosedMenu();
-
-                                              if (summary?.state === "Working")
-                                                return ThreadPageMessage.ClickedStop();
-                                            }
-
-                                            if (
-                                              key === "Tab" &&
-                                              !shift &&
-                                              empty &&
-                                              suggestion !== null
-                                            )
-                                              return ThreadPageMessage.ChangedDraft({
-                                                text: suggestion,
-                                              });
-
-                                            if (key === "ArrowUp" && empty && !composing)
-                                              return ThreadPageMessage.RecalledLast();
-
-                                            return key === "Enter" && !shift && !composing
-                                              ? ThreadPageMessage.SubmittedDraft()
-                                              : undefined;
-                                          },
-                                          { preventDefault: true },
-                                        ),
-                                      suggestion !== null && empty
-                                        ? h.button
-                                            .key("suggested")
-                                            .class("composer-tab")
-                                            .attr("type", "button")
-                                            .attr("tabindex", "-1")
-                                            .attr("aria-label", `Use the suggestion: ${suggestion}`)
-                                            .on(
-                                              "click",
-                                              ThreadPageMessage.StartedToken({ text: suggestion }),
-                                            )
-                                            .children("Tab")
-                                        : null,
-                                      hasVoiceInput(hearsWith(credentials))
-                                        ? VoiceInput(h, {
-                                            key: "voice-input",
-                                            props: { cloud: hearsWith(credentials) },
-                                            onEmit: {
-                                              Heard: ({ text }) =>
-                                                ThreadPageMessage.Dictated({ text, error: null }),
-                                              Failed: ({ reason }) =>
-                                                ThreadPageMessage.Dictated({
-                                                  text: "",
-                                                  error: reason,
-                                                }),
-                                            },
-                                          })
-                                        : null,
-                                      summary?.state === "Working" && empty
-                                        ? h.button
-                                            .key("stop")
-                                            .class("send-button stop-button")
-                                            .attr("type", "button")
-                                            .attr("aria-label", "Stop")
-                                            .attr("title", "Stop (Esc)")
-                                            .on("click", ThreadPageMessage.ClickedStop())
-                                            .children(h.span.class("stop-square"))
-                                        : h.button
-                                            .key("send")
-                                            .class("send-button")
-                                            .attr("type", "submit")
-                                            .attr("aria-label", "Send")
-                                            .disabled(empty)
-                                            .children(icon(h, "arrowUp", 16, 2.4)),
-                                    ),
-                                    dropHint(h, model),
+                                h.div.class("composer").children(
+                                  model.prompt === null ? null : promptForm(h, model.prompt),
+                                  rows.length === 0
+                                    ? null
+                                    : slashMenu(h, rows, active, (item) =>
+                                        ThreadPageMessage.PickedSlash({ item }),
+                                      ),
+                                  model.answering === null
+                                    ? null
+                                    : answeringCard(h, model.answering),
+                                  stagedFiles(h, h.props.projectId, model.files, (file) =>
+                                    ThreadPageMessage.RemovedFile({ file }),
                                   ),
+                                  h.div.class("composer-row").children(
+                                    PlusMenu(h, {
+                                      key: `plus-${h.props.threadId}`,
+                                      props: {
+                                        projectId: h.props.projectId,
+                                        threadId: h.props.threadId,
+                                        shell: summary?.kind === "worker",
+                                      },
+                                      onEmit: {
+                                        Files: ({ files }) =>
+                                          ThreadPageMessage.AddedFiles({ files }),
+                                        Started: ({ text }) =>
+                                          ThreadPageMessage.StartedToken({ text }),
+                                      },
+                                    }),
+                                    h.textarea
+                                      .class("composer-input")
+                                      .onMount(ComposerFocus())
+                                      .attr("rows", "1")
+                                      .attr(
+                                        "placeholder",
+                                        suggestion ??
+                                          (orchestrator
+                                            ? project?.sharing?.replies === "mention"
+                                              ? `Message ${projectName}, or @Farstep for an answer`
+                                              : `Message ${projectName}`
+                                            : conversation
+                                              ? "Reply"
+                                              : "Reply to this thread"),
+                                      )
+                                      .attr(
+                                        "aria-label",
+                                        orchestrator
+                                          ? `Message ${projectName}`
+                                          : "Reply to this thread",
+                                      )
+                                      .value(model.draft)
+                                      .on("input", ({ value: text }) =>
+                                        ThreadPageMessage.TypedDraft({ text, at: Date.now() }),
+                                      )
+                                      .on("focus", () =>
+                                        ThreadPageMessage.FocusedComposer({ at: Date.now() }),
+                                      )
+                                      .on(
+                                        "paste",
+                                        ({ files }) =>
+                                          files.length > 0
+                                            ? ThreadPageMessage.AddedFiles({ files })
+                                            : undefined,
+                                        { preventDefault: true },
+                                      )
+                                      .on(
+                                        "keydown",
+                                        ({ key, shift, composing }) => {
+                                          const row = rows[active];
+
+                                          if (row !== undefined && !composing) {
+                                            if (key === "ArrowDown")
+                                              return ThreadPageMessage.MovedSlash({ delta: 1 });
+
+                                            if (key === "ArrowUp")
+                                              return ThreadPageMessage.MovedSlash({ delta: -1 });
+
+                                            if (key === "Escape")
+                                              return ThreadPageMessage.ClosedSlash();
+
+                                            if ((key === "Enter" && !shift) || key === "Tab")
+                                              return ThreadPageMessage.PickedSlash({
+                                                item: row.item,
+                                              });
+                                          }
+
+                                          if (key === "Escape" && !composing) {
+                                            if (model.menu !== null)
+                                              return ThreadPageMessage.ClosedMenu();
+
+                                            if (summary?.state === "Working")
+                                              return ThreadPageMessage.ClickedStop();
+                                          }
+
+                                          if (
+                                            key === "Tab" &&
+                                            !shift &&
+                                            empty &&
+                                            suggestion !== null
+                                          )
+                                            return ThreadPageMessage.ChangedDraft({
+                                              text: suggestion,
+                                            });
+
+                                          if (key === "ArrowUp" && empty && !composing)
+                                            return ThreadPageMessage.RecalledLast();
+
+                                          return key === "Enter" && !shift && !composing
+                                            ? ThreadPageMessage.SubmittedDraft()
+                                            : undefined;
+                                        },
+                                        { preventDefault: true },
+                                      ),
+                                    suggestion !== null && empty
+                                      ? h.button
+                                          .key("suggested")
+                                          .class("composer-tab")
+                                          .attr("type", "button")
+                                          .attr("tabindex", "-1")
+                                          .attr("aria-label", `Use the suggestion: ${suggestion}`)
+                                          .on(
+                                            "click",
+                                            ThreadPageMessage.StartedToken({ text: suggestion }),
+                                          )
+                                          .children("Tab")
+                                      : null,
+                                    hasVoiceInput(hearsWith(credentials))
+                                      ? VoiceInput(h, {
+                                          key: "voice-input",
+                                          props: { cloud: hearsWith(credentials) },
+                                          onEmit: {
+                                            Heard: ({ text }) =>
+                                              ThreadPageMessage.Dictated({ text, error: null }),
+                                            Failed: ({ reason }) =>
+                                              ThreadPageMessage.Dictated({
+                                                text: "",
+                                                error: reason,
+                                              }),
+                                          },
+                                        })
+                                      : null,
+                                    summary?.state === "Working" && empty
+                                      ? h.button
+                                          .key("stop")
+                                          .class("send-button stop-button")
+                                          .attr("type", "button")
+                                          .attr("aria-label", "Stop")
+                                          .attr("title", "Stop (Esc)")
+                                          .on("click", ThreadPageMessage.ClickedStop())
+                                          .children(h.span.class("stop-square"))
+                                      : h.button
+                                          .key("send")
+                                          .class("send-button")
+                                          .attr("type", "submit")
+                                          .attr("aria-label", "Send")
+                                          .disabled(empty)
+                                          .children(icon(h, "arrowUp", 16, 2.4)),
+                                  ),
+                                ),
                                 h.div.class("composer-foot").children(
                                   model.notice === null &&
                                     !inShell &&
@@ -6200,6 +6207,7 @@ export const ThreadPageNoDeps = Html.component({
                                           context: summary.context ?? null,
                                           spend: summary.spend ?? null,
                                           credentialId: effective?.credentialId ?? null,
+                                          model: effective?.model ?? null,
                                           runsHref: runsHref(summary),
                                           compacts: !orchestrator,
                                         },
