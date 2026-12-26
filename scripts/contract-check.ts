@@ -19,7 +19,14 @@ const FILE = "native/mac/contract/openrpc.json";
  * call, look first with `git log -S<name> -- native/mac/src packages/web/src`.
  * The last two come only from the card of a goal, and `GetGoal` gives no goal any more.
  */
-const NOT_MISSED = new Set(["ListTrials", "SetTrial", "JudgeTrial", "SaveGoal", "ActOnGoal"]);
+const NOT_MISSED = new Set([
+  "ListTrials",
+  "SetTrial",
+  "JudgeTrial",
+  "SetFastDecision",
+  "SaveGoal",
+  "ActOnGoal",
+]);
 
 export interface Node {
   readonly type?: string;

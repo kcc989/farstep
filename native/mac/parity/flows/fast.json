@@ -1,5 +1,0 @@
-[
-  { "t": 1.5, "type": "scroll", "x": 800, "y": 600, "dy": -4000 },
-  { "t": 2.5, "type": "tap", "key": "fast-routes" },
-  { "t": 4.0, "type": "mark", "name": "end" }
-]

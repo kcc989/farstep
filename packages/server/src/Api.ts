@@ -3464,12 +3464,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
             yield* readPage(props.projectId, body.threadId, body.url, body.question),
           );
 
-        if (UpcallBody.guards.Route(body))
-          return HttpServerResponse.text(
-            (yield* project.routeAlone(body.threadId, body.requestId, body.message, body.before)) ??
-              "",
-          );
-
         if (UpcallBody.guards.Keep(body))
           return HttpServerResponse.text(
             (yield* project.keepDecisions(body.threadId, body.turns)) ? KEPT : "",
@@ -3482,7 +3476,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
           Keep: () => Effect.void,
           Related: () => Effect.void,
           ReadPage: () => Effect.void,
-          Route: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
           MayMerge: () => Effect.void,
           CommitChecks: () => Effect.void,
@@ -7735,9 +7728,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ListNotifications: () => owner().recentNotifications(),
 
-          GetFastDecisions: () => owner().fastDecisions(),
-
-          SetFastDecision: ({ part, on }) => owner().setFastDecision(part, on),
+          GetFastDecisions: () => Effect.succeed(null),
 
           /* ---------- people ---------- */
 

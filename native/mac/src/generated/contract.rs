@@ -4805,26 +4805,6 @@ pub struct Notification {
     pub at: Num,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct FastDecisions {
-    pub routes: bool,
-    pub results: bool,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum FastPart {
-    #[serde(rename = "routes")]
-    Routes,
-    #[serde(rename = "results")]
-    Results,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetFastDecisionPayload {
-    pub part: FastPart,
-    pub on: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Role {
     #[serde(rename = "admin")]
@@ -7013,16 +6993,7 @@ pub struct GetFastDecisions;
 impl Rpc for GetFastDecisions {
     const TAG: &'static str = "GetFastDecisions";
     type Payload = ();
-    type Success = FastDecisions;
-}
-
-/// The `SetFastDecision` RPC.
-pub struct SetFastDecision;
-
-impl Rpc for SetFastDecision {
-    const TAG: &'static str = "SetFastDecision";
-    type Payload = SetFastDecisionPayload;
-    type Success = FastDecisions;
+    type Success = ();
 }
 
 /// The `GetMe` RPC.

@@ -152,7 +152,6 @@ import {
 import type { AutoNotice } from "@farstep/contract/AutoNotice";
 import type { Principles } from "@farstep/contract/Principles";
 import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contract/Issue";
-import type { FastDecisions } from "@farstep/contract/SystemOne";
 import {
   asRead,
   type Attachment,
@@ -1076,8 +1075,6 @@ const threads = new Map<string, { summary: ThreadSummary; entries: Array<Entry> 
 
 /** Read-only links, by thread id. */
 const shares = new Map<string, ThreadShare>();
-
-let fastDecisions: FastDecisions = { routes: true, results: true };
 
 /** Sample run history: newest first, a few runs per sample thread. */
 const sampleRuns: Array<Run> = [];
@@ -6287,13 +6284,7 @@ const handlers = Api.toLayer({
     }),
   WatchNotifications: () => Stream.fromPubSub(notices),
   ListNotifications: () => Effect.succeed(notifications),
-  GetFastDecisions: () => Effect.sync(() => fastDecisions),
-  SetFastDecision: ({ part, on }) =>
-    Effect.sync(() => {
-      fastDecisions = { ...fastDecisions, [part]: on };
-
-      return fastDecisions;
-    }),
+  GetFastDecisions: () => Effect.succeed(null),
 
   GetMe: (_, { headers }) =>
     Effect.sync(() => ({ member: me(callerId(headers)), deviceId: "dev1" })),

@@ -16,7 +16,6 @@ mod document;
 mod edits;
 mod environment;
 mod explain;
-mod fast;
 mod flat;
 mod general;
 mod home;

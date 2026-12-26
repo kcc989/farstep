@@ -26,7 +26,7 @@ file is silent, the Claude Code Projects design applies.
 | R2 `Snapshots`          | Bucket                             | Setup cache: what an environment's setup script wrote, restored by later containers for 2 days (`lib/SetupCache.ts`). Never the source of truth.                                                                                           |
 | R2 `ProjectFiles`       | Bucket                             | Project storage: context files under `<projectId>/<path>`. The `Project` DO keeps the index, pins and the 10 GB quota.                                                                                                                     |
 | Artifacts               | Git repos                          | Project memory (`MEMORY.md` plus files), versioned.                                                                                                                                                                                        |
-| Workers AI + AI Gateway | Binding                            | System One models and gateway logging for API-key model calls.                                                                                                                                                                             |
+| Workers AI + AI Gateway | Binding                            | Small models (auto mode, titles, page reading, the trial of the check plan) and gateway logging for API-key model calls.                                                                                                                   |
 
 ## Thread model
 
@@ -659,13 +659,6 @@ Notifications for `WaitingOnYou` and `ReadyForReview` go to the `Owner` object o
 - **A page with no push** shows them itself from the stream `WatchNotifications`, while it is open.
 - **The Mac app** (`native/mac/src/notices.rs`) asks each of its deployments every 15 seconds. It has no
   Apple push, so it must run.
-
-## System One
-
-Small models on Workers AI can take two decisions in place of an agent's turn: where a clear message
-of a project chat goes, and how a turn with no report ended. When they are not sure, the agent
-decides. Both parts are on, and each person can turn them off in Settings. See
-`docs/system-one.md`.
 
 ## Memory
 

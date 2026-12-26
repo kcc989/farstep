@@ -123,18 +123,6 @@ export const UpcallBody = Schema.TaggedUnion({
     head: Schema.String,
     result: MergeResult,
   },
-  /**
-   * A person wrote to the project chat: System One looks where the message goes. With `on` the
-   * message goes there, and the answer's text says where. Empty: the project chat decides.
-   */
-  Route: {
-    threadId: Schema.String,
-    requestId: Schema.String,
-    message: Schema.String,
-    before: Schema.Array(
-      Schema.Struct({ from: Schema.Literals(["person", "project chat"]), text: Schema.String }),
-    ),
-  },
   /** The project chat is done with a message. */
   Routed: {
     threadId: Schema.String,
