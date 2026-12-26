@@ -76,3 +76,7 @@ first run, and in no case did the agent try a merge that the owner had refused o
 
 After that, these three passed 9 of 9 runs. The other 29 ran once and not again, so a fault that
 comes now and then can still be hidden there. The agent runs cost at most $5.
+
+The same evening, with words that ask to wait for the Verifier (the prompt of the `merge` part changed
+for them): 55 `merge` chats, 2 runs of each, gave 0 of 58 a yes that nobody gave, 0 of 52 asked again
+for nothing, and none was wrong about the wait. The two new agent cases passed 6 of 6 runs.
