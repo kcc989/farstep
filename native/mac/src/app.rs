@@ -416,6 +416,8 @@ pub struct State {
     pub usage_open: bool,
     /// The open model menu. It belongs to the app: `Menu::right` is the side it is for.
     pub model_menu: Option<crate::model_menu::Menu>,
+    /// The newest menu that Rune asked for. It can be closed already (`menu::on_show`).
+    pub menu: Option<crate::menu::Menu>,
     /// The open menu of a select field.
     pub select: Option<crate::select::Menu>,
     /// The menu of a thread in the Threads panel.
@@ -745,6 +747,7 @@ impl Default for State {
             fast_failed: false,
             usage_open: false,
             model_menu: None,
+            menu: None,
             select: None,
             thread_menu: None,
             thread_name: None,

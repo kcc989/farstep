@@ -109,11 +109,11 @@ fn plus_menu(s: &mut State, tx: &mut Tx) {
     let worker = has_workspace(s);
     let menu = PopupMenu::new()
         .items([
-            PopupItem::new("files", "Files or images…"),
-            PopupItem::new("skills", "Skills and commands  /"),
-            PopupItem::new("resources", "Files and resources  @"),
+            PopupItem::new("files", "Files or images"),
+            PopupItem::new("skills", "Skills and commands").badge("/"),
+            PopupItem::new("resources", "Files and resources").badge("@"),
         ])
-        .items(worker.then(|| PopupItem::new("shell", "Run a command  !")))
+        .items(worker.then(|| PopupItem::new("shell", "Run a command").badge("!")))
         .separator()
         .item(PopupItem::new("tools", "Tools and connections"));
     let right = s.right;

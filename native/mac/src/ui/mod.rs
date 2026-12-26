@@ -30,6 +30,7 @@ mod look;
 mod mcp;
 mod mcp_input;
 mod memory;
+mod menu;
 mod merging;
 mod model_menu;
 mod models;
@@ -174,6 +175,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .children(select::view(s, &p, field))
         .children(thread_menu::view(s, &p))
         .children(document::bubble(shown, &p, cx))
+        // Last, because a right click opens it over all the others.
+        .children(menu::view(s, &p))
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer

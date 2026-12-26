@@ -1,0 +1,13 @@
+[
+  { "t": 0.3, "type": "tap", "key": "composer" },
+  { "t": 0.5, "type": "type", "text": "half a thought" },
+  { "t": 0.9, "type": "secondary-click", "key": "composer" },
+  { "t": 1.3, "type": "mark", "name": "field" },
+  { "t": 1.4, "type": "key", "name": "Escape" },
+  { "t": 1.7, "type": "tap", "key": "row-menu-proj_farstep" },
+  { "t": 2.0, "type": "key", "name": "Down" },
+  { "t": 2.2, "type": "key", "name": "i" },
+  { "t": 2.5, "type": "mark", "name": "row" },
+  { "t": 2.6, "type": "key", "name": "Enter" },
+  { "t": 3.4, "type": "mark", "name": "end" }
+]
