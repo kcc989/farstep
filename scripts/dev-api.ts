@@ -1880,29 +1880,35 @@ const EXTENSION = {
   commit: "7c1e0b52d9a84f63b0c5e2a917d3f68405be9a21",
 };
 
-addAsking("thr_extension", "Install the release checks", "Install acme/release-checks.", {
-  tool: "mcp__project__extension_install",
-  input: JSON.stringify(EXTENSION),
-  card: ApprovalCards.extensionCard(
-    {
-      extension: { ...EXTENSION, files: [] },
-      agents: [
-        [
-          "accessibility",
-          "---\nname: Accessibility\npaths: [web/**]\ntools: [read, shell]\n---\nUse it.",
+// Only on request: one more thread that waits moves the others out of the scripts' view.
+if (process.env["FARSTEP_DEV_EXTENSION"] === "1")
+  addAsking("thr_extension", "Install the release checks", "Install acme/release-checks.", {
+    tool: "mcp__project__extension_install",
+    input: JSON.stringify(EXTENSION),
+    card: ApprovalCards.extensionCard(
+      {
+        extension: { ...EXTENSION, files: [] },
+        agents: [
+          [
+            "accessibility",
+            "---\nname: Accessibility\npaths: [web/**]\ntools: [read, shell]\n---\nUse it.",
+          ],
+          ["wording", "---\nname: Wording\n---\nRead each text."],
+        ].map(([name = "", text = ""]) => agentOfFile("", `.farstep/agents/${name}.md`, text)),
+        actions: [
+          { name: "release-note", on: ["change.opened", "change.updated"], outside: false },
+          { name: "tell-the-chat", on: ["deploy.failed"], outside: false },
         ],
-        ["wording", "---\nname: Wording\n---\nRead each text."],
-      ].map(([name = "", text = ""]) => agentOfFile("", `.farstep/agents/${name}.md`, text)),
-      actions: [
-        { name: "release-note", on: ["change.opened", "change.updated"], outside: false },
-        { name: "tell-the-chat", on: ["deploy.failed"], outside: false },
-      ],
-      before: null,
-      environment: { network: "limited", packageManagers: true, allowedHosts: ["api.stripe.com"] },
-    },
-    "It checks that each change has a release note and that the pages work with a keyboard and a screen reader.",
-  ),
-});
+        before: null,
+        environment: {
+          network: "limited",
+          packageManagers: true,
+          allowedHosts: ["api.stripe.com"],
+        },
+      },
+      "It checks that each change has a release note and that the pages work with a keyboard and a screen reader.",
+    ),
+  });
 
 const SETUP = {
   setupScript:
