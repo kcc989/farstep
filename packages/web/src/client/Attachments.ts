@@ -4,6 +4,7 @@ import {
   attachmentPath,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENTS,
+  PASTED_TEXT_LIMIT,
 } from "@farstep/contract/Thread";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -86,6 +87,39 @@ const nameOf = (file: File, index: number) =>
   file.name === "" || file.name === "image.png"
     ? `pasted-${Date.now()}-${index}.${file.type.split("/")[1] ?? "png"}`
     : file.name;
+
+/** "Pasted text.txt", then "Pasted text 2.txt": two pastes on one message stay apart. */
+const pastedName = (taken: ReadonlyArray<string>) => {
+  let name = "Pasted text.txt";
+
+  for (let count = 2; taken.includes(name); count += 1) name = `Pasted text ${count}.txt`;
+
+  return name;
+};
+
+/**
+ * What a paste in the composer adds as files: the files it holds, or a long text as one file.
+ * Empty when the text goes in the box: it is short, it is part of a `!` command, which takes no
+ * files, or the message has no room for one more file.
+ */
+export const filesOfPaste = (
+  pasted: { readonly text: string; readonly files: ReadonlyArray<File> },
+  draft: string,
+  waiting: ReadonlyArray<StagedFile>,
+): ReadonlyArray<File> => {
+  if (pasted.files.length > 0) return pasted.files;
+
+  if (
+    pasted.text.length <= PASTED_TEXT_LIMIT ||
+    draft.trimStart().startsWith("!") ||
+    waiting.length >= MAX_ATTACHMENTS
+  )
+    return [];
+
+  const name = pastedName(waiting.map((file) => file.name));
+
+  return [new File([pasted.text], name, { type: "text/plain" })];
+};
 
 export const StageResult = Schema.Struct({
   files: Schema.Array(StagedFile),

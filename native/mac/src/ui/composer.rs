@@ -10,7 +10,7 @@ use super::parts::{
 };
 use crate::app::{
     METER_BARS, Route, State, Voice, cancel_voice, finish_voice, hears, pick_files, read_plan_usage, send, send_text,
-    start_voice, stop_thread,
+    stage_pasted, start_voice, stop_thread,
 };
 use crate::beside::on_side;
 use crate::generated::contract::{ContextUsage, PlanUsage, ThreadKind, ThreadState, UsageWindow};
@@ -403,6 +403,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             &mut s.side(right).draft
         })
         .on_key_preview(move |s: &mut State, ev, tx| on_side(s, right, |s| in_box(s, ev, tx)))
+        .on_input_paste(move |s: &mut State, pasted, _| on_side(s, right, |s| stage_pasted(s, pasted.text())))
         .on_submit(move |s: &mut State, _| on_side(s, right, send));
     let input = scrolling_field(s.at("composer-scroll"), 230.0, input).grow(1.0).flex_basis(0.0).min_w(0.0);
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();

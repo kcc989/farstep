@@ -14,7 +14,13 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { SendWithFiles, StagedFile, StageFiles, UnstageFile } from "../client/Attachments.ts";
+import {
+  filesOfPaste,
+  SendWithFiles,
+  StagedFile,
+  StageFiles,
+  UnstageFile,
+} from "../client/Attachments.ts";
 import { AwaitChatTitle } from "../client/ChatTitle.ts";
 import {
   CreateProject,
@@ -378,8 +384,11 @@ export const NewChatPage = Html.component({
                   .on("input", ({ value: text }) => NewChatMessage.ChangedDraft({ text }))
                   .on(
                     "paste",
-                    ({ files }) =>
-                      files.length > 0 ? NewChatMessage.AddedFiles({ files }) : undefined,
+                    (pasted) => {
+                      const files = filesOfPaste(pasted, model.draft, model.files);
+
+                      return files.length > 0 ? NewChatMessage.AddedFiles({ files }) : undefined;
+                    },
                     { preventDefault: true },
                   )
                   .on(

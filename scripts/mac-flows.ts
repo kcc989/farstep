@@ -79,6 +79,8 @@ const FLOWS = {
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
   "new-chat-answer": { scene: "home", shows: "Updated the task list" },
   "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
+  // A long pasted text goes with the message as a file, and a short one stays in the box.
+  paste: { scene: "home", shows: "Pasted text 2.txt" },
   // A project's plugins stay in the window of its settings.
   plugins: { scene: "chat", shows: "settings-close" },
   reply: { scene: "home", shows: "Hello from the Mac app" },
