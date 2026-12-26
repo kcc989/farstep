@@ -89,6 +89,8 @@ A yes and the queue are one thing, wherever the person says it:
 - A card ends with no answer when its change is merged or closed in another place, such as on GitHub
   (see [Inbox](architecture.md#inbox)). `change_merge` with `stop` ends the open cards too.
 
+`bun scripts/merge-eval.ts` tests how well the models read such words ([merge-eval.md](merge-eval.md)).
+
 ### Words for a grant or a rule
 
 `lib/SettingWords.ts` does the same for a grant, the rule, the merge method and a review agent

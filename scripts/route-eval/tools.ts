@@ -115,6 +115,8 @@ export interface Caller {
   readonly threads?: ReadonlyArray<ThreadFixture> | undefined;
   /** What the owner's words allow about merges. Missing: the merge tools do not answer. */
   readonly merges?: Merges | undefined;
+  /** The worker's own thread. */
+  readonly self?: string | undefined;
 }
 
 const threadsOf = ({ threads = [] }: Caller) => [...THREADS, ...threads];
@@ -234,7 +236,7 @@ export const answer = (
   };
 
   if (caller.merges !== undefined) {
-    const reply = mergeTool(caller.merges, threads, name, args, Date.now());
+    const reply = mergeTool(caller.merges, threads, caller.self, name, args, Date.now());
 
     if (reply !== null) return { ...reply, handoff: null, controls: [] };
   }

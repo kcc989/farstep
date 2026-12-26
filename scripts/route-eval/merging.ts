@@ -111,6 +111,7 @@ const grantAnswer = (merges: Merges, args: Schema.JsonObject, now: number): Answ
 const mergeAnswer = (
   merges: Merges,
   threads: ReadonlyArray<ThreadFixture>,
+  self: string | undefined,
   args: Schema.JsonObject,
 ): Answered => {
   const change = String(args["change"] ?? "").trim();
@@ -123,8 +124,7 @@ const mergeAnswer = (
 
   if (thread !== undefined && !isOpen(thread)) return fail(`${change} is not open for a merge.`);
 
-  // The threads of a worker's prompt leave out its own.
-  const to = thread?.id ?? "self";
+  const to = thread === undefined || thread.id === self ? "self" : thread.id;
   const title = thread?.title ?? "";
 
   if (args["stop"] === true)
@@ -158,13 +158,14 @@ const ruleOf = (args: Schema.JsonObject) =>
 export const mergeTool = (
   merges: Merges,
   threads: ReadonlyArray<ThreadFixture>,
+  self: string | undefined,
   name: string,
   args: Schema.JsonObject,
   now: number,
 ): Answered | null => {
   switch (name) {
     case MERGE_TOOL:
-      return mergeAnswer(merges, threads, args);
+      return mergeAnswer(merges, threads, self, args);
     case GRANT_TOOL:
       return grantAnswer(merges, args, now);
     case SETTINGS_TOOL: {

@@ -135,6 +135,7 @@ const promptOf = (testCase: Case): Prompt => {
       kind: "worker",
       words: "",
       said: testCase.said,
+      self: testCase.self,
       threads: testCase.threads,
       merges,
     },
