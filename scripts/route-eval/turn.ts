@@ -13,6 +13,8 @@ export interface Step {
 /** What a model wrote in one turn, and its calls with their answers. */
 export interface Reply {
   readonly text: string;
+  /** What it wrote before or beside its first call. */
+  readonly first: string;
   readonly calls: ReadonlyArray<Call>;
 }
 
@@ -34,12 +36,17 @@ const ends = ({ args, isError, name }: Call) =>
 export const turnOf = (caller: Caller, ending: Ending) => {
   const texts: Array<string> = [];
   const calls: Array<Call> = [];
+  /** The step of the first call. A reaction is no work. */
+  let called = Infinity;
 
   return {
     take: (step: Step) => {
       const answered: Array<Call> = [];
 
       texts.push(step.text);
+
+      if (step.calls.some(({ name }) => name !== "react"))
+        called = Math.min(called, texts.length - 1);
 
       for (const { args, name } of step.calls) {
         const call = { name, args, ...answer(caller, name, args, calls) };
@@ -56,6 +63,7 @@ export const turnOf = (caller: Caller, ending: Ending) => {
     },
     reply: (): Reply => ({
       text: texts.filter((text) => text.trim() !== "").join("\n\n"),
+      first: texts.slice(0, called + 1).join("\n\n"),
       calls,
     }),
   };

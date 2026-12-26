@@ -914,6 +914,8 @@ const claude: CliSpec = {
           IS_SANDBOX: "1",
           // Farstep's memory is the agent's memory; the CLI's own would be lost with the container.
           CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+          // The newest models get no task list by default, and then the owner sees no progress.
+          CLAUDE_CODE_ENABLE_TODO_TOOLS: "1",
         })
       : Effect.fail(new AdapterError({ message: "wrong grant for Claude", retryable: false })),
 };
@@ -1284,7 +1286,7 @@ const cliAdapter =
             const prompt = `${input.text}${attachmentNote(files)}`;
 
             const given = yield* host.sh(
-              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}`,
+              `${CHAT_TURN} --join ${quote(turnId)} ${quote(input.requestId)} ${quote(prompt)}${input.patience === undefined ? "" : ` ${input.patience}`}`,
             );
 
             return given.exitCode === 0;

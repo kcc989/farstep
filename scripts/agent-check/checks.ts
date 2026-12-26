@@ -13,7 +13,7 @@ export interface Place {
 
 export interface Check {
   readonly id: string;
-  readonly feature: "Streaming" | "Stop" | "Approvals" | "Cost";
+  readonly feature: "Streaming" | "Messages" | "Stop" | "Approvals" | "Cost";
   readonly title: string;
   /**
    * Agents for which Farstep tells people that this does not work. "Differences between them" in
@@ -197,6 +197,51 @@ export const CHECKS: ReadonlyArray<Check> = [
         [call !== undefined, "no step for the command"],
         [(call?.at ?? 0) < Number(marked()), "the step came after the command"],
         [result?.event.output.includes("the-output") === true, "no output of the command"],
+      );
+    },
+  },
+  {
+    id: "message-in-command",
+    feature: "Messages",
+    title: "A message reaches the agent while a long command runs, and the command goes on",
+    // "On Antigravity ... the message waits for the end of the turn", and with a key or ChatGPT for
+    // the command (use/chats.md).
+    not: ["chatgpt", "antigravity", "openrouter"],
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ run: `sleep 9; ${LEAVES_MARK}` }, says("Here is the answer."));
+
+      const { ended, seen } = await send(session, "Run it.");
+
+      await until(
+        "the command to start",
+        () => ofKind(seen, AgentEvent.guards.ToolCall).length > 0,
+      );
+
+      const taken =
+        session.join !== undefined &&
+        (await run(
+          session.join({
+            text: "What did you learn?",
+            requestId: "message-in-command",
+            attachments: [],
+            patience: 1000,
+          }),
+        ));
+
+      await ended;
+
+      const early = marks() === 0;
+      const heard = lastTold(place).includes("What did you learn?");
+
+      await until("the command to end", () => marks() > 0).catch(() => undefined);
+
+      return wrong(
+        [taken, "the agent took no message"],
+        [heard, "the model did not get the message"],
+        [early, "the message waited for the command"],
+        [marks() === 1, "the command was cut off"],
       );
     },
   },

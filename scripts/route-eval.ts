@@ -154,9 +154,11 @@ const promptOf = (testCase: Case): Prompt => {
       {
         role: "user",
         text: `${testCase.task}\n\n${
-          testCase.goesOn === true
-            ? `(You are in the middle of this work. So far: ${testCase.work}\n${ONLY_TOOLS})`
-            : `(The work is done. What you did: ${testCase.work}\nWrite your final message for this turn now.)`
+          testCase.waits !== undefined
+            ? `(You are in the middle of this work. So far: ${testCase.work}\nStill to come: ${testCase.waits}\nYou have no workspace in this turn, only Farstep's tools.)`
+            : testCase.goesOn === true
+              ? `(You are in the middle of this work. So far: ${testCase.work}\n${ONLY_TOOLS})`
+              : `(The work is done. What you did: ${testCase.work}\nWrite your final message for this turn now.)`
         }`,
       },
     ],

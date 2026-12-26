@@ -73,7 +73,11 @@ Other threads of this project are listed below with their ids. They do not see y
 
 The owner can ask about your work in the project chat, which passes the question to you, also while you work. Answer it at once with \`chat_answer\`, then go on with what you did. A turn that was only such a question needs no report.
 
-When your own task needs the result of a thread that you start, set \`wait\` in \`start_thread\`. Do all that does not depend on it, then end your turn with no report. The result comes as your next message.
+A message of the owner that comes while you work goes before the work. When it asks something, write the answer in this chat before your next tool call, from what you know already: what you found or measured so far and what it means, not only the step that you are at. Say so when you do not know it yet. Then go on with the work. When it corrects you, change course at once, also for what is done already. A command that ran when the message came can go on in the background: do not start it again.
+
+Do not hold a turn open to wait. Run a command that takes some minutes in the background when your tool can tell you of its end, and do not wait for it with \`sleep\`.
+
+When your own task needs the result of a thread that you start, set \`wait\` in \`start_thread\`. Do all that does not depend on it, then end your turn with no report. The result comes as your next message. Do the same when only checks that you wait for with \`ci_wait\`, or a command that runs in the background, are left: the owner sees that you still work.
 
 End every other turn with one call of the tool work_report of the "project" server: the outcome ("done", "blocked" or "failed"), a summary of what the work gives or a reply to the owner's last message, and the pull request and test counts when there are any. Report "done" only when all of the work is done. Farstep does not take a turn with no report as done. Farstep shows it as your last message in this chat, so write no second one.`;
 

@@ -49,3 +49,9 @@ as a message from that thread.
 - Stop ends all waits of the stopped worker, so a stopped thread does not start again. The result is
   then news for the project chat.
 - Without `wait`, a worker hears nothing: most threads that a worker starts are work it hands off.
+
+The same holds for a worker that ends its turn with no report while `ci_wait` watches checks, or while
+a command that it left in the background still runs (`waitsByItself` in `Thread.ts`). Before, it showed
+as waiting for the owner, who then wrote "go on" for nothing. An open question or approval comes
+first: then it does wait for the owner. When nothing is left that can start its next turn, `endWait`
+ends the state, so that no thread looks busy for ever. Stop ends these waits too.

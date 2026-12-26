@@ -94,6 +94,11 @@ export interface TurnInput {
    * start. `text` is for an agent whose workspace stopped meanwhile.
    */
   readonly follow?: boolean;
+  /**
+   * For `join`: how long the message may wait for a command that runs. After that, an adapter that
+   * can do it lets the command go on in the background, so that the agent reads the message.
+   */
+  readonly patience?: number;
 }
 
 /** Where Mode B puts a turn's attachments in the container. Outside the repository, on purpose. */

@@ -35,6 +35,8 @@ A subagent that Claude Code starts has one row among the steps. Open it to see w
 
 An agent can leave a command or a subagent running in the background. A button over the message box then says how many run, also when the agent itself has stopped. Press it to see what each one does and for how long. What a subagent does while the agent rests shows when the agent goes on.
 
+A thread that only waits for such a command, for checks or for another thread shows as working. It goes on by itself, so you need not write to it.
+
 ## Let the project chat keep you up to date
 
 You do not need to ask how the work stands. When a thread finishes, gets stuck or needs you, the project chat writes to you. For a finished change it waits until the checks and reviews ended, and then says what is ready.

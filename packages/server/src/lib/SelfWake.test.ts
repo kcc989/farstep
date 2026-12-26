@@ -104,7 +104,9 @@ it("counts a wait for another thread as a wake, once for each thread", async () 
 it("wakes the thread once, when CI ends, and not for a commit whose checks did not start yet", async () => {
   const { at, heard, wake } = setup();
 
+  expect(await run(wake.watching)).toBe(false);
   await run(wake.watch("acme/app#9"));
+  expect(await run(wake.watching)).toBe(true);
 
   for (const [minutes, state] of [
     [1, "none"],
@@ -122,4 +124,6 @@ it("wakes the thread once, when CI ends, and not for a commit whose checks did n
 
   expect(heard).toHaveLength(1);
   expect(heard[0]).toContain("ci_log");
+  // Else a thread shows as working for ever.
+  expect(await run(wake.watching)).toBe(false);
 });
