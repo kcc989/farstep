@@ -67,6 +67,8 @@ export interface Deps {
     note: string,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly automations: Effect.Effect<ReadonlyArray<Automation>, never, RuntimeContext>;
+  /** Where people send feedback about the product. Null: nowhere now. */
+  readonly feedbackAddress: Effect.Effect<string | null, never, RuntimeContext>;
   /** Null: no such automation. A string is why not. */
   readonly saveAutomation: (
     id: AutomationId | null,
@@ -247,6 +249,11 @@ const AUTOMATION_FIELDS = {
       "Who gets the prompt: thread (a new thread, the default), chat (the project chat), or same (the thread that the event is about).",
   },
   maxPerDay: { type: "number", description: "Runs that events may start in 24 hours. Default 20." },
+  feedback: {
+    type: "boolean",
+    description:
+      "Only with an event: true takes each event as feedback about the product, such as a new message in a support tool. It is sorted into issues, and no agent gets the prompt.",
+  },
 };
 
 export const SHARE_TOOL = "share_files";
@@ -382,7 +389,7 @@ export const CHAT_TOOLS = [
 export const PROJECT_TOOLS = [
   tool(
     "settings_read",
-    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, how to run the app, whether its memory learns from threads, the default models and reasoning level, whether it deploys to the connected Cloudflare account, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
+    "Read the project's settings: instructions, repositories, when and how changes merge, the review agents, how to run the app, whether its memory learns from threads, the default models and reasoning level, whether it deploys to the connected Cloudflare account, the address where people send feedback on the product, and its environment (workspace size, setup script, network, allowed hosts, names of variables and secrets). Values are never shown.",
     {},
     [],
     true,
@@ -475,6 +482,7 @@ export const Args = Schema.Struct({
   arguments: Schema.optional(Schema.JsonObject),
   target: Schema.optional(Target),
   maxPerDay: Schema.optional(Schema.Finite),
+  feedback: Schema.optional(Schema.Boolean),
   question: Schema.optional(Schema.String),
   options: Schema.optional(Schema.Array(Schema.Union([Schema.String, Option]))),
   paths: Schema.optional(Schema.Array(Schema.String)),
@@ -600,13 +608,14 @@ const draftOf = (deps: Deps, args: Args, now: Automation | null, zone: string) =
       on,
       target: args.target ?? now?.target ?? "thread",
       maxPerDay: args.maxPerDay ?? now?.maxPerDay ?? DEFAULT_MAX_PER_DAY,
+      ...((args.feedback ?? now?.feedback) === true ? { feedback: true } : undefined),
     };
 
     return automationProblem(draft, deps.now(), HOUR_MS) ?? draft;
   });
 
 const automationLine = (automation: Automation) =>
-  `"${automation.title}": ${describeTrigger(automation.on)}. ${TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}${automation.file === undefined ? "" : `, the code in ${automation.file} of ${automation.repository ?? ""}`}`;
+  `"${automation.title}": ${describeTrigger(automation.on)}. ${automation.feedback === true ? "Take it as feedback" : TARGET_LABEL[automation.target]}. ${automation.enabled ? "On" : "Off"}${automation.file === undefined ? "" : `, the code in ${automation.file} of ${automation.repository ?? ""}`}`;
 
 const createAutomation = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
@@ -687,6 +696,10 @@ const listRuns = (runs: ReadonlyArray<AutomationRun>) =>
         )
         .join("\n");
 
+/** For agents, who put the form in the product. */
+const feedbackGuide = (address: string) =>
+  `Feedback: people who use the product send it to ${address}. A browser that opens it gets a page with a form. A form of the product can send JSON there with POST, from any origin: {"text": "…", "from": "name or email, optional", "url": "the page, optional"}. 202 means that it is taken. The address is public. Farstep sorts feedback into issues, together with the issues that people outside the team open on GitHub, and you then ask the owner whether to start. The automation "preset-feedback" does it: its prompt is what the owner wants of the sorting, "off" ends it, and its target "thread" starts small fixes with no question, only when the owner asked for that.`;
+
 const readSettings = (deps: Deps) =>
   Effect.gen(function* () {
     const project = yield* deps.project;
@@ -709,6 +722,10 @@ const readSettings = (deps: Deps) =>
       ...(grantHolds(grant, Date.now()) ? [ProjectRules.grantText(grant)] : []),
       `Deploys: ${missingOf(place) ?? `on, to the Cloudflare account "${place.account}"`}`,
     ];
+
+    const feedback = yield* deps.feedbackAddress;
+
+    if (feedback !== null) about.push(feedbackGuide(feedback));
 
     if (environment === null)
       return ok([...about, "Environment: none is set, so the defaults apply."].join("\n\n"));

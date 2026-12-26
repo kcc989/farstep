@@ -61,12 +61,12 @@ fn reviewer(s: &State, p: &Palette, agent: &ReviewAgent) -> El {
 
 fn automation(s: &State, p: &Palette, item: &Automation, list: &AutomationList) -> El {
     let (id, on) = (item.id.clone(), item.enabled);
-    let copied = s.copied_id() == Some(in_force::ADDRESS);
-    let address = in_force::takes_errors(item).then(|| {
+    let address = in_force::address_of(item).map(|address| {
+        let copied = s.copied_id() == Some(address.key());
         button(p, if copied { "Copied" } else { "Copy the address" }, false, 36.0)
-            .key("error-address")
-            .label("Copy the secret address that your app sends errors to")
-            .on_press(in_force::copy_address)
+            .key(address.key())
+            .label(address.about())
+            .on_press(move |s: &mut State| in_force::copy_address(s, address))
     });
     let turn = waits_while(s.in_force.busy, switch(p, on))
         .key(format!("automation-{id}"))

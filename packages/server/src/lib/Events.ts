@@ -184,7 +184,13 @@ export const ofIssue = (issue: Issue): EventDraft => ({
   text: cut(issue.body),
   url: null,
   threadId: issue.threadId,
-  facts: { title: issue.title, number: String(issue.number), repository: "", from: "team" },
+  facts: {
+    title: issue.title,
+    number: String(issue.number),
+    repository: "",
+    // Its words are those of people outside.
+    from: issue.feedback === undefined ? "team" : OUTSIDE,
+  },
 });
 
 /* ---------- pipelines and reviews ---------- */

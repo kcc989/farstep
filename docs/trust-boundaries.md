@@ -165,7 +165,8 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
   pass through.
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
   that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*`, `/github/*` and `/linear/*` (redirects and webhooks), `/hooks/*` (error
-  reports; the key in the path is the check, and an agent gets the text as data) and the MCP Apps
+  reports; the key in the path is the check, and an agent gets the text as data), `/feedback/*` (its key is public: all it can do is add an item
+  that a model with no tools reads, [feedback.md](feedback.md)) and the MCP Apps
   sandbox page on the Api host. Each checks its own secret or serves static HTML.
 
 The browser reaches the Api through the web Worker at `/api` (a service

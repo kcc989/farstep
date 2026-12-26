@@ -3741,6 +3741,8 @@ pub struct Automation {
     pub target: Target,
     #[serde(rename = "maxPerDay")]
     pub max_per_day: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<bool>,
     pub enabled: bool,
     pub by: AutomationBy,
     #[serde(rename = "createdAt")]
@@ -3775,6 +3777,8 @@ pub struct AutomationDraft {
     pub target: Target,
     #[serde(rename = "maxPerDay")]
     pub max_per_day: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3881,6 +3885,8 @@ pub struct GetErrorAddressPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GetErrorAddressSuccess {
     pub url: String,
+    #[serde(rename = "feedbackUrl", default, skip_serializing_if = "Option::is_none")]
+    pub feedback_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3942,6 +3948,22 @@ pub enum IssueState {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueFeedbackLatest {
+    pub text: String,
+    pub from: String,
+    pub source: String,
+    #[serde(default)]
+    pub url: Option<String>,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct IssueFeedback {
+    pub count: Num,
+    pub latest: Vec<IssueFeedbackLatest>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Issue {
     pub id: String,
     pub number: Num,
@@ -3954,6 +3976,8 @@ pub struct Issue {
     pub created_at: Num,
     #[serde(rename = "updatedAt")]
     pub updated_at: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<IssueFeedback>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4225,6 +4249,11 @@ pub struct AddMcpConnectionPayload {
 pub struct RemoveMcpConnectionPayload {
     #[serde(rename = "connectionId")]
     pub connection_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartMcpSignInSuccess {
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6648,7 +6677,7 @@ pub struct StartMcpSignIn;
 impl Rpc for StartMcpSignIn {
     const TAG: &'static str = "StartMcpSignIn";
     type Payload = StartMcpSignInPayload;
-    type Success = GetErrorAddressSuccess;
+    type Success = StartMcpSignInSuccess;
 }
 
 /// The `SetMcpGateway` RPC.
@@ -6677,7 +6706,7 @@ pub struct StartGitHubApp;
 impl Rpc for StartGitHubApp {
     const TAG: &'static str = "StartGitHubApp";
     type Payload = StartGitHubAppPayload;
-    type Success = GetErrorAddressSuccess;
+    type Success = StartMcpSignInSuccess;
 }
 
 pub type RefreshGitHubPayload = EmptyPayload;
@@ -6799,7 +6828,7 @@ pub struct StartLinearSignIn;
 impl Rpc for StartLinearSignIn {
     const TAG: &'static str = "StartLinearSignIn";
     type Payload = StartLinearSignInPayload;
-    type Success = GetErrorAddressSuccess;
+    type Success = StartMcpSignInSuccess;
 }
 
 pub type SetLinearProjectPayload = ListMemoryPayload;

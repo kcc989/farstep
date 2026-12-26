@@ -30,12 +30,15 @@ import { controlFacts } from "./Controls.ts";
  * button to end it. So a person always sees what works for them, and can stop it without an agent.
  */
 
+/** Where services send errors, or people send feedback. */
+const AddressKind = Schema.Literals(["errors", "feedback"]);
+
 const Message = UiSchema.TaggedEnum({
   SetReviewer: { id: Schema.String, on: Schema.Boolean },
   SetAutomation: { id: Schema.String, on: Schema.Boolean },
-  ClickedAddress: {},
-  GotAddress: { url: Schema.String },
-  Copied: {},
+  ClickedAddress: { kind: AddressKind },
+  GotAddress: { url: Schema.String, kind: AddressKind },
+  Copied: { kind: AddressKind },
   ClickedDeploysOff: {},
   ClickedDefaults: {},
   Saved: { problem: Schema.NullOr(Schema.String) },
@@ -118,9 +121,18 @@ const agentText = ({ enabled, file, paths, problem }: ReviewAgent) => {
 const none = (record: Controls["skill"] | Controls["rules"]) =>
   Object.fromEntries(Object.keys(record ?? {}).map((key) => [key, null]));
 
+const listensTo = (automation: Automation, event: string) =>
+  Trigger.guards.Event(automation.on) && automation.on.event === event;
+
 /** The ones that a person or an agent made, and one of Farstep's own when it is off. */
 const madeHere = (automations: ReadonlyArray<Automation>) =>
-  automations.filter((automation) => automation.by !== "farstep" || !automation.enabled);
+  automations.filter(
+    (automation) =>
+      automation.by !== "farstep" ||
+      !automation.enabled ||
+      // It shows once people use it.
+      (listensTo(automation, "feedback.received") && automation.lastRunAt !== null),
+  );
 
 /** Takes away each choice of the project's layer, so that the person's own settings hold. */
 const cleared = (own: Controls): ControlsPatch => ({
@@ -164,7 +176,7 @@ export const InForce = Html.component({
   }),
   model: Schema.Struct({
     problem: Schema.NullOr(Schema.String),
-    copied: Schema.Boolean,
+    copied: Schema.NullOr(AddressKind),
   }),
   message: Message,
   queries: {
@@ -187,7 +199,7 @@ export const InForce = Html.component({
   },
 })
   .make({
-    init: () => ({ problem: null, copied: false }),
+    init: () => ({ problem: null, copied: null }),
     update: {
       SetReviewer: ($, { id, on }) => {
         const agent = AsyncResult.getOrElse(
@@ -212,21 +224,26 @@ export const InForce = Html.component({
             enabled: on,
           }).pipe(saved),
         ),
-      ClickedAddress: ($) =>
+      ClickedAddress: ($, { kind }) =>
         $.run(
           GetErrorAddress.make({
             projectId: ProjectId.make($.props.projectId),
             reset: false,
           }).pipe(
             Command.match({
-              onSuccess: ({ url }) => Message.GotAddress({ url }),
+              onSuccess: ({ url, feedbackUrl }) =>
+                kind === "errors"
+                  ? Message.GotAddress({ url, kind })
+                  : feedbackUrl === undefined
+                    ? Message.Saved({ problem: "Update Farstep to take feedback." })
+                    : Message.GotAddress({ url: feedbackUrl, kind }),
               onFailure: () => Message.Saved({ problem: "Could not get the address." }),
             }),
           ),
         ),
-      GotAddress: ($, { url }) =>
-        $.run(CopyAddress.make({ text: url }).pipe(Command.map(() => Message.Copied()))),
-      Copied: ($) => $.evolve({ copied: true, problem: null }),
+      GotAddress: ($, { url, kind }) =>
+        $.run(CopyAddress.make({ text: url }).pipe(Command.map(() => Message.Copied({ kind })))),
+      Copied: ($, { kind }) => $.evolve({ copied: kind, problem: null }),
       ClickedDeploysOff: ($) =>
         $.run(
           UpdateProject.make({
@@ -309,13 +326,19 @@ export const InForce = Html.component({
                     label: automation.title,
                     text: automationText(automation, now),
                   },
-                  Trigger.guards.Event(automation.on) && automation.on.event === "production.error"
+                  listensTo(automation, "production.error")
                     ? button(
-                        model.copied ? "Copied" : "Copy the address",
-                        Message.ClickedAddress(),
+                        model.copied === "errors" ? "Copied" : "Copy the address",
+                        Message.ClickedAddress({ kind: "errors" }),
                         "Copy the secret address that your app sends errors to",
                       )
-                    : null,
+                    : listensTo(automation, "feedback.received") && automation.enabled
+                      ? button(
+                          model.copied === "feedback" ? "Copied" : "Copy the address",
+                          Message.ClickedAddress({ kind: "feedback" }),
+                          "Copy the address where people send feedback",
+                        )
+                      : null,
                   toggle(
                     h,
                     automation.title,

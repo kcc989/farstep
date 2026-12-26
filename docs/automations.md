@@ -34,7 +34,8 @@ server (`ListAutomations`), so an older app offers it too.
 
 Sources now: `threadChanged` (threads and changes), `pipelineEnded`, the end of a review,
 issues, the GitHub App's webhook (`githubEvent`; `Owner.githubProjects` knows which projects have
-the repository), and `POST /hooks/{projectId}/{key}` for errors from production.
+the repository), `POST /hooks/{projectId}/{key}` for errors from production, and feedback
+([feedback.md](feedback.md)).
 
 A thread and GitHub both tell of a thread's pull request. Both use the same key, so it is one
 event.
@@ -83,7 +84,7 @@ A run that is not started is kept with its reason, so the owner sees why nothing
 
 ## From the start
 
-Each project has two automations (`PRESETS`): the project chat looks into a failed deploy and into
+Each project has the automation that sorts feedback ([feedback.md](feedback.md)) and two more (`PRESETS`): the project chat looks into a failed deploy and into
 checks that fail after a merge. The owner can change them or turn them off. A failed check of an
 open change goes to its thread with auto-fix, not with an automation, because it counts tries for
 each commit.

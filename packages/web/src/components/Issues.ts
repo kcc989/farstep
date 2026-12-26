@@ -1,5 +1,12 @@
 import { IssueId, ProjectId } from "@farstep/contract/Ids";
-import { type Issue, issueProblem, issueStatus, type IssueStatus } from "@farstep/contract/Issue";
+import {
+  feedbackText,
+  type Issue,
+  type IssueFeedback,
+  issueProblem,
+  issueStatus,
+  type IssueStatus,
+} from "@farstep/contract/Issue";
 import type { ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -72,8 +79,31 @@ const statusGlyph = (h: H, status: IssueStatus, thread: ThreadSummary | undefine
       ? h.span.class("glyph issue-open-dot")
       : stateGlyph(h, thread.state);
 
+/** What people outside said, in their own words. */
+const feedbackWords = (h: H, { count, latest }: IssueFeedback, now: number) =>
+  h.div.class("issue-feedback").children(
+    h.span
+      .class("issue-feedback-title")
+      .children(
+        `${feedbackText({ count })}${count > latest.length ? `, the last ${latest.length}` : ""}`,
+      ),
+    ...latest.map((item, index) =>
+      h.div
+        .key(`${item.at}:${index}`)
+        .class("issue-feedback-item")
+        .children(
+          h.p.children(item.text),
+          h.span
+            .class("issue-feedback-from")
+            .children(
+              [item.from, item.source, ago(item.at, now)].filter((part) => part !== "").join(" · "),
+            ),
+        ),
+    ),
+  );
+
 /** The open row of an issue: its description and what the owner can do with it. */
-const issueDetail = (h: H, issue: Issue, thread: ThreadSummary | undefined) => {
+const issueDetail = (h: H, issue: Issue, thread: ThreadSummary | undefined, now: number) => {
   const active = thread !== undefined && thread.state !== "Resolved";
 
   return h.div.class("issue-detail").children(
@@ -88,6 +118,7 @@ const issueDetail = (h: H, issue: Issue, thread: ThreadSummary | undefined) => {
               { views: pictureLinks() },
             ),
           ),
+    issue.feedback === undefined ? null : feedbackWords(h, issue.feedback, now),
     thread === undefined
       ? null
       : threadLink(h, thread)
@@ -155,6 +186,9 @@ const issueRow = (
                 .class("issue-row-title")
                 .children(h.span.class("issue-number").children(`#${issue.number}`), issue.title),
             ),
+          status === "Open" && issue.feedback !== undefined
+            ? h.span.class("rail-thread-meta").children(feedbackText(issue.feedback))
+            : null,
           status === "Open" || status === "Closed"
             ? null
             : h.span
@@ -162,7 +196,7 @@ const issueRow = (
                 .children(status),
           h.span.class("rail-thread-meta").children(ago(issue.updatedAt, now)),
         ),
-      expanded ? issueDetail(h, issue, thread) : null,
+      expanded ? issueDetail(h, issue, thread, now) : null,
     );
 };
 

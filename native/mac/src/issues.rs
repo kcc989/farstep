@@ -63,6 +63,11 @@ pub fn status(issue: &Issue, thread: Option<&ThreadSummary>) -> Status {
     }
 }
 
+/// "From 3 people" (`feedbackText`).
+pub fn feedback_text(count: f64) -> String {
+    if count == 1.0 { "From 1 person".to_owned() } else { format!("From {count} people") }
+}
+
 /// The checks of the project's open change requests, for the Threads panel (`changeCommits`).
 pub fn change_checks(client: &Client, project_id: &str, threads: &[ThreadSummary]) -> Vec<CheckSummary> {
     let commits: Vec<CommitRef> = threads

@@ -2,6 +2,32 @@ import * as Schema from "effect/Schema";
 import { IssueId, ThreadId } from "./Ids.ts";
 import { type Changed, changesOf, type ThreadSummary } from "./Thread.ts";
 
+/** The items that an issue keeps the words of. */
+export const FEEDBACK_SHOWN = 5;
+
+/** What people outside said that led to an issue. */
+export const IssueFeedback = Schema.Struct({
+  /** How many said it. */
+  count: Schema.Number,
+  /** The last ones, newest first. Data from strangers. */
+  latest: Schema.Array(
+    Schema.Struct({
+      text: Schema.String,
+      /** A name or an address, when they gave one. */
+      from: Schema.String,
+      source: Schema.String,
+      url: Schema.NullOr(Schema.String),
+      at: Schema.Number,
+    }),
+  ),
+});
+
+export type IssueFeedback = typeof IssueFeedback.Type;
+
+/** "From 3 people", as the list says it. */
+export const feedbackText = ({ count }: Pick<IssueFeedback, "count">) =>
+  count === 1 ? "From 1 person" : `From ${count} people`;
+
 /**
  * A note of work to do in a project: a bug, an idea, a task. It is kept by the
  * project, not by a code host. A thread can take it; when that thread's change
@@ -18,6 +44,8 @@ export const Issue = Schema.Struct({
   threadId: Schema.NullOr(ThreadId),
   createdAt: Schema.Number,
   updatedAt: Schema.Number,
+  /** Only when feedback led to it. */
+  feedback: Schema.optionalKey(IssueFeedback),
 });
 
 export type Issue = typeof Issue.Type;

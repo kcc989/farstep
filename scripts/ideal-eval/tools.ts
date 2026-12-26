@@ -77,6 +77,7 @@ const keyOf = (tool: string, input: string) => `${tool}|${input}`;
 const ownerDeps = (world: World): OwnerTools.Deps => ({
   now: () => world.now,
   timeZone: Effect.succeed(ZONE),
+  feedbackAddress: Effect.succeed(null),
   remind: (minutes, note) =>
     Effect.sync(() => {
       if (minutes < 5 || minutes > 43_200) return "Give 5 to 43200 minutes.";

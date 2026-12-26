@@ -29,6 +29,7 @@ import * as Match from "effect/Match";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { Call } from "./ActionCalls.ts";
+import * as Feedback from "./Feedback.ts";
 import type * as Kv from "./Kv.ts";
 import * as Routines from "./Routines.ts";
 
@@ -55,7 +56,7 @@ export interface Deps {
   readonly tellChat: (work: Work) => Effect.Effect<ThreadId, never, RuntimeContext>;
   readonly tellThread: (id: ThreadId, work: Work) => Effect.Effect<ThreadId, never, RuntimeContext>;
   /** Run `fire` for this automation and event soon. */
-  readonly later: (job: Job) => Effect.Effect<void, never, RuntimeContext>;
+  readonly later: (job: Job, afterMs?: number) => Effect.Effect<void, never, RuntimeContext>;
   /** Keep the timer of an automation in step with it; null: it has none. */
   readonly arm: (
     id: AutomationId,
@@ -94,6 +95,8 @@ export interface Deps {
       error: string | null,
     ) => Effect.Effect<void, never, RuntimeContext>;
   };
+  /** What people outside say (Feedback.ts). */
+  readonly feedback: Pick<Feedback.Feedback, "add" | "isWaiting" | "sort">;
   /** The subscriptions to events of MCP servers (`McpEvents.ts`). */
   readonly mcp: {
     /** A string is why the project cannot listen to it. */
@@ -126,6 +129,8 @@ export interface Job {
 
 const HOUR_MS = 3_600_000;
 const DAY_MS = 24 * HOUR_MS;
+
+const SORT_AGAIN_MS = 30 * 60_000;
 
 const EVENTS_KEPT = 200;
 
@@ -308,6 +313,23 @@ export const make = (deps: Deps) => {
     yield* kv.put(Schema.Boolean, "automations-ready", true);
   });
 
+  /** For projects from before it too, once: a person can delete it. */
+  const addFeedback = Effect.gen(function* () {
+    if (Option.isSome(yield* kv.get(Schema.Boolean, "feedback-ready"))) return;
+
+    if (!(yield* deps.isConversation))
+      yield* kv.put(Automation, autoKey(Feedback.AUTOMATION_ID), {
+        ...Feedback.PRESET,
+        ...fresh,
+        id: AutomationId.make(Feedback.AUTOMATION_ID),
+        enabled: true,
+        by: "farstep",
+        createdAt: now(),
+      });
+
+    yield* kv.put(Schema.Boolean, "feedback-ready", true);
+  });
+
   /** Make automations of the subscriptions to MCP events, once. Their rows stay for a rollback. */
   const adopt = Effect.gen(function* () {
     if (Option.isSome(yield* kv.get(Schema.Boolean, "mcp-events-moved"))) return;
@@ -318,7 +340,7 @@ export const make = (deps: Deps) => {
     yield* kv.put(Schema.Boolean, "mcp-events-moved", true);
   });
 
-  const ready = Effect.andThen(start, adopt);
+  const ready = Effect.andThen(start, Effect.andThen(adopt, addFeedback));
 
   const list = Effect.gen(function* () {
     yield* ready;
@@ -624,6 +646,66 @@ export const make = (deps: Deps) => {
       if (!answer.again) yield* deps.code.ended(automation, event, answer.problem);
     });
 
+  /** Sort the feedback that waits. What a limit or a fault stops is tried again later. */
+  const sortFeedback = (automation: Automation, event: ProjectEvent) =>
+    Effect.gen(function* () {
+      // One look sorts all that came in, so the events of the others find nothing.
+      if (!(yield* deps.feedback.isWaiting)) return;
+
+      const chain = [...event.chain, automation.id];
+      const circle = chainProblem(automation.id, event);
+      const limit = circle ?? (yield* count(automation));
+
+      const done =
+        limit === null
+          ? yield* deps.feedback.sort(automation, chain)
+          : { problem: limit, threadId: null, ask: null };
+
+      const asked =
+        done.ask === null
+          ? null
+          : yield* Effect.exit(
+              send(
+                { ...automation, target: "chat" },
+                {
+                  source: "event",
+                  requestId: `auto:${automation.id}:${event.id}`,
+                  title: automation.title,
+                  text: done.ask,
+                  notice: "New feedback.",
+                  chain,
+                },
+                null,
+              ),
+            );
+
+      if (asked !== null && Exit.isFailure(asked))
+        yield* Effect.logError("feedback: the chat was not told", asked.cause);
+
+      const rest = yield* deps.feedback.isWaiting;
+
+      if (rest && circle === null)
+        yield* deps.later(
+          { automationId: automation.id, eventId: event.id },
+          done.problem === null ? 0 : SORT_AGAIN_MS,
+        );
+
+      const [last] = yield* runsOf(automation.id);
+
+      // One line for one reason, however often it is tried.
+      if (done.problem !== null && last?.run.reason === done.problem) return;
+
+      yield* record(automation, {
+        // It is not this event's run, so that it can run again.
+        id: rest ? `${event.id}#${now()}` : event.id,
+        at: now(),
+        cause: event.title,
+        outcome: done.problem === null ? "started" : limit === null ? "failed" : "skipped",
+        reason: done.problem,
+        threadId: done.threadId,
+      });
+    });
+
   const drop = (id: string) =>
     Effect.gen(function* () {
       yield* kv.remove(autoKey(id));
@@ -890,6 +972,8 @@ export const make = (deps: Deps) => {
 
         if (automation.file !== undefined) return yield* runCode(automation, event);
 
+        if (automation.id === Feedback.AUTOMATION_ID) return yield* sortFeedback(automation, event);
+
         const thread = event.threadId === null ? null : yield* deps.thread(event.threadId);
         const target = automation.target === "same" ? (thread?.id ?? null) : null;
 
@@ -905,6 +989,30 @@ export const make = (deps: Deps) => {
             cause: event.title,
             outcome: "skipped",
             reason: problem,
+            threadId: null,
+          });
+
+          return;
+        }
+
+        if (automation.feedback === true) {
+          yield* deps.feedback.add(
+            {
+              key: event.id,
+              text: eventWords(event).slice(0, Feedback.TEXT_LIMIT),
+              from: "",
+              source: mcpSourceOf(automation.on)?.server ?? event.name,
+              url: event.url,
+            },
+            [...event.chain, automation.id],
+          );
+
+          yield* record(automation, {
+            id: event.id,
+            at: now(),
+            cause: event.title,
+            outcome: "started",
+            reason: null,
             threadId: null,
           });
 

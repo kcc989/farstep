@@ -16,8 +16,32 @@ use crate::rpc::{Client, RpcError};
 /// The event of an app that reports its own errors, at an address that only the project has.
 const PRODUCTION_ERROR: &str = "production.error";
 
-/// The name of that address among what was copied (`State::copied`).
-pub const ADDRESS: &str = "error-address";
+/// People send what they think of the product to an address of its own.
+const FEEDBACK: &str = "feedback.received";
+
+/// An address of the project that a button copies.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Address {
+    Errors,
+    Feedback,
+}
+
+impl Address {
+    /// Its name among what was copied (`State::copied`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Address::Errors => "error-address",
+            Address::Feedback => "feedback-address",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Address::Errors => "Copy the secret address that your app sends errors to",
+            Address::Feedback => "Copy the address where people send feedback",
+        }
+    }
+}
 
 #[derive(Default)]
 pub struct Panel {
@@ -29,7 +53,7 @@ pub struct Panel {
 pub enum News {
     /// A change ended: why it failed, and what holds now.
     Changed(Result<(), String>, Box<Data>),
-    Address(Result<String, String>),
+    Address(Address, Result<String, String>),
 }
 
 /// Reads what the General page shows besides the project itself.
@@ -57,11 +81,25 @@ pub fn reviewers(agents: &[ReviewAgent]) -> impl Iterator<Item = &ReviewAgent> {
 
 /// The ones that a person or an agent made, and one of Farstep's own when it is off.
 pub fn automations(list: &AutomationList) -> impl Iterator<Item = &Automation> {
-    list.automations.iter().filter(|item| item.by != AutomationBy::Farstep || !item.enabled)
+    list.automations.iter().filter(|item| {
+        // The sorting of feedback shows once people use it.
+        item.by != AutomationBy::Farstep || !item.enabled || (listens_to(item, FEEDBACK) && item.last_run_at.is_some())
+    })
 }
 
-pub fn takes_errors(item: &Automation) -> bool {
-    matches!(&item.on, Trigger::Event { event, mcp: None, .. } if event == PRODUCTION_ERROR)
+fn listens_to(item: &Automation, name: &str) -> bool {
+    matches!(&item.on, Trigger::Event { event, mcp: None, .. } if event == name)
+}
+
+/// The address that sends what an automation listens to.
+pub fn address_of(item: &Automation) -> Option<Address> {
+    if listens_to(item, PRODUCTION_ERROR) {
+        Some(Address::Errors)
+    } else if listens_to(item, FEEDBACK) && item.enabled {
+        Some(Address::Feedback)
+    } else {
+        None
+    }
 }
 
 /// What starts it (`describeTrigger`).
@@ -169,12 +207,16 @@ pub fn use_own_settings(s: &mut State) {
     });
 }
 
-/// Copies the address that an app sends its errors to. It is secret, so it does not show.
-pub fn copy_address(s: &mut State) {
+/// Copies an address. That for errors is secret, so it does not show.
+pub fn copy_address(s: &mut State, address: Address) {
     let Route::ProjectSettings(project_id) = s.route.clone() else { return };
     run_job(s, move |client| {
         let answer = client.call::<GetErrorAddress>(&GetErrorAddressPayload { project_id, reset: false });
-        Update::InForce(News::Address(answer.map(|now| now.url).map_err(|_| "Could not get the address.".into())))
+        let url = answer.map_err(|_| "Could not get the address.".to_owned()).and_then(|now| match address {
+            Address::Errors => Ok(now.url),
+            Address::Feedback => now.feedback_url.ok_or_else(|| "Update Farstep to take feedback.".to_owned()),
+        });
+        Update::InForce(News::Address(address, url))
     });
 }
 
@@ -192,10 +234,10 @@ pub fn take(s: &mut State, tx: &mut rune::Tx, news: News) {
                 s.data.project = now.project;
             }
         }
-        News::Address(Ok(url)) => {
+        News::Address(address, Ok(url)) => {
             s.in_force.notice = None;
-            crate::app::copy(s, tx, ADDRESS.to_owned(), url);
+            crate::app::copy(s, tx, address.key().to_owned(), url);
         }
-        News::Address(Err(reason)) => s.in_force.notice = Some(reason),
+        News::Address(_, Err(reason)) => s.in_force.notice = Some(reason),
     }
 }

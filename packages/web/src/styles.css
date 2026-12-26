@@ -5410,6 +5410,33 @@ input.search-input:focus {
   overflow-wrap: anywhere;
 }
 
+.issue-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.issue-feedback-title,
+.issue-feedback-from {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  line-height: 1.5;
+}
+
+.issue-feedback-item {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.issue-feedback-item p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
 .issue-thread {
   display: inline-flex;
   min-width: 0;

@@ -6,7 +6,7 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 use super::parts::{button, icon, label, quiet_button, state_glyph};
 use crate::app::{State, ago};
 use crate::beside;
-use crate::generated::contract::{Issue, IssueState, ThreadState, ThreadSummary};
+use crate::generated::contract::{Issue, IssueFeedback, IssueState, ThreadState, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::issues::{self, Form, Status};
@@ -147,7 +147,8 @@ fn issue_row(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummar
     let word = match status {
         Status::InProgress => Some(meta(p, "In progress", false)),
         Status::Ready => Some(meta(p, "Ready for review", true)),
-        Status::Open | Status::Closed => None,
+        Status::Open => issue.feedback.as_ref().map(|said| meta(p, issues::feedback_text(said.count.0), false)),
+        Status::Closed => None,
     };
     let id = issue.id.clone();
     let mut head = line()
@@ -165,6 +166,30 @@ fn issue_row(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummar
         out = out.fill(p.sunken.c()).child(detail(s, p, issue, thread));
     }
     out
+}
+
+/// `.issue-feedback`: what people outside said, in their own words.
+fn feedback(s: &State, p: &Palette, said: &IssueFeedback) -> El {
+    let mut title = issues::feedback_text(said.count.0);
+    if said.count.0 > said.latest.len() as f64 {
+        title = format!("{title}, the last {}", said.latest.len());
+    }
+    col().w_full().gap(8.0).child(meta(p, title, false)).children(said.latest.iter().map(|item| {
+        let ago = ago(item.at.0, s.now);
+        let from = [item.from.as_str(), item.source.as_str(), ago.as_str()]
+            .into_iter()
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join(" · ");
+        col()
+            .w_full()
+            .py(8.0)
+            .px(10.0)
+            .radius(tokens::RADIUS_CONTROL)
+            .border(1.0, p.line.c())
+            .child(label(&item.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap())
+            .child(meta(p, from, false))
+    }))
 }
 
 /// `.issue-detail`: the description of an open row and what the owner can do with the issue.
@@ -216,6 +241,7 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>)
         .pl(34.0)
         .gap(10.0)
         .child(body)
+        .children(issue.feedback.as_ref().map(|said| feedback(s, p, said)))
         .children(link)
         .child(row().pt(4.0).gap(8.0).flex_wrap().children(start).child(state).child(edit).child(delete))
 }

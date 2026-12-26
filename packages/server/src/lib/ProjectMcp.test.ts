@@ -291,6 +291,7 @@ const setup = (
       errors: () => Effect.succeed([]),
     },
     owner: {
+      feedbackAddress: Effect.succeed(null),
       now: () => 0,
       remind: () => unused,
       said: () => Effect.succeed(words),

@@ -244,6 +244,11 @@ const setUp = (options: { readonly webhook?: boolean } = {}) => {
     later: (job) => Effect.sync(() => void jobs.push(job)),
     arm: () => Effect.void,
     mcp: events,
+    feedback: {
+      add: () => Effect.void,
+      isWaiting: Effect.succeed(false),
+      sort: () => Effect.succeed({ problem: null, threadId: null, ask: null }),
+    },
     code: {
       hears: () => true,
       run: () => Effect.succeed(null),

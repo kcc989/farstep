@@ -29,6 +29,8 @@ listed first, after those that need you.
 
 - No labels, comments or people on issues.
 
+Feedback from outside becomes issues too, with the words of the people: [feedback.md](feedback.md).
+
 Code: `packages/contract/src/Issue.ts`, the issue methods in
 `packages/server/src/Project.ts`, `packages/web/src/components/Issues.ts`,
 `native/mac/src/issues.rs` and `native/mac/src/ui/issues.rs`.

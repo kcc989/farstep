@@ -11,4 +11,6 @@ The **Issues** tab beside the project chat holds work you want to do later. An i
 
 If you resolve the thread without a merge, the issue is open again and shows **Start again**.
 
+Feedback from the people who use your product [becomes issues too](/use/feedback/).
+
 Agents can list, read, create and change issues, and start work on one. Issues have no labels, comments or assignees.

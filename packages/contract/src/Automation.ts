@@ -48,6 +48,7 @@ const EVENTS = {
   "preview.ready": { label: "A preview is ready", facts: ["repository", "branch"] },
   "preview.failed": { label: "A preview fails", facts: ["repository", "branch"] },
   "production.error": { label: "Production reports an error", facts: ["title", "source"] },
+  "feedback.received": { label: "Feedback arrives", facts: ["title", "source", "from"] },
   // The trigger's own `mcp` says which server and event, and the server filters.
   "mcp.event": { label: "A connected server reports an event", facts: [] },
 } as const;
@@ -71,6 +72,7 @@ export const EventName = Schema.Literals([
   "preview.ready",
   "preview.failed",
   "production.error",
+  "feedback.received",
   "mcp.event",
 ]);
 
@@ -191,6 +193,8 @@ export const AutomationDraft = Schema.Struct({
   target: Target,
   /** Runs that events may start in 24 hours. A schedule is limited by its own times. */
   maxPerDay: Schema.Number,
+  /** The event is feedback: it is sorted with the rest (Feedback.ts), and no agent gets the prompt. */
+  feedback: Schema.optionalKey(Schema.Boolean),
 });
 
 export type AutomationDraft = typeof AutomationDraft.Type;
@@ -351,6 +355,12 @@ export const automationProblem = (
 
   if (!Number.isInteger(draft.maxPerDay) || draft.maxPerDay < 1 || draft.maxPerDay > MAX_PER_DAY)
     return `Runs in a day must be a number from 1 to ${MAX_PER_DAY}.`;
+
+  if (
+    draft.feedback === true &&
+    (!Trigger.guards.Event(draft.on) || draft.on.event === "feedback.received")
+  )
+    return "Only another event can be taken as feedback.";
 
   return Trigger.match(draft.on, {
     Schedule: ({ cron, timeZone }) =>
