@@ -197,3 +197,17 @@ it("keeps what a person answered on a card, with its question", () => {
   expect(messages[1]).toEqual({ from: "person", text: "Correct all nine", answers: question });
   expect(messages.at(-1)?.from).toBe("checks");
 });
+
+it("keeps what belongs to this call when people wrote a lot", () => {
+  const said = [
+    ...Array.from({ length: 20 }, (_, at) => ({ text: `Message ${at}` })),
+    { from: "checks", text: "The checks ended" },
+    { from: "app", text: "A page makes this call" },
+  ];
+
+  const { messages } = AutoMode.stateOf({ ...EVIDENCE, said }, "bash", "{}");
+
+  expect(messages).toHaveLength(14);
+  expect(messages[0]?.text).toBe("Message 0");
+  expect(messages.slice(-3).map(({ from }) => from)).toEqual(["person", "checks", "app"]);
+});

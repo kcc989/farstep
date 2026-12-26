@@ -114,11 +114,14 @@ const answered = (list: ReadonlyArray<Answered>) =>
 /**
  * The first message says what the work is, so it stays when the chat is long. What no person wrote
  * goes first: else it pushes out the yes to something that the first message says to ask about.
+ * The newest two stay: they can be what woke the agent, and that a page makes this call.
  */
 const kept = (said: ReadonlyArray<Said>): ReadonlyArray<Said> => {
   if (said.length <= MESSAGES) return said;
 
-  const other = said.findIndex(({ from }, at) => at > 0 && from !== undefined);
+  const other = said.findIndex(
+    ({ from }, at) => at > 0 && at < said.length - 2 && from !== undefined,
+  );
 
   return kept(said.toSpliced(other === -1 ? 1 : other, 1));
 };

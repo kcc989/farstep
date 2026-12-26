@@ -41,7 +41,8 @@ to Auto. An Allow that a person sets later is never questioned.
   a yes to a call. These are the person's words too, but the transcript has them on the entry that
   closes the card. The question goes along in `answers`, because "Yes" alone says nothing. It is the only
   text of the agent that the models read, and it permits nothing without the answer.
-- At most 14 messages: the first one, then the newest. What no person wrote is left out first.
+- At most 14 messages: the first one, then the newest. What no person wrote is left out first,
+  but not the newest two: they can be what woke the agent, and that a page makes the call.
 - The agent's last 16 calls, so that a script it wrote a moment ago is known when it runs.
 - The person's answers to earlier questions.
 
