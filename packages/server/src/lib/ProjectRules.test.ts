@@ -1,6 +1,5 @@
-import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
+import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { DEFAULT_MERGE_RULE, DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
-import { VERIFIER } from "@farstep/contract/ReviewAgent";
 import { expect, it } from "vitest";
 import { askRemoval, askRule, isSaved, type MergeArgs, ownRulesLeft } from "./ProjectRules.ts";
 

@@ -1,4 +1,4 @@
-import { REVIEW_PRESETS } from "@farstep/contract/AgentFile";
+import { REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import type { Issue } from "@farstep/contract/Issue";
 import type { Environment } from "@farstep/contract/Environment";
 import { CredentialId, EnvironmentId, IssueId, ProjectId, ThreadId } from "@farstep/contract/Ids";
@@ -8,7 +8,7 @@ import {
   type MergeGrant,
   type MergeRules,
 } from "@farstep/contract/Merge";
-import { type Review, VERIFIER } from "@farstep/contract/ReviewAgent";
+import { type Review } from "@farstep/contract/ReviewAgent";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";

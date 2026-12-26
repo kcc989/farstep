@@ -7,8 +7,8 @@ use super::parts::{button, elevate, icon, label, quiet_button, shared_files, spi
 use crate::app::{State, ago, thread_on_show};
 use crate::changes;
 use crate::generated::contract::{
-    Finding, FindingStatus, Proof, ProofResult, ProofSource, Review, ReviewRun, ReviewRunResult, ReviewState,
-    SetFindingPayloadStatus, Severity, ThreadChange, ThreadState, ThreadSummary,
+    Finding, FindingStatus, Proof, ProofResult, ProofSource, Review, ReviewKind, ReviewRun, ReviewRunResult,
+    ReviewState, SetFindingPayloadStatus, Severity, ThreadChange, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -114,7 +114,7 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
 }
 
 /// What the verifier did and saw for one scenario.
-fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
+fn proof_detail(s: &State, p: &Palette, open: bool, id: &str, item: &Proof) -> El {
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
     // A long word, as one line of JSON is, breaks inside the box.
     let output = (!item.output.is_empty()).then(|| {
@@ -131,15 +131,15 @@ fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
         ProofSource::Task => "Written from the task",
     };
     let keep = (open && item.source == ProofSource::Task && item.result == ProofResult::Passed).then(|| {
-        let asked = s.reviews.kept.contains(&item.id);
+        let asked = s.reviews.kept.iter().any(|kept| kept == id);
         let keep = button(p, if asked { "Asked" } else { "Keep as an acceptance check" }, false, 32.0)
-            .key(format!("proof-keep-{}", item.id))
+            .key(format!("proof-keep-{id}"))
             .help("Your agent adds it to the repository, so later changes get it too");
-        let kept = item.clone();
+        let (key, kept) = (id.to_owned(), item.clone());
         row().child(if asked || s.reviews.busy {
             keep.opacity(0.45)
         } else {
-            keep.on_press(move |s: &mut State| reviews::keep(s, &kept))
+            keep.on_press(move |s: &mut State| reviews::keep(s, key.clone(), &kept))
         })
     });
     col()
@@ -158,6 +158,7 @@ fn proof_detail(s: &State, p: &Palette, open: bool, item: &Proof) -> El {
 
 /// One scenario that the verifier played, and its result.
 fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) -> El {
+    let id = reviews::proof_key(review, item);
     let key = (review.id.clone(), item.id.clone());
     let expanded = s.reviews.expanded.as_ref() == Some(&key);
     let (word, ink) = match item.result {
@@ -166,7 +167,7 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
         ProofResult::Blocked => ("Not run", p.ink.c()),
     };
     let head = row()
-        .key(format!("proof-{}", item.id))
+        .key(format!("proof-{id}"))
         .w_full()
         .py(6.0)
         .gap(8.0)
@@ -180,7 +181,7 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
             s.reviews.notice = None;
             s.reviews.expanded = if s.reviews.expanded.as_ref() == Some(&key) { None } else { Some(key.clone()) };
         });
-    col().w_full().child(head).children(expanded.then(|| proof_detail(s, p, open, item)))
+    col().w_full().child(head).children(expanded.then(|| proof_detail(s, p, open, &id, item)))
 }
 
 /// `.review-agent`: one part of a change's card, with a line above it.
@@ -290,15 +291,25 @@ pub fn fold_line(
         .on_press(move |s: &mut State| s.reviews.toggle(&owned))
 }
 
+/// The verifier keeps the key that the scripted flows press.
+fn verify_key(agent: &str) -> String {
+    if agent == VERIFIER { "verify-start".into() } else { format!("verify-start-{agent}") }
+}
+
 /// A button that starts reviews of the newest commit: with one agent, or with each one that reads.
-fn start_button(s: &State, p: &Palette, text: &str, key: &'static str, agent: Option<&'static str>) -> El {
+fn start_button(s: &State, p: &Palette, text: &str, key: &str, agent: Option<&str>) -> El {
     let help = if agent.is_some() {
         "A separate agent runs the newest commit and uses it like a person"
     } else {
         "Review the newest commit now"
     };
-    let start = quiet_button(p, text).key(key).help(help);
-    if s.reviews.busy { start.opacity(0.45) } else { start.on_press(move |s: &mut State| reviews::start(s, agent)) }
+    let start = quiet_button(p, text).key(key.to_owned()).help(help);
+    let agent = agent.map(str::to_owned);
+    if s.reviews.busy {
+        start.opacity(0.45)
+    } else {
+        start.on_press(move |s: &mut State| reviews::start(s, agent.clone()))
+    }
 }
 
 /// `.review-agent`: one review. Folded, it shows its result and only what stops the merge: failed
@@ -391,11 +402,11 @@ fn review_block(
             .help("See what the reviewer read and wrote")
     });
     let restart = (again && (unfolded || old || lost)).then(|| {
-        if review.agent_id == VERIFIER {
+        if reviews::is_proof(review) {
             // The app did not run yet, so there is nothing to do again.
             let first = review.state == ReviewState::Skipped || review.no_app.is_some();
             let text = if first { "Check that it works" } else { "Check again" };
-            start_button(s, p, text, "verify-start", Some(VERIFIER))
+            start_button(s, p, text, &verify_key(&review.agent_id), Some(&review.agent_id))
         } else {
             start_button(s, p, "Review again", "review-start", None)
         }
@@ -469,10 +480,7 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
         .collect();
     let open = changes::is_open(change) && thread.state != ThreadState::Resolved;
     // Only an agent that is on can be asked for a review.
-    let on = |verifier: bool| {
-        open && s.data.review_agents.iter().any(|agent| agent.enabled && (agent.id == VERIFIER) == verifier)
-    };
-    if all.is_empty() && !on(true) && !on(false) {
+    if all.is_empty() && !(open && s.data.review_agents.iter().any(|agent| agent.enabled)) {
         return None;
     }
     let running = all.iter().any(|review| reviews::is_running(review, s.now));
@@ -480,18 +488,19 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     let failed = all.iter().copied().flat_map(reviews::proof_of).any(|item| item.result == ProofResult::Failed);
     let is_on = |id: &str| s.data.review_agents.iter().any(|agent| agent.enabled && agent.id == id);
     // An agent that ran has the way to start again on its own line.
-    let new = |verifier: bool| {
-        open && !running
-            && s.data.review_agents.iter().any(|agent| {
-                agent.enabled
-                    && (agent.id == VERIFIER) == verifier
-                    && !all.iter().any(|review| review.agent_id == agent.id)
-            })
-    };
-    let start = new(false).then(|| start_button(s, p, "Run a review", "review-start-new", None));
-    let verify = new(true).then(|| start_button(s, p, "Check that it works", "verify-start", Some(VERIFIER)));
+    let (verifiers, readers): (Vec<_>, Vec<_>) = s
+        .data
+        .review_agents
+        .iter()
+        .filter(|agent| open && !running && agent.enabled && !all.iter().any(|review| review.agent_id == agent.id))
+        .partition(|agent| agent.kind == Some(ReviewKind::Verify));
+    let start = (!readers.is_empty()).then(|| start_button(s, p, "Run a review", "review-start-new", None));
+    let verify = verifiers.iter().map(|agent| {
+        let text = if agent.id == VERIFIER { "Check that it works".into() } else { format!("Run {}", agent.name) };
+        start_button(s, p, &text, &verify_key(&agent.id), Some(&agent.id))
+    });
     let foot =
-        (start.is_some() || verify.is_some()).then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
+        (start.is_some() || verify.len() > 0).then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
     Some(
         col()
             .w_full()

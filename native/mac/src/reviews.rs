@@ -4,9 +4,9 @@
 use crate::app::{Route, State, Update, entry_at, now_ms, run_jobs};
 use crate::generated::contract::{
     Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Num, Proof,
-    ProofResult, Review, ReviewAgent, ReviewComment, ReviewNoApp, ReviewRun, ReviewRunResult, ReviewState, SendMessage,
-    SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
-    StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
+    ProofResult, Review, ReviewAgent, ReviewComment, ReviewKind, ReviewNoApp, ReviewRun, ReviewRunResult, ReviewState,
+    SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity,
+    StartReview, StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::reveal::steady_id;
@@ -17,8 +17,13 @@ use crate::web::duration;
 /// A review that runs longer than this was lost (`REVIEW_LOST_MS`).
 const LOST_MS: f64 = 3_600_000.0;
 
-/// The agent that runs the change (`VERIFIER.id`).
+/// The verifier (`VERIFIER_ID`).
 pub const VERIFIER: &str = "verify";
+
+/// Whether a review gives a proof, and not a list of findings (`isProof`).
+pub fn is_proof(review: &Review) -> bool {
+    review.kind == Some(ReviewKind::Verify) || review.agent_id == VERIFIER
+}
 
 /// One part of a reviewer's task: Markdown, drawn on its own.
 #[derive(Debug, PartialEq)]
@@ -177,7 +182,7 @@ pub fn state_text(review: &Review, now: f64) -> String {
         return format!("{failed} failed, {rest}");
     }
     if is_running(review, now) {
-        if review.agent_id == VERIFIER {
+        if is_proof(review) {
             return "Checking".into();
         }
         return if review.rounds.0 == 0.0 { "Reviewing" } else { "Checking the fix" }.into();
@@ -447,9 +452,9 @@ fn change(s: &mut State, job: impl FnOnce(&Client, &str) -> Result<(), String> +
 }
 
 /// Checks the newest commit now: with one agent, or with each one that reads and is on.
-pub fn start(s: &mut State, agent_id: Option<&'static str>) {
+pub fn start(s: &mut State, agent_id: Option<String>) {
     change(s, move |client, thread_id| {
-        let payload = StartReviewPayload { thread_id: thread_id.to_owned(), agent_id: agent_id.map(str::to_owned) };
+        let payload = StartReviewPayload { thread_id: thread_id.to_owned(), agent_id: agent_id.clone() };
         client
             .call::<StartReview>(&payload)
             .map(drop)
@@ -457,8 +462,13 @@ pub fn start(s: &mut State, agent_id: Option<&'static str>) {
     });
 }
 
+/// Two agents can use the same id for a scenario. The verifier keeps the keys that the scripted flows press.
+pub fn proof_key(review: &Review, item: &Proof) -> String {
+    if review.agent_id == VERIFIER { item.id.clone() } else { format!("{}-{}", review.agent_id, item.id) }
+}
+
 /// Asks the thread to put a scenario of the verifier into the repository (`keepText`).
-pub fn keep(s: &mut State, item: &Proof) {
+pub fn keep(s: &mut State, key: String, item: &Proof) {
     if s.reviews.busy {
         return;
     }
@@ -468,7 +478,7 @@ pub fn keep(s: &mut State, item: &Proof) {
          else.\n\n## {}\n{}",
         item.title, item.text
     );
-    s.reviews.kept.push(item.id.clone());
+    s.reviews.kept.push(key);
     change(s, move |client, thread_id| {
         client
             .call::<SendMessage>(&crate::app::message(thread_id.to_owned(), text, None))

@@ -22,7 +22,7 @@ export const REVIEW_FILE = "REVIEW.md";
 
 export const ReviewAgent = Schema.Struct({
   id: Schema.String,
-  /** "verify": it runs the change and plays the acceptance checks. Missing: it reads the change. */
+  /** "verify": it runs the change, and its result is a proof. Missing: its result is a list of findings. */
   kind: Schema.optionalKey(Schema.Literals(["review", "verify"])),
   name: Schema.String,
   /** What to look for, added to the rules that every reviewer has. */
@@ -64,18 +64,8 @@ export const ACCEPTANCE_DIR = ".farstep/acceptance";
 /** Skills with this name say how a project is run and checked, for its people and every agent. */
 export const VERIFY_SKILL = "verify";
 
-/** The verifier. Every project has this one agent, on at first: it can be edited and turned off, not deleted. */
-export const VERIFIER: ReviewAgent = {
-  id: "verify",
-  kind: "verify",
-  name: "Verifier",
-  instructions:
-    "Use the app like a person would, and look at the result on the screen or in the output. For code with no screen, call it the way its users do: a command, a request, or a small program.",
-  enabled: true,
-  fix: true,
-  paths: [],
-  model: null,
-};
+/** The verifier, which every project has (AgentFile.ts). Older reviews say only with this id what they are. */
+export const VERIFIER_ID = "verify";
 
 /** What a project knows about running one of its repositories. */
 export const RunNotes = Schema.Struct({
@@ -91,6 +81,7 @@ export type RunNotes = typeof RunNotes.Type;
 
 export const RUN_NOTES_LIMIT = 6000;
 
+/** Whether an agent gives a proof: the verifier, and each file that asks for it. */
 export const isVerifier = (agent: Pick<ReviewAgent, "kind">) => agent.kind === "verify";
 
 /** Whether it looks at changes: it is on, and its file can be used. */
@@ -172,6 +163,8 @@ export const Review = Schema.Struct({
   id: Schema.String,
   agentId: Schema.String,
   agentName: Schema.String,
+  /** The same as in `ReviewAgent`. Missing on the verifier's reviews from before other agents had it. */
+  kind: Schema.optionalKey(Schema.Literals(["review", "verify"])),
   /** The thread that made the change. */
   threadId: ThreadId,
   /** The reviewer's own thread, with what it read and wrote. */
@@ -184,7 +177,7 @@ export const Review = Schema.Struct({
   /** Why there is no result, for the states "failed" and "skipped". */
   problem: Schema.NullOr(Schema.String),
   findings: Schema.Array(Finding),
-  /** Only for the verifier: its last result, one entry for each scenario. */
+  /** Only for an agent that gives a proof: its last result, one entry for each scenario. */
   proof: Schema.optionalKey(Schema.Array(Proof)),
   /** The commit that `proof` is about; `head` can be newer. */
   proofHead: Schema.optionalKey(Schema.String),
@@ -254,6 +247,22 @@ const proofCount = (proof: ReadonlyArray<Proof>) => {
     : `${proof.length} passed`;
 };
 
+/** Whether a review gives a proof, and not a list of findings. */
+export const isProof = (review: Pick<Review, "agentId" | "kind">) =>
+  review.kind === "verify" || review.agentId === VERIFIER_ID;
+
+type ProofState = "none" | "running" | "old" | "failed" | "incomplete" | "passed";
+
+/** With several agents that give a proof, the first of these that one of them has. */
+const WORST: ReadonlyArray<ProofState> = [
+  "running",
+  "failed",
+  "old",
+  "none",
+  "incomplete",
+  "passed",
+];
+
 /**
  * What the change to `repository` at `head` can show for itself; a thread can have a change
  * in each of several repositories. Only "passed" is proof, and only a run of the app gives it. "old":
@@ -263,12 +272,21 @@ export const proofState = (
   reviews: ReadonlyArray<Review>,
   { repository, head }: { readonly repository: string; readonly head: string },
   now: number,
-): "none" | "running" | "old" | "failed" | "incomplete" | "passed" => {
-  const review = reviews.find(
-    (item) => item.agentId === VERIFIER.id && item.repository === repository,
+): ProofState => {
+  const states = reviews.flatMap((review) =>
+    // Another agent that was skipped says nothing. The verifier's word is always needed.
+    isProof(review) &&
+    review.repository === repository &&
+    (review.agentId === VERIFIER_ID || review.state !== "skipped")
+      ? [proofOf(review, head, now)]
+      : [],
   );
 
-  if (review === undefined || review.state === "skipped") return "none";
+  return WORST.find((state) => states.includes(state)) ?? "none";
+};
+
+const proofOf = (review: Review, head: string, now: number): ProofState => {
+  if (review.state === "skipped") return "none";
 
   if (isRunning(review, now)) return "running";
 
@@ -293,7 +311,7 @@ export const reviewLabel = (review: Review, now: number) => {
   if (review.failing === true)
     return `${failedProof(review).length} failed, ${isRunning(review, now) ? "still checking" : "the rest not checked"}`;
 
-  if (review.agentId === VERIFIER.id && isRunning(review, now)) return "Checking";
+  if (isProof(review) && isRunning(review, now)) return "Checking";
 
   if (isRunning(review, now)) return review.rounds === 0 ? "Reviewing" : "Checking the fix";
 

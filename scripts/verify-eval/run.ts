@@ -1,9 +1,10 @@
 /** One change, checked by the verifier's own prompt and rules in a machine without a network. */
+import { VERIFIER } from "@farstep/contract/AgentFile";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { ThreadId } from "@farstep/contract/Ids";
-import { type Proof, VERIFIER } from "@farstep/contract/ReviewAgent";
+import { type Proof } from "@farstep/contract/ReviewAgent";
 import * as Schema from "effect/Schema";
 import * as Acceptance from "../../packages/server/src/lib/Acceptance.ts";
 import { quote } from "../../packages/server/src/lib/Box.ts";

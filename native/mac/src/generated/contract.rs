@@ -2258,6 +2258,14 @@ pub struct ListReviewsPayload {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReviewKind {
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "verify")]
+    Verify,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ReviewState {
     #[serde(rename = "running")]
     Running,
@@ -2376,6 +2384,8 @@ pub struct Review {
     pub agent_id: String,
     #[serde(rename = "agentName")]
     pub agent_name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<ReviewKind>,
     #[serde(rename = "threadId")]
     pub thread_id: String,
     #[serde(rename = "reviewerId")]
@@ -2435,19 +2445,11 @@ pub struct SetFindingPayload {
     pub status: SetFindingPayloadStatus,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ReviewAgentKind {
-    #[serde(rename = "review")]
-    Review,
-    #[serde(rename = "verify")]
-    Verify,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReviewAgent {
     pub id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub kind: Option<ReviewAgentKind>,
+    pub kind: Option<ReviewKind>,
     pub name: String,
     pub instructions: String,
     pub enabled: bool,

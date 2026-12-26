@@ -6,7 +6,9 @@ import {
   isAbout,
   isOldProof,
   isRunning,
+  isProof,
   isVerifier,
+  VERIFIER_ID,
   openFindings,
   openHigh,
   openProblems,
@@ -17,7 +19,6 @@ import {
   reviewLabel,
   runsAbout,
   type Severity,
-  VERIFIER,
 } from "@farstep/contract/ReviewAgent";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import type { ThreadSummary } from "@farstep/contract/Thread";
@@ -57,9 +58,9 @@ const Message = UiSchema.TaggedEnum({
   ToggledReview: { reviewId: Schema.String },
   ToggledClosed: {},
   ClickedReview: {},
-  ClickedVerify: {},
+  ClickedVerify: { agentId: Schema.String },
   /** Ask the thread to put a scenario of the verifier into the repository. */
-  ClickedKeep: { proofId: Schema.String },
+  ClickedKeep: { reviewId: Schema.String, proofId: Schema.String },
   ClickedDismiss: { reviewId: Schema.String, findingId: Schema.String },
   ClickedReopen: { reviewId: Schema.String, findingId: Schema.String },
   ClickedSend: { reviewId: Schema.String, findingId: Schema.String },
@@ -219,7 +220,7 @@ const proofRow = (
                       "Your agent adds it to the repository, so later changes get it too",
                     )
                     .disabled(h.isRunning(SendWithFiles) || model.kept.includes(key))
-                    .on("click", Message.ClickedKeep({ proofId: item.id }))
+                    .on("click", Message.ClickedKeep({ reviewId: review.id, proofId: item.id }))
                     .children(model.kept.includes(key) ? "Asked" : "Keep as an acceptance check"),
                 )
               : null,
@@ -301,12 +302,12 @@ const smallButton = (h: H, text: string, title: string, message: Msg) =>
 const reviewButton = (h: H, text: string) =>
   smallButton(h, text, "Review the newest commit now", Message.ClickedReview());
 
-const verifyButton = (h: H, text: string) =>
+const verifyButton = (h: H, agentId: string, text: string) =>
   smallButton(
     h,
     text,
     "A separate agent runs the newest commit and uses it like a person",
-    Message.ClickedVerify(),
+    Message.ClickedVerify({ agentId }),
   );
 
 /** How long the run has gone on, or how long it took and what its container cost. A skipped or lost one has no time. */
@@ -467,9 +468,10 @@ const reviewBlock = (
                   .children("Open its thread"),
             !at.again
               ? null
-              : review.agentId === VERIFIER.id
+              : isProof(review)
                 ? verifyButton(
                     h,
+                    review.agentId,
                     // The app did not run yet, so there is nothing to do again.
                     review.state === "skipped" || review.noApp !== undefined
                       ? "Check that it works"
@@ -550,23 +552,18 @@ export const ReviewFindings = Html.component({
             finished("The review did not start. Try again."),
           ),
         ),
-      ClickedVerify: ($) =>
+      ClickedVerify: ($, { agentId }) =>
         $.evolve({ notice: null }).run(
           StartReview.make({
             threadId: ThreadId.make($.props.threadId),
-            agentId: VERIFIER.id,
-          }).pipe(finished("The verifier did not start. Try again.")),
+            agentId,
+          }).pipe(finished("The check did not start. Try again.")),
         ),
-      ClickedKeep: ($, { proofId }) => {
-        const { repository } = $.props;
-
+      ClickedKeep: ($, { reviewId, proofId }) => {
         const review = AsyncResult.getOrElse(
           $.queries.reviews,
           (): ReadonlyArray<Review> => [],
-        ).find(
-          (item) =>
-            item.agentId === VERIFIER.id && (repository === null || item.repository === repository),
-        );
+        ).find((entry) => entry.id === reviewId);
 
         const item = review?.proof?.find((entry) => entry.id === proofId);
 
@@ -653,7 +650,7 @@ export const ReviewFindings = Html.component({
       // An agent that ran has the way to start again on its own line.
       const ran = (agent: ReviewAgent) => reviews.some((review) => review.agentId === agent.id);
       const canReview = !busy && on.some((agent) => !isVerifier(agent) && !ran(agent));
-      const canVerify = !busy && on.some((agent) => isVerifier(agent) && !ran(agent));
+      const verifiers = busy ? [] : on.filter((agent) => isVerifier(agent) && !ran(agent));
 
       return h.div.class("review-agents").children(
         reviews.map((review) =>
@@ -686,13 +683,17 @@ export const ReviewFindings = Html.component({
         model.notice === null
           ? null
           : h.p.class("review-agent-note danger").attr("role", "alert").children(model.notice),
-        canReview || canVerify
-          ? h.div
-              .class("review-agents-foot")
-              .children(
-                canReview ? reviewButton(h, "Run a review") : null,
-                canVerify ? verifyButton(h, "Check that it works") : null,
-              )
+        canReview || verifiers.length > 0
+          ? h.div.class("review-agents-foot").children(
+              canReview ? reviewButton(h, "Run a review") : null,
+              verifiers.map((agent) =>
+                verifyButton(
+                  h,
+                  agent.id,
+                  agent.id === VERIFIER_ID ? "Check that it works" : `Run ${agent.name}`,
+                ),
+              ),
+            )
           : null,
       );
     },

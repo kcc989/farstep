@@ -63,17 +63,19 @@ Start the app. Use each page that this change touches with only the keyboard.
 A control that you cannot reach or press is a finding of high severity.
 ```
 
-| Key          | Values                                             | Without it                      |
-| ------------ | -------------------------------------------------- | ------------------------------- |
-| `name`       | The name on the change's card                      | The name of the file            |
-| `paths`      | Only changes with a file that fits                 | Every change                    |
-| `tools`      | `read`, `shell`                                    | `read`                          |
-| `model`      | The name of a model, `project` or `another-vendor` | `project`: that of your threads |
-| `minutes`    | 1 to 30                                            | 5 with a shell, else no limit   |
-| `on-failure` | `send-to-author`, `wait-for-owner`                 | `send-to-author`                |
+| Key          | Values                                             | Without it                                       |
+| ------------ | -------------------------------------------------- | ------------------------------------------------ |
+| `name`       | The name on the change's card                      | The name of the file                             |
+| `paths`      | Only changes with a file that fits                 | Every change                                     |
+| `tools`      | `read`, `shell`                                    | `read`                                           |
+| `model`      | The name of a model, `project` or `another-vendor` | `project`: that of your threads                  |
+| `minutes`    | 1 to 30                                            | 5 with a shell or `result: proof`, else no limit |
+| `result`     | `findings`, `proof`                                | `findings`                                       |
+| `on-failure` | `send-to-author`, `wait-for-owner`                 | `send-to-author`                                 |
 
 - The agent looks at each new commit of a thread's change. A change does not merge by itself before the agent has finished and has no open high finding.
 - With `shell`, it can start and use your app, with a browser. It gets the same setup and variables as the Verifier, and no secrets. It cannot push or merge.
+- With `result: proof`, the agent works like the Verifier: it starts your app, plays scenarios, and shows each one as passed, failed or not run. A failed scenario holds the merge. If your merge rule needs proof, the Verifier and each such agent must pass. If you turned the Verifier off, your own agents give the proof.
 - `model` works with each of your sign-ins. If none has that model, the agent uses the one of the project's threads.
 - Farstep reads the files from the default branch only, so a change cannot loosen its own check. A new file works about a minute after its merge, also for changes that are open.
 - If a file has a mistake, changes do not merge by themselves until you correct it. **Project settings > General** shows the mistake.

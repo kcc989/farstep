@@ -15,6 +15,7 @@ import {
   isVerifier,
   type ReviewAgent,
   reviewAgentProblem,
+  VERIFIER_ID,
   RUN_NOTES_LIMIT,
   type RunNotes,
 } from "@farstep/contract/ReviewAgent";
@@ -544,7 +545,8 @@ export const askRemoval = (
 
   if (next.file !== undefined) return inFile(next.file);
 
-  if (isVerifier(next)) return `${next.name} cannot be deleted. Give enabled false to turn it off.`;
+  if (next.id === VERIFIER_ID)
+    return `${next.name} cannot be deleted. Give enabled false to turn it off.`;
 
   return {
     next,
@@ -718,6 +720,9 @@ const describeReviewer = (agent: ReviewAgent) =>
       ? []
       : [`THE FILE CANNOT BE USED, so no change merges by itself: ${agent.problem}`]),
     ...(agent.shell === true ? ["has a shell"] : []),
+    ...(agent.file !== undefined && isVerifier(agent)
+      ? ["plays scenarios with the running app, like the Verifier"]
+      : []),
     `serious findings ${agent.fix ? "go back to the thread" : "wait for the owner"}`,
     `model: ${modelText(agent)}`,
     ...(agent.paths.length === 0 ? [] : [`only changes with ${agent.paths.join(", ")}`]),
