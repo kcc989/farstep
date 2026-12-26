@@ -2474,6 +2474,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           storedDiff: (id, repository) => threads.getByName(id).changeDiff(repository),
           approve,
           changedSince: (id, repository) => project.mergeChanged(ThreadId.make(id), repository),
+          reopenForMerge: (id) => project.reopenForMerge(ThreadId.make(id)),
           asked: (thread, repository, input, since) =>
             Effect.gen(function* () {
               if (yield* project.mergeNeedsCard(thread.id, repository)) return null;

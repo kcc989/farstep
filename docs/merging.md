@@ -2,8 +2,8 @@
 
 A project has a **merge rule**. It says when a finished change merges with no question. A person
 can also give a **grant**: until a time, finished changes merge with no question. Changes that may
-merge go through a **merge queue**. What a person said yes to merges when its checks pass; the
-others go one at a time for each repository.
+merge go through a **merge queue**. What a yes or a grant allows merges when its checks pass;
+the others go one at a time for each repository.
 
 ## Who can change what
 
@@ -117,7 +117,8 @@ change of the project's rule, the agent hears which repositories keep a rule of 
 `lib/MergeQueue.ts` runs in the `Project` object. It gives a change a ticket, and the change's thread
 does the merge (`lib/MergeTicket.ts`).
 
-**A person's yes** (words, a card or a button) gives a `direct` ticket. It waits for no other merge:
+**A person's yes** (words, a card or a button) gives a `direct` ticket. It waits for no other merge.
+**A grant** gives one too, but these also wait for their reviews, and for a broken default branch:
 
 1. Wait for the checks of the commit, if they still run. The base does not come in first.
 2. Ask the project once more (`MayMerge`), and merge exactly that commit.
@@ -130,13 +131,18 @@ minutes or more, each behind the one before. The price: two changes that pass al
 checks of the default branch find that after the merge, and the person can revert it (below). A
 repository that wants no such risk turns on the host's rule that a branch must be up to date.
 
-**The rule or a grant**: no person looked at the change, so these merge one at a time, on top of the
-newest base:
+**The rule**: no person looked at the change or said yes for now, so these merge one at a time, on top
+of the newest base:
 
 1. Merge the newest base into the branch, in the thread's workspace, and push.
 2. Wait for the checks of that commit (`checksEnded` starts the next look, and a timer does for GitHub). Newer work on the base starts this again, up to three times.
-3. Ask the project once more (`MayMerge`). A grant that ended, or a new serious finding, stops the merge here.
+3. Ask the project once more (`MayMerge`). A rule that asks again now stops the merge here, as a grant
+   that ended does above.
 4. Merge exactly that commit, and say how it ended (`MergeEnded`).
+
+What allowed a merge stays with it: an agent that calls `change_merge` again for a change in the queue
+changes nothing. The queue takes nothing from a resolved thread, so `change_merge` and a yes on a card
+open the thread of a change that is still open again (`reopenForMerge`).
 
 A conflict or a failed check goes to the change's own thread. After its repair the change goes on,
 up to three times; then a person looks at it.
