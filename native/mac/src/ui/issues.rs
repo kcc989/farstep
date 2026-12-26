@@ -5,7 +5,7 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 
 use super::parts::{button, icon, label, quiet_button, state_glyph};
 use crate::app::{State, ago};
-use crate::beside::open_thread;
+use crate::beside;
 use crate::generated::contract::{Issue, IssueState, ThreadState, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -16,7 +16,7 @@ const PAD: f32 = 20.0;
 /// A row reaches this far past the text on each side (`.issues-list`).
 const INSET: f32 = 10.0;
 
-pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
+pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let now = &s.issues;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
     let all: &[Issue] = now.issues.as_deref().unwrap_or(&[]);
@@ -28,7 +28,7 @@ pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
         }
         col().w_full().children(list.into_iter().map(|issue| {
             let thread = issue.thread_id.as_deref().and_then(by_id);
-            issue_row(s, p, issue, thread, now.expanded.as_deref() == Some(issue.id.as_str()), room)
+            issue_row(s, p, issue, thread, now.expanded.as_deref() == Some(issue.id.as_str()))
         }))
     };
     let closed = all.iter().filter(|issue| issue.state == IssueState::Closed).count();
@@ -128,7 +128,7 @@ fn status_glyph(p: &Palette, status: Status, thread: Option<&ThreadSummary>) -> 
     }
 }
 
-fn issue_row(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>, open: bool, room: bool) -> El {
+fn issue_row(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>, open: bool) -> El {
     let status = issues::status(issue, thread);
     let closed = issue.state == IssueState::Closed;
     let title = row()
@@ -162,13 +162,13 @@ fn issue_row(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummar
     }
     let mut out = col().w_full().radius(tokens::RADIUS_CONTROL).child(head);
     if open {
-        out = out.fill(p.sunken.c()).child(detail(s, p, issue, thread, room));
+        out = out.fill(p.sunken.c()).child(detail(s, p, issue, thread));
     }
     out
 }
 
 /// `.issue-detail`: the description of an open row and what the owner can do with the issue.
-fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>, room: bool) -> El {
+fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>) -> El {
     let busy = s.issues.busy;
     let active = thread.is_some_and(|thread| thread.state != ThreadState::Resolved);
     let body = if issue.body.is_empty() {
@@ -184,7 +184,7 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
             .child(icon(&icons::THREAD, 14.0, p.ink2.c()))
             .child(label(&thread.title, sans(13.0, 19.5, 400.0), p.ink2.c()).shrink().min_w(0.0).truncate())
             .key(format!("issue-thread-{}", issue.id))
-            .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
+            .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     });
     let waits = |element: El| if busy { element.opacity(0.45) } else { element };
     let start = (issue.state == IssueState::Open && !active).then(|| {
@@ -193,7 +193,7 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>,
         let start = button(p, text, true, 32.0)
             .key(format!("issue-start-{}", issue.id))
             .help("Start a thread that works on this issue");
-        if busy { start.opacity(0.45) } else { start.on_press(move |s: &mut State| issues::start(s, id.clone(), room)) }
+        if busy { start.opacity(0.45) } else { start.on_press(move |s: &mut State| issues::start(s, id.clone())) }
     });
     let (id, next) =
         (issue.id.clone(), if issue.state == IssueState::Open { IssueState::Closed } else { IssueState::Open });

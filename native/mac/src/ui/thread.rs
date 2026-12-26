@@ -718,7 +718,6 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
     let right = s.right;
     let details = details_on_show(s, true, 0.0);
     let menu = PopupMenu::new()
-        .items(right.then(|| PopupItem::new("expand", "Open as a full page")))
         .items(right.then(|| PopupItem::new("details", if details { "Hide details" } else { "Show details" })))
         .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
         .items([
@@ -733,7 +732,6 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         ]);
     let anchor = s.at("thread-menu");
     tx.popup_menu(menu, anchor.clone(), move |s: &mut State, picked, tx| match picked {
-        Some("expand") => crate::beside::expand(s),
         Some("details") => on_side(s, right, |s| set_details(s, !details)),
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
         Some("browser") => on_side(s, right, crate::workspace_browser::toggle),
@@ -1100,7 +1098,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
     let foot = if read_only { super::reviews::reviewer_bar(s, p) } else { composer(s, p, placeholder) };
-    let dock = dock(p, split, over_composer(s, p, false), foot);
+    let dock = dock(p, split, over_composer(s, p), foot);
     let bar = read_only.then(|| run_bar(s, p, &runs, runs.get(run), past)).flatten();
     let scroll = row().w_full().grow(1.0).min_h(0.0).child(scroll);
     col().grow(1.0).min_w(0.0).h_full().children(bar).child(scroll).child(dock)

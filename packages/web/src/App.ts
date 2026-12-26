@@ -61,20 +61,9 @@ const AppMessage = UiSchema.TaggedEnum({
   Navigated: {},
   ClosedSearch: {},
   ToggledKeys: {},
-  OpenedBeside: {
-    projectId: Schema.String,
-    threadId: Schema.String,
-    /** Its changes open with it. */
-    changes: Schema.optionalKey(Schema.Boolean),
-    /** Of a thread that changed several repositories: the one whose changes open. */
-    repository: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    change: Schema.optionalKey(Schema.NullOr(Schema.String)),
-    /** Of a reviewer: the run that opens. */
-    run: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-    /** Open it anew when it is there already: at its end, with the message box ready. */
-    anew: Schema.optionalKey(Schema.Boolean),
-  },
-  ClosedBeside: {},
+  ChangedRoom: { room: Schema.Boolean },
+  /** The side panel of the project takes its place back from the thread. */
+  ClosedThread: {},
   DeletedThread: { threadId: Schema.String },
   PressedKey: { what: Pressed },
   ChangedToken: { value: Schema.String },
@@ -107,18 +96,10 @@ const loadSignIn = LoadSignIn.make().pipe(
 const providerLabel: Record<OAuthProvider, string> = { github: "GitHub", google: "Google" };
 
 /**
- * A thread stands beside the inbox, which is of all projects, or beside a chat of its own project
- * that is not the thread itself.
+ * A thread always shows in the side panel of its project's chat, wherever it was opened. On a touch
+ * screen, and in a narrower window, there is room for one: the thread is the page.
  */
-const besideFits = (
-  route: AppRoute,
-  beside: { readonly projectId: string; readonly threadId: string },
-) =>
-  AppRoute.guards.Inbox(route) ||
-  (AppRoute.guards.Project(route) && route.params.projectId === beside.projectId) ||
-  (AppRoute.guards.Thread(route) &&
-    route.params.projectId === beside.projectId &&
-    route.params.threadId !== beside.threadId);
+const ROOM_FOR_TWO = "(min-width: 1100px) and (hover: hover)";
 
 /** A key that presses a control of the page, also while the person types. */
 const pressed = (
@@ -160,19 +141,8 @@ export const App = Html.component({
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
     search: Schema.Boolean,
-    /** A second thread, shown beside the page. */
-    beside: Schema.NullOr(
-      Schema.Struct({
-        projectId: Schema.String,
-        threadId: Schema.String,
-        changes: Schema.Boolean,
-        repository: Schema.NullOr(Schema.String),
-        change: Schema.NullOr(Schema.String),
-        run: Schema.NullOr(Schema.Number),
-        /** When it opened, if a press opens it anew. */
-        openedAt: Schema.NullOr(Schema.Number),
-      }),
-    ),
+    /** A thread fits beside the chat of its project (`ROOM_FOR_TWO`). */
+    room: Schema.Boolean,
     token: Schema.String,
     tokenError: Schema.NullOr(Schema.String),
     server: Schema.String,
@@ -206,7 +176,7 @@ export const App = Html.component({
         drawer: false,
         collapsed: false,
         search: false,
-        beside: null,
+        room: globalThis.matchMedia(ROOM_FOR_TWO).matches,
         token: "",
         tokenError: null,
         server: apiUrl(),
@@ -220,21 +190,10 @@ export const App = Html.component({
     },
     update: {
       ChangedRoute: ($, { route }) => {
-        const { beside } = $.model;
-
         if (isWindow(route)) return $.evolve({ route, drawer: false, search: false });
 
-        // The page now shows the thread that was beside it, or is no place for one.
-        const keeps = beside !== null && besideFits(route, beside);
-
-        const next = $.evolve({
-          route,
-          shown: route,
-          drawer: false,
-          search: false,
-          beside: keeps ? beside : null,
-          // An artifact of the thread beside it, in full screen, would hide the page.
-        }).run(showChats);
+        // An artifact of the chat, in full screen, would hide the thread that opens beside it.
+        const next = $.evolve({ route, shown: route, drawer: false, search: false }).run(showChats);
 
         // Leaving a shared link for the app: check the session it skipped.
         return isShared($.model.route) && !isShared(route) && $.model.session === "checking"
@@ -242,27 +201,29 @@ export const App = Html.component({
           : next;
       },
       OpenedSearch: ($) => $.evolve({ search: true, drawer: false }),
-      OpenedBeside: ($, beside) =>
-        $.evolve({
-          drawer: false,
-          // The page can show that thread already.
-          beside:
-            AppRoute.guards.Thread($.model.shown) &&
-            $.model.shown.params.threadId === beside.threadId
-              ? null
-              : {
-                  projectId: beside.projectId,
-                  threadId: beside.threadId,
-                  changes: beside.changes === true,
-                  repository: beside.repository ?? null,
-                  change: beside.change ?? null,
-                  run: beside.run ?? null,
-                  openedAt: beside.anew === true ? Date.now() : null,
-                },
-        }),
-      ClosedBeside: ($) => $.evolve({ beside: null }),
-      DeletedThread: ($, { threadId }) =>
-        $.evolve({ beside: (beside) => (beside?.threadId === threadId ? null : beside) }),
+      ChangedRoom: ($, { room }) => $.evolve({ room }),
+      ClosedThread: ($) => {
+        const { shown } = $.model;
+
+        return AppRoute.guards.Thread(shown)
+          ? $.run(
+              Navigation.Project.push({ params: { projectId: shown.params.projectId } }).pipe(
+                Command.map(() => AppMessage.Navigated()),
+              ),
+            )
+          : $.model;
+      },
+      DeletedThread: ($, { threadId }) => {
+        const { shown } = $.model;
+
+        return AppRoute.guards.Thread(shown) && shown.params.threadId === threadId
+          ? $.run(
+              Navigation.Project.replace({ params: { projectId: shown.params.projectId } }).pipe(
+                Command.map(() => AppMessage.Navigated()),
+              ),
+            )
+          : $.model;
+      },
       ToggledKeys: ($) => {
         const { route, shown } = $.model;
         const next = $.evolve({ search: false });
@@ -369,6 +330,7 @@ export const App = Html.component({
     ],
     subscriptions: ({ model }) => [
       Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+      HtmlSubscription.onMediaQuery(ROOM_FOR_TWO, (room) => AppMessage.ChangedRoom({ room })),
       model.session === "ready" &&
         HtmlSubscription.shortcuts(
           [
@@ -604,17 +566,33 @@ export const App = Html.component({
           ? null
           : PluginsPage(h, { fallback: untilLoaded(h), key: "plugins", props: place });
 
+      // The address of a project's own chat, or of a conversation, can be that of a thread too.
+      const isChat = (threadId: string) =>
+        AsyncResult.getOrElse(h.queries.projects, () => []).some(
+          (project) => project.orchestratorId === threadId,
+        );
+
+      const beside =
+        model.room &&
+        AppRoute.guards.Thread(model.shown) &&
+        !AsyncResult.isInitial(h.queries.projects) &&
+        !isChat(model.shown.params.threadId)
+          ? model.shown.params
+          : null;
+
+      const projectPage = (projectId: string) =>
+        ProjectPage(h, {
+          key: `p-${projectId}`,
+          props: { projectId, split: beside?.threadId ?? null },
+          onEmit: {
+            Panel: () => AppMessage.ClosedThread(),
+            Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
+          },
+        });
+
       const page = AppRoute.match(model.shown, {
         Home: () => NewChatPage(h, { key: "home" }),
-        Inbox: () =>
-          InboxPage(h, {
-            key: "inbox",
-            props: { threadId: model.beside?.threadId ?? null },
-            onEmit: {
-              Beside: ({ changes, projectId, threadId }) =>
-                AppMessage.OpenedBeside({ projectId, threadId, changes, anew: true }),
-            },
-          }),
+        Inbox: () => InboxPage(h, { key: "inbox" }),
         Projects: () => ProjectsPage(h, { key: "projects" }),
         Chat: ({ params }) =>
           ChatPage(h, { key: `chat-${params.projectId}`, props: { projectId: params.projectId } }),
@@ -671,22 +649,17 @@ export const App = Html.component({
           }),
         Integrations: () => null,
         GeneralSkills: plugins,
-        Project: ({ params }) =>
-          ProjectPage(h, {
-            key: `p-${params.projectId}`,
-            props: { projectId: params.projectId, split: model.beside?.threadId ?? null },
-            onEmit: {
-              Beside: ({ projectId, threadId }) => AppMessage.OpenedBeside({ projectId, threadId }),
-              Panel: () => AppMessage.ClosedBeside(),
-              Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
-            },
-          }),
+        Project: ({ params }) => projectPage(params.projectId),
         Thread: ({ params }) =>
-          ThreadPage(h, {
-            fallback: untilLoaded(h),
-            key: `t-${params.threadId}`,
-            props: { projectId: params.projectId, threadId: ThreadId.make(params.threadId) },
-          }),
+          beside !== null
+            ? projectPage(params.projectId)
+            : model.room && AsyncResult.isInitial(h.queries.projects)
+              ? h.div.class("page-loading").children("Loading thread")
+              : ThreadPage(h, {
+                  fallback: untilLoaded(h),
+                  key: `t-${params.threadId}`,
+                  props: { projectId: params.projectId, threadId: ThreadId.make(params.threadId) },
+                }),
         Artifact: ({ params }) =>
           ArtifactPage(h, {
             fallback: untilLoaded(h),
@@ -742,7 +715,7 @@ export const App = Html.component({
             }),
           ),
           h.div.class("scrim").attr("aria-hidden", "true").on("click", AppMessage.ClosedDrawer()),
-          h.main.class("sheet", model.beside !== null && "sheet-split").children(
+          h.main.class("sheet", beside !== null && "sheet-split").children(
             model.collapsed
               ? h.button
                   .class("icon-button expand-sidebar")
@@ -752,37 +725,29 @@ export const App = Html.component({
               : null,
             model.collapsed ? null : resizer(h, "sidebar", "Resize the sidebar"),
             page,
-            model.beside === null
+            beside === null
               ? null
               : h.div
                   .key("beside")
                   .class("beside")
                   .children(
                     resizer(h, "beside", "Resize the thread"),
-                    h.button
+                    h.a
                       .class("icon-button beside-close")
-                      .attr("type", "button")
+                      .attr(
+                        "href",
+                        AppRoute.Project.href({ params: { projectId: beside.projectId } }),
+                      )
                       .attr("aria-label", "Back to the list")
                       .attr("title", "Back to the list")
-                      .on("click", AppMessage.ClosedBeside())
                       .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
                       fallback: untilLoaded(h),
-                      key: `beside-${model.beside.threadId}-${model.beside.openedAt ?? ""}`,
+                      key: `t-${beside.threadId}`,
                       props: {
-                        projectId: model.beside.projectId,
-                        threadId: ThreadId.make(model.beside.threadId),
+                        projectId: beside.projectId,
+                        threadId: ThreadId.make(beside.threadId),
                         beside: true,
-                        changes: model.beside.changes,
-                        repository: model.beside.repository,
-                        change: model.beside.change,
-                        run: model.beside.run,
-                      },
-                      // The tabs of a thread stay on its side.
-                      onEmit: {
-                        Beside: (thread) => AppMessage.OpenedBeside(thread),
-                        Panel: () => AppMessage.ClosedBeside(),
-                        Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),
                       },
                     }),
                   ),
