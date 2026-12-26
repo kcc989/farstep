@@ -94,11 +94,10 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let window = cx.window_width();
     let field = s.select.as_ref().and_then(|menu| cx.layout_size(&menu.anchor)).map(|[width, _]| width);
     let room = window >= crate::beside::ROOM;
-    let second = second.filter(|_| room);
     let split = second.is_some();
-    // The inbox marks the item whose thread stands beside it.
-    let open =
-        second.and_then(|second| if let Route::Thread(_, id) = &second.route { Some(id.as_str()) } else { None });
+    // The thread has the place of the chat too.
+    let whole = split && (page.panel_full || !room);
+    page.whole.set(whole);
 
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
     // The Tools pop-over sits at the root, out of the sheet's clip.
@@ -112,7 +111,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let hidden = s.sidebar_hidden;
     // What the page and a thread beside it have together.
     let space = window - sizes::sidebar(s);
-    let page_room = if split { space - sizes::beside(s, space) } else { space };
+    let beside_width = if whole { space } else { sizes::beside(s, space) };
+    let page_room = if split { space - beside_width } else { space };
     // A thread in a window of its own has no sidebar to show.
     let alone = s.alone.is_some();
     let show = (hidden && !alone).then(|| {
@@ -138,11 +138,15 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         row()
             .w_full()
             .h_full()
-            .child(side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT, open))
-            .children(second.map(|second| beside(page, second, &p, sizes::beside(s, space))))
-            .children(second.map(|_| {
-                let width = sizes::beside(s, space);
-                sizes::handle(&p, Part::Beside, width, space).pin(None, Some(0.0), Some(width - 4.0), Some(0.0))
+            .children((!whole).then(|| side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT)))
+            .children(second.map(|second| {
+                // The bar over the thread stands past the button that shows the sidebar.
+                let lead = if whole && hidden { title_at } else { 12.0 };
+                beside(page, second, &p, beside_width, lead, room)
+            }))
+            .children((split && !whole).then(|| {
+                let at = Some(beside_width - 4.0);
+                sizes::handle(&p, Part::Beside, beside_width, space).pin(None, Some(0.0), at, Some(0.0))
             }))
     };
     row()
@@ -185,24 +189,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
-/// over it puts it in use. `bar`: the height of a thread's bar. `open` is the thread beside it.
-#[allow(clippy::too_many_arguments)]
-fn side(
-    s: &State,
-    p: &Palette,
-    split: bool,
-    window: f32,
-    room: f32,
-    title_at: f32,
-    bar: f32,
-    open: Option<&str>,
-) -> El {
+/// over it puts it in use. `bar`: the height of a thread's bar.
+fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32, bar: f32) -> El {
     let right = s.right;
     let sheet = match &s.route {
         _ if s.data.denied => account::gate(s, p),
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
-        Route::Inbox => inbox::view(s, p, window >= crate::beside::ROOM, room, open),
+        Route::Inbox => inbox::view(s, p, room),
         Route::Project(_) => chat::view(s, p, split, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at, bar),
         Route::Plugins(None, part) => plugins::view(s, p, None, *part),
@@ -270,9 +264,10 @@ fn drop_hint(s: &State, p: &Palette) -> Option<El> {
 }
 
 /// `.beside`: the second thread, with a button back to the list of threads in the thread's own bar.
-/// Beside the project chat, the bar of the side panel stays over it, level with the chat's bar.
-fn beside(page: &State, s: &State, p: &Palette, width: f32) -> El {
-    let panel = chat::has_panel(page).then(|| chat::panel_head(page, p, width - 1.0, 12.0, true));
+/// The bar of the side panel stays over it, level with the chat's bar, and starts `lead` from the left.
+/// `room`: the window has room for the chat too.
+fn beside(page: &State, s: &State, p: &Palette, width: f32, lead: f32, room: bool) -> El {
+    let panel = chat::has_panel(page).then(|| chat::panel_head(page, p, width - 1.0, lead, Some(room)));
     let bar = if panel.is_some() { THREAD_BAR } else { tokens::BAR_HEIGHT };
     let close = icon_button(p, &icons::BACK)
         .size(30.0, 30.0)
@@ -280,7 +275,7 @@ fn beside(page: &State, s: &State, p: &Palette, width: f32) -> El {
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(8.0), Some(((bar - 1.0 - 30.0) / 2.0).round()), None, None);
-    let thread = side(s, p, true, crate::beside::ROOM, width - 1.0, 44.0, bar, None);
+    let thread = side(s, p, true, crate::beside::ROOM, width - 1.0, 44.0, bar);
     col()
         .w(width)
         .h_full()

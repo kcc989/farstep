@@ -84,7 +84,6 @@ const PanelMessage = UiSchema.TaggedEnum({
   ToggledFilter: {},
   PickedFilter: { filter: Filter },
   ToggledFold: { group: Group, open: Schema.Boolean },
-  ClickedThread: { threadId: Schema.String },
   ClickedPage: { artifactId: Schema.String, version: Schema.Number },
   Queued: { threadId: Schema.String, on: Schema.Boolean },
   Answered: { recordId: Schema.String, answer: Schema.Literals(["revert", "dismiss"]) },
@@ -105,7 +104,6 @@ const PanelMessage = UiSchema.TaggedEnum({
 });
 
 const PanelEvents = UiSchema.TaggedEnum({
-  Opened: { threadId: ThreadId },
   OpenedPage: { artifactId: Schema.String, version: Schema.Number },
   Deleted: { threadId: Schema.String },
 });
@@ -181,34 +179,26 @@ const CopyLink = Command.make(
     Effect.promise(() => globalThis.navigator.clipboard.writeText(url)).pipe(Effect.ignore),
 );
 
-/** With a size, the browser opens a window and not a tab. */
+/**
+ * With a size, the browser opens a window and not a tab. It has the size of the Mac app's window for
+ * a thread, which has room for the thread alone (`ROOM_FOR_TWO`).
+ */
 const OpenWindow = Command.make(
   "farstep/OpenThreadWindow",
   { args: { href: Schema.String } },
   ({ href }) =>
     Effect.sync(() => {
-      globalThis.open(href, "_blank", "noopener,width=1100,height=820");
+      globalThis.open(href, "_blank", "noopener,width=900,height=820");
     }),
 );
 
 const ROW_ID = "thread-row-";
-
-/** Beside the chat where there is room; else the link works as any other. */
-const opens = (threadId: string) => (press: Html.PointerPayload) =>
-  press.meta ||
-  press.ctrl ||
-  press.shift ||
-  press.alt ||
-  !globalThis.matchMedia("(min-width: 1100px) and (hover: hover)").matches
-    ? undefined
-    : PanelMessage.ClickedThread({ threadId });
 
 const threadLink = (h: H, projectId: string, threadId: string, title: string) =>
   h.a
     .class("rail-thread-title")
     .attr("href", AppRoute.Thread.href({ params: { projectId, threadId } }))
     .attr("title", title)
-    .on("click", opens(threadId), { preventDefault: true })
     .children(title);
 
 const small = (h: H, label: string, message: Msg) =>
@@ -559,8 +549,6 @@ export const ThreadsPanel = Html.component({
         $.evolve({
           folds: (folds) => [...folds.filter((one) => one.group !== group), { group, open }],
         }),
-      ClickedThread: ($, { threadId }) =>
-        $.emit(PanelEvents.Opened({ threadId: ThreadId.make(threadId) })),
       ClickedPage: ($, { artifactId, version }) =>
         $.emit(PanelEvents.OpenedPage({ artifactId, version })),
       Queued: ($, { on, threadId }) =>

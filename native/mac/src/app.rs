@@ -462,6 +462,9 @@ pub struct State {
     pub panel_hidden: bool,
     /// The side panel has the whole page, in place of the chat.
     pub panel_full: bool,
+    /// The view found that the thread beside this page has all of its place: `panel_full`, or a
+    /// window with no room for two.
+    pub whole: std::cell::Cell<bool>,
     /// The person opened or closed the panel of a thread; `None`: it shows where it has a place.
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
@@ -709,6 +712,7 @@ impl Default for State {
             sidebar_hidden: false,
             panel_hidden: false,
             panel_full: false,
+            whole: std::cell::Cell::default(),
             details: None,
             pulls: false,
             run: None,
@@ -968,7 +972,7 @@ pub fn setup(s: &mut State, waker: Waker) {
     crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
-        navigate(s, crate::update::first_route());
+        crate::beside::go(s, crate::update::first_route());
     }
 }
 
@@ -1813,7 +1817,7 @@ fn poll_sides(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     let goes = s.goes.take().or_else(|| s.beside.as_mut().and_then(|other| other.goes.take()));
     match goes {
-        // A fork opens as the page.
+        // A fork opens in the place of its thread.
         Some(route @ Route::Thread(..)) => crate::beside::go(s, route),
         // The thread beside was deleted.
         Some(_) => crate::beside::close(s),

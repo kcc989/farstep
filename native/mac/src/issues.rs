@@ -39,8 +39,8 @@ pub enum News {
     Listed(Option<Vec<Issue>>),
     /// A change ended: why it failed, and the issues as they are now. `true`: the form's own change.
     Changed(Result<(), String>, Option<Vec<Issue>>, bool),
-    /// A thread took an issue: show it. The flag says if there is room beside the chat.
-    Started(String, bool),
+    /// A thread took an issue: show it.
+    Started(String),
 }
 
 /// Where an issue is, in the words the list shows (`issueStatus`).
@@ -148,9 +148,7 @@ pub fn take(s: &mut State, project_id: &str, news: News) {
                 Err(reason) => s.issues.notice = Some(reason),
             }
         }
-        News::Started(thread_id, room) => {
-            crate::beside::open_thread(s, room, project_id.to_owned(), thread_id);
-        }
+        News::Started(thread_id) => crate::beside::open(s, project_id.to_owned(), thread_id),
     }
 }
 
@@ -221,7 +219,7 @@ pub fn delete(s: &mut State, issue_id: String) {
 }
 
 /// Starts a thread on the issue, then shows that thread.
-pub fn start(s: &mut State, issue_id: String, room: bool) {
+pub fn start(s: &mut State, issue_id: String) {
     let Some(id) = project(s).filter(|_| !s.issues.busy) else { return };
     s.issues.busy = true;
     s.issues.notice = None;
@@ -234,7 +232,7 @@ pub fn start(s: &mut State, issue_id: String, room: bool) {
         if send(Update::Issues(id.clone(), News::Changed(result, now, false)))
             && let Some(thread_id) = thread
         {
-            send(Update::Issues(id, News::Started(thread_id, room)));
+            send(Update::Issues(id, News::Started(thread_id)));
         }
     });
 }

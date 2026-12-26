@@ -782,15 +782,12 @@ export const ProjectsPage = Html.component({
 /* ---------- Project: its orchestrator thread ---------- */
 
 const ProjectMessage = UiSchema.TaggedEnum({
-  OpenedBeside: { projectId: Schema.String, threadId: Schema.String },
   ShowedPanel: {},
   DeletedThread: { threadId: Schema.String },
 });
 
 const ProjectEvents = UiSchema.TaggedEnum({
-  /** Show this thread beside the chat. */
-  Beside: { projectId: Schema.String, threadId: Schema.String },
-  /** The side panel takes its place back from that thread. */
+  /** The side panel takes its place back from the thread beside the chat. */
   Panel: {},
   Deleted: { threadId: Schema.String },
 });
@@ -805,7 +802,6 @@ const projectChat = (
     key: project.orchestratorId,
     props: { projectId: project.id, threadId: ThreadId.make(project.orchestratorId), split },
     onEmit: {
-      Beside: ({ projectId, threadId }) => ProjectMessage.OpenedBeside({ projectId, threadId }),
       Panel: () => ProjectMessage.ShowedPanel(),
       Deleted: ({ threadId }) => ProjectMessage.DeletedThread({ threadId }),
     },
@@ -833,8 +829,6 @@ export const ProjectPage = Html.component({
   .make({
     init: () => ({}),
     update: {
-      OpenedBeside: ($, { projectId, threadId }) =>
-        $.emit(ProjectEvents.Beside({ projectId, threadId })),
       ShowedPanel: ($) => $.emit(ProjectEvents.Panel()),
       DeletedThread: ($, { threadId }) => $.emit(ProjectEvents.Deleted({ threadId })),
     },

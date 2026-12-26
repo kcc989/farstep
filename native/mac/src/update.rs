@@ -612,10 +612,10 @@ fn restart(s: &mut State, tx: &mut Tx, behind: bool) {
     let Some(bundle) = install(s) else { return };
     let running = running_bundle().unwrap_or_default();
     let image = image_of(&running).unwrap_or(Path::new(""));
-    let page = s.under.as_deref().or(s.beside.as_deref().filter(|_| s.right)).unwrap_or(s);
-    let page = page.beside.as_deref().filter(|_| page.right).unwrap_or(page);
-    let route = &page.route;
-    let reopen = Reopen::of(route, PLACE.lock().ok().and_then(|held| *held));
+    // The thread beside the page, if there is one: it opens with its project's chat again.
+    let page = s.under.as_deref().unwrap_or(s);
+    let shown = page.beside.as_deref().filter(|_| !page.right).unwrap_or(page);
+    let reopen = Reopen::of(&shown.route, PLACE.lock().ok().and_then(|held| *held));
     let mut open = Command::new("/bin/sh");
     open.args(["-c", OPEN_AFTER, "farstep-update", &std::process::id().to_string()]).arg(image).arg("-n");
     if behind {
@@ -706,9 +706,12 @@ pub fn calm() -> bool {
 /// Whether a restart would lose nothing: a chat on show, with nothing open over it and nothing
 /// under way that a new process could not pick up. Typed text is kept (`drafts.rs`).
 fn at_rest(s: &State) -> bool {
+    s.beside.as_deref().is_none_or(side_at_rest) && side_at_rest(s) && !crate::thread_window::any()
+}
+
+/// `at_rest`, for the page or for the thread beside it.
+fn side_at_rest(s: &State) -> bool {
     matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..))
-        && s.beside.is_none()
-        && !crate::thread_window::any()
         && s.layer.is_none()
         && s.share.is_none()
         && s.chat_name.is_none()

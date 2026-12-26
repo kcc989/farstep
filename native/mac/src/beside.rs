@@ -1,4 +1,4 @@
-//! Two chats side by side: the page on the left and a second thread on the right.
+//! Two chats side by side: the chat of a project on the left and one of its threads on the right.
 //!
 //! Each side is a whole `State` with its own loader, so the two never share an answer. The app
 //! holds the side that is in use and keeps the other in `State::beside`; `turn` trades them.
@@ -83,8 +83,13 @@ pub fn files_near(s: &mut State, near: bool) {
     }
 }
 
-/// The side the keys go to: the one whose message box has the focus, else the one in use.
+/// The side the keys go to: the one whose message box has the focus, else the one in use. The page
+/// gets none while the thread has its place.
 pub fn keys_side(s: &State) -> bool {
+    let page = if s.right { s.beside.as_deref().unwrap_or(s) } else { s };
+    if s.beside.is_some() && page.whole.get() {
+        return true;
+    }
     let other = s.beside.as_ref().is_some_and(|other| other.draft.focused) && !s.draft.focused;
     s.right != other
 }
@@ -95,18 +100,31 @@ pub fn to_page(s: &mut State) {
     turn(s, false);
 }
 
-/// Opens `route` on the page: links and the sidebar change the left side only.
+/// Opens `route`: links and the sidebar change the page, and a thread opens beside its project's chat.
 pub fn go(s: &mut State, route: Route) {
     // A page in full screen would hide where the person goes.
     crate::page::leave_full(s);
-    on_side(s, false, |s| navigate(s, route));
+    match route {
+        // A window of its own has the thread alone.
+        Route::Thread(project_id, thread_id) if s.alone.is_none() => open(s, project_id, thread_id),
+        route => on_side(s, false, |s| navigate(s, route)),
+    }
 }
 
-/// Shows a thread beside the page (`OpenedBeside`).
+/// Shows a thread the one way there is, wherever it was opened: in the side panel of its project's
+/// chat. With no room for two, or in full screen, the panel has the whole page (`State::whole`).
 pub fn open(s: &mut State, project_id: String, thread_id: String) {
     on_side(s, false, |s| {
-        // The thread takes the panel's place, beside the chat.
-        s.panel_full = false;
+        let page = Route::Project(project_id.clone());
+        if s.route != page {
+            navigate(s, page);
+            s.panel_full = false;
+        }
+        // The project's own chat, or a conversation, is the page itself.
+        if s.data.projects.iter().any(|project| project.orchestrator_id == thread_id) {
+            close(s);
+            return;
+        }
         if s.beside.is_none() {
             let mut other = State { right: true, ..State::default() };
             // What the page knows of the project shows until the thread's own data comes.
@@ -124,19 +142,12 @@ pub fn open(s: &mut State, project_id: String, thread_id: String) {
 /// Goes from a thread to one that belongs to it, or back, on the thread's own side: the chat beside
 /// it stays.
 pub fn step(s: &mut State, right: bool, project_id: String, thread_id: String) {
-    let route = Route::Thread(project_id, thread_id);
-    if right && s.side(false).route == route {
-        // The page shows it already.
-        close(s);
-    } else {
-        on_side(s, right, |s| navigate(s, route));
-    }
+    on_side(s, right, |s| navigate(s, Route::Thread(project_id, thread_id)));
 }
 
 /// `step`, with one of the thread's changes open beside its chat.
 pub fn step_to_changes(s: &mut State, right: bool, project_id: String, thread_id: String, place: Place) {
     step(s, right, project_id, thread_id.clone());
-    let right = right && s.beside.is_some();
     on_side(s, right, |s| {
         s.changes_of = Some((thread_id, place));
         crate::review::open_asked(s);
@@ -146,7 +157,6 @@ pub fn step_to_changes(s: &mut State, right: bool, project_id: String, thread_id
 /// `step` to the chat of a reviewer, at one of its runs.
 pub fn step_to_run(s: &mut State, right: bool, project_id: String, thread_id: String, run: RunAt) {
     step(s, right, project_id, thread_id);
-    let right = right && s.beside.is_some();
     on_side(s, right, |s| {
         crate::review::close(s);
         crate::page::close(s);
@@ -155,29 +165,13 @@ pub fn step_to_run(s: &mut State, right: bool, project_id: String, thread_id: St
     });
 }
 
-/// A press on a thread in the project chat: it opens in the panel, or as the page with no room.
-pub fn open_thread(s: &mut State, room: bool, project_id: String, thread_id: String) {
-    if room {
-        open(s, project_id, thread_id);
-    } else {
-        go(s, Route::Thread(project_id, thread_id));
-    }
-}
-
-/// `open_thread`, with the thread's changes open beside its chat.
-pub fn open_changes(s: &mut State, room: bool, project_id: String, thread_id: String) {
-    open_thread(s, room, project_id, thread_id.clone());
-    on_side(s, room, |s| {
+/// `open`, with the thread's changes open beside its chat.
+pub fn open_changes(s: &mut State, project_id: String, thread_id: String) {
+    open(s, project_id, thread_id.clone());
+    on_side(s, true, |s| {
         s.changes_of = Some((thread_id, Place::default()));
         crate::review::open_asked(s);
     });
-}
-
-/// Shows the thread on the right side as the whole page.
-pub fn expand(s: &mut State) {
-    let route = s.side(true).route.clone();
-    close(s);
-    navigate(s, route);
 }
 
 /// Closes the right side; what is typed there stays with its thread.
@@ -195,14 +189,9 @@ pub fn close(s: &mut State) {
     }
 }
 
-/// Whether a thread can stay beside the page `route`: the inbox, which is of all projects, or
-/// another chat of the thread's own project (`besideFits`).
+/// Whether a thread can stay beside the page `route`: the chat of its own project.
 fn fits(route: &Route, thread: &Route) -> bool {
-    match route {
-        Route::Inbox => true,
-        Route::Thread(..) | Route::Project(_) => route.project_id() == thread.project_id() && route != thread,
-        _ => false,
-    }
+    matches!(route, Route::Project(_)) && route.project_id() == thread.project_id()
 }
 
 /// The page goes to `route`: a second thread that does not belong there closes.
@@ -234,10 +223,9 @@ mod tests {
 
     #[test]
     fn a_thread_stays_beside_its_own_project_only() {
-        let thread = |project: &str, id: &str| Route::Thread(project.into(), id.into());
-        let open = thread("a", "1");
-        assert!([Route::Inbox, Route::Project("a".into()), thread("a", "2")].iter().all(|page| fits(page, &open)));
-        let others = [Route::Home, Route::Project("b".into()), thread("b", "2"), open.clone()];
+        let open = Route::Thread("a".into(), "1".into());
+        assert!(fits(&Route::Project("a".into()), &open));
+        let others = [Route::Home, Route::Inbox, Route::Project("b".into()), open.clone()];
         assert!(!others.iter().any(|page| fits(page, &open)));
     }
 

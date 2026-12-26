@@ -50,10 +50,7 @@ import { ago } from "../ui/View.ts";
 /* ---------- What they found, on a change's card ---------- */
 
 const Message = UiSchema.TaggedEnum({
-  ClickedReviewer: {
-    threadId: Schema.String,
-    run: Schema.optionalKey(Schema.NullOr(Schema.Number)),
-  },
+  ClickedRun: { run: Schema.Number },
   ClickedFinding: { key: Schema.String },
   /** Show all of one review, or only its result. */
   ToggledReview: { reviewId: Schema.String },
@@ -79,12 +76,8 @@ export const severityMark = <M>(h: Html.H<M>, severity: Severity) =>
   h.span.class("finding-severity", `finding-${severity}`).children(SEVERITY[severity]);
 
 const Events = UiSchema.TaggedEnum({
-  /** Show this reviewer's thread where the thread of the change is, beside another chat. */
-  Opened: {
-    threadId: Schema.String,
-    /** Of a reviewer: the run to show. */
-    run: Schema.NullOr(Schema.Number),
-  },
+  /** Show this run of the reviewer whose thread is on show. */
+  PickedRun: { run: Schema.Number },
 });
 
 const finished = (failure: string) =>
@@ -238,11 +231,11 @@ const proofRow = (
 const keepText = (item: Proof, repository: string) =>
   `Add this scenario to the acceptance checks of the repository ${repository}, in a Markdown file under ${ACCEPTANCE_DIR}, as a "## " heading with the text below it. Put it in the file that fits, or in a new one. Change nothing else.\n\n## ${item.title}\n${item.text}`;
 
-/** Beside another chat, a link opens on its own side; else it works as any other. */
-export const staysBeside =
-  <M>(beside: boolean, message: M) =>
+/** A press on a link that does its work on this page; with a key held, the link works as any other. */
+const inPlace =
+  <M>(here: boolean, message: M) =>
   (press: Html.PointerPayload) =>
-    !beside || press.meta || press.ctrl || press.shift || press.alt ? undefined : message;
+    !here || press.meta || press.ctrl || press.shift || press.alt ? undefined : message;
 
 /** How many earlier runs a line shows before a press opens it. */
 const RUNS_SHOWN = 3;
@@ -260,8 +253,8 @@ export const runRows = <M>(
   to: {
     /** The address of the reviewer's thread. */
     readonly href: string;
-    /** The run opens on this page, or on this side: `opens` does it. */
-    readonly stays: boolean;
+    /** The reviewer's thread is on show: `opens` shows the run in it. */
+    readonly here: boolean;
     readonly opens: (run: number) => M;
   },
 ) =>
@@ -270,7 +263,7 @@ export const runRows = <M>(
       h.li.key(`${run.head}-${run.startedAt}`).children(
         h.a
           .attr("href", `${to.href}${runHash(run.startedAt)}`)
-          .on("click", staysBeside(to.stays, to.opens(run.startedAt)), { preventDefault: true })
+          .on("click", inPlace(to.here, to.opens(run.startedAt)), { preventDefault: true })
           .class("past-run", run.result === "failed" && "past-run-failed")
           .attr("title", "See what the reviewer did in this run")
           .children(
@@ -319,7 +312,6 @@ const reviewBlock = (
     readonly head: string | null;
     readonly change: string;
     readonly reviewer: string | null;
-    readonly beside: boolean;
     /** The agent of this review is on and nothing runs, so it can start again. */
     readonly again: boolean;
   },
@@ -419,8 +411,8 @@ const reviewBlock = (
               .children(`${runs.length} earlier ${runs.length === 1 ? "run" : "runs"}`),
             runRows(h, unfolded ? runs : runs.slice(0, RUNS_SHOWN), now, {
               href: AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
-              stays: at.beside || here,
-              opens: (run) => Message.ClickedReviewer({ threadId: review.reviewerId, run }),
+              here,
+              opens: (run) => Message.ClickedRun({ run }),
             }),
           ),
       unfolded || old || lost
@@ -435,14 +427,6 @@ const reviewBlock = (
                     AppRoute.Thread.href({ params: { projectId, threadId: review.reviewerId } }),
                   )
                   .attr("title", "See what the reviewer read and wrote")
-                  .on(
-                    "click",
-                    staysBeside(
-                      at.beside,
-                      Message.ClickedReviewer({ threadId: review.reviewerId }),
-                    ),
-                    { preventDefault: true },
-                  )
                   .children("Open its thread"),
             !at.again
               ? null
@@ -477,8 +461,6 @@ export const ReviewFindings = Html.component({
     head: Schema.NullOr(Schema.String),
     /** The reviewer whose thread is on show with this card; null: the thread of the change is. */
     reviewer: Schema.NullOr(Schema.String),
-    /** The card is in a thread beside another chat. */
-    beside: Schema.Boolean,
   }),
   model: Schema.Struct({
     /** The open row, as `<review>/<finding>`. */
@@ -509,7 +491,7 @@ export const ReviewFindings = Html.component({
   .make({
     init: () => ({ expanded: null, unfolded: [], showClosed: false, kept: [], notice: null }),
     update: {
-      ClickedReviewer: ($, { threadId, run = null }) => $.emit(Events.Opened({ threadId, run })),
+      ClickedRun: ($, { run }) => $.emit(Events.PickedRun({ run })),
       ClickedFinding: ($, { key }) =>
         $.evolve({ expanded: $.model.expanded === key ? null : key, notice: null }),
       ToggledReview: ($, { reviewId }) =>
@@ -640,7 +622,6 @@ export const ReviewFindings = Html.component({
               head: h.props.head,
               change: h.props.change,
               reviewer: h.props.reviewer,
-              beside: h.props.beside,
               again: !busy && on.some((agent) => agent.id === review.agentId),
             },
             review,
@@ -687,7 +668,6 @@ export const ReviewFindings = Html.component({
 /* ---------- The foot of a reviewer's own thread ---------- */
 
 const BarMessage = UiSchema.TaggedEnum({
-  ClickedMain: { threadId: ThreadId },
   ClickedStop: {},
   ClickedAgain: { threadId: ThreadId, agentId: Schema.String },
   Finished: { notice: Schema.NullOr(Schema.String) },
@@ -710,12 +690,9 @@ export const ReviewerBar = Html.component({
     /** The reviewer's own thread. */
     threadId: Schema.String,
     working: Schema.Boolean,
-    /** The thread on show is beside another chat. */
-    beside: Schema.Boolean,
   }),
   model: Schema.Struct({ notice: Schema.NullOr(Schema.String) }),
   message: BarMessage,
-  events: Events,
   queries: {
     reviews: {
       query: ListReviews,
@@ -737,7 +714,6 @@ export const ReviewerBar = Html.component({
   .make({
     init: () => ({ notice: null }),
     update: {
-      ClickedMain: ($, { threadId }) => $.emit(Events.Opened({ threadId, run: null })),
       ClickedStop: ($) =>
         $.evolve({ notice: null }).run(
           StopThread.make({ threadId: ThreadId.make($.props.threadId) }).pipe(
@@ -751,7 +727,7 @@ export const ReviewerBar = Html.component({
       Finished: ($, { notice }) => $.evolve({ notice }),
     },
     view: (h, model) => {
-      const { beside, projectId, threadId, working } = h.props;
+      const { projectId, threadId, working } = h.props;
 
       // The other reviews of the change come too.
       const review = AsyncResult.getOrElse(h.queries.reviews, (): ReadonlyArray<Review> => []).find(
@@ -811,11 +787,6 @@ export const ReviewerBar = Html.component({
                 AppRoute.Thread.href({ params: { projectId, threadId: review.threadId } }),
               )
               .attr("title", author?.title ?? "The thread whose change this checks")
-              .on(
-                "click",
-                staysBeside(beside, BarMessage.ClickedMain({ threadId: review.threadId })),
-                { preventDefault: true },
-              )
               .children("Message the main thread"),
       );
     },

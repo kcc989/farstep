@@ -2,7 +2,6 @@
 //! project chat.
 
 use crate::app::{Route, State, Update, run_job};
-use crate::beside::open_thread;
 use crate::generated::contract::{
     AnswerPrinciples, AnswerPrinciplesPayload, GetPrinciples, GetPrinciplesPayload, Principles, PrinciplesAnswer,
 };
@@ -15,11 +14,10 @@ pub struct Panel {
     pub busy: bool,
 }
 
-/// What came back for an answer, and whether its new thread opens beside the chat.
+/// What came back for an answer.
 pub struct News {
     result: Option<Principles>,
     drafted: bool,
-    room: bool,
 }
 
 pub fn read(client: &Client, project_id: &str) -> Option<Principles> {
@@ -33,14 +31,13 @@ fn project_of(s: &State) -> Option<String> {
     }
 }
 
-/// `room`: a thread can open beside the chat.
-pub fn answer(s: &mut State, answer: PrinciplesAnswer, room: bool) {
+pub fn answer(s: &mut State, answer: PrinciplesAnswer) {
     let Some(project_id) = project_of(s).filter(|_| !s.principles.busy) else { return };
     (s.principles.failed, s.principles.busy) = (false, true);
     run_job(s, move |client| {
         let payload = AnswerPrinciplesPayload { project_id: project_id.clone(), answer };
         let result = client.call::<AnswerPrinciples>(&payload).ok();
-        Update::Principles(project_id, News { result, drafted: answer == PrinciplesAnswer::Draft, room })
+        Update::Principles(project_id, News { result, drafted: answer == PrinciplesAnswer::Draft })
     });
 }
 
@@ -54,6 +51,6 @@ pub fn take(s: &mut State, project_id: String, news: News) {
     let thread = now.thread_id.clone().filter(|_| news.drafted);
     s.data.principles = Some(now);
     if let Some(thread_id) = thread {
-        open_thread(s, news.room, project_id, thread_id);
+        crate::beside::open(s, project_id, thread_id);
     }
 }

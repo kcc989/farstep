@@ -9,7 +9,7 @@ use super::flat;
 use super::merging::waits;
 use super::parts::{button, dot, icon, label, state_glyph, unread_dot};
 use crate::app::{Filter, Route, State, ago};
-use crate::beside::open_thread;
+use crate::beside;
 use crate::changes;
 use crate::generated::contract::{
     AnswerBrokenMergePayloadAnswer, ArtifactSummary, InboxChange, InboxChangeTone, MergeRecord, QueuedMerge,
@@ -197,7 +197,7 @@ struct Line<'a> {
     act: Option<El>,
 }
 
-fn line(s: &State, p: &Palette, room: bool, of: Line) -> El {
+fn line(s: &State, p: &Palette, of: Line) -> El {
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
     let thread_id = of.thread_id.to_owned();
     let weight = if of.unread { 600.0 } else { 400.0 };
@@ -232,7 +232,7 @@ fn line(s: &State, p: &Palette, room: bool, of: Line) -> El {
                 .child(text),
         )
         .children(of.act)
-        .on_press(move |s: &mut State| open_thread(s, room, project_id.clone(), thread_id.clone()))
+        .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
 }
 
 /// What the thread needs from the person, does now, or said in an answer to read.
@@ -297,7 +297,7 @@ fn name_row(p: &Palette, glyph: El, name: &rune::TextEdit) -> El {
         .child(field)
 }
 
-fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El {
+fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
     let entry = queued(s, thread);
     let glyph = match entry {
@@ -360,7 +360,6 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El 
     let row = line(
         s,
         p,
-        room,
         Line {
             key,
             glyph,
@@ -380,7 +379,7 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, room: bool) -> El 
     row.on_secondary_press(move |s: &mut State, at, _: &mut Tx| thread_menu::open(s, id.clone(), (at.x, at.y)))
 }
 
-fn broken_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
+fn broken_row(s: &State, p: &Palette, record: &MergeRecord) -> El {
     let key = format!("broken-{}", record.id);
     let act = |text: &str, name: &str, answer: AnswerBrokenMergePayloadAnswer| {
         let id = record.id.clone();
@@ -397,7 +396,6 @@ fn broken_row(s: &State, p: &Palette, record: &MergeRecord, room: bool) -> El {
     line(
         s,
         p,
-        room,
         Line {
             key: key.clone(),
             glyph: icon(&icons::FAILED_W2, 15.0, p.danger.c()),
@@ -435,7 +433,7 @@ fn section(head: El, rows: Vec<El>) -> El {
 }
 
 /// The groups that have something in them.
-fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
+fn groups(s: &State, p: &Palette) -> Vec<El> {
     let broken = broken(s);
     let waiting_only = s.thread_filter == Filter::Waiting;
     let workers = workers(s);
@@ -465,18 +463,18 @@ fn groups(s: &State, p: &Palette, room: bool) -> Vec<El> {
         };
         let mut rows = Vec::new();
         if shows {
-            rows.extend(extra.iter().map(|record| broken_row(s, p, record, room)));
-            rows.extend(threads.into_iter().map(|thread| thread_row(s, p, thread, room)));
+            rows.extend(extra.iter().map(|record| broken_row(s, p, record)));
+            rows.extend(threads.into_iter().map(|thread| thread_row(s, p, thread)));
         }
         parts.push(section(fold(p, format!("{title} · {total}"), shows, key, mark), rows));
     }
     parts
 }
 
-pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
+pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let words = s.thread_query.text.trim().to_lowercase();
     let list = |fits: &dyn Fn(&ThreadSummary) -> bool| -> Vec<El> {
-        workers(s).into_iter().filter(|thread| fits(thread)).map(|thread| thread_row(s, p, thread, room)).collect()
+        workers(s).into_iter().filter(|thread| fits(thread)).map(|thread| thread_row(s, p, thread)).collect()
     };
     let any = s.data.threads.iter().any(|thread| thread.kind == ThreadKind::Worker);
     let (rows, none) = match s.thread_filter {
@@ -484,14 +482,14 @@ pub fn panel(s: &State, p: &Palette, width: f32, room: bool) -> El {
             (list(&|thread| thread.title.to_lowercase().contains(&words)), "No thread has that in its title.")
         }
         Filter::Resolved => (list(&|thread| thread.state == ThreadState::Resolved), "No resolved threads."),
-        Filter::Waiting => (groups(s, p, room), "Nothing needs you."),
+        Filter::Waiting => (groups(s, p), "Nothing needs you."),
         Filter::Open => {
             let none = match (any, s.data.loaded) {
                 (true, _) => "No open threads.",
                 (false, true) => "No threads yet. Ask for some work and it shows up here.",
                 (false, false) => "Loading",
             };
-            (groups(s, p, room), none)
+            (groups(s, p), none)
         }
     };
     let body = if rows.is_empty() {
