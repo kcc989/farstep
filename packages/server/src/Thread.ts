@@ -5312,11 +5312,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               chatRecord = AutoMode.recorded(chatRecord, page);
             }
 
-            // What woke the agent is not in the transcript in full.
+            // What woke the agent is not in the transcript in full. An answer on a card is, as the
+            // person's own words.
             const { turn } = current;
 
             const woken =
-              turn === null || sourceOf(turn) === "person" || turn.forwarded !== undefined
+              turn === null ||
+              ["person", "answer"].includes(sourceOf(turn)) ||
+              turn.forwarded !== undefined
                 ? []
                 : [{ from: sourceOf(turn), text: turn.text }];
 

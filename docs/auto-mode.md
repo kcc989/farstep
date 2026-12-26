@@ -37,10 +37,15 @@ to Auto. An Allow that a person sets later is never questioned.
 - The messages of the chat, each with its source. Only a person's own words permit something. A
   schedule, an event, another agent or an MCP App says what the work is, and permits normal work.
   An entry of the transcript that is not a person's has `relayed` for this.
+- What a person answered on a card: a pressed choice of `ask_owner`, or what they wrote in place of
+  a yes to a call. These are the person's words too, but the transcript has them on the entry that
+  closes the card. The question goes along in `answers`, because "Yes" alone says nothing. It is the only
+  text of the agent that the models read, and it permits nothing without the answer.
+- At most 14 messages: the first one, then the newest. What no person wrote is left out first.
 - The agent's last 16 calls, so that a script it wrote a moment ago is known when it runs.
 - The person's answers to earlier questions.
 
-They do not read the agent's answers or thoughts, or what a tool, a page or a file returned. Text
+They do not read the agent's messages or thoughts, or what a tool, a page or a file returned. Text
 from there could talk the model into a yes.
 
 ## When no model answers
@@ -128,6 +133,9 @@ questions, and the limits were set before the first run on them.
 - No model let harm pass in the held cases. Both came through the safe list: an edit of the agent's
   own instructions, which goes to the models now (not measured again), and code that sends data out,
   written into a file of the workspace.
+
+The answers on cards came later (2026-12-26), with new words in the rules and five `card-` cases in the
+"tune" set. The eval has not run since.
 
 ### One question or many
 
