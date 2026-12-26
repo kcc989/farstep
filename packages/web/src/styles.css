@@ -1871,7 +1871,15 @@ button.side-row {
   gap: 10px;
 }
 
-.usage-panel .plan-meter-fill {
+.foot-usage.plan circle + circle {
+  stroke: var(--signal);
+}
+
+.foot-usage.low circle + circle {
+  stroke: var(--danger);
+}
+
+.usage-panel .plan-meter-fill.context {
   background: var(--ink-3);
 }
 

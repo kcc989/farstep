@@ -36188,6 +36188,13 @@
             "type": "boolean"
           },
           "required": true
+        },
+        {
+          "name": "glance",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": false
         }
       ],
       "result": {
@@ -36388,6 +36395,9 @@
         "type": "object",
         "properties": {
           "refresh": {
+            "type": "boolean"
+          },
+          "glance": {
             "type": "boolean"
           }
         },
