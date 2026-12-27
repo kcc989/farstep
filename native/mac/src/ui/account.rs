@@ -3,16 +3,19 @@
 
 use rune::{El, col, row};
 
+use super::controls;
 use super::flat::{
-    avatar, bad, buttons, copy_row, danger, field, input, line, more, note, page, press_if, primary, rows, section,
+    avatar, bad, buttons, copy_row, danger, field, input, item, line, more, note, page, press_if, primary, rows, section,
     share, soft_button,
 };
 use super::parts::{icon, label, mark, quiet_button};
-use crate::account::{Form, make_token, no_email, remove_passkey, revoke_device, save_profile, toggle};
+use crate::account::{
+    Form, disconnect_agent, make_token, no_email, remove_passkey, revoke_device, save_agent_projects, save_profile, toggle,
+};
 use crate::app::{State, ago, save_access, save_token};
 use crate::config::{self, Deployment};
 use crate::deployments::{rename, save_server, sign_out, start_sign_in, switch};
-use crate::generated::contract::{Device, Passkey, Role};
+use crate::generated::contract::{Device, Passkey, Project, ProjectKind, Role};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
@@ -241,8 +244,89 @@ fn devices(s: &State, p: &Palette) -> El {
             .child(copy_row(s, p, "device-token", token))
             .child(note(p, "Shown once. Paste it where the app or CLI asks for a token."))
     });
-    let list = rows(p, s.data.devices.iter().map(|device| device_row(s, p, device)).chain([add]));
+    let list = rows(p, s.data.devices.iter().filter(|device| device.agent.is_none()).map(|device| device_row(s, p, device)).chain([add]));
     section(p, "Signed in on", None, [Some(list), form, made].into_iter().flatten())
+}
+
+/// The projects that an outside agent can get (`givable`): a chat outside projects is none.
+fn givable(s: &State) -> Vec<&Project> {
+    let mut projects: Vec<&Project> =
+        s.data.projects.iter().filter(|project| project.kind != Some(Some(ProjectKind::Conversation))).collect();
+    projects.sort_by_key(|project| project.name.to_lowercase());
+    projects
+}
+
+/// One outside agent (`Device.agent`): its projects, which can change, and the way to end it.
+fn agent_row(s: &State, p: &Palette, device: &Device, projects: &[&Project]) -> El {
+    let ids = device.agent.as_ref().map(|agent| agent.project_ids.as_slice()).unwrap_or_default();
+    let open: Vec<&Project> = projects.iter().copied().filter(|project| ids.contains(&project.id)).collect();
+    let names = open.iter().map(|project| project.name.as_str()).collect::<Vec<_>>().join(", ");
+    let names = if names.is_empty() { "No projects" } else { &names };
+    let sub = format!("{names} · {}", when("Used", device.last_used_at.0, s.now));
+    let form = Form::AgentProjects(device.id.clone());
+    let editing = s.account.form.as_ref() == Some(&form);
+    let now: Vec<String> = open.iter().map(|project| project.id.clone()).collect();
+    let edit = quiet_button(p, if editing { "Cancel" } else { "Projects" })
+        .key(format!("agent-projects-{}", device.id))
+        .on_press(move |s: &mut State| {
+            toggle(s, form.clone());
+            s.account.picked = now.clone();
+        });
+    let id = device.id.clone();
+    let end = quiet_button(p, "Disconnect")
+        .key(format!("agent-end-{id}"))
+        .on_press(move |s: &mut State| disconnect_agent(s, id.clone()));
+    let head = line(p, Some(icon(&icons::PLUG, 18.0, p.ink2.c())), &device.name, &sub, [edit, end]);
+    let under = editing.then(|| {
+        let switches = projects.iter().map(|project| {
+            let on = s.account.picked.contains(&project.id);
+            let id = project.id.clone();
+            let control = controls::switch(p, on).key(format!("agent-project-{id}")).label(project.name.clone()).on_press(
+                move |s: &mut State| {
+                    let picked = &mut s.account.picked;
+                    if picked.contains(&id) {
+                        picked.retain(|other| *other != id);
+                    } else {
+                        picked.push(id.clone());
+                    }
+                },
+            );
+            line(p, None, &project.name, "", [control])
+        });
+        let ready = !s.account.busy && !s.account.picked.is_empty();
+        let save = press_if(ready, primary(p, "Save").key("agent-save"), save_agent_projects);
+        col().w_full().child(rows(p, switches)).child(buttons([save]))
+    });
+    item(head, under)
+}
+
+/// `OutsideAgentsSection`: agents outside Farstep that may give work to projects here.
+fn outside_agents(s: &State, p: &Palette, address: &str) -> El {
+    let projects = givable(s);
+    let agents = s.data.devices.iter().filter(|device| device.agent.is_some());
+    let open = s.account.form == Some(Form::ConnectAgent);
+    let how = if open { quiet_button(p, "Close") } else { soft_button(p, "Show how") };
+    let connect = line(
+        p,
+        None,
+        "Connect an agent",
+        "An agent such as Claude Code can give work to the projects that you pick.",
+        [how.key("connect-agent").on_press(|s: &mut State| toggle(s, Form::ConnectAgent))],
+    );
+    let steps = open.then(|| {
+        let command = format!("claude mcp add --transport http farstep {address}");
+        col()
+            .w_full()
+            .gap(12.0)
+            .child(field(p, "MCP server address", copy_row(s, p, "agent-address", address)))
+            .child(field(p, "For Claude Code", copy_row(s, p, "agent-command", &command)))
+            .child(note(
+                p,
+                "Then start the sign-in in the agent. In Claude Code, type /mcp. Your browser opens Farstep, and you pick the projects there.",
+            ))
+    });
+    let list = rows(p, agents.map(|device| agent_row(s, p, device, &projects)).chain([connect]));
+    section(p, "Outside agents", None, [Some(list), steps].into_iter().flatten())
 }
 
 fn passkey_row(s: &State, p: &Palette, passkey: &Passkey) -> El {
@@ -356,7 +440,9 @@ pub fn view(s: &State, p: &Palette) -> El {
     let known = s.data.me.is_some();
     let quiet = |notice: &Option<String>| notice.as_ref().map(|notice| note(p, notice));
     let failed = s.account.notice.as_ref().map(|notice| bad(p, notice));
-    let lists = known.then(|| [devices(s, p), passkeys(s, p)]).into_iter().flatten();
+    // An older deployment has no address for agents.
+    let agents = s.data.agent_address.as_ref().map(|address| outside_agents(s, p, address));
+    let lists = known.then(|| [Some(devices(s, p)), agents, Some(passkeys(s, p))]).into_iter().flatten().flatten();
     page(
         "account-page",
         [profile(s, p)]

@@ -35,6 +35,8 @@ export const MessageSource = Schema.Literals([
   "tool-result",
   /** The page of an MCP App wrote it, and a person agreed to send it. */
   "app",
+  /** An agent outside Farstep, which a person connected (OutsideAgent.ts). */
+  "outside",
 ]);
 
 export type MessageSource = typeof MessageSource.Type;
@@ -73,6 +75,7 @@ export const TRIGGER_OF: Record<MessageSource, RunTrigger> = {
   reaction: "message",
   "tool-result": "tool-result",
   app: "message",
+  outside: "thread",
 };
 
 export const RunOutcome = Schema.Literals(["completed", "stopped", "interrupted", "failed"]);

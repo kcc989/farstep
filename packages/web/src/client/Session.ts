@@ -1,3 +1,4 @@
+import { CONSENT_PAGE } from "@farstep/contract/OutsideAgent";
 import * as Effect from "effect/Effect";
 import * as Hash from "effect/Hash";
 import * as Hex from "effect/encoding/Hex";
@@ -229,10 +230,10 @@ export const KEPT = "farstep.kept.";
 export const keptKeys = () =>
   Object.keys(globalThis.localStorage).filter((key) => key.includes(KEPT));
 
-/** The Mac app's connect page (worker.ts) that sent this browser here to sign in first. */
+/** The page that waits for a sign-in: the Mac app's (worker.ts), or that of an outside agent. */
 const CONNECT_KEY = "farstep.connect";
 
-/** The app waits this long for the browser (browser.rs, TIMEOUT). */
+/** The app waits this long for the browser (browser.rs, TIMEOUT), and an agent about as long. */
 const CONNECT_WAITS = 10 * 60_000;
 
 const WaitingConnect = Schema.fromJsonString(
@@ -242,7 +243,11 @@ const WaitingConnect = Schema.fromJsonString(
 /** The connect page's address in what it saved; null when there is none or the app stopped waiting. */
 export const connectPathOf = (saved: string | null, now: number) =>
   Schema.decodeUnknownOption(WaitingConnect)(saved).pipe(
-    Option.filter(({ path, at }) => path.startsWith("/connect?") && now - at < CONNECT_WAITS),
+    Option.filter(
+      ({ path, at }) =>
+        (path.startsWith("/connect?") || path.startsWith(`${CONSENT_PAGE}?`)) &&
+        now - at < CONNECT_WAITS,
+    ),
     Option.map(({ path }) => path),
     Option.getOrNull,
   );
@@ -250,6 +255,17 @@ export const connectPathOf = (saved: string | null, now: number) =>
 /** The connect page that waits for this browser's sign-in, or null. */
 export const waitingConnect = () =>
   connectPathOf(globalThis.localStorage.getItem(CONNECT_KEY), Date.now());
+
+/** An outside agent opened this browser with no sign-in here: its page comes back after one. */
+export const keepConsent = () => {
+  const { pathname, search } = globalThis.location;
+
+  if (pathname === CONSENT_PAGE && search !== "")
+    globalThis.localStorage.setItem(
+      CONNECT_KEY,
+      JSON.stringify({ path: `${pathname}${search}`, at: Date.now() }),
+    );
+};
 
 /** After a sign-in: back to the connect page, when one waits for it. */
 const continueConnect = Effect.suspend(() => {

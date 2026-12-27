@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { ProjectId } from "./Ids.ts";
 
 /**
  * People on one deployment. Each person has a space of their own (projects,
@@ -39,6 +40,8 @@ export const Me = Schema.Struct({
   member: Member,
   /** The id of the device token this request used. */
   deviceId: Schema.String,
+  /** Where an outside agent connects (OutsideAgent.ts). Missing from an older server. */
+  agentAddress: Schema.optionalKey(Schema.String),
 });
 
 export type Me = typeof Me.Type;
@@ -50,6 +53,8 @@ export const Device = Schema.Struct({
   createdAt: Schema.Number,
   lastUsedAt: Schema.Number,
   current: Schema.Boolean,
+  /** Not a device but an outside agent, which reaches only these projects (OutsideAgent.ts). */
+  agent: Schema.optionalKey(Schema.Struct({ projectIds: Schema.Array(ProjectId) })),
 });
 
 export type Device = typeof Device.Type;

@@ -4964,6 +4964,12 @@ input.search-input:focus {
   margin-top: 4px;
 }
 
+/* The projects that an outside agent can get: many scroll, and the buttons stay in view. */
+.agent-projects {
+  max-height: min(320px, 40dvh);
+  overflow-y: auto;
+}
+
 /* ---------- People and account ---------- */
 
 .notice-card {

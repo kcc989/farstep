@@ -30,6 +30,7 @@ const LABELS: Record<Exclude<MessageSource, "person">, string> = {
   reaction: "Reaction",
   "tool-result": "Late tool result",
   app: "MCP App",
+  outside: "Outside agent",
 };
 
 const LABEL_OF: ReadonlyMap<string, string> = new Map(Object.entries(LABELS));

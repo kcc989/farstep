@@ -1,3 +1,4 @@
+import { CONSENT_PAGE } from "@farstep/contract/OutsideAgent";
 import * as Schema from "effect/Schema";
 import { Route } from "effect/ui";
 
@@ -11,6 +12,8 @@ export const AppRoute = Route.union({
   NewProject: Route.make("/new"),
   /** Carries this sign-in to another address of the deployment (`?to=<origin>`). */
   SignInOn: Route.make("/sign-in-on"),
+  /** An outside agent asks for access to projects, with the query of its OAuth request. */
+  ConnectAgent: Route.make(CONSENT_PAGE),
   /** The welcome flow: model, GitHub and Linear, Cloudflare, preferences, first chat. */
   Welcome: Route.make("/welcome"),
   /** Models, by the address that sign-in links and OpenRouter's way back use. */
@@ -267,6 +270,7 @@ export const focusOf = (
     }),
     NewProject: () => ({ projectId: null, threadId: null, section: "newProject" as const }),
     SignInOn: () => nowhere,
+    ConnectAgent: () => nowhere,
     Welcome: () => ({ projectId: null, threadId: null, section: "none" as const }),
     // The account's settings are a window: the page under it has the focus.
     Settings: () => nowhere,

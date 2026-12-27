@@ -35,7 +35,7 @@ const returnUrl = (hash: string) => `${globalThis.location.origin}/#${hash}`;
 const SIGNED_IN = "signed-in";
 const FAILED = "sign-in-failed";
 
-const CONNECT_NOTICE = "Sign in here first. Then you can connect the app on this Mac.";
+const CONNECT_NOTICE = "Sign in here first. Then you can connect the app or the agent.";
 
 const CLAIMED_NOTICE =
   "This Farstep already has an owner, so its claim link does not work any more. Sign in instead.";
@@ -331,6 +331,8 @@ export class StartSession extends Command.Service<StartSession>()("farstep/Start
         const failed = takeHash(/^#(sign-in-failed)/) === null ? null : FAILED_NOTICE;
         const notice = link === null ? failed : yield* finishLink(link);
         const session = yield* Session.resolveSession;
+
+        if (session === "needs-token") Session.keepConsent();
 
         const connects = session === "needs-token" && Session.waitingConnect() !== null;
 

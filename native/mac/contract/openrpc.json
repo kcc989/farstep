@@ -35432,7 +35432,8 @@
                   "answer",
                   "reaction",
                   "tool-result",
-                  "app"
+                  "app",
+                  "outside"
                 ]
               },
               "author": {
@@ -54045,6 +54046,9 @@
             },
             "deviceId": {
               "type": "string"
+            },
+            "agentAddress": {
+              "type": "string"
             }
           },
           "required": [
@@ -54152,6 +54156,9 @@
             },
             "deviceId": {
               "type": "string"
+            },
+            "agentAddress": {
+              "type": "string"
             }
           },
           "required": [
@@ -54227,6 +54234,21 @@
               },
               "current": {
                 "type": "boolean"
+              },
+              "agent": {
+                "type": "object",
+                "properties": {
+                  "projectIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "projectIds"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -54268,6 +54290,54 @@
         },
         "required": [
           "deviceId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "SetAgentProjects",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "deviceId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "projectIds",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "deviceId": {
+            "type": "string"
+          },
+          "projectIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "deviceId",
+          "projectIds"
         ],
         "additionalProperties": false
       }

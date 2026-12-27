@@ -10,6 +10,9 @@ test("a sign-in goes back only to the app's connect page, while the app waits", 
     "/connect?port=5000&state=ab",
   );
   expect(connectPathOf(saved("/connect?port=5000&state=ab"), 1000 + 10 * 60_000)).toBeNull();
+  expect(connectPathOf(saved("/connect-agent?client_id=a"), 2000)).toBe(
+    "/connect-agent?client_id=a",
+  );
   expect(connectPathOf(saved("//evil.example/connect?"), 2000)).toBeNull();
   expect(connectPathOf("not json", 2000)).toBeNull();
   expect(connectPathOf(null, 2000)).toBeNull();

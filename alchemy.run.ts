@@ -1,6 +1,7 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
 import Api from "@farstep/server/Api";
 import { MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
+import { OUTSIDE_PATHS } from "@farstep/contract/OutsideAgent";
 import { RESOURCE_PREFIX, STACK_NAME, WEB_DOMAIN } from "@farstep/server/lib/DeployConfig";
 import * as Alchemy from "alchemy";
 import * as Output from "alchemy/Output";
@@ -10,7 +11,7 @@ import * as Effect from "effect/Effect";
 /**
  * Api paths that must stay reachable without an Access sign-in: the MCP OAuth
  * callback (the provider's redirect) and client metadata document (the provider reads it), MCP event deliveries (servers post them),
- * the GitHub App's manifest redirects and webhooks, Linear's OAuth redirect and webhooks, error reports from production (services post them), feedback from the people who use a product, and the MCP Apps sandbox page (an iframe on the Api's own origin). Each
+ * the GitHub App's manifest redirects and webhooks, Linear's OAuth redirect and webhooks, error reports from production (services post them), feedback from the people who use a product, the OAuth and MCP server for outside agents, and the MCP Apps sandbox page (an iframe on the Api's own origin). Each
  * checks its own secret, or serves only static HTML.
  */
 const PUBLIC_API_PATHS = [
@@ -22,6 +23,13 @@ const PUBLIC_API_PATHS = [
   "/linear/*",
   "/hooks/*",
   "/feedback/*",
+  // Outside agents: the OAuth server, and the MCP server that wants one of its tokens.
+  OUTSIDE_PATHS.mcp,
+  OUTSIDE_PATHS.register,
+  OUTSIDE_PATHS.authorize,
+  OUTSIDE_PATHS.token,
+  OUTSIDE_PATHS.revoke,
+  "/.well-known/*",
 ];
 
 export default Alchemy.Stack(

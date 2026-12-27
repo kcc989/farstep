@@ -19,6 +19,7 @@ import { AddPasskey } from "../client/SignIn.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { settingsRow, settingsSection } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
+import { OutsideAgentsSection } from "./OutsideAgents.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -179,8 +180,12 @@ export const AccountPage = Html.component({
     },
     view: (h, model) => {
       const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
+      const address = AsyncResult.getOrElse(h.queries.me, () => null)?.agentAddress;
       const passkeys: ReadonlyArray<Passkey> = AsyncResult.getOrElse(h.queries.passkeys, () => []);
-      const devices: ReadonlyArray<Device> = AsyncResult.getOrElse(h.queries.devices, () => []);
+      const devices: ReadonlyArray<Device> = AsyncResult.getOrElse(
+        h.queries.devices,
+        () => [],
+      ).filter(({ agent }) => agent === undefined);
       const name = model.name ?? me?.name ?? "";
       const email = model.email ?? me?.email ?? "";
       const placeholderEmail = (me?.email ?? "").endsWith("@users.farstep.invalid");
@@ -348,6 +353,11 @@ export const AccountPage = Html.component({
                     .children("Shown once. Paste it where the app or CLI asks for a token."),
                 ),
         ),
+
+        // An older server has no address for agents.
+        address === undefined
+          ? null
+          : OutsideAgentsSection(h, { key: "outside-agents", props: { address } }),
 
         settingsSection(
           h,

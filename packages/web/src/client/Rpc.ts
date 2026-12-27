@@ -1588,6 +1588,11 @@ export class RevokeDevice extends UiRpc.CommandService<RevokeDevice>()("farstep/
   invalidates: () => [DevicesTag],
 }) {}
 
+export class SetAgentProjects extends UiRpc.CommandService<SetAgentProjects>()(
+  "farstep/SetAgentProjects",
+  { group: Api, client: ApiClient, tag: "SetAgentProjects", invalidates: () => [DevicesTag] },
+) {}
+
 export class NewDeviceToken extends UiRpc.CommandService<NewDeviceToken>()(
   "farstep/NewDeviceToken",
   { group: Api, client: ApiClient, tag: "NewDeviceToken", invalidates: () => [DevicesTag] },

@@ -2203,24 +2203,28 @@ const originCard = (
   h: H,
   id: string,
   projectId: string,
-  { text, thread }: Origin,
+  { outside, text, thread }: Origin,
   titleOf: (threadId: string) => string | undefined,
 ) =>
   h.div.class("thread-message thread-origin").children(
     h.div.class("thread-message-head").children(
-      icon(h, "fork", 16, 2),
-      h.span.children(
-        thread === null ? "From the agent in " : "Started by the agent in ",
-        h.a
-          .class("routed-link")
-          .attr(
-            "href",
-            thread === null
-              ? AppRoute.Project.href({ params: { projectId } })
-              : AppRoute.Thread.href({ params: { projectId, threadId: thread.id } }),
+      icon(h, outside === undefined ? "fork" : "plug", 16, 2),
+      outside === undefined
+        ? h.span.children(
+            thread === null ? "From the agent in " : "Started by the agent in ",
+            h.a
+              .class("routed-link")
+              .attr(
+                "href",
+                thread === null
+                  ? AppRoute.Project.href({ params: { projectId } })
+                  : AppRoute.Thread.href({ params: { projectId, threadId: thread.id } }),
+              )
+              .children(
+                thread === null ? "the project chat" : (titleOf(thread.id) ?? thread.title),
+              ),
           )
-          .children(thread === null ? "the project chat" : (titleOf(thread.id) ?? thread.title)),
-      ),
+        : h.span.children(`From ${outside}, an agent outside Farstep`),
     ),
     prose(h, id, text),
   );

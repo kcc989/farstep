@@ -3060,6 +3060,8 @@ pub enum MessageSource {
     ToolResult,
     #[serde(rename = "app")]
     App,
+    #[serde(rename = "outside")]
+    Outside,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4957,12 +4959,20 @@ pub struct Me {
     pub member: Member,
     #[serde(rename = "deviceId")]
     pub device_id: String,
+    #[serde(rename = "agentAddress", default, skip_serializing_if = "Option::is_none")]
+    pub agent_address: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommitAuthor {
     pub name: String,
     pub email: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeviceAgent {
+    #[serde(rename = "projectIds")]
+    pub project_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4974,12 +4984,22 @@ pub struct Device {
     #[serde(rename = "lastUsedAt")]
     pub last_used_at: Num,
     pub current: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<DeviceAgent>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RevokeDevicePayload {
     #[serde(rename = "deviceId")]
     pub device_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SetAgentProjectsPayload {
+    #[serde(rename = "deviceId")]
+    pub device_id: String,
+    #[serde(rename = "projectIds")]
+    pub project_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -7173,6 +7193,15 @@ pub struct RevokeDevice;
 impl Rpc for RevokeDevice {
     const TAG: &'static str = "RevokeDevice";
     type Payload = RevokeDevicePayload;
+    type Success = ();
+}
+
+/// The `SetAgentProjects` RPC.
+pub struct SetAgentProjects;
+
+impl Rpc for SetAgentProjects {
+    const TAG: &'static str = "SetAgentProjects";
+    type Payload = SetAgentProjectsPayload;
     type Success = ();
 }
 
