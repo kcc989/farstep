@@ -145,8 +145,7 @@ fn covers(source: &str, url: &str) -> bool {
     }
 }
 
-/// Runs first in each frame, also in one that a page makes. No page has a use for video calls, and
-/// its policy does not cover them.
+/// Runs first in each frame, also in one that a page makes: no page has a use for video calls.
 #[cfg(target_os = "macos")]
 const NO_CALLS: &str = r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"])
   Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });"#;
