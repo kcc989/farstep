@@ -43,11 +43,15 @@ export const putFile = (projectId: string, path: string, file: File) =>
     }
   });
 
-/** The bytes of a stored file. */
-export const readFile = (projectId: string, path: string) =>
+/** The bytes of a stored file. `as` names the screen of an extension that asks for it. */
+export const readFile = (
+  projectId: string,
+  path: string,
+  as: Readonly<Record<string, string>> = {},
+) =>
   Effect.gen(function* () {
     const response = yield* Effect.tryPromise(() =>
-      fetch(fileUrl(projectId, path), { headers: authorization() }),
+      fetch(`${fileUrl(projectId, path)}?${new URLSearchParams(as)}`, { headers: authorization() }),
     );
 
     if (!response.ok) return yield* Effect.fail(`Not loaded (${response.status}).`);

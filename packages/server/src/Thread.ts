@@ -8989,7 +8989,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return {
               ...at,
-              files: yield* AgentFiles.readFrom(host, at.source, at.commit, []),
+              files: yield* Extensions.readFiles(host, at.source, at.commit),
             };
           }).pipe(
             Effect.timeout("20 seconds"),

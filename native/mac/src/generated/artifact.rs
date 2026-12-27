@@ -214,8 +214,7 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
 `, "")}</style>`);
 
   // packages/contract/src/ArtifactPage.ts
-  var ARTIFACT_BRIDGE = `(() => {
-  const host = window.parent;
+  var ASK = `  const host = window.parent;
   const waiting = new Map();
   const listeners = new Set();
   let next = 1;
@@ -235,7 +234,9 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
     const error = new Error(message.message || "The request failed.");
     error.code = message.code || "failed";
     entry.reject(error);
-  });
+  });`;
+  var ARTIFACT_BRIDGE = `(() => {
+${ASK}
   const jsonOf = (value) => {
     const json = JSON.stringify(value);
     if (json === undefined) throw new TypeError("The value cannot be saved as JSON.");
@@ -316,24 +317,75 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
   ].join("; ");
   var usesArtifactBridge = (html) => /\bfarstep\b(?!\.css)/.test(html);
   var ARTIFACT_SANDBOX = "allow-scripts allow-modals allow-downloads allow-forms";
+  var SCREEN_BRIDGE = `(() => {
+${ASK}
+  const files = Object.freeze({
+    opened: () => ask("files.opened", {}),
+    list: () => ask("files.list", {}),
+    read: async (path) => {
+      const { bytes, type } = await ask("files.read", { path: String(path) });
+      return new Blob([bytes], { type });
+    },
+  });
+  Object.defineProperty(window, "farstep", { value: Object.freeze({ files }) });
+})();`;
+  var screenPolicy = (sources) => {
+    const from = sources.join(" ");
+    return [
+      "default-src 'none'",
+      `script-src 'unsafe-inline' 'unsafe-eval' blob: ${from}`,
+      "worker-src blob:",
+      `style-src 'unsafe-inline' https://fonts.googleapis.com ${from}`,
+      "img-src data: blob:",
+      `font-src data: https://fonts.gstatic.com ${from}`,
+      "media-src data: blob:",
+      `connect-src data: blob: ${from}`,
+      "form-action 'none'",
+      "frame-src 'none'"
+    ].join("; ");
+  };
+  var SCREEN_SANDBOX = "allow-scripts allow-forms";
   var linesOf = (text) => text.split(`
 `).length - 1;
-  var sandboxDocument = (html, theme = null) => {
-    const bridge = usesArtifactBridge(html);
+  var framed = (html, theme, policy, bridge) => {
     const styled = usesArtifactStyle(html);
-    const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}<script>${ESCAPE_REPORT}`;
+    const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${policy}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge === null ? "" : `<script>${bridge}</script>`}<script>${ESCAPE_REPORT}`;
     const report = linesOf(faultReport(0));
     return `${head}${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
   };
+  var sandboxDocument = (html, theme = null) => {
+    const bridge = usesArtifactBridge(html);
+    return framed(html, theme, bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP, bridge ? ARTIFACT_BRIDGE : null);
+  };
+  var screenDocument = (html, sources, theme = null) => framed(html, theme, screenPolicy(sources), SCREEN_BRIDGE);
 
   // scripts/native/artifact-host.ts
+  var pass = async (frame, message) => {
+    if (message.bytes === undefined) {
+      frame.contentWindow?.postMessage(message, "*");
+      return;
+    }
+    const { farstep, id } = message;
+    try {
+      const kept = await fetch(message.bytes);
+      if (!kept.ok)
+        throw new Error(`${kept.status}`);
+      const bytes = await kept.arrayBuffer();
+      const value = { bytes, type: message.value?.type ?? "" };
+      frame.contentWindow?.postMessage({ farstep, id, ok: true, value }, "*", [bytes]);
+    } catch {
+      const failed = { farstep, id, ok: false, message: "The file could not be read." };
+      frame.contentWindow?.postMessage(failed, "*");
+    }
+  };
   var start = async () => {
     const page = await (await fetch("/page")).json();
+    const { sources } = page;
     const frame = document.createElement("iframe");
-    frame.setAttribute("sandbox", ARTIFACT_SANDBOX);
+    frame.setAttribute("sandbox", sources === undefined ? ARTIFACT_SANDBOX : SCREEN_SANDBOX);
     frame.setAttribute("title", "Page");
-    frame.srcdoc = sandboxDocument(page.html, page.theme);
-    const bridge = usesArtifactBridge(page.html);
+    frame.srcdoc = sources === undefined ? sandboxDocument(page.html, page.theme) : screenDocument(page.html, sources, page.theme);
+    const bridge = sources !== undefined || usesArtifactBridge(page.html);
     window.addEventListener("message", (event) => {
       if (event.source !== frame.contentWindow || event.data?.farstep !== 1)
         return;
@@ -351,7 +403,7 @@ th.num,td.num{text-align:end}th:last-child,td:last-child{padding-inline-end:0}
       try {
         const messages = await (await fetch("/next")).json();
         for (const message of messages)
-          frame.contentWindow?.postMessage(message, "*");
+          pass(frame, message);
       } catch {
         await new Promise((resolve) => setTimeout(resolve, 250));
       }

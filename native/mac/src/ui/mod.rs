@@ -46,6 +46,7 @@ mod reactions;
 mod repos;
 mod review;
 mod reviews;
+mod screen;
 mod select;
 mod share;
 mod shortcuts;

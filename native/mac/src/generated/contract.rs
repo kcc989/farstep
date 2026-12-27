@@ -219,6 +219,22 @@ pub struct ProjectTab {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectScreenTab {
+    pub name: String,
+    pub icon: ProjectIcon,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectScreen {
+    pub id: String,
+    pub name: String,
+    pub extension: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tab: Option<ProjectScreenTab>,
+    pub opens: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ProjectButton {
     pub label: String,
     pub message: String,
@@ -312,6 +328,8 @@ pub struct Project {
     pub merge_method: Option<Option<MergeMethod>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tabs: Option<Option<Vec<ProjectTab>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub screens: Option<Option<Vec<ProjectScreen>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub buttons: Option<Option<Vec<ProjectButton>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -3268,19 +3286,39 @@ pub struct DeleteArtifactPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct SetArtifactTabPayloadTab {
-    pub name: String,
-    pub icon: ProjectIcon,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SetArtifactTabPayload {
     #[serde(rename = "projectId")]
     pub project_id: String,
     #[serde(rename = "artifactId")]
     pub artifact_id: String,
     #[serde(default)]
-    pub tab: Option<SetArtifactTabPayloadTab>,
+    pub tab: Option<ProjectScreenTab>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GetScreenPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "screenId")]
+    pub screen_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectFile {
+    pub path: String,
+    pub size: Num,
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    pub pinned: bool,
+    #[serde(rename = "updatedAt")]
+    pub updated_at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScreenView {
+    pub html: String,
+    pub sources: Vec<String>,
+    pub files: Vec<ProjectFile>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3547,17 +3585,6 @@ pub struct ForgetArtifactToolPayload {
     pub artifact_id: String,
     pub server: String,
     pub tool: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ProjectFile {
-    pub path: String,
-    pub size: Num,
-    #[serde(rename = "contentType")]
-    pub content_type: String,
-    pub pinned: bool,
-    #[serde(rename = "updatedAt")]
-    pub updated_at: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6183,6 +6210,15 @@ impl Rpc for SetArtifactTab {
     const TAG: &'static str = "SetArtifactTab";
     type Payload = SetArtifactTabPayload;
     type Success = Project;
+}
+
+/// The `GetScreen` RPC.
+pub struct GetScreen;
+
+impl Rpc for GetScreen {
+    const TAG: &'static str = "GetScreen";
+    type Payload = GetScreenPayload;
+    type Success = ScreenView;
 }
 
 /// The `SaveDocument` RPC.

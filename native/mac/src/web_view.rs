@@ -1,5 +1,5 @@
 //! The web view for pages that other people or agents wrote: MCP Apps (`mcp_app.rs`) and the
-//! artifacts in the side panel (`page.rs`). It loads a small page of ours from `farstep-app://`,
+//! artifacts in the side panel (`page.rs`), and screens of extensions (`screen.rs`). It loads a small page of ours from `farstep-app://`,
 //! which frames the page and passes messages. In place of the browser around the web app, the
 //! web view itself refuses windows, downloads, devices and navigation (`Doors`), and keeps
 //! nothing on disk.
@@ -28,41 +28,77 @@ const HOST_URL: &str = "farstep-app://host/";
 #[cfg(any(test, target_os = "macos"))]
 const PROXY_URL: &str = "farstep-app://proxy/?host=farstep-app%3A%2F%2Fhost";
 
+/// Where `Outbox::keep` puts files.
+#[cfg(target_os = "macos")]
+const BYTES: &str = "/bytes/";
+
 /// Messages on their way to the page of ours, which asks for the next ones and waits. Running a
 /// script in the web view would be shorter, but WebKit counts each such script as a click of the
 /// person, and then any App could open links.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Default)]
-pub struct Outbox(std::sync::Arc<std::sync::Mutex<(Vec<Value>, Option<wry::RequestAsyncResponder>)>>);
+pub struct Outbox(std::sync::Arc<std::sync::Mutex<Waiting>>);
+
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+struct Waiting {
+    messages: Vec<Value>,
+    page: Option<wry::RequestAsyncResponder>,
+    /// Files that a message names, until the page of ours fetches them.
+    bytes: std::collections::HashMap<String, Vec<u8>>,
+    kept: u64,
+}
 
 #[cfg(target_os = "macos")]
 impl Outbox {
     pub fn put(&self, message: &Value) {
         if let Ok(mut state) = self.0.lock() {
-            state.0.push(message.clone());
+            state.messages.push(message.clone());
             Self::flush(&mut state);
+        }
+    }
+
+    /// Keeps the bytes of a file, and gives the path where the page of ours can fetch them once.
+    pub fn keep(&self, bytes: Vec<u8>) -> String {
+        let Ok(mut state) = self.0.lock() else { return String::new() };
+        state.kept += 1;
+        let place = format!("{BYTES}{}", state.kept);
+        state.bytes.insert(place.clone(), bytes);
+        place
+    }
+
+    fn give(&self, place: &str) -> wry::http::Response<Vec<u8>> {
+        let bytes = self.0.lock().ok().and_then(|mut state| state.bytes.remove(place));
+        match bytes {
+            Some(bytes) => response("application/octet-stream", bytes),
+            None => {
+                let mut none = response("text/plain", Vec::new());
+                *none.status_mut() = wry::http::StatusCode::NOT_FOUND;
+                none
+            }
         }
     }
 
     fn wait(&self, page: wry::RequestAsyncResponder) {
         if let Ok(mut state) = self.0.lock() {
-            state.1 = Some(page);
+            state.page = Some(page);
             Self::flush(&mut state);
         }
     }
 
-    fn flush((messages, page): &mut (Vec<Value>, Option<wry::RequestAsyncResponder>)) {
-        if !messages.is_empty()
-            && let Some(page) = page.take()
+    fn flush(state: &mut Waiting) {
+        if !state.messages.is_empty()
+            && let Some(page) = state.page.take()
         {
-            page.respond(response("application/json", Value::Array(std::mem::take(messages)).to_string()));
+            let messages = Value::Array(std::mem::take(&mut state.messages)).to_string();
+            page.respond(response("application/json", messages));
         }
     }
 }
 
 #[cfg(target_os = "macos")]
-fn response(kind: &'static str, body: String) -> wry::http::Response<Vec<u8>> {
-    let mut response = wry::http::Response::new(body.into_bytes());
+fn response(kind: &'static str, body: impl Into<Vec<u8>>) -> wry::http::Response<Vec<u8>> {
+    let mut response = wry::http::Response::new(body.into());
     response.headers_mut().insert(wry::http::header::CONTENT_TYPE, wry::http::HeaderValue::from_static(kind));
     response
 }
@@ -129,11 +165,12 @@ pub fn open(
             const HTML: &str = "text/html; charset=utf-8";
             match (request.uri().host(), request.uri().path()) {
                 (Some("host"), "/next") => next.wait(answer),
+                (Some("host"), path) if path.starts_with(BYTES) => answer.respond(next.give(path)),
                 (Some("host"), path) => match site.files.iter().find(|(name, ..)| *name == path) {
                     Some((_, kind, text)) => answer.respond(response(kind, text.clone())),
                     None => answer.respond(response(HTML, site.host.clone())),
                 },
-                (Some("proxy"), _) => answer.respond(response(HTML, site.proxy.unwrap_or_default().into())),
+                (Some("proxy"), _) => answer.respond(response(HTML, site.proxy.unwrap_or_default())),
                 _ => answer.respond(response(HTML, String::new())),
             }
         })

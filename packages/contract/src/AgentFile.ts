@@ -62,19 +62,40 @@ export type AgentSpec = Pick<
   | "modelName"
 >;
 
+const isProblem = Schema.is(Schema.String);
+
 const HEAD = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 
 /** A key with its value, more of the value before it, a comment, or nothing. */
 const HEAD_LINE = /^(?:[A-Za-z_][\w-]*:(?:\s.*)?|\s+\S.*|#.*|\s*)$/;
 
 /** `[a, "b"]`, `a, b` or the indented lines `- a`, which `frontmatter` joins to one. */
-const listOf = (value: string) =>
+export const listOf = (value: string) =>
   (value.startsWith("- ")
     ? value.slice(2).split(/ - /)
     : value.replace(/^\[(.*)\]$/, "$1").split(",")
   )
     .map((item) => item.trim().replaceAll(/^["']|["']$/g, ""))
     .filter((item) => item !== "");
+
+/** The keys at the top of a file with their values. A string is what is wrong with them. */
+export const fieldsOf = (head: string, keys: ReadonlyArray<string>) => {
+  // `frontmatter` passes over a line that it cannot read, and the file would then do something else.
+  const odd = head.split(/\r?\n/).find((line) => !HEAD_LINE.test(line));
+
+  if (odd !== undefined) return `This line cannot be read: ${odd.slice(0, 80)}`;
+
+  const fields = new Map(Object.entries(frontmatter(`---\n${head}\n---\n`)));
+
+  // A wrong key must not be passed over: `path` for `paths` would change what a check covers.
+  for (const [key, value] of fields) {
+    if (!keys.includes(key)) return `"${key}" is not a key. The keys are: ${keys.join(", ")}.`;
+
+    if (value === "") return `"${key}" has no value.`;
+  }
+
+  return fields;
+};
 
 /** One agent file. A string is what is wrong with it. */
 export const parseAgentFile = (path: string, text: string): AgentSpec | string => {
@@ -83,19 +104,9 @@ export const parseAgentFile = (path: string, text: string): AgentSpec | string =
   if (head === undefined && text.startsWith("---"))
     return "The front matter has no closing line of ---.";
 
-  // `frontmatter` passes over a line that it cannot read, and the agent would then do something else.
-  const odd = head?.split(/\r?\n/).find((line) => !HEAD_LINE.test(line));
+  const fields = fieldsOf(head ?? "", KEYS);
 
-  if (odd !== undefined) return `This line cannot be read: ${odd.slice(0, 80)}`;
-
-  const fields = new Map(Object.entries(frontmatter(text)));
-
-  // A wrong key must not be passed over: `path` for `paths` would change what the check covers.
-  for (const [key, value] of fields) {
-    if (!KEYS.includes(key)) return `"${key}" is not a key. The keys are: ${KEYS.join(", ")}.`;
-
-    if (value === "") return `"${key}" has no value.`;
-  }
+  if (isProblem(fields)) return fields;
 
   const on = listOf(fields.get("on") ?? EVENTS.join(","));
 
@@ -190,8 +201,6 @@ const hashOf = (text: string) => {
 
   return (hash >>> 0).toString(36);
 };
-
-const isProblem = Schema.is(Schema.String);
 
 /** The agent that a file of a repository makes. With `problem`, it runs nothing and holds merges. */
 export const agentOfFile = (repository: string, path: string, text: string | null): ReviewAgent => {

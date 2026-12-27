@@ -51,13 +51,17 @@ export const attachmentOf = (file: StagedFile): Attachment => ({
 export const isStored = ({ path }: Attachment) => !path.startsWith(STAGED);
 
 /** The bytes of an attachment: from the composer before it is sent, else from storage. */
-export const readAttachment = (projectId: string, path: string) =>
+export const readAttachment = (
+  projectId: string,
+  path: string,
+  as?: Readonly<Record<string, string>>,
+) =>
   Effect.suspend((): ReturnType<typeof readFile> => {
     const waiting = path.startsWith(STAGED)
       ? staged.get(path.slice(STAGED.length).split("/")[0] ?? "")
       : undefined;
 
-    return waiting === undefined ? readFile(projectId, path) : Effect.succeed(waiting);
+    return waiting === undefined ? readFile(projectId, path, as) : Effect.succeed(waiting);
   });
 
 /** A failure that names its own error class is for the console, not for the person. */

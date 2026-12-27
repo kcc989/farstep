@@ -15,8 +15,9 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { CiState } from "./GitHubCi.ts";
-import type { Look } from "./Extensions.ts";
+import { type Look, placeOf } from "./Extensions.ts";
 import { ownerOf } from "./HostOwner.ts";
+import type { ScreenSpec } from "./Screens.ts";
 
 /**
  * The words on the card that asks the person about one call: what the agent wants, what to know
@@ -534,20 +535,44 @@ const agentFact = (agent: ReviewAgent) =>
     ].join(" "),
   );
 
-/** What an extension brings: its agents and events, their tools and the hosts that they reach. */
+/** Where a screen shows, which files it reads and whose code it loads. */
+const screenFact = ({ files, name, opens, packages, tab }: ScreenSpec) =>
+  fact(
+    `Screen: ${named(name)}`,
+    [
+      tab === undefined ? null : `It adds the tab “${tab.name}” to the side panel.`,
+      opens.length === 0
+        ? null
+        : `It shows files that you open of the types ${opens.map((type) => `.${type}`).join(", ")}.`,
+      files.length === 0
+        ? "It can read no other files of the project."
+        : `It can read these files of the project at any time: ${files.join(", ")}.`,
+      packages.length === 0 ? null : `It loads public code from npm: ${packages.join(", ")}.`,
+      "It cannot change files, use tools or send messages.",
+    ]
+      .filter((line) => line !== null)
+      .join(" "),
+  );
+
+const RUNS =
+  "It works for all repositories of this project. It can stop a merge, write issues and give work to agents, which adds to your usage.";
+
+/** What an extension brings: its agents, events and screens, their tools and the hosts that they reach. */
 export const extensionCard = (
-  { actions, agents, before, environment, extension }: ExtensionRequest,
+  { actions, agents, before, environment, extension, screens }: ExtensionRequest,
   reason: string,
 ): AskCard => {
   const { commit, source } = extension;
-  const at = `https://github.com/${source}`;
+  const { folder, slug } = placeOf(source);
+  const at = `https://github.com/${slug}`;
+  const runs = agents.length + actions.length > 0;
 
   return {
     question:
       before === null ? `Install the extension “${source}”?` : `Update the extension “${source}”?`,
     link:
       before === null
-        ? { label: "Read its files", url: `${at}/tree/${commit}/.farstep` }
+        ? { label: "Read its files", url: `${at}/tree/${commit}/${folder}.farstep` }
         : { label: "See what changed", url: `${at}/compare/${before}...${commit}` },
     facts: [
       fact(AGENT_SAYS, reason),
@@ -558,19 +583,31 @@ export const extensionCard = (
           `Code that runs when ${on.map(happens).join(", or ")}${outside ? ". Also for people outside the team" : ""}.`,
         ),
       ),
-      fact(
-        "Network",
-        agents.some(runsCommands)
-          ? hostsOf(environment)
-          : "None: its agents run no commands, and its code has no network.",
-      ),
+      ...screens.map(screenFact),
+      ...(runs
+        ? [
+            fact(
+              "Network",
+              agents.some(runsCommands)
+                ? hostsOf(environment)
+                : "None: its agents run no commands, and its code has no network.",
+            ),
+          ]
+        : []),
       fact("Version", `Commit ${commit.slice(0, 7)}. A newer one needs your yes again.`),
     ],
     code: null,
     covered: true,
     once: choice(
       before === null ? "Install it" : "Update it",
-      "It works for all repositories of this project. It can stop a merge, write issues and give work to agents, which adds to your usage.",
+      [
+        ...(runs ? [RUNS] : []),
+        ...(screens.length === 0
+          ? []
+          : [
+              "Its screens show for everyone in this project. Install it only if you trust its author with the files that they read.",
+            ]),
+      ].join(" "),
     ),
     always: null,
     deny: choice(
@@ -588,7 +625,7 @@ export const extensionRemovalCard = (source: string, reason: string): AskCard =>
   covered: true,
   once: choice(
     "Remove it",
-    "Its agents and its code stop, and its checks hold no change any more.",
+    "Its agents and its code stop, its checks hold no change any more, and its screens go.",
   ),
   always: null,
   deny: choice("Keep it", "The agent goes on without this change."),

@@ -23,8 +23,7 @@ use crate::generated::contract::{
     ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
     CommentChangeV3Op as ArtifactDataRequestV2Op, DocumentComment, Entry, GetArtifact, GetArtifactPayload, GetProject,
-    GetProjectPayload, Project, ProjectIcon, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
-    SetArtifactTabPayloadTab,
+    GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -98,7 +97,7 @@ impl Job {
 
 /// Why a request failed, as the page's `error.code` and `error.message`.
 #[derive(Debug, Clone, PartialEq)]
-struct Failure(&'static str, String);
+pub struct Failure(pub &'static str, pub String);
 
 enum Outcome {
     Value(Value),
@@ -248,23 +247,23 @@ fn denied(call: &Call) -> Failure {
     Failure("denied", format!("The owner did not allow {}.", name(call)))
 }
 
-fn reply(id: &Value, value: &Value) -> Value {
+pub fn reply(id: &Value, value: &Value) -> Value {
     json!({ "farstep": 1, "id": id, "ok": true, "value": value })
 }
 
-fn refusal(id: &Value, Failure(code, message): &Failure) -> Value {
+pub fn refusal(id: &Value, Failure(code, message): &Failure) -> Value {
     json!({ "farstep": 1, "id": id, "ok": false, "code": code, "message": message })
 }
 
 /// What the page says of its own failed code (`FaultMessage`).
-fn fault_of(message: &Value) -> Option<String> {
+pub fn fault_of(message: &Value) -> Option<String> {
     let fault = message.get("fault").filter(|_| message.get("farstep") == Some(&json!(1)))?;
     let text = fault.get("text")?.as_str()?;
     (fault.get("kind")?.as_str()? == "script").then(|| text.chars().take(FAULT_LIMIT).collect())
 }
 
 /// The page has the focus and passes Esc on (`EscapeMessage`).
-fn is_escape(message: &Value) -> bool {
+pub fn is_escape(message: &Value) -> bool {
     message.get("farstep") == Some(&json!(1)) && message.get("key") == Some(&json!("Escape"))
 }
 
@@ -389,7 +388,7 @@ fn run(client: &Client, project_id: String, artifact_id: String, job: &Job) -> O
     }
 }
 
-fn tell(sender: &Sender<News>, waker: Option<&Waker>, news: News) {
+pub fn tell<T>(sender: &Sender<T>, waker: Option<&Waker>, news: T) {
     if sender.send(news).is_ok()
         && let Some(wake) = waker
     {
@@ -551,15 +550,7 @@ impl Frame {
             self.fault = None;
             self.asked = Asked::No;
             let theme = if wanted.1 { "dark" } else { "light" };
-            let site = crate::web_view::Site {
-                host: HOST_HTML.into(),
-                files: vec![
-                    ("/page", "application/json", json!({ "html": view.current.html, "theme": theme }).to_string()),
-                    ("/host.js", "text/javascript", crate::generated::artifact::ARTIFACT_HOST_JS.into()),
-                ],
-                proxy: None,
-                frames: Vec::new(),
-            };
+            let site = site(&json!({ "html": view.current.html, "theme": theme }));
             let (sender, waker, epoch) = (self.sender.clone(), self.waker.clone(), self.epoch);
             let heard = move |text: &str| {
                 if let Ok(message) = serde_json::from_str(text) {
@@ -590,10 +581,24 @@ const HOST_HTML: &str = r#"<!doctype html><html><head><meta charset="utf-8">
 <style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}iframe{border:0;width:100%;height:100%;display:block}</style>
 </head><body><script src="/host.js"></script></body></html>"#;
 
+/// What the page of ours loads. `page` is what `artifact-host.ts` reads.
+#[cfg(target_os = "macos")]
+pub fn site(page: &Value) -> crate::web_view::Site {
+    crate::web_view::Site {
+        host: HOST_HTML.into(),
+        files: vec![
+            ("/page", "application/json", page.to_string()),
+            ("/host.js", "text/javascript", crate::generated::artifact::ARTIFACT_HOST_JS.into()),
+        ],
+        proxy: None,
+        frames: Vec::new(),
+    }
+}
+
 /* ---------- The tabs ---------- */
 
 /// The project on show, as the sidebar's list has it: that list is read again all the time.
-fn project(s: &State) -> Option<&Project> {
+pub fn project(s: &State) -> Option<&Project> {
     let project = s.data.project.as_ref()?;
     Some(s.data.projects.iter().find(|known| known.id == project.id).unwrap_or(project))
 }
@@ -719,11 +724,8 @@ pub fn set_tab(s: &mut State, artifact_id: String, tab: Option<(String, ProjectI
         return;
     }
     s.send_error = None;
-    let payload = SetArtifactTabPayload {
-        project_id,
-        artifact_id,
-        tab: tab.map(|(name, icon)| SetArtifactTabPayloadTab { name, icon }),
-    };
+    let payload =
+        SetArtifactTabPayload { project_id, artifact_id, tab: tab.map(|(name, icon)| ProjectScreenTab { name, icon }) };
     run_job(s, move |client| Update::Tabs(client.call::<SetArtifactTab>(&payload).map(Box::new).map_err(|_| ())));
 }
 
@@ -736,6 +738,7 @@ pub fn take(s: &mut State, result: Result<Box<Project>, ()>) {
     let shown = s.data.project.as_mut().into_iter().chain(s.data.projects.iter_mut());
     for project in shown.filter(|project| project.id == now.id) {
         project.tabs = now.tabs.clone();
+        project.screens = now.screens.clone();
     }
 }
 
@@ -827,8 +830,8 @@ fn see_cards(s: &mut State) {
     }
 }
 
-/// `farstep-mac --try-page`: opens a window with a page that looks for ways out of its frame, and
-/// ends well when it gets its answers and there are none. The macOS job runs it on each build, as
+/// `farstep-mac --try-page`: opens a window with a page that looks for ways out of its frame, then a
+/// screen of an extension that does, and ends well when they get their answers and there are none. The macOS job runs it on each build, as
 /// nothing on Linux has this web view.
 #[cfg(target_os = "macos")]
 pub fn try_page() {
@@ -838,6 +841,8 @@ pub fn try_page() {
 
     struct Try {
         frame: Option<Frame>,
+        /// The page held, and this is next.
+        screen: Option<crate::screen::Try>,
         waker: Option<Waker>,
         until: std::time::Instant,
     }
@@ -872,8 +877,9 @@ pub fn try_page() {
     }
 
     fn view(s: &Try, _: &mut rune::Cx<Try>) -> El {
-        let slot = s.frame.as_ref().map(|frame| el().size(480.0, 400.0).native_view(&frame.slot));
-        el().w_full().children(slot)
+        let page = s.frame.as_ref().map(|frame| &frame.slot);
+        let slot = s.screen.as_ref().map(crate::screen::Try::slot).or(page);
+        el().w_full().children(slot.map(|slot| el().size(480.0, 400.0).native_view(slot)))
     }
 
     fn poll(s: &mut Try, _: f64, tx: &mut Tx) -> bool {
@@ -883,6 +889,20 @@ pub fn try_page() {
         }
         tx.wake_after(Duration::from_millis(100));
         let waker = s.waker.clone();
+        if let Some(screen) = &mut s.screen {
+            match screen.found(tx) {
+                None => return false,
+                Some(Ok(())) => {
+                    println!("The screen held.");
+                    std::process::exit(0);
+                }
+                Some(Err(why)) => {
+                    eprintln!("The screen: {why}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        let mut page_held = false;
         let frame = s.frame.get_or_insert_with(|| {
             let mut frame = Frame::new("project".into(), "try".into(), waker);
             frame.view = Some(Some(Box::new(probe())));
@@ -903,7 +923,10 @@ pub fn try_page() {
                         println!("{}", set.json);
                         let held = serde_json::from_str::<serde_json::Map<String, Value>>(&set.json)
                             .is_ok_and(|found| !found.is_empty() && found.values().all(|value| value == &json!(true)));
-                        std::process::exit(if held { 0 } else { 1 });
+                        if !held {
+                            std::process::exit(1);
+                        }
+                        page_held = true;
                     }
                     other => {
                         eprintln!("The page got through: {other:?}");
@@ -916,11 +939,21 @@ pub fn try_page() {
                 }
             }
         }
-        false
+        if page_held {
+            s.frame = None;
+            s.screen = match crate::screen::Try::new(s.waker.clone()) {
+                Ok(screen) => Some(screen),
+                Err(error) => {
+                    eprintln!("No file for the screen: {error}");
+                    std::process::exit(1);
+                }
+            };
+        }
+        page_held
     }
 
     fn start() -> Try {
-        Try { frame: None, waker: None, until: std::time::Instant::now() + Duration::from_secs(60) }
+        Try { frame: None, screen: None, waker: None, until: std::time::Instant::now() + Duration::from_secs(60) }
     }
 
     rune::App::new(AppSpec {

@@ -72,6 +72,9 @@ flowchart LR
 9. An artifact's page is untrusted code. It holds no token and has no network API. The
    `Project` DO makes its MCP calls: only tools the page declares, that the controls do not
    deny, and that the owner allowed for that page.
+   A screen of an extension is the same, and a stranger wrote it. It can only ask for files, and the
+   Api gives it those that the owner said yes to at the install, and one that the person opened with
+   it ([extensions.md](extensions.md)).
 10. A web page can come from anyone. The web fetch tool opens only addresses that the agent did
     not write itself, or allowed hosts, and a small model with no tools and no project data reads
     the page. A host that is open to this tool stays closed to commands and the browser.

@@ -506,6 +506,9 @@ pub struct State {
     pub inbox: crate::inbox::Page,
     /// The pages that agents put in the side panel.
     pub page: crate::page::Panel,
+    /// The screen of an extension in the side panel, and the one that shows an open file (`layer`).
+    pub screen: Option<Box<crate::screen::Frame>>,
+    pub viewer: Option<Box<crate::screen::Frame>>,
     /// What is open on the card of the thread's change.
     pub reviews: crate::reviews::Card,
     /// The diff of the thread's change, open beside the chat.
@@ -741,6 +744,8 @@ impl Default for State {
             merging: crate::merging::Panel::default(),
             inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
+            screen: None,
+            viewer: None,
             browser: None,
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
@@ -1859,8 +1864,9 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);
     let sides = poll_sides(s, clock, tx);
+    let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
-    note_read(s) || sides || under || signed_in || version
+    note_read(s) || sides || viewer || under || signed_in || version
 }
 
 /// `App::on_focus`. The next `poll` marks what is on show as read.
@@ -2287,6 +2293,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     track_cards(s, tx);
     changed |= crate::mcp_app::track(s, tx);
     changed |= crate::page::track(s, tx);
+    changed |= crate::screen::track_panel(s, tx);
     crate::edits::track(s);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);

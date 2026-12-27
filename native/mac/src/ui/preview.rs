@@ -75,6 +75,9 @@ pub fn view(s: &State, p: &Palette, preview: &Preview, width: f32, height: f32) 
         };
     }
     let wide = most.min(860.0);
+    if let Some(screen) = crate::screen::of_preview(s, preview) {
+        return card(wide).h(tall.min(HEAD + 620.0)).child(super::screen::view(p, screen, s.viewer.as_deref()));
+    }
     let body = match (preview.kind(), &preview.text) {
         (Kind::Other, _) => {
             let look = button(p, if preview.busy { "Opening" } else { "Quick Look" }, true, 36.0).key("preview-look");

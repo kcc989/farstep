@@ -476,9 +476,12 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     INSTALL_TOOL,
-    "Install an extension in the project, or take a newer version of one: a repository on GitHub with agents and code on events, which then run for all repositories of the project. The owner gets a card with what it brings. Call it when the owner asked for it or agreed to it. Do not ask in words first.",
+    "Install an extension in the project, or take a newer version of one: a repository on GitHub, or a folder of one, with agents, code on events and screens, which then work for all repositories of the project. The owner gets a card with what it brings. Call it when the owner asked for it or agreed to it. Do not ask in words first.",
     {
-      source: { type: "string", description: "owner/name on GitHub, or its address." },
+      source: {
+        type: "string",
+        description: "owner/name on GitHub, or its address. For a folder of it: owner/name/folder.",
+      },
       ref: {
         type: "string",
         description:
@@ -494,7 +497,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     UNINSTALL_TOOL,
-    "Remove an installed extension with its agents and its code, when the owner asks for it or agreed. Their clear words in the chat are enough, and only when these are not clear do they get a card.",
+    "Remove an installed extension with its agents, its code and its screens, when the owner asks for it or agreed. Their clear words in the chat are enough, and only when these are not clear do they get a card.",
     {
       source: { type: "string", description: "owner/name, as settings_read shows it." },
       reason: text,
@@ -1198,7 +1201,10 @@ const installExtension = (deps: Deps, args: Args) =>
     const source = sourceOf(args.source ?? "");
     const reason = reasonOf(args);
 
-    if (source === null) return fail("Give the source as owner/name of a repository on GitHub.");
+    if (source === null)
+      return fail(
+        "Give the source as owner/name of a repository on GitHub, with /folder after it for a part of one.",
+      );
 
     if (reason === null) return fail(REASON_WANTED);
 
@@ -1223,7 +1229,7 @@ const installExtension = (deps: Deps, args: Args) =>
     yield* deps.installExtension(extension);
 
     return ok(
-      `Installed ${extension.source} at ${extension.commit}. It works from now on. Its agents: ${look.agents.map(({ name }) => name).join(", ") || "none"}. Its actions: ${look.actions.map(({ name }) => name).join(", ") || "none"}.`,
+      `Installed ${extension.source} at ${extension.commit}. It works from now on. Its agents: ${look.agents.map(({ name }) => name).join(", ") || "none"}. Its actions: ${look.actions.map(({ name }) => name).join(", ") || "none"}. Its screens: ${look.screens.map(({ name }) => name).join(", ") || "none"}.`,
     );
   });
 
@@ -1248,7 +1254,7 @@ const removeExtension = (deps: Deps, args: Args) =>
       UNINSTALL_TOOL,
       JSON.stringify({ source }),
       {
-        what: "An extension whose agents and code run in the project. Without it, its checks hold no change any more",
+        what: "An extension whose agents, code and screens work in the project. Without it, its checks hold no change any more",
         before: { extension: source, installed: true },
         after: { extension: source, installed: false },
       },

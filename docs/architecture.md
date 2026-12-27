@@ -823,6 +823,7 @@ versions, opens in a panel beside the chat or in full screen in its place, and h
 - **The Mac app** shows a page in a tab with `src/page.rs`: a `WKWebView` holds a page of
   Farstep's own (`scripts/native/artifact-host.ts`), which holds the artifact in the same
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.
+- **Screens of extensions** use the same frame with fewer rights ([extensions.md](extensions.md)).
 - **Shared links** show an artifact's title only: no page, no data, no tools.
 
 ### Documents

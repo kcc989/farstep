@@ -209,11 +209,7 @@ pub fn upload(project_id: &str, thread_id: &str, files: &[Staged]) -> Result<Vec
 
 /// The bytes of a stored file: `Ok(None)` when there is none, `Err` when it could not be read.
 pub fn fetch(project_id: &str, path: &str) -> Result<Option<Vec<u8>>, ()> {
-    let token = config::token().unwrap_or_default();
-    let mut response = with_access(agent().get(file_url(project_id, path)))
-        .header("authorization", format!("Bearer {token}"))
-        .call()
-        .map_err(drop)?;
+    let mut response = read(&file_url(project_id, path)).map_err(drop)?;
     match response.status().as_u16() {
         404 => Ok(None),
         200..=299 => {
@@ -233,12 +229,24 @@ pub fn download_whole(project_id: &str, path: &str) -> Option<Vec<u8>> {
     download_up_to(project_id, path, MAX_FILE_BYTES)
 }
 
-fn download_up_to(project_id: &str, path: &str, limit: u64) -> Option<Vec<u8>> {
+/// A file for the screen of an extension, with its type. The Api decides if the screen may read it.
+/// `opened`: the person opened this file with the screen.
+pub fn download_for_screen(project_id: &str, path: &str, screen: &str, opened: bool) -> Option<(Vec<u8>, String)> {
+    let opened = if opened { "&opened=1" } else { "" };
+    let url = format!("{}?screen={}{opened}", file_url(project_id, path), encode(screen));
+    let mut response = read(&url).ok().filter(|response| response.status().is_success())?;
+    let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or_default();
+    let kind = kind.to_owned();
+    Some((response.body_mut().with_config().limit(MAX_FILE_BYTES).read_to_vec().ok()?, kind))
+}
+
+fn read(url: &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let token = config::token().unwrap_or_default();
-    let mut response = with_access(agent().get(file_url(project_id, path)))
-        .header("authorization", format!("Bearer {token}"))
-        .call()
-        .ok()?;
+    with_access(agent().get(url)).header("authorization", format!("Bearer {token}")).call()
+}
+
+fn download_up_to(project_id: &str, path: &str, limit: u64) -> Option<Vec<u8>> {
+    let mut response = read(&file_url(project_id, path)).ok()?;
     if !response.status().is_success() {
         return None;
     }

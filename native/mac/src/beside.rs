@@ -26,6 +26,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.parked, &mut other.parked);
     std::mem::swap(&mut s.update, &mut other.update);
     std::mem::swap(&mut s.layer, &mut other.layer);
+    std::mem::swap(&mut s.viewer, &mut other.viewer);
     std::mem::swap(&mut s.chat_name, &mut other.chat_name);
     std::mem::swap(&mut s.model_menu, &mut other.model_menu);
     std::mem::swap(&mut s.menu, &mut other.menu);

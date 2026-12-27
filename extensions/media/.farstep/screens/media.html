@@ -1,0 +1,667 @@
+<!--
+name: Media
+tab: Media
+icon: camera
+opens: [.glb, .gltf, .obj, .stl, .fbx, .mp3, .wav, .ogg, .m4a, .aac, .flac, .mp4, .m4v, .mov, .webm]
+files: [**/*.glb, **/*.gltf, **/*.obj, **/*.stl, **/*.fbx, **/*.bin, **/*.ktx2, **/*.png, **/*.jpg, **/*.jpeg, **/*.webp, **/*.mp3, **/*.wav, **/*.ogg, **/*.m4a, **/*.aac, **/*.flac, **/*.mp4, **/*.m4v, **/*.mov, **/*.webm]
+packages: [three@0.188.0]
+-->
+<!doctype html>
+<html lang="en">
+  <meta charset="utf-8" />
+  <title>Media</title>
+  <link rel="stylesheet" href="farstep.css" />
+  <style>
+    html,
+    body {
+      height: 100%;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    #stage {
+      position: relative;
+      display: flex;
+      min-height: 0;
+      flex: 1 1 60%;
+      flex-direction: column;
+      background: var(--sunken);
+    }
+    #view {
+      position: relative;
+      min-height: 0;
+      flex: 1;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+    }
+    #view > canvas.model {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+      touch-action: none;
+    }
+    #view > canvas.model:active {
+      cursor: grabbing;
+    }
+    #view > video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    #view > canvas.wave {
+      width: calc(100% - 32px);
+      height: min(160px, 60%);
+      cursor: pointer;
+    }
+    #bar {
+      display: flex;
+      flex: none;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-top: 1px solid var(--line);
+      background: var(--paper);
+    }
+    #bar:empty {
+      display: none;
+    }
+    #bar input[type="range"] {
+      min-width: 80px;
+      flex: 1;
+    }
+    #bar button {
+      min-height: 32px;
+    }
+    .time,
+    .about {
+      color: var(--ink-3);
+      font-size: 13px;
+      font-variant-numeric: tabular-nums;
+    }
+    #library {
+      display: flex;
+      min-height: 0;
+      flex: 1 1 40%;
+      flex-direction: column;
+      border-top: 1px solid var(--line);
+    }
+    #kinds {
+      flex: none;
+      margin: 10px 12px;
+      align-self: start;
+    }
+    #list {
+      min-height: 0;
+      flex: 1;
+      overflow-y: auto;
+      margin: 0;
+      padding: 0;
+      border: 0;
+    }
+    #list > li {
+      display: block;
+      min-height: 0;
+      padding: 0;
+    }
+    #list button {
+      display: flex;
+      width: 100%;
+      min-height: 48px;
+      justify-content: start;
+      gap: 12px;
+      padding: 6px 16px;
+      border: 0;
+      border-radius: 0;
+      background: transparent;
+      text-align: start;
+    }
+    #list button:hover,
+    #list button[aria-current="true"] {
+      background: var(--sunken);
+    }
+    #list button:active {
+      transform: none;
+    }
+    #list .name {
+      min-width: 0;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #list small {
+      font-weight: 400;
+    }
+  </style>
+  <div id="stage">
+    <div id="view"><p class="muted">Loading</p></div>
+    <div id="bar"></div>
+  </div>
+  <div id="library" hidden>
+    <div class="tabs" id="kinds"></div>
+    <ul class="list" id="list"></ul>
+  </div>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.188.0/build/three.module.js",
+        "three/": "https://cdn.jsdelivr.net/npm/three@0.188.0/"
+      }
+    }
+  </script>
+  <script type="module">
+    const PACKAGE = "https://cdn.jsdelivr.net/npm/three@0.188.0/examples/jsm/libs/";
+    const KINDS = {
+      model: { label: "Models", types: ["glb", "gltf", "obj", "stl", "fbx"] },
+      sound: { label: "Sounds", types: ["mp3", "wav", "ogg", "m4a", "aac", "flac"] },
+      video: { label: "Videos", types: ["mp4", "m4v", "mov", "webm"] },
+    };
+    const MIME = {
+      mp3: "audio/mpeg",
+      wav: "audio/wav",
+      ogg: "audio/ogg",
+      m4a: "audio/mp4",
+      aac: "audio/aac",
+      flac: "audio/flac",
+      mp4: "video/mp4",
+      m4v: "video/mp4",
+      mov: "video/quicktime",
+      webm: "video/webm",
+    };
+
+    const view = document.getElementById("view");
+    const bar = document.getElementById("bar");
+    const { files } = window.farstep;
+
+    const typeOf = (path) => path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+    const kindOf = (path) =>
+      Object.keys(KINDS).find((kind) => KINDS[kind].types.includes(typeOf(path)));
+    const color = (name) => getComputedStyle(document.body).getPropertyValue(name);
+
+    const make = (tag, props = {}, ...children) => {
+      const node = Object.assign(document.createElement(tag), props);
+      node.append(...children);
+      return node;
+    };
+
+    const sizeText = (bytes) =>
+      bytes < 1000
+        ? `${bytes} bytes`
+        : bytes < 1e6
+          ? `${Math.round(bytes / 1e3)} KB`
+          : `${(bytes / 1e6).toFixed(1)} MB`;
+
+    const timeText = (seconds) =>
+      Number.isFinite(seconds)
+        ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, "0")}`
+        : "0:00";
+
+    const say = (text) =>
+      view.replaceChildren(make("p", { className: "muted", textContent: text }));
+
+    /* ---------- One file at a time ---------- */
+
+    /** Ends what the last file started. A newer press makes an older one that still loads give up. */
+    let ends = [];
+    let turn = 0;
+
+    const open = async (file) => {
+      const mine = ++turn;
+      const isOld = () => mine !== turn;
+      for (const end of ends) end();
+      ends = [];
+      bar.replaceChildren();
+      say("Loading");
+      try {
+        const show = { model: showModel, sound: showSound, video: showVideo }[kindOf(file.path)];
+        if (!show) return say("This type of file cannot be shown here.");
+        await show(file, isOld);
+      } catch (error) {
+        if (isOld()) return;
+        console.error(error);
+        bar.replaceChildren();
+        say(`This file cannot be shown: ${error.message}`);
+      }
+    };
+
+    const mediaUrl = async (file) => {
+      const blob = await files.read(file.path);
+      const url = URL.createObjectURL(new Blob([blob], { type: MIME[typeOf(file.path)] }));
+      return { blob, url };
+    };
+
+    /* ---------- Sound and video ---------- */
+
+    /** Play, a place in time and loop, for a sound or a video. */
+    const transport = (media) => {
+      const play = make("button", { className: "primary", textContent: "Play" });
+      const place = make("input", { type: "range", min: 0, max: 1, step: "any", value: 0 });
+      const time = make("span", { className: "time" });
+      const loop = make("button", { textContent: "Loop" });
+      place.setAttribute("aria-label", "Place in time");
+      loop.setAttribute("aria-pressed", "false");
+      const tell = () => {
+        play.textContent = media.paused ? "Play" : "Pause";
+        if (Number.isFinite(media.duration)) place.value = media.currentTime / media.duration;
+        time.textContent = `${timeText(media.currentTime)} / ${timeText(media.duration)}`;
+      };
+      play.onclick = () => (media.paused ? media.play() : media.pause());
+      place.oninput = () => {
+        if (Number.isFinite(media.duration)) media.currentTime = place.value * media.duration;
+      };
+      loop.onclick = () => {
+        media.loop = !media.loop;
+        loop.setAttribute("aria-pressed", String(media.loop));
+        loop.classList.toggle("primary", media.loop);
+      };
+      for (const name of [
+        "play",
+        "pause",
+        "timeupdate",
+        "loadedmetadata",
+        "durationchange",
+        "seeked",
+      ])
+        media.addEventListener(name, tell);
+      tell();
+      bar.replaceChildren(play, place, time, loop);
+    };
+
+    /** Waits until the browser knows the file, or says that it cannot play it. */
+    const ready = (media, url) =>
+      new Promise((resolve, reject) => {
+        media.onloadedmetadata = () => {
+          if (Number.isFinite(media.duration)) return resolve();
+          // A recording can have no length in it. The browser finds it when it looks for the end.
+          media.ondurationchange = () => {
+            if (!Number.isFinite(media.duration)) return;
+            media.ondurationchange = null;
+            media.currentTime = 0;
+            resolve();
+          };
+          media.currentTime = Number.MAX_SAFE_INTEGER;
+        };
+        media.onerror = () => reject(new Error("this browser does not play its format."));
+        media.src = url;
+      });
+
+    const stop = (media, url) => () => {
+      media.onerror = null;
+      media.pause();
+      media.removeAttribute("src");
+      URL.revokeObjectURL(url);
+    };
+
+    const showVideo = async (file, isOld) => {
+      const { url } = await mediaUrl(file);
+      const video = make("video", { playsInline: true });
+      if (isOld()) return URL.revokeObjectURL(url);
+      ends.push(stop(video, url));
+      await ready(video, url);
+      if (isOld()) return;
+      view.replaceChildren(video);
+      video.onclick = () => (video.paused ? video.play() : video.pause());
+      transport(video);
+    };
+
+    /** The loudest point of each of `count` parts, from 0 to 1. */
+    const peaksOf = (samples, count) => {
+      const step = Math.max(1, Math.floor(samples.length / count));
+      const peaks = Array.from({ length: count }, (_, at) => {
+        let most = 0;
+        for (let i = at * step; i < Math.min(samples.length, (at + 1) * step); i++)
+          most = Math.max(most, Math.abs(samples[i]));
+        return most;
+      });
+      const top = Math.max(...peaks, 0.01);
+      return peaks.map((peak) => peak / top);
+    };
+
+    const showSound = async (file, isOld) => {
+      const { blob, url } = await mediaUrl(file);
+      const audio = new Audio();
+      if (isOld()) return URL.revokeObjectURL(url);
+      ends.push(stop(audio, url));
+      await ready(audio, url);
+      const samples = await new OfflineAudioContext(1, 1, 22050)
+        .decodeAudioData(await blob.arrayBuffer())
+        .then(
+          (sound) => sound.getChannelData(0),
+          () => new Float32Array(0),
+        );
+      if (isOld()) return;
+
+      const canvas = make("canvas", { className: "wave" });
+      view.replaceChildren(canvas);
+      const draw = () => {
+        const [width, height] = [canvas.clientWidth, canvas.clientHeight];
+        const ratio = window.devicePixelRatio;
+        [canvas.width, canvas.height] = [width * ratio, height * ratio];
+        const pen = canvas.getContext("2d");
+        pen.scale(ratio, ratio);
+        const count = Math.max(1, Math.floor(width / 4));
+        const done = audio.duration ? audio.currentTime / audio.duration : 0;
+        const [ink, rest] = [color("--ink"), color("--ink-3")];
+        peaks(count).forEach((peak, at) => {
+          const tall = Math.max(2, peak * height);
+          pen.fillStyle = at / count < done ? ink : rest;
+          pen.globalAlpha = at / count < done ? 1 : 0.45;
+          pen.fillRect(at * 4, (height - tall) / 2, 2, tall);
+        });
+      };
+      let known = [];
+      const peaks = (count) => (known.length === count ? known : (known = peaksOf(samples, count)));
+      canvas.onclick = (event) => {
+        if (Number.isFinite(audio.duration))
+          audio.currentTime = (event.offsetX / canvas.clientWidth) * audio.duration;
+      };
+      const size = new ResizeObserver(draw);
+      size.observe(canvas);
+      let frame = 0;
+      const follow = () => {
+        draw();
+        if (!audio.paused) frame = requestAnimationFrame(follow);
+      };
+      audio.addEventListener("play", follow);
+      audio.addEventListener("seeked", draw);
+      ends.push(() => {
+        size.disconnect();
+        cancelAnimationFrame(frame);
+      });
+      transport(audio);
+    };
+
+    /* ---------- 3D models ---------- */
+
+    /** A `.gltf` file names the files of its shapes and pictures. They are read here, beside it. */
+    const readParts = async (file, json) => {
+      const folder = file.path.slice(0, file.path.lastIndexOf("/") + 1);
+      const names = [...(json.buffers ?? []), ...(json.images ?? [])]
+        .map(({ uri }) => uri)
+        .filter((uri) => uri && !uri.startsWith("data:"));
+      const parts = new Map();
+      await Promise.all(
+        names.map(async (name) => {
+          const path = decodeURIComponent(
+            new URL(
+              name,
+              `https://x/${folder.split("/").map(encodeURIComponent).join("/")}`,
+            ).pathname.slice(1),
+          );
+          parts.set(name, URL.createObjectURL(await files.read(path)));
+        }),
+      );
+      return parts;
+    };
+
+    const loadModel = async (THREE, renderer, file) => {
+      const bytes = await (await files.read(file.path)).arrayBuffer();
+      const type = typeOf(file.path);
+      const plain = (geometry) =>
+        new THREE.Mesh(
+          geometry,
+          new THREE.MeshStandardMaterial({ color: 0xb9bcc4, roughness: 0.6 }),
+        );
+
+      if (type === "stl") {
+        const { STLLoader } = await import("three/examples/jsm/loaders/STLLoader.js");
+        return { scene: plain(new STLLoader().parse(bytes)), clips: [] };
+      }
+      if (type === "obj") {
+        const { OBJLoader } = await import("three/examples/jsm/loaders/OBJLoader.js");
+        return { scene: new OBJLoader().parse(new TextDecoder().decode(bytes)), clips: [] };
+      }
+      if (type === "fbx") {
+        const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
+        const scene = new FBXLoader().parse(bytes, "");
+        return { scene, clips: scene.animations };
+      }
+
+      const [{ GLTFLoader }, { DRACOLoader }, { KTX2Loader }, { MeshoptDecoder }] =
+        await Promise.all([
+          import("three/examples/jsm/loaders/GLTFLoader.js"),
+          import("three/examples/jsm/loaders/DRACOLoader.js"),
+          import("three/examples/jsm/loaders/KTX2Loader.js"),
+          import("three/examples/jsm/libs/meshopt_decoder.module.js"),
+        ]);
+      const parts =
+        type === "gltf"
+          ? await readParts(file, JSON.parse(new TextDecoder().decode(bytes)))
+          : new Map();
+      const manager = new THREE.LoadingManager();
+      manager.setURLModifier((url) => parts.get(url) ?? url);
+      const draco = new DRACOLoader().setDecoderPath(`${PACKAGE}draco/gltf/`);
+      const ktx2 = new KTX2Loader().setTranscoderPath(`${PACKAGE}basis/`).detectSupport(renderer);
+      try {
+        const gltf = await new GLTFLoader(manager)
+          .setDRACOLoader(draco)
+          .setKTX2Loader(ktx2)
+          .setMeshoptDecoder(MeshoptDecoder)
+          .parseAsync(bytes, "");
+        return { scene: gltf.scene, clips: gltf.animations };
+      } finally {
+        draco.dispose();
+        ktx2.dispose();
+        for (const url of parts.values()) URL.revokeObjectURL(url);
+      }
+    };
+
+    const showModel = async (file, isOld) => {
+      const [THREE, { OrbitControls }, { RoomEnvironment }] = await Promise.all([
+        import("three"),
+        import("three/examples/jsm/controls/OrbitControls.js"),
+        import("three/examples/jsm/environments/RoomEnvironment.js"),
+      ]);
+      if (isOld()) return;
+
+      const canvas = make("canvas", { className: "model" });
+      const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+      ends.push(() => {
+        renderer.setAnimationLoop(null);
+        renderer.dispose();
+        renderer.forceContextLoss();
+      });
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.toneMapping = THREE.NeutralToneMapping;
+
+      const { scene: model, clips } = await loadModel(THREE, renderer, file);
+      if (isOld()) return;
+
+      const scene = new THREE.Scene();
+      const light = new THREE.PMREMGenerator(renderer);
+      scene.environment = light.fromScene(new RoomEnvironment(), 0.04).texture;
+      light.dispose();
+      scene.environmentIntensity = 0.7;
+      scene.add(model);
+
+      const box = new THREE.Box3().setFromObject(model);
+      const size = box.getSize(new THREE.Vector3());
+      const center = box.getCenter(new THREE.Vector3());
+      const reach = Math.max(size.length() / 2, 1e-6);
+      const camera = new THREE.PerspectiveCamera(40, 1, reach / 100, reach * 100);
+      const controls = new OrbitControls(camera, canvas);
+      const reset = () => {
+        controls.target.copy(center);
+        camera.position
+          .copy(center)
+          .add(
+            new THREE.Vector3(0.7, 0.45, 1).setLength(
+              reach / Math.sin((camera.fov * Math.PI) / 360) / Math.min(1, camera.aspect),
+            ),
+          );
+        controls.update();
+      };
+      ends.push(() => controls.dispose());
+
+      let triangles = 0;
+      model.traverse(({ geometry, isMesh }) => {
+        if (isMesh)
+          triangles +=
+            (geometry.index ? geometry.index.count : geometry.attributes.position.count) / 3;
+      });
+
+      view.replaceChildren(canvas);
+      const mixer = new THREE.AnimationMixer(model);
+      const clock = new THREE.Timer();
+      let paused = false;
+      const draw = () => {
+        clock.update();
+        if (!paused) mixer.update(clock.getDelta());
+        renderer.render(scene, camera);
+      };
+      const fit = () => {
+        const [width, height] = [view.clientWidth, view.clientHeight];
+        if (width === 0 || height === 0) return;
+        camera.aspect = width / height;
+        camera.updateProjectionMatrix();
+        renderer.setSize(width, height, false);
+        draw();
+      };
+      fit();
+      reset();
+      const place = new ResizeObserver(fit);
+      place.observe(view);
+      ends.push(() => place.disconnect());
+
+      // A still model is drawn only when the person turns it, so an open tab costs nothing.
+      const playing = (on) => {
+        paused = !on;
+        clock.reset();
+        renderer.setAnimationLoop(on ? draw : null);
+      };
+      controls.addEventListener("change", () => {
+        if (clips.length === 0 || paused) draw();
+      });
+      draw();
+
+      const buttons = [];
+      if (clips.length > 0) {
+        const toggle = make("button", { className: "primary", textContent: "Pause" });
+        toggle.onclick = () => {
+          playing(paused);
+          toggle.textContent = paused ? "Play" : "Pause";
+        };
+        const names = clips.map((clip, at) => {
+          const button = make("button", { textContent: clip.name || `Animation ${at + 1}` });
+          button.onclick = () => {
+            mixer.stopAllAction();
+            mixer.clipAction(clip).play();
+            for (const other of names) other.setAttribute("aria-pressed", String(other === button));
+            playing(true);
+            toggle.textContent = "Pause";
+          };
+          return button;
+        });
+        names[0].click();
+        buttons.push(toggle, make("div", { className: "tabs" }, ...names));
+      }
+      const again = make("button", { textContent: "Reset view" });
+      again.onclick = () => {
+        reset();
+        draw();
+      };
+      const about = `${Math.round(triangles).toLocaleString("en")} triangles · ${[size.x, size.y, size.z].map((side) => Number(side.toPrecision(3))).join(" × ")}`;
+      bar.replaceChildren(
+        ...buttons,
+        again,
+        make("span", { className: "about", textContent: about }),
+      );
+    };
+
+    /* ---------- All media of the project, in the tab ---------- */
+
+    const library = async () => {
+      const list = document.getElementById("list");
+      const kinds = document.getElementById("kinds");
+      let all = [];
+      let kind = null;
+      let current = null;
+
+      const draw = () => {
+        const there = Object.keys(KINDS).filter((name) =>
+          all.some((file) => kindOf(file.path) === name),
+        );
+        if (!there.includes(kind)) kind = null;
+        kinds.hidden = there.length < 2;
+        kinds.replaceChildren(
+          ...[null, ...there].map((name) => {
+            const button = make("button", {
+              textContent: name === null ? "All" : KINDS[name].label,
+            });
+            button.setAttribute("aria-pressed", String(name === kind));
+            button.onclick = () => {
+              kind = name;
+              draw();
+            };
+            return button;
+          }),
+        );
+        list.replaceChildren(
+          ...all
+            .filter((file) => kind === null || kindOf(file.path) === kind)
+            .map((file) => {
+              const button = make(
+                "button",
+                { title: file.path },
+                make("span", { className: "name", textContent: file.name }),
+                make("small", {
+                  textContent: `${typeOf(file.path).toUpperCase()} · ${sizeText(file.size)}`,
+                }),
+              );
+              button.setAttribute("aria-current", String(file.path === current));
+              button.onclick = () => {
+                current = file.path;
+                draw();
+                open(file);
+              };
+              return make("li", {}, button);
+            }),
+        );
+      };
+
+      const read = async () => {
+        const now = (await files.list())
+          .filter((file) => kindOf(file.path))
+          .sort((a, b) => b.updatedAt - a.updatedAt);
+        if (JSON.stringify(now) === JSON.stringify(all)) return;
+        all = now;
+        draw();
+      };
+
+      await read();
+      document.getElementById("library").hidden = all.length === 0;
+      say(
+        all.length === 0
+          ? "No 3D models, sounds or videos in the project files yet."
+          : "Pick a file to see or hear it.",
+      );
+      // Agents save files while the tab is open.
+      setInterval(() => {
+        if (document.visibilityState !== "visible") return;
+        read().then(
+          () => {
+            if (all.length > 0 && document.getElementById("library").hidden) {
+              document.getElementById("library").hidden = false;
+              say("Pick a file to see or hear it.");
+            }
+          },
+          () => {},
+        );
+      }, 30_000);
+    };
+
+    const start = async () => {
+      const file = await files.opened();
+      await (file === null ? library() : open(file));
+    };
+
+    start().catch((error) => say(error.message));
+  </script>

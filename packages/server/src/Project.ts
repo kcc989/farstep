@@ -105,6 +105,7 @@ import * as Artifacts from "./lib/Artifacts.ts";
 import * as Documents from "./lib/Documents.ts";
 import * as EventActions from "./lib/EventActions.ts";
 import * as Extensions from "./lib/Extensions.ts";
+import * as Screens from "./lib/Screens.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Automations from "./lib/Automations.ts";
 import * as Events from "./lib/Events.ts";
@@ -926,7 +927,13 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
         yield* forgetRemoved;
 
-        return { ...(yield* settled), mcp: connections };
+        const screens = yield* extensions.screens;
+
+        return {
+          ...(yield* settled),
+          mcp: connections,
+          ...(screens.length === 0 ? undefined : { screens }),
+        };
       });
 
       /** The project's layer for one kind of thread, with that kind's effort. */
@@ -4676,6 +4683,25 @@ This project is shared, so it has no general memory: use only the project scope,
 
         removeExtension: (source: string) =>
           Effect.andThen(extensions.remove(source), eventActions.refresh),
+
+        /** A screen of an extension with the files that it may read. Null: it is not installed. */
+        screen: (id: string) =>
+          Effect.gen(function* () {
+            const screen = yield* extensions.screen(id);
+
+            return screen === null
+              ? null
+              : {
+                  html: screen.html,
+                  sources: Screens.sourcesOf(screen),
+                  files: (yield* files).filter(({ path }) => Screens.mayRead(screen, path, false)),
+                };
+          }),
+
+        screenMayRead: (id: string, path: string, opened: boolean) =>
+          extensions
+            .screen(id)
+            .pipe(Effect.map((screen) => screen !== null && Screens.mayRead(screen, path, opened))),
 
         actionChecks: (repository: string, sha: string) => eventActions.checks(repository, sha),
 

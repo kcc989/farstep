@@ -298,6 +298,7 @@ const setup = (
           extension: { source, commit: ref ?? "c1", files: [] },
           agents: [],
           actions: [{ name: "size", on: ["change.opened"], outside: false }],
+          screens: [],
           before: null,
         }),
       installExtension: ({ commit, source }) =>

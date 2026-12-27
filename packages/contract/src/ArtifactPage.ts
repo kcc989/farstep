@@ -6,15 +6,8 @@ import { usesArtifactStyle, withArtifactStyle } from "@farstep/design/Artifact";
  * (scripts/native-gen.ts puts it there).
  */
 
-/**
- * The page's side of the bridge to the app: `window.farstep`, set before any
- * page code runs. The frame has an opaque origin and no network, so each call
- * is a message to the app, which knows which artifact the frame shows and
- * asks the server with the owner's session. The page never names its own
- * artifact and never holds a token.
- */
-export const ARTIFACT_BRIDGE = `(() => {
-  const host = window.parent;
+/** How a page asks the app for something and gets the answer: `ask`, and `listeners` for news. */
+const ASK = `  const host = window.parent;
   const waiting = new Map();
   const listeners = new Set();
   let next = 1;
@@ -34,7 +27,17 @@ export const ARTIFACT_BRIDGE = `(() => {
     const error = new Error(message.message || "The request failed.");
     error.code = message.code || "failed";
     entry.reject(error);
-  });
+  });`;
+
+/**
+ * The page's side of the bridge to the app: `window.farstep`, set before any
+ * page code runs. The frame has an opaque origin and no network, so each call
+ * is a message to the app, which knows which artifact the frame shows and
+ * asks the server with the owner's session. The page never names its own
+ * artifact and never holds a token.
+ */
+export const ARTIFACT_BRIDGE = `(() => {
+${ASK}
   const jsonOf = (value) => {
     const json = JSON.stringify(value);
     if (json === undefined) throw new TypeError("The value cannot be saved as JSON.");
@@ -155,7 +158,64 @@ export const usesArtifactBridge = (html: string) => /\bfarstep\b(?!\.css)/.test(
  */
 export const ARTIFACT_SANDBOX = "allow-scripts allow-modals allow-downloads allow-forms";
 
+/**
+ * `window.farstep` of an extension's screen: the file that the person opened, and the project files
+ * that they let the extension read. The app adds which screen it is, and the server decides.
+ */
+const SCREEN_BRIDGE = `(() => {
+${ASK}
+  const files = Object.freeze({
+    opened: () => ask("files.opened", {}),
+    list: () => ask("files.list", {}),
+    read: async (path) => {
+      const { bytes, type } = await ask("files.read", { path: String(path) });
+      return new Blob([bytes], { type });
+    },
+  });
+  Object.defineProperty(window, "farstep", { value: Object.freeze({ files }) });
+})();`;
+
+/**
+ * The policy of a screen. A stranger wrote it and it reads private files, so it loads only from
+ * `sources`: exact versions of public packages, which are also what the owner said yes to.
+ */
+const screenPolicy = (sources: ReadonlyArray<string>) => {
+  const from = sources.join(" ");
+
+  return [
+    "default-src 'none'",
+    `script-src 'unsafe-inline' 'unsafe-eval' blob: ${from}`,
+    "worker-src blob:",
+    `style-src 'unsafe-inline' https://fonts.googleapis.com ${from}`,
+    "img-src data: blob:",
+    `font-src data: https://fonts.gstatic.com ${from}`,
+    "media-src data: blob:",
+    // Loaders of 3D models take pictures out of a file as blobs, and decoders from their package.
+    `connect-src data: blob: ${from}`,
+    "form-action 'none'",
+    "frame-src 'none'",
+  ].join("; ");
+};
+
+/** The frame flags of a screen: no windows, dialogs or downloads. Never add allow-same-origin. */
+export const SCREEN_SANDBOX = "allow-scripts allow-forms";
+
 const linesOf = (text: string) => text.split("\n").length - 1;
+
+const framed = (
+  html: string,
+  theme: "light" | "dark" | null,
+  policy: string,
+  bridge: string | null,
+) => {
+  const styled = usesArtifactStyle(html);
+
+  const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${policy}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge === null ? "" : `<script>${bridge}</script>`}<script>${ESCAPE_REPORT}`;
+
+  const report = linesOf(faultReport(0));
+
+  return `${head}${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
+};
 
 /**
  * The page as the frame loads it: the policy first, so no page markup can run
@@ -166,11 +226,18 @@ const linesOf = (text: string) => text.split("\n").length - 1;
  */
 export const sandboxDocument = (html: string, theme: "light" | "dark" | null = null) => {
   const bridge = usesArtifactBridge(html);
-  const styled = usesArtifactStyle(html);
 
-  const head = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP}">${styled ? "" : "<style>html{background-color:Canvas;color:CanvasText}</style>"}${bridge ? `<script>${ARTIFACT_BRIDGE}</script>` : ""}<script>${ESCAPE_REPORT}`;
-
-  const report = linesOf(faultReport(0));
-
-  return `${head}${faultReport(linesOf(head) + report)}</script>${withArtifactStyle(html).replace(/^\s*<!doctype html>/i, "")}${theme === null ? "" : `<style>:root{color-scheme:${theme}}</style>`}`;
+  return framed(
+    html,
+    theme,
+    bridge ? ARTIFACT_BRIDGE_CSP : ARTIFACT_CSP,
+    bridge ? ARTIFACT_BRIDGE : null,
+  );
 };
+
+/** The same for a screen of an extension. */
+export const screenDocument = (
+  html: string,
+  sources: ReadonlyArray<string>,
+  theme: "light" | "dark" | null = null,
+) => framed(html, theme, screenPolicy(sources), SCREEN_BRIDGE);

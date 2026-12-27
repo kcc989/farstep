@@ -94,6 +94,8 @@ import {
 import { formatSearch } from "@farstep/contract/Web";
 import { DEFAULT_EXPLAIN, type Explanation } from "@farstep/contract/Explain";
 import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
+import * as Screens from "../packages/server/src/lib/Screens.ts";
+import { sampleModel, sampleSound } from "./dev-media.ts";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
@@ -827,6 +829,30 @@ putFile(
   readFileSync(new URL("../native/mac/assets/dmg/background@2x.png", import.meta.url)),
   SHARED_SHOT.contentType,
 );
+
+/** The media extension of this repository, installed. Only on request: its tab moves the others. */
+const devScreens =
+  process.env["FARSTEP_DEV_EXTENSION"] === "1"
+    ? Screens.screensOf({
+        source: "kcc989/farstep/extensions/media",
+        commit: "dev",
+        files: ["media.html"].map((name) => ({
+          path: `${Screens.SCREEN_DIR}/${name}`,
+          hash: "",
+          text: readFileSync(
+            new URL(`../extensions/media/${Screens.SCREEN_DIR}/${name}`, import.meta.url),
+            "utf8",
+          ),
+        })),
+      }).screens
+    : [];
+
+const devScreen = (wanted: string) => devScreens.find((screen) => screen.id === wanted);
+
+if (devScreens.length > 0) {
+  putFile(projectId, "assets/models/crate.glb", sampleModel(), "application/octet-stream");
+  putFile(projectId, "assets/sounds/pickup.wav", sampleSound(), "audio/wav");
+}
 
 const madeBefore = {
   target: "thread" as const,
@@ -1899,6 +1925,7 @@ if (process.env["FARSTEP_DEV_EXTENSION"] === "1")
           { name: "release-note", on: ["change.opened", "change.updated"], outside: false },
           { name: "tell-the-chat", on: ["deploy.failed"], outside: false },
         ],
+        screens: devScreens,
         before: null,
         environment: {
           network: "limited",
@@ -3265,6 +3292,7 @@ let connections: ReadonlyArray<McpConnection> = [
 /** A project with the connections it may use, as the Api answers it. */
 const withConnections = (project: Project): Project => ({
   ...project,
+  ...(devScreens.length === 0 ? undefined : { screens: devScreens.map(Screens.summaryOf) }),
   mcp: (project.gateway === undefined || project.gateway === null
     ? inherit(connections)
     : reach(project.gateway.servers, connections)
@@ -4560,7 +4588,7 @@ const handlers = Api.toLayer({
         seenBy(project, callerId(headers))
           ? [
               {
-                ...project,
+                ...withConnections(project),
                 ...activityOf(
                   [...threads.values()].flatMap((thread) =>
                     thread.summary.projectId === project.id ? [thread.summary] : [],
@@ -5607,6 +5635,19 @@ const handlers = Api.toLayer({
     Effect.sync(() => {
       artifactGrants.delete(`${artifactId}:${server}/${tool}`);
     }),
+  GetScreen: ({ projectId: key, screenId }) => {
+    const screen = devScreen(screenId);
+
+    return screen === undefined
+      ? missing("screen", screenId)
+      : Effect.sync(() => ({
+          html: screen.html,
+          sources: Screens.sourcesOf(screen),
+          files: [...filesOf(key).values()].flatMap(({ file }) =>
+            Screens.mayRead(screen, file.path, false) ? [file] : [],
+          ),
+        }));
+  },
   DeleteArtifact: ({ projectId: key, artifactId }) =>
     Effect.gen(function* () {
       const project = yield* projectOf(key);
@@ -6757,6 +6798,14 @@ Bun.serve({
       }
 
       const item = filesOf(key).get(path);
+      const asker = url.searchParams.get("screen");
+      const screen = asker === null ? undefined : devScreen(asker);
+
+      if (
+        asker !== null &&
+        (screen === undefined || !Screens.mayRead(screen, path, url.searchParams.has("opened")))
+      )
+        return withCors(new Response("This screen may not read this file.\n", { status: 403 }));
 
       return withCors(
         item === undefined
