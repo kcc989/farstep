@@ -35,6 +35,14 @@ const LIST_LIMIT = 40;
 
 const PACKAGES_LIMIT = 5;
 
+/** A longer pattern is not one that a person reads on the card. */
+const PATTERN_LIMIT = 200;
+
+const WILDCARDS_LIMIT = 10;
+
+/** What a person does not see, such as a mark that turns the direction of the text on the card. */
+const HIDDEN = /(?![\t\r\n])[\p{C}\p{Zl}\p{Zp}]/u;
+
 const KEYS = ["name", "tab", "icon", "opens", "files", "packages"];
 
 /** What a screen file says of itself, with its page. */
@@ -90,6 +98,8 @@ const parse = (extension: string, path: string, text: string | null): ScreenSpec
 
   if (head === undefined) return "it does not start with a comment that has its keys.";
 
+  if (HIDDEN.test(head)) return "its keys have a character that does not show.";
+
   const fields = fieldsOf(head, KEYS);
 
   if (isText(fields)) return fields;
@@ -115,6 +125,13 @@ const parse = (extension: string, path: string, text: string | null): ScreenSpec
   const type = opens.find((item) => !/^[a-z0-9]{1,12}$/.test(item));
 
   if (type !== undefined) return `"${type}" is not a file type such as .glb.`;
+
+  const long = files.find(
+    (item) => item.length > PATTERN_LIMIT || item.split("*").length - 1 > WILDCARDS_LIMIT,
+  );
+
+  if (long !== undefined)
+    return `"${long.slice(0, 40)}…" is too long: a pattern can have ${PATTERN_LIMIT} characters and ${WILDCARDS_LIMIT} stars.`;
 
   if (packages.length > PACKAGES_LIMIT) return `"packages" can have ${PACKAGES_LIMIT} items.`;
 

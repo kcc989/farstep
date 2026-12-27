@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import { placeOf, sourceOf } from "./Extensions.ts";
+import { fits } from "./ReviewAgents.ts";
 import { mayRead, SCREEN_DIR, screensOf } from "./Screens.ts";
 
 const read = (keys: string) =>
@@ -45,6 +46,33 @@ it("refuses code that could change after the yes", () => {
 
   for (const loose of ["three", "three@latest", "three@^0.188.0", "three@0.188", "../a@1.0.0"])
     expect(read(`tab: A\npackages: [${loose}]`).problem).toContain("exact version");
+});
+
+it("ends soon with a pattern that is made to take for ever", () => {
+  const path = `${"a/".repeat(200)}b`;
+
+  expect(fits([`${"**/".repeat(60)}c`], [path])).toBe(false);
+  expect(fits([`${"*a".repeat(60)}c`], ["a".repeat(400)])).toBe(false);
+
+  // The same matcher says which checks and merge rules cover a change.
+  for (const [glob, file, isNamed] of [
+    ["web/**", "web/src/a.ts", true],
+    ["web/**", "website/a.ts", false],
+    ["*.css", "web/src/a.css", true],
+    ["./*.css", "web/src/a.css", false],
+    ["web/**/a.ts", "web/a.ts", true],
+    ["web/**/a.ts", "web/x/y/a.ts", true],
+    ["web/**/a.ts", "web/xa.ts", false],
+    ["web/*/a.?s", "web/x/a.ts", true],
+    ["web/*/a.?s", "web/x/y/a.ts", false],
+    ["a.c", "abc", false],
+  ] as const)
+    expect([glob, file, fits([glob], [file])]).toEqual([glob, file, isNamed]);
+});
+
+it("refuses keys that a person cannot read on the card", () => {
+  expect(read("tab: A\nfiles: [assets/\u202E**]").problem).toContain("does not show");
+  expect(read(`tab: A\nfiles: [${"*/".repeat(11)}a]`).problem).toContain("too long");
 });
 
 it("reads an extension from a folder of a repository, and from nowhere else", () => {

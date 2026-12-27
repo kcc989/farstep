@@ -221,7 +221,12 @@ export const ScreenPanel = Html.component({
                 .class("screen-fault")
                 .attr("role", "status")
                 .attr("title", model.fault)
-                .children(`Something on this screen does not work: ${model.fault}`),
+                .children(
+                  // Safari does not tell what is wrong in a page of a sandbox.
+                  model.fault.startsWith("Script error")
+                    ? "Something on this screen does not work."
+                    : `Something on this screen does not work: ${model.fault}`,
+                ),
           AsyncResult.match(h.queries.view, {
             onInitial: () => h.div.class("artifact-loading").children("Loading the screen"),
             onFailure: () =>

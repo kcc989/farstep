@@ -3602,6 +3602,36 @@ const panelHead = (
   ];
 };
 
+/** Moves the row of tabs only as far as the tab on show needs. */
+const showRailTab = (row: HTMLElement) => {
+  const tab = row.querySelector<HTMLElement>(".rail-tab-on");
+
+  if (tab === null) return;
+
+  const start = tab.offsetLeft - row.offsetLeft;
+
+  row.scrollLeft = Math.min(
+    start,
+    Math.max(row.scrollLeft, start + tab.offsetWidth - row.clientWidth),
+  );
+};
+
+/** With many added tabs the row is longer than the panel: the tab on show stays in view. */
+const RailTabInView = Mount.make("RailTabInView", {}, (row: HTMLElement) =>
+  Effect.callback<never>(() => {
+    const size = new ResizeObserver(() => showRailTab(row));
+    const picked = new MutationObserver(() => showRailTab(row));
+
+    size.observe(row);
+    picked.observe(row, { attributeFilter: ["aria-selected"], childList: true, subtree: true });
+
+    return Effect.sync(() => {
+      size.disconnect();
+      picked.disconnect();
+    });
+  }),
+);
+
 /** Threads, Issues and Context, then the added tabs: what the side panel can show. */
 const railTabs = (
   h: H,
@@ -3610,7 +3640,13 @@ const railTabs = (
   { unread, waiting }: ForPerson,
 ) =>
   h.div
-    .class("rail-tabs", pages.length > 0 && "rail-tabs-more")
+    .class(
+      "rail-tabs",
+      pages.length > 0 && "rail-tabs-more",
+      pages.length > 1 && "rail-tabs-many",
+      pages.length > 3 && "rail-tabs-most",
+    )
+    .onMount(RailTabInView())
     .attr("role", "tablist")
     .attr("aria-label", "Side panel")
     .children(
