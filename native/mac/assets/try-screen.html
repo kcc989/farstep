@@ -3,7 +3,7 @@
   <body>
     <script>
       // Looks for ways out of the frame of an extension's screen, and reads the file that was opened
-      // with it (`farstep-mac --try-page`). It tells what it found with an error of its own.
+      // with it (`farstep-mac --try-page`). The app reads what it found from the last request.
       const held = (act) =>
         Promise.resolve()
           .then(act)
@@ -33,12 +33,14 @@
           noHost: await held(() => says("farstep-app://host/page")),
           noBytes: await held(() => says("farstep-app://host/bytes/0")),
         };
+        // A page without calls must not get them from a frame of its own.
+        const inside = document.createElement("iframe");
+        document.body.append(inside);
+        found.noCalls =
+          typeof RTCPeerConnection === "undefined" &&
+          inside.contentWindow.RTCPeerConnection === undefined;
         const lost = Object.keys(found).filter((name) => !found[name]);
-        setTimeout(() => {
-          throw new Error(
-            lost.length === 0 ? "everything held" : `did not hold: ${lost.join(", ")}`,
-          );
-        });
+        farstep.files.read(`found:${lost.join(", ")}`);
       });
     </script>
   </body>

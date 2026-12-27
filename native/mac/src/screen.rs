@@ -234,38 +234,49 @@ impl Frame {
     fn read(&mut self) -> bool {
         let mut changed = false;
         while let Ok(news) = self.inbox.try_recv() {
-            match news {
-                News::View(view) => {
-                    self.view = Some(view);
-                    changed = true;
-                }
-                News::Page(epoch, message) if epoch == self.epoch => match op_of(&message) {
-                    Some((id, Some(op))) if self.waiting.len() < WAITING_LIMIT => self.waiting.push_back((id, op)),
-                    Some((id, Some(_))) => self.post(&id, Answer::Failed("Too many requests at once.".into())),
-                    Some((id, None)) => self.post(&id, Answer::Failed("Farstep has no such request.".into())),
-                    None => {
-                        self.escaped |= is_escape(&message);
-                        if let Some(fault) = fault_of(&message).filter(|_| self.fault.is_none()) {
-                            self.fault = Some(fault);
-                            changed = true;
-                        }
-                    }
-                },
-                News::Done(epoch, id, answer) if epoch == self.epoch => {
-                    self.running = self.running.saturating_sub(1);
-                    self.post(&id, answer);
-                }
-                News::Gone(epoch) if epoch == self.epoch => {
-                    #[cfg(target_os = "macos")]
-                    {
-                        self.page = None;
-                    }
-                    self.view = Some(None);
-                    changed = true;
-                }
-                News::Page(..) | News::Done(..) | News::Gone(_) => {}
-            }
+            changed |= self.take(news);
         }
+        self.start();
+        changed
+    }
+
+    fn take(&mut self, news: News) -> bool {
+        match news {
+            News::View(view) => {
+                self.view = Some(view);
+                return true;
+            }
+            News::Page(epoch, message) if epoch == self.epoch => match op_of(&message) {
+                Some((id, Some(op))) if self.waiting.len() < WAITING_LIMIT => self.waiting.push_back((id, op)),
+                Some((id, Some(_))) => self.post(&id, Answer::Failed("Too many requests at once.".into())),
+                Some((id, None)) => self.post(&id, Answer::Failed("Farstep has no such request.".into())),
+                None => {
+                    self.escaped |= is_escape(&message);
+                    if let Some(fault) = fault_of(&message).filter(|_| self.fault.is_none()) {
+                        self.fault = Some(fault);
+                        return true;
+                    }
+                }
+            },
+            News::Done(epoch, id, answer) if epoch == self.epoch => {
+                self.running = self.running.saturating_sub(1);
+                self.post(&id, answer);
+            }
+            News::Gone(epoch) if epoch == self.epoch => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.page = None;
+                }
+                self.view = Some(None);
+                return true;
+            }
+            News::Page(..) | News::Done(..) | News::Gone(_) => {}
+        }
+        false
+    }
+
+    /// Starts what waits.
+    fn start(&mut self) {
         while self.running < AT_ONCE {
             let Some((id, op)) = self.waiting.pop_front() else { break };
             self.running += 1;
@@ -276,7 +287,6 @@ impl Frame {
                 tell(&sender, waker.as_ref(), News::Done(epoch, id, answer));
             });
         }
-        changed
     }
 
     /// Makes the web view once the screen has loaded and its place is in a window, and again for
@@ -472,15 +482,24 @@ impl Try {
         &self.0.slot
     }
 
-    /// What the screen found, once it said so. It has no other way to tell than to fail.
+    /// What the screen found, once it said so. It can only ask for files, so it asks for one with
+    /// that name. An error would not do: WebKit hides its text from us.
     pub fn found(&mut self, tx: &mut Tx) -> Option<Result<(), String>> {
-        self.0.read();
+        while let Ok(news) = self.0.inbox.try_recv() {
+            if let News::Page(_, message) = &news
+                && let Some((_, Some(Op::Read(path)))) = op_of(message)
+                && let Some(lost) = path.strip_prefix("found:")
+            {
+                return Some(if lost.is_empty() { Ok(()) } else { Err(format!("did not hold: {lost}")) });
+            }
+            self.0.take(news);
+        }
+        self.0.start();
         self.0.mount(tx);
         if matches!(self.0.view, Some(None)) {
-            return Some(Err("The screen's process ended.".into()));
+            return Some(Err("its process ended.".into()));
         }
-        let fault = self.0.fault.as_deref()?;
-        Some(if fault.contains("everything held") { Ok(()) } else { Err(fault.to_owned()) })
+        self.0.fault.clone().map(Err)
     }
 }
 
