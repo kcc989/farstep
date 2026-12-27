@@ -2105,6 +2105,13 @@ const RevokeDevice = Rpc.make("RevokeDevice", {
   error: ApiError,
 });
 
+/** The projects that an outside agent of this person may reach (`Device.agent`): the whole list. */
+const SetAgentProjects = Rpc.make("SetAgentProjects", {
+  payload: { deviceId: Schema.String, projectIds: Schema.Array(ProjectId) },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** A new device token for this person (to paste into the CLI or an app); shown once. */
 const NewDeviceToken = Rpc.make("NewDeviceToken", {
   payload: { name: Schema.String },
@@ -2398,6 +2405,7 @@ export class Api extends RpcGroup.make(
   UpdateMe,
   ListDevices,
   RevokeDevice,
+  SetAgentProjects,
   NewDeviceToken,
   ListPasskeys,
   DeletePasskey,

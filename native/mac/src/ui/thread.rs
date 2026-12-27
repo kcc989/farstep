@@ -1319,8 +1319,10 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
 
 /// `Origin` in the contract: a task that another agent gave to this thread.
 struct Origin<'a> {
-    /// The id and the title of its thread; none for the project chat.
+    /// The id and the title of its thread; none for the project chat and for an outside agent.
     thread: Option<(&'a str, &'a str)>,
+    /// The name of the outside agent that wrote it.
+    outside: Option<&'a str>,
     /// The task, without the line that says who gives it.
     text: &'a str,
 }
@@ -1328,7 +1330,12 @@ struct Origin<'a> {
 /// `originOf`: which agent gave this task. None for a person's words and for what Farstep writes.
 fn origin_of<'a>(relayed: Option<&str>, text: &'a str) -> Option<Origin<'a>> {
     if relayed? == "route" {
-        return Some(Origin { thread: None, text });
+        return Some(Origin { thread: None, outside: None, text });
+    }
+    if relayed? == "outside" {
+        let (name, rest) = text.strip_prefix("Message from the outside agent \"")?.split_once('"')?;
+        let (_, said) = rest.split_once("\n\n")?;
+        return Some(Origin { thread: None, outside: Some(name), text: said });
     }
     let (title, rest) = text.strip_prefix("Task from the thread \"")?.split_once("\" (id thr_")?;
     let (number, task) = rest.split_once("):\n\n")?;
@@ -1336,16 +1343,20 @@ fn origin_of<'a>(relayed: Option<&str>, text: &'a str) -> Option<Origin<'a>> {
         return None;
     }
     let start = text.len() - rest.len() - "thr_".len();
-    Some(Origin { thread: Some((&text[start..start + "thr_".len() + number.len()], title)), text: task })
+    Some(Origin { thread: Some((&text[start..start + "thr_".len() + number.len()], title)), outside: None, text: task })
 }
 
-/// The thread whose agent started this one, with the title that it has now (`starterOf`).
-fn starter_of(s: &State) -> Option<(&str, &str)> {
-    let (id, title) = s.data.entries.iter().find_map(|entry| match entry {
-        Entry::User { text, relayed, .. } => Some(origin_of(relayed.as_deref(), text).and_then(|origin| origin.thread)),
+/// Who started this thread (`starterOf`): the id of the thread whose agent did, with the title that
+/// it has now, or no id and the name of an outside agent.
+fn starter_of(s: &State) -> Option<(Option<&str>, &str)> {
+    let origin = s.data.entries.iter().find_map(|entry| match entry {
+        Entry::User { text, relayed, .. } => Some(origin_of(relayed.as_deref(), text)),
         _ => None,
     })??;
-    Some((id, title_now(s, id).unwrap_or(title)))
+    match origin.thread {
+        Some((id, title)) => Some((Some(id), title_now(s, id).unwrap_or(title))),
+        None => origin.outside.map(|name| (None, name)),
+    }
 }
 
 fn title_now<'a>(s: &'a State, id: &str) -> Option<&'a str> {
@@ -1361,6 +1372,7 @@ fn origin_card(s: &State, p: &Palette, origin: &Origin<'_>) -> El {
         }
         None => ("From the agent in", "the project chat", Route::Project(project)),
     };
+    let says = origin.outside.map_or(says.to_owned(), |name| format!("From {name}, an agent outside Farstep"));
     let from = el()
         .shrink()
         .min_w(0.0)
@@ -1373,14 +1385,14 @@ fn origin_card(s: &State, p: &Palette, origin: &Origin<'_>) -> El {
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(icon(&icons::FORK_W2, 16.0, p.ink2.c()))
+        .child(icon(if origin.outside.is_some() { &icons::PLUG_W2 } else { &icons::FORK_W2 }, 16.0, p.ink2.c()))
         .child(
             row()
                 .shrink()
                 .min_w(0.0)
                 .gap(4.0)
-                .child(label(says, sans(tokens::TYPE_UI, 20.25, 400.0), p.ink2.c()))
-                .child(link(from, route).key("origin")),
+                .child(label(says, sans(tokens::TYPE_UI, 20.25, 400.0), p.ink2.c()).truncate())
+                .children(origin.outside.is_none().then(|| link(from, route).key("origin"))),
         );
     col()
         .w_full()
@@ -1443,7 +1455,8 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
     let facts = col()
         .child(el().mb(6.0).child(label("Thread", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c())))
         .child(match starter_of(s).filter(|_| own) {
-            Some((id, title)) => link(
+            Some((None, name)) => fact("Started by", name.to_owned()),
+            Some((Some(id), title)) => link(
                 fact("Started by", title.to_owned()),
                 Route::Thread(s.route.project_id().unwrap_or_default().to_owned(), id.to_owned()),
             )

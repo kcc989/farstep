@@ -639,9 +639,9 @@ type Args = typeof Args.Type;
 
 const { fail, ok } = ChangeTools;
 
-const WRONG_ARGS = "The arguments do not match the tool's schema.";
+export const WRONG_ARGS = "The arguments do not match the tool's schema.";
 
-const TASK_LIMIT = 20_000;
+export const TASK_LIMIT = 20_000;
 
 /** One issue as the agent reads it in a list. */
 const issueLine = (issue: Issue, threads: ReadonlyArray<ThreadSummary>) => {
@@ -649,6 +649,31 @@ const issueLine = (issue: Issue, threads: ReadonlyArray<ThreadSummary>) => {
 
   return `- #${issue.number} [${issueStatus(issue, thread)}] ${issue.title}${thread === undefined ? "" : ` (thread ${thread.id})`}`;
 };
+
+/** A thread for the agent that reads it: its state, its last report and what was written there. */
+export const threadText = (
+  thread: ThreadSummary,
+  said: { readonly text: string; readonly before: number | null },
+  mark = "",
+) =>
+  [
+    `${thread.id} "${thread.title}"${mark}`,
+    `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
+    `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
+    ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
+    ...changesOf(thread).map((change) =>
+      change.url === null
+        ? `Change request ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}: ${change.state}`
+        : `Pull request: ${change.url} (${change.state})`,
+    ),
+    thread.report === null
+      ? "No report yet."
+      : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${thread.report.summary}`,
+    `\nMessages, newest last:\n\n${said.text === "" ? "(none)" : said.text}`,
+    ...(said.before === null
+      ? []
+      : [`\nThere are older messages: read again with before ${said.before}.`]),
+  ].join("\n");
 
 const readThread = (deps: Deps, caller: Caller, threadId: string, before: number | null) =>
   Effect.gen(function* () {
@@ -658,27 +683,12 @@ const readThread = (deps: Deps, caller: Caller, threadId: string, before: number
 
     if (thread === undefined) return fail(`This project has no thread with the id ${threadId}.`);
 
-    const said = yield* deps.conversation(thread.id, before);
-
     return ok(
-      [
-        `${thread.id} "${thread.title}"${thread.id === caller.threadId ? " (this thread)" : ""}`,
-        `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
-        `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
-        ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
-        ...changesOf(thread).map((change) =>
-          change.url === null
-            ? `Change request ${change.number === undefined ? "" : `#${change.number} `}to ${change.repository}: ${change.state}`
-            : `Pull request: ${change.url} (${change.state})`,
-        ),
-        thread.report === null
-          ? "No report yet."
-          : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${thread.report.summary}`,
-        `\nMessages, newest last:\n\n${said.text === "" ? "(none)" : said.text}`,
-        ...(said.before === null
-          ? []
-          : [`\nThere are older messages: read again with before ${said.before}.`]),
-      ].join("\n"),
+      threadText(
+        thread,
+        yield* deps.conversation(thread.id, before),
+        thread.id === caller.threadId ? " (this thread)" : "",
+      ),
     );
   });
 

@@ -2203,24 +2203,28 @@ const originCard = (
   h: H,
   id: string,
   projectId: string,
-  { text, thread }: Origin,
+  { outside, text, thread }: Origin,
   titleOf: (threadId: string) => string | undefined,
 ) =>
   h.div.class("thread-message thread-origin").children(
     h.div.class("thread-message-head").children(
-      icon(h, "fork", 16, 2),
-      h.span.children(
-        thread === null ? "From the agent in " : "Started by the agent in ",
-        h.a
-          .class("routed-link")
-          .attr(
-            "href",
-            thread === null
-              ? AppRoute.Project.href({ params: { projectId } })
-              : AppRoute.Thread.href({ params: { projectId, threadId: thread.id } }),
+      icon(h, outside === undefined ? "fork" : "plug", 16, 2),
+      outside === undefined
+        ? h.span.children(
+            thread === null ? "From the agent in " : "Started by the agent in ",
+            h.a
+              .class("routed-link")
+              .attr(
+                "href",
+                thread === null
+                  ? AppRoute.Project.href({ params: { projectId } })
+                  : AppRoute.Thread.href({ params: { projectId, threadId: thread.id } }),
+              )
+              .children(
+                thread === null ? "the project chat" : (titleOf(thread.id) ?? thread.title),
+              ),
           )
-          .children(thread === null ? "the project chat" : (titleOf(thread.id) ?? thread.title)),
-      ),
+        : h.span.children(`From ${outside}, an agent outside Farstep`),
     ),
     prose(h, id, text),
   );
@@ -3272,15 +3276,22 @@ const detailsToggles = (h: H) =>
       .children(icon(h, "panelRight", 17));
   });
 
-/** The thread whose agent started this one, with the title that it has now. */
+/** Who started a thread: the thread whose agent did, or the name of an outside agent. */
+type Starter = Omit<Origin, "text">;
+
+/** Who started this thread; a thread has the title that it has now. */
 const starterOf = (
   entries: ReadonlyArray<Entry>,
   threads: ReadonlyArray<ThreadSummary>,
-): Origin["thread"] => {
+): Starter => {
   const first = entries.find(Entry.guards.User);
-  const thread = first === undefined ? null : (originOf(first)?.thread ?? null);
+  const origin = first === undefined ? null : originOf(first);
 
-  return threads.find(({ id }) => id === thread?.id) ?? thread;
+  if (origin === null) return { thread: null };
+
+  const { thread } = origin;
+
+  return { ...origin, thread: threads.find(({ id }) => id === thread?.id) ?? thread };
 };
 
 /** The panel with the facts of a thread, also beside the chat of a reviewer. */
@@ -3290,8 +3301,7 @@ const workerRail = (
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   now: number,
-  /** The thread whose agent started this one. */
-  starter: Origin["thread"] = null,
+  { outside, thread: starter }: Starter = { thread: null },
 ) => {
   const runsOn = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
   const credential = credentials.find((item) => item.id === runsOn?.credentialId);
@@ -3310,7 +3320,7 @@ const workerRail = (
     h.section.class("rail-section").children(
       h.h2.class("rail-label").children("Thread"),
       starter === null
-        ? factRow(h, "Started by", project?.name ?? "Project chat")
+        ? factRow(h, "Started by", outside ?? project?.name ?? "Project chat")
         : contextRow(
             h,
             AppRoute.Thread.href({
@@ -6423,7 +6433,7 @@ export const ThreadPageNoDeps = Html.component({
                               project,
                               credentials,
                               now,
-                              original === null ? starterOf(value.entries, threads) : null,
+                              original === null ? starterOf(value.entries, threads) : undefined,
                             ),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,

@@ -5,11 +5,11 @@ use rune::TextEdit;
 
 use crate::app::{Data, State, Update, navigate, run_job};
 use crate::generated::contract::{
-    DeleteCredential, DeleteCredentialPayload, DeletePasskey, DeletePasskeyPayload, GetTeamSpend, Invite, InviteMember,
-    InviteMemberPayload, ListDevices, ListMembers, ListPasskeys, ListTeamCredentials, NewDeviceToken,
+    DeleteCredential, DeleteCredentialPayload, DeletePasskey, DeletePasskeyPayload, GetMe, GetTeamSpend, Invite,
+    InviteMember, InviteMemberPayload, ListDevices, ListMembers, ListPasskeys, ListTeamCredentials, NewDeviceToken,
     NewDeviceTokenPayload, NewInviteLink, NewInviteLinkPayload, Num, Provider, RemoveMember, RevokeDevice,
-    RevokeDevicePayload, Role, SetMemberRole, SetMemberRolePayload, SetTeamLimit, SetTeamLimitPayload, UpdateMe,
-    UpdateMePayload,
+    RevokeDevicePayload, Role, SetAgentProjects, SetAgentProjectsPayload, SetMemberRole, SetMemberRolePayload,
+    SetTeamLimit, SetTeamLimitPayload, UpdateMe, UpdateMePayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -35,6 +35,10 @@ pub enum Form {
     Deployment,
     /// The name of the deployment with this id.
     Rename(Option<String>),
+    /// How an outside agent connects.
+    ConnectAgent,
+    /// The projects of the outside agent with this id.
+    AgentProjects(String),
 }
 
 #[derive(Debug, Default)]
@@ -57,6 +61,8 @@ pub struct Page {
     pub text: TextEdit,
     /// A device token just made, shown once.
     pub token: Option<String>,
+    /// The projects picked for the outside agent that is open.
+    pub picked: Vec<String>,
     /// An invite just made: for whom, and its link or code.
     pub invite: Option<Invite>,
 }
@@ -133,6 +139,7 @@ pub fn load(client: &Client, data: &mut Data) {
     data.devices = client.call::<ListDevices>(&()).unwrap_or_default();
     // This device first, then the last used.
     data.devices.sort_by(|a, b| b.current.cmp(&a.current).then(b.last_used_at.0.total_cmp(&a.last_used_at.0)));
+    data.agent_address = client.call::<GetMe>(&()).ok().and_then(|me| me.agent_address);
     data.passkeys = client.call::<ListPasskeys>(&()).unwrap_or_default();
 }
 
@@ -188,6 +195,19 @@ pub fn make_token(s: &mut State) {
 
 pub fn revoke_device(s: &mut State, device_id: String) {
     change(s, "Could not sign it out.", move |client| {
+        client.call::<RevokeDevice>(&RevokeDevicePayload { device_id }).map(|_| Done::Saved)
+    });
+}
+
+/// Saves the projects that are picked for the open outside agent.
+pub fn save_agent_projects(s: &mut State) {
+    let Some(Form::AgentProjects(device_id)) = s.account.form.clone() else { return };
+    let payload = SetAgentProjectsPayload { device_id, project_ids: s.account.picked.clone() };
+    change(s, "Could not save.", move |client| client.call::<SetAgentProjects>(&payload).map(|_| Done::Saved));
+}
+
+pub fn disconnect_agent(s: &mut State, device_id: String) {
+    change(s, "Could not disconnect it.", move |client| {
         client.call::<RevokeDevice>(&RevokeDevicePayload { device_id }).map(|_| Done::Saved)
     });
 }

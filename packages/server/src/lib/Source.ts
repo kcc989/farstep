@@ -18,6 +18,7 @@ const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   ["route:", "route"],
   ["relay:", "thread"],
   ["agent:", "thread"],
+  ["outside:", "outside"],
   ["github-issue:", "issue"],
   ["issue:", "issue"],
   ["principles:", "person"],

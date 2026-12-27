@@ -85,6 +85,7 @@ import {
   type ReplyTo,
   changesOf,
   sameRepo,
+  fromOutside,
   taskFrom,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -251,6 +252,20 @@ const TurnRoutes = Schema.Array(Schema.Struct({ requestId: Schema.String }));
 
 /** The last thread that a person started to help with the deploy of a repository, by its slug. */
 const DeployHelpers = Schema.Record(Schema.String, ThreadId);
+
+/** Messages that one outside agent may send in an hour. */
+const OUTSIDE_MESSAGE_LIMIT = 30;
+
+/** The last start by an outside agent with one title and task. */
+const OutsideStart = Schema.Struct({ at: Schema.Number, requestId: Schema.String });
+
+/** An outside agent that the Api let in (lib/OutsideMcp.ts). */
+interface OutsideCaller {
+  readonly id: string;
+  readonly name: string;
+  /** In a shared project: the person who connected it. */
+  readonly author?: Author | undefined;
+}
 
 /** Issues that one thread's agent may create in an hour. */
 const AGENT_ISSUE_LIMIT = 20;
@@ -3214,8 +3229,11 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         );
 
-      /** Count one start by an agent. A string says which limit is reached; nothing is counted then. */
-      const countStart = (sender: ThreadSummary) =>
+      /**
+       * Count one start by an agent: a thread, or an outside agent as `kind` "worker". A string
+       * says which limit is reached; nothing is counted then.
+       */
+      const countStart = (sender: Pick<ThreadSummary, "kind"> & { readonly id: string }) =>
         Effect.gen(function* () {
           const now = Date.now();
           const own = yield* lastHour(`starts:${sender.id}`, now);
@@ -3226,7 +3244,7 @@ This project is shared, so it has no general memory: use only the project scope,
             sender.kind === "worker" &&
             own.filter((at) => now - at < START_WINDOW_MS).length >= START_LIMIT
           )
-            return `this thread started ${START_LIMIT} threads in the last 15 minutes, which is the limit. Do the work yourself, or start the rest later.`;
+            return `you started ${START_LIMIT} threads in the last 15 minutes, which is the limit. Do the work yourself, or start the rest later.`;
 
           if (all.length >= PROJECT_START_LIMIT)
             return `the agents of this project started ${PROJECT_START_LIMIT} threads in the last hour, which is the limit. Do the work yourself, or ask the owner.`;
@@ -4502,6 +4520,77 @@ This project is shared, so it has no general memory: use only the project scope,
               ...(noWait === null ? undefined : { noWait }),
             };
           }),
+
+        /**
+         * An outside agent starts a worker thread, within the limits of a thread's agent. The
+         * same title and task soon after is the same thread, as when its call was cut off.
+         */
+        outsideStart: (agent: OutsideCaller, title: string, task: string) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const same = `outside-same:${agent.id}:${textKey(`${title}|${task}`)}`;
+            const last = Option.getOrNull(yield* kv.get(OutsideStart, same));
+            const again = last !== null && now - last.at < RELAY_SAME_MS ? last : null;
+
+            if (again === null) {
+              const full = yield* countStart({ id: `outside:${agent.id}`, kind: "worker" });
+
+              if (full !== null) return refused(full);
+            }
+
+            const start = again ?? { at: now, requestId: `outside:${crypto.randomUUID()}` };
+
+            yield* kv.put(OutsideStart, same, start);
+
+            const summary = yield* startWorker(
+              title,
+              fromOutside(agent.name, task),
+              start.requestId,
+              "outside",
+              [],
+              agent.author,
+            );
+
+            yield* kv.put(Schema.String, `outside-thread:${summary.id}`, agent.id);
+
+            return { ok: true as const, id: summary.id, title: summary.title };
+          }),
+
+        /** An outside agent writes to a worker thread or the project chat. A string is why not. */
+        outsideSend: (agent: OutsideCaller, target: ThreadSummary, text: string) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const key = `outside-messages:${agent.id}`;
+            const sent = yield* lastHour(key, now);
+
+            if (sent.length >= OUTSIDE_MESSAGE_LIMIT)
+              return `at most ${OUTSIDE_MESSAGE_LIMIT} messages an hour`;
+
+            yield* kv.put(RelayLog, key, { at: [...sent, now] });
+            yield* openFor(target);
+            yield* threads
+              .getByName(target.id)
+              .send(
+                fromOutside(agent.name, text),
+                `outside:${crypto.randomUUID()}`,
+                yield* contextFor(
+                  target.kind === "orchestrator" ? "orchestrator" : "worker",
+                  agent.author,
+                ),
+                undefined,
+                [],
+                agent.author,
+                "outside",
+              );
+
+            return null;
+          }),
+
+        /** Whether this outside agent started the thread, so that it may stop it. */
+        outsideStarted: (agentId: string, threadId: string) =>
+          kv
+            .get(Schema.String, `outside-thread:${threadId}`)
+            .pipe(Effect.map((by) => Option.getOrNull(by) === agentId)),
 
         /**
          * A thread's agent starts work on a GitHub issue. `key` is the issue; the thread it

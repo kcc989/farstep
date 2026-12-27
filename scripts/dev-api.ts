@@ -106,6 +106,7 @@ import { allLevels } from "../packages/server/src/lib/ModelEfforts.ts";
 import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Cards.ts";
 import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
+import { type ConsentAnswer, OUTSIDE_PATHS } from "@farstep/contract/OutsideAgent";
 import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
 
 import {
@@ -3611,6 +3612,8 @@ const teamSpend = () => ({
   ],
 });
 
+const AGENT_ADDRESS = "https://farstep-api.example.workers.dev/mcp";
+
 let devices: Array<Device> = [
   {
     id: "dev1",
@@ -3625,6 +3628,14 @@ let devices: Array<Device> = [
     createdAt: Date.now() - 5 * 86_400_000,
     lastUsedAt: Date.now() - 3_600_000,
     current: false,
+  },
+  {
+    id: "agent1",
+    name: "Claude Code",
+    createdAt: Date.now() - 2 * 86_400_000,
+    lastUsedAt: Date.now() - 20 * 60_000,
+    current: false,
+    agent: { projectIds: [ProjectId.make("proj_farstep")] },
   },
 ];
 
@@ -6541,13 +6552,17 @@ const handlers = Api.toLayer({
   GetFastDecisions: () => Effect.succeed(null),
 
   GetMe: (_, { headers }) =>
-    Effect.sync(() => ({ member: me(callerId(headers)), deviceId: "dev1" })),
+    Effect.sync(() => ({
+      member: me(callerId(headers)),
+      deviceId: "dev1",
+      agentAddress: AGENT_ADDRESS,
+    })),
 
   UpdateMe: ({ name, email }) =>
     Effect.sync(() => {
       members = members.map((item) => (item.id === "u1" ? { ...item, name, email } : item));
 
-      return { member: me(), deviceId: "dev1" };
+      return { member: me(), deviceId: "dev1", agentAddress: AGENT_ADDRESS };
     }),
 
   ListDevices: () => Effect.sync(() => devices),
@@ -6555,6 +6570,13 @@ const handlers = Api.toLayer({
   RevokeDevice: ({ deviceId }) =>
     Effect.sync(() => {
       devices = devices.filter((item) => item.id !== deviceId);
+    }),
+
+  SetAgentProjects: ({ deviceId, projectIds }) =>
+    Effect.sync(() => {
+      devices = devices.map((item) =>
+        item.id === deviceId ? { ...item, agent: { projectIds } } : item,
+      );
     }),
 
   NewDeviceToken: ({ name }) =>
@@ -6770,6 +6792,12 @@ Bun.serve({
     // Carry the sign-in to another address (here: any).
     if (url.pathname === "/sign-in-code" && request.method === "POST")
       return withCors(Response.json({ code: "dev" }));
+
+    // An outside agent that asks for access (here: always the same one).
+    if (url.pathname === OUTSIDE_PATHS.consent)
+      return withCors(
+        Response.json({ name: "Claude Code", host: null, next: null } satisfies ConsentAnswer),
+      );
 
     if (url.pathname === PUSH_PATH)
       return withCors(

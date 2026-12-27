@@ -103,7 +103,7 @@ export const d1Of = (sql: SqlLike) => ({
 /**
  * better-auth's tables (from its migration generator, for passkey, magic link
  * and database rate limits), then this deployment's own: members (role and
- * space), device tokens, invites and settings.
+ * space), device tokens, invites, outside agents (OutsideAgents.ts) and settings.
  */
 const SCHEMA = [
   `create table if not exists "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" integer not null, "image" text, "createdAt" date not null, "updatedAt" date not null)`,
@@ -121,6 +121,10 @@ const SCHEMA = [
   `create table if not exists "device" ("hash" text not null primary key, "id" text not null unique, "userId" text not null references "user" ("id") on delete cascade, "name" text not null, "createdAt" integer not null, "lastUsedAt" integer not null)`,
   `create index if not exists "device_userId_idx" on "device" ("userId")`,
   `create table if not exists "invite" ("hash" text not null primary key, "userId" text not null references "user" ("id") on delete cascade, "expiresAt" integer not null)`,
+  `create table if not exists "agent" ("id" text not null primary key, "userId" text not null references "user" ("id") on delete cascade, "clientId" text not null, "name" text not null, "projects" text not null, "createdAt" integer not null, "lastUsedAt" integer not null)`,
+  `create index if not exists "agent_userId_idx" on "agent" ("userId")`,
+  `create table if not exists "agentCode" ("hash" text not null primary key, "userId" text not null references "user" ("id") on delete cascade, "clientId" text not null, "name" text not null, "projects" text not null, "redirect" text not null, "challenge" text not null, "expiresAt" integer not null)`,
+  `create table if not exists "agentToken" ("hash" text not null primary key, "agentId" text not null references "agent" ("id") on delete cascade, "kind" text not null, "expiresAt" integer not null, "usedAt" integer)`,
   `create table if not exists "setting" ("key" text not null primary key, "value" text not null)`,
 ];
 
@@ -319,7 +323,21 @@ export const removeMember = (sql: SqlLike, userId: string) => {
 
   if (current.role === "admin" && adminCount(sql) <= 1) return "Someone must stay an admin.";
 
-  for (const table of ["device", "invite", "session", "account", "passkey", "member"])
+  sql.exec(
+    `delete from "agentToken" where "agentId" in (select "id" from "agent" where "userId" = ?)`,
+    userId,
+  );
+
+  for (const table of [
+    "agent",
+    "agentCode",
+    "device",
+    "invite",
+    "session",
+    "account",
+    "passkey",
+    "member",
+  ])
     sql.exec(`delete from "${table}" where "userId" = ?`, userId);
 
   sql.exec(`delete from "user" where "id" = ?`, userId);

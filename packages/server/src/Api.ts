@@ -215,6 +215,14 @@ import * as GitServers from "./lib/GitServers.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as ModelRoute from "./lib/ModelRoute.ts";
 import type * as OwnerTools from "./lib/OwnerTools.ts";
+import * as OutsideAgents from "./lib/OutsideAgents.ts";
+import * as OutsideMcp from "./lib/OutsideMcp.ts";
+import {
+  CONSENT_PAGE,
+  type ConsentAnswer,
+  ConsentBody,
+  OUTSIDE_PATHS,
+} from "@farstep/contract/OutsideAgent";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import * as McpServer from "./lib/McpServer.ts";
@@ -288,8 +296,8 @@ const CORS = {
   "access-control-allow-origin": "*",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
   "access-control-allow-headers":
-    "authorization, content-type, traceparent, tracestate, b3, cf-access-client-id, cf-access-client-secret, x-claim-code",
-  "access-control-expose-headers": `content-type, content-length, ${VERSION_HEADER}`,
+    "authorization, content-type, mcp-protocol-version, traceparent, tracestate, b3, cf-access-client-id, cf-access-client-secret, x-claim-code",
+  "access-control-expose-headers": `content-type, content-length, www-authenticate, ${VERSION_HEADER}`,
   "access-control-max-age": "86400",
 };
 
@@ -508,6 +516,10 @@ const Mailer = Cloudflare.Email.SendEmail(
 const apiOrigin = (headers: Readonly<Record<string, string | undefined>>) =>
   `https://${headers["x-forwarded-host"] ?? headers["host"] ?? ""}`;
 
+/** The Api's address as an outside agent has to use it, which also names its OAuth server. */
+const issuerOf = (headers: Readonly<Record<string, string | undefined>>) =>
+  apiOrigin(headers).replace(/^https(?=:\/\/(?:localhost|127\.0\.0\.1)(?::|$))/, "http");
+
 /** A project tells MCP servers its address. A local dev Api has none that they can reach. */
 const notePublicOrigin = <E, R>(
   project: { readonly noteOrigin: (origin: string) => Effect.Effect<void, E, R> },
@@ -656,6 +668,13 @@ const bearer = (request: HttpServerRequest.HttpServerRequest) =>
 
 /** How long the end of a deploy waits for a new preview to answer. */
 const PREVIEW_WAIT_MS = 90_000;
+
+/** An answer of the OAuth server. No cache may keep a token. */
+const oauthAnswer = (body: Readonly<Record<string, Schema.Json>>, status = 200) =>
+  HttpServerResponse.json(body, { status, headers: { "cache-control": "no-store" } });
+
+const oauthRefusal = ({ error, why }: OutsideAgents.Refusal) =>
+  oauthAnswer({ error, error_description: why }, 400);
 
 const withCors = (response: HttpServerResponse.HttpServerResponse) =>
   HttpServerResponse.setHeaders(response, CORS);
@@ -4911,14 +4930,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /** The person a request came from, as Me. */
-    const meOf = Effect.gen(function* () {
-      const who = yield* currentCaller;
-      const member = yield* people().member(who.userId);
+    const meOf = (headers: Readonly<Record<string, string | undefined>>) =>
+      Effect.gen(function* () {
+        const who = yield* currentCaller;
+        const member = yield* people().member(who.userId);
 
-      if (member === null) return yield* notFound("person", who.userId);
+        if (member === null) return yield* notFound("person", who.userId);
 
-      return { member, deviceId: who.deviceId };
-    });
+        return {
+          member,
+          deviceId: who.deviceId,
+          agentAddress: `${issuerOf(headers)}${OUTSIDE_PATHS.mcp}`,
+        };
+      });
 
     /** An invite, mailed when email is on, the address is real and the request came from a known address. */
     const inviteOf = (
@@ -4989,6 +5013,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
         ),
       };
     });
+
+    /** The projects that a person may give to an agent: a chat that belongs to no project is none. */
+    const givable = openProjects.pipe(
+      Effect.map(({ own, shared }) =>
+        [...own, ...shared].flatMap(({ id, kind }) => (kind === "conversation" ? [] : [id])),
+      ),
+    );
 
     /** What needs the caller now, of every project that they may open. */
     const inboxNow = Effect.gen(function* () {
@@ -7928,9 +7959,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           /* ---------- people ---------- */
 
-          GetMe: () => meOf,
+          GetMe: (_payload, { headers }) => meOf(headers),
 
-          UpdateMe: (payload) =>
+          UpdateMe: (payload, { headers }) =>
             Effect.gen(function* () {
               const who = yield* currentCaller;
 
@@ -7942,7 +7973,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
-              return yield* meOf;
+              return yield* meOf(headers);
             }),
 
           ListDevices: () =>
@@ -7952,6 +7983,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.flatMap(currentCaller, (who) =>
               people().revokeDevice(who.userId, payload.deviceId),
             ).pipe(Effect.andThen(owner().forgetPush(payload.deviceId)), Effect.asVoid),
+
+          SetAgentProjects: (payload) =>
+            Effect.gen(function* () {
+              const { userId } = yield* currentCaller;
+              const open = new Set(yield* givable);
+              const wanted = payload.projectIds.filter((id) => open.has(id));
+
+              if (wanted.length === 0)
+                return yield* new Invalid({ message: "Pick a project, or disconnect the agent." });
+
+              if (!(yield* people().setAgentProjects(userId, payload.deviceId, wanted)))
+                return yield* notFound("agent", payload.deviceId);
+            }),
 
           NewDeviceToken: (payload) =>
             Effect.flatMap(currentCaller, (who) => people().mintDevice(who.userId, payload.name)),
@@ -8184,6 +8228,205 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
       });
 
+    /* ---------- outside agents (docs/outside-agents.md) ---------- */
+
+    const webOf = (issuer: string) => people().webAddress(webAddress(), issuer);
+
+    /** What an outside agent may reach now: the owner's choice, while it is open to its person. */
+    const reachOf =
+      (agent: OutsideAgents.OutsideAgent, web: string | null) => (only: string | null) =>
+        Effect.forEach(
+          agent.projectIds.filter((id) => only === null || id === only),
+          (id) =>
+            Effect.gen(function* () {
+              if (!(yield* knownProject(id))) return [];
+
+              const space = yield* openTo(id, agent.caller);
+
+              if (space === null) return [];
+
+              const project = projects.getByName(id);
+              const info = yield* project.get();
+              const { name, userId } = agent.caller;
+
+              const caller = {
+                id: agent.id,
+                name: agent.name,
+                ...(space === Spaces.TEAM_SPACE ? { author: { userId, name } } : undefined),
+              };
+
+              const reach: OutsideMcp.Reach = {
+                id,
+                name: info.name,
+                repositories: info.repositories.map(({ slug }) => slug),
+                threads: project.threads(),
+                conversation: (threadId, before) =>
+                  threads.getByName(threadId).conversation(before),
+                start: (title, task) => project.outsideStart(caller, title, task),
+                send: (to, text) => project.outsideSend(caller, to, text),
+                started: (threadId) => project.outsideStarted(agent.id, threadId),
+                stop: (threadId) =>
+                  Effect.asVoid(
+                    threads.getByName(threadId).stop(`the outside agent ${agent.name}`),
+                  ),
+                page: (threadId) => (web === null ? null : `${web}/p/${id}/t/${threadId}`),
+              };
+
+              return [reach];
+            }),
+          { concurrency: 4 },
+        ).pipe(Effect.map((found) => found.flat()));
+
+    /** The MCP server for outside agents. A device token does not open it. */
+    const outsideMcp = (request: HttpServerRequest.HttpServerRequest, issuer: string) =>
+      Effect.gen(function* () {
+        const given = Option.getOrNull(bearer(request));
+
+        const agent =
+          given === null ? null : yield* people().outsideAgent(yield* Crypto.sha256Hex(given));
+
+        // The agent finds the OAuth server from this header.
+        if (agent === null)
+          return HttpServerResponse.text("Sign in to Farstep first\n", {
+            status: 401,
+            headers: {
+              "www-authenticate": `Bearer resource_metadata="${issuer}${OUTSIDE_PATHS.resource}${OUTSIDE_PATHS.mcp}"${given === null ? "" : ', error="invalid_token"'}`,
+            },
+          });
+
+        // This server sends nothing on its own, so it has no stream to open.
+        if (request.method !== "POST")
+          return HttpServerResponse.text("Use POST\n", {
+            status: 405,
+            headers: { allow: "POST" },
+          });
+
+        const body = Option.getOrNull(
+          Schema.decodeUnknownOption(McpServer.BodyText)(
+            yield* request.text.pipe(Effect.orElseSucceed(() => "")),
+          ),
+        );
+
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
+
+        return yield* Effect.flatMap(
+          OutsideMcp.handle(reachOf(agent, yield* webOf(issuer)), body),
+          mcpAnswer,
+        );
+      });
+
+    /** What an outside agent calls: Farstep's OAuth server, and its MCP server. Null: another route. */
+    const outsideRoute = (request: HttpServerRequest.HttpServerRequest, url: URL) =>
+      Effect.gen(function* () {
+        const issuer = issuerOf(request.headers);
+        const resource = `${issuer}${OUTSIDE_PATHS.mcp}`;
+        const text = request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        if (url.pathname === OUTSIDE_PATHS.mcp) return yield* outsideMcp(request, issuer);
+
+        switch (`${request.method} ${url.pathname}`) {
+          case `GET ${OUTSIDE_PATHS.resource}`:
+          case `GET ${OUTSIDE_PATHS.resource}${OUTSIDE_PATHS.mcp}`:
+            return yield* oauthAnswer(OutsideAgents.resourceDocument(issuer));
+
+          case `GET ${OUTSIDE_PATHS.server}`:
+            return yield* oauthAnswer(OutsideAgents.serverDocument(issuer));
+
+          case `POST ${OUTSIDE_PATHS.register}`: {
+            const client = yield* people().registerAgent(yield* text);
+
+            return yield* client.ok
+              ? oauthAnswer(
+                  {
+                    client_id: client.id,
+                    client_name: client.name,
+                    redirect_uris: client.redirects,
+                    grant_types: ["authorization_code", "refresh_token"],
+                    response_types: ["code"],
+                    token_endpoint_auth_method: "none",
+                  },
+                  201,
+                )
+              : oauthRefusal(client);
+          }
+
+          case `GET ${OUTSIDE_PATHS.authorize}`: {
+            const ask = yield* people().agentAsks(url.search, resource);
+
+            if (!ask.ok) return HttpServerResponse.text(`${ask.why}\n`, { status: 400 });
+
+            const web = yield* webOf(issuer);
+
+            return web === null
+              ? HttpServerResponse.text(
+                  "Open the Farstep web app one time as an admin, then connect the agent again.\n",
+                  { status: 503 },
+                )
+              : HttpServerResponse.redirect(`${web}${CONSENT_PAGE}${url.search}`, { status: 302 });
+          }
+
+          case `POST ${OUTSIDE_PATHS.token}`: {
+            const issued = yield* people().agentToken(yield* text, resource);
+
+            return yield* issued.ok
+              ? oauthAnswer({
+                  access_token: issued.access,
+                  token_type: "Bearer",
+                  expires_in: issued.seconds,
+                  refresh_token: issued.refresh,
+                })
+              : oauthRefusal(issued);
+          }
+
+          case `POST ${OUTSIDE_PATHS.revoke}`:
+            yield* people().revokeAgentToken(yield* text);
+
+            return yield* oauthAnswer({});
+
+          default:
+            return null;
+        }
+      });
+
+    /** The web app shows who asks, and brings the person's answer. */
+    const consentRoute = (request: HttpServerRequest.HttpServerRequest) =>
+      Effect.gen(function* () {
+        const issuer = issuerOf(request.headers);
+
+        const body = yield* request.text.pipe(
+          Effect.map(Schema.decodeUnknownOption(Schema.fromJsonString(ConsentBody))),
+          Effect.map(Option.getOrNull),
+          Effect.orElseSucceed(() => null),
+        );
+
+        if (body === null) return HttpServerResponse.text("Bad request\n", { status: 400 });
+
+        const ask = yield* people().agentAsks(body.query, `${issuer}${OUTSIDE_PATHS.mcp}`);
+
+        if (!ask.ok) return HttpServerResponse.text(`${ask.why}\n`, { status: 400 });
+
+        const { projectIds } = body;
+        const shown = { name: ask.name, host: OutsideAgents.hostOf(ask.redirect) };
+
+        const answer = (next: string | null) =>
+          oauthAnswer({ ...shown, next } satisfies ConsentAnswer);
+
+        if (projectIds === undefined) return yield* answer(null);
+
+        if (projectIds === null)
+          return yield* answer(OutsideAgents.backTo(ask, issuer, { error: "access_denied" }));
+
+        const open = new Set(yield* givable);
+
+        if (projectIds.length === 0 || !projectIds.every((id) => open.has(id)))
+          return HttpServerResponse.text("Pick a project that you can open.\n", { status: 400 });
+
+        const { userId } = yield* currentCaller;
+        const code = yield* people().approveAgent(userId, ask, projectIds);
+
+        return yield* answer(OutsideAgents.backTo(ask, issuer, { code }));
+      });
+
     /* ---------- public routes ---------- */
 
     const publicRoutes = Effect.gen(function* () {
@@ -8214,6 +8457,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
       if (url.pathname === MCP_CALLBACK && request.method === "GET") {
         return yield* mcpCallback(url);
       }
+
+      const outside = yield* outsideRoute(request, url);
+
+      if (outside !== null) return withCors(outside);
 
       // GitHub and Linear belong to the first space, the deployment's.
       const shared = Effect.provideService(Spaces.CurrentSpace, Auth.FIRST_SPACE);
@@ -8379,6 +8626,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             VERSION_HEADER,
             buildVersion(),
           );
+
+        if (url.pathname === OUTSIDE_PATHS.consent && request.method === "POST")
+          return withCors(yield* consentRoute(request));
 
         // Carry this sign-in to another address of the deployment (see SignInOn in the web app).
         if (url.pathname === "/sign-in-code" && request.method === "POST") {

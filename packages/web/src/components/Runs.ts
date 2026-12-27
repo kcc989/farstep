@@ -39,6 +39,7 @@ const SOURCE: Record<MessageSource, string> = {
   reaction: "Reaction",
   "tool-result": "Late tool result",
   app: "MCP App",
+  outside: "Outside agent",
 };
 
 /** For runs from before the source was kept. */

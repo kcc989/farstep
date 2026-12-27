@@ -36,6 +36,7 @@ import {
   untilOpened,
 } from "./components/Lazy.ts";
 import { Sidebar } from "./components/Sidebar.ts";
+import { ConnectAgentPage } from "./components/ConnectAgent.ts";
 import { SignInOnPage } from "./components/SignInOn.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
 import { resizer } from "./ui/Resizer.ts";
@@ -616,6 +617,9 @@ export const App = Html.component({
 
       if (AppRoute.guards.SignInOn(model.route)) return SignInOnPage(h, { key: "sign-in-on" });
 
+      if (AppRoute.guards.ConnectAgent(model.route))
+        return ConnectAgentPage(h, { key: "connect-agent" });
+
       const focus = focusOf(model.shown);
       const settings = projectSettingsOf(model.route);
       const accountSettings = accountSettingsOf(model.route);
@@ -675,6 +679,7 @@ export const App = Html.component({
         Automations: () => null,
         Schedules: () => null,
         SignInOn: () => null,
+        ConnectAgent: () => null,
         Welcome: () => WelcomePage(h, { fallback: untilLoaded(h), key: "welcome" }),
         Settings: () => null,
         General: () => null,

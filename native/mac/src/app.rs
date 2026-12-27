@@ -235,6 +235,8 @@ pub struct Data {
     pub me: Option<crate::generated::contract::Member>,
     /// Where they are signed in, and their passkeys, on Account.
     pub devices: Vec<crate::generated::contract::Device>,
+    /// Where an outside agent connects. None from an older deployment.
+    pub agent_address: Option<String>,
     pub passkeys: Vec<crate::generated::contract::Passkey>,
     /// The people of this Farstep, on Team: `None` when they could not be read.
     pub members: Option<Vec<crate::generated::contract::Member>>,

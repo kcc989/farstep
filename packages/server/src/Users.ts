@@ -1,10 +1,12 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import type { ProjectId } from "@farstep/contract/Ids";
 import type { AuthSettings, Device, Member, OAuthProvider, Role } from "@farstep/contract/User";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Auth from "./lib/Auth.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
+import * as OutsideAgents from "./lib/OutsideAgents.ts";
 
 /** A sign-in request forwarded from the Api (a Request does not cross a Durable Object call). */
 export interface AuthRequest {
@@ -120,6 +122,10 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
           }),
 
         resolve: (tokenHash: string) => Effect.sync(() => Auth.resolve(sql, tokenHash)),
+
+        /** The web app's address, for a link to it. Null before an admin opened it. */
+        webAddress: (domain: string | null, api: string) =>
+          Effect.sync(() => Auth.otherAddresses(sql, domain, [api])[0] ?? null),
 
         allowOrigin: (origin: string) => Effect.sync(() => Auth.allowOrigin(sql, origin)),
 
@@ -256,10 +262,17 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
           Effect.sync(() => Auth.updateProfile(sql, userId, { name, email })),
 
         devices: (userId: string, currentId: string) =>
-          Effect.sync((): ReadonlyArray<Device> => Auth.devices(sql, userId, currentId)),
+          Effect.sync((): ReadonlyArray<Device> => [
+            ...Auth.devices(sql, userId, currentId),
+            ...OutsideAgents.list(sql, userId),
+          ]),
 
         revokeDevice: (userId: string, id: string) =>
-          Effect.sync(() => Auth.revokeDevice(sql, userId, id)),
+          Effect.sync(() => {
+            OutsideAgents.remove(sql, userId, id);
+
+            return Auth.revokeDevice(sql, userId, id);
+          }),
 
         /** A new device token for a signed-in person (a CLI or app they connect by hand). */
         mintDevice: (userId: string, name: string) =>
@@ -269,6 +282,33 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
 
         deletePasskey: (userId: string, id: string) =>
           Effect.sync(() => Auth.deletePasskey(sql, userId, id)),
+
+        /* ---------- outside agents (lib/OutsideAgents.ts) ---------- */
+
+        registerAgent: (body: string) =>
+          Effect.flatMap(secret, (key) => promise(() => OutsideAgents.register(key, body))),
+
+        /** What an agent asks for in its authorize request. */
+        agentAsks: (query: string, resource: string) =>
+          Effect.flatMap(secret, (key) => promise(() => OutsideAgents.asked(key, query, resource))),
+
+        /** The code for an agent that this person said yes to. The Api checked the projects. */
+        approveAgent: (
+          userId: string,
+          ask: OutsideAgents.Asked,
+          projectIds: ReadonlyArray<ProjectId>,
+        ) => promise(() => OutsideAgents.approve(sql, userId, ask, projectIds)),
+
+        agentToken: (body: string, resource: string) =>
+          promise(() => OutsideAgents.token(sql, body, resource)),
+
+        revokeAgentToken: (body: string) => promise(() => OutsideAgents.revoke(sql, body)),
+
+        outsideAgent: (tokenHash: string) =>
+          Effect.sync(() => OutsideAgents.resolve(sql, tokenHash)),
+
+        setAgentProjects: (userId: string, id: string, projectIds: ReadonlyArray<ProjectId>) =>
+          Effect.sync(() => OutsideAgents.setProjects(sql, userId, id, projectIds)),
 
         /* ---------- sign-in settings (admin) ---------- */
 
