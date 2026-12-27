@@ -25,7 +25,10 @@ Only an extension has screens: `.farstep/screens/*.html`. `extensions/media` in 
 - **The card names all that runs**: each agent and if it runs commands, each action with its events, and the
   hosts that they can reach. Code has no network. The commands of an agent have the network of the
   project's environment.
-- **A screen reads only what the card says.** The Api checks each file, not the app and not the screen.
+- **A screen reads only what the card says.** The Api checks each file, not the app and not the screen. The card
+  has the patterns in words, and for an update what a screen gets that it did not have.
+- **A stranger wrote the text of the card and the patterns.** A screen file with characters that do not show is
+  refused, and a pattern is matched in one pass over the path (`lib/Globs.ts`), never as a regular expression.
 - **It only gets stricter.** An extension can hold a merge and never lets one through. Its proof counts beside
   the Verifier's, as that of an agent in a file does.
 - **A private repository** must be in the project. A token of the environment can reach more than the
@@ -59,7 +62,7 @@ packages: [three@0.188.0]
   two screens open one type, the extension that was installed first shows it.
 - `files` are patterns of project files that it may read at any time. They never cover `attachments/`, which has
   the files that people sent in chats, or a folder that starts with a dot. A file that the person opens with it
-  needs only `opens`.
+  needs only `opens`. A pattern can have 200 characters and 10 stars.
 - `packages` are npm packages at exact versions, from `cdn.jsdelivr.net`. npm never changes a version, so this
   code stays what the owner said yes to. The policy of the frame lets it load nothing else.
 - Its code calls `farstep.files.opened()`, `farstep.files.list()` and `farstep.files.read(path)`. It has no
@@ -72,6 +75,10 @@ app adds the id, so a screen cannot ask as another one.
 The frame is that of an artifact with fewer rights (`screenDocument` and `SCREEN_SANDBOX` in the contract's
 `ArtifactPage.ts`): an origin of its own, no windows, dialogs or downloads. In the Mac app, a file goes from the
 app to its page over `farstep-app://host/bytes/<n>`, once. `farstep-mac --try-page` checks that on a real Mac.
+
+WebKit (Safari and the Mac app) is stricter than Chromium in such a frame. It hides the text of an error from the
+app, so a screen catches its errors and shows them itself. A page cannot look into a frame that it makes, only
+send it messages. The web views of the Mac app have no video calls: `NO_CALLS` in `web_view.rs`.
 
 ## Limits
 
