@@ -182,10 +182,12 @@ export const AccountPage = Html.component({
       const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
       const address = AsyncResult.getOrElse(h.queries.me, () => null)?.agentAddress;
       const passkeys: ReadonlyArray<Passkey> = AsyncResult.getOrElse(h.queries.passkeys, () => []);
+
       const devices: ReadonlyArray<Device> = AsyncResult.getOrElse(
         h.queries.devices,
         () => [],
       ).filter(({ agent }) => agent === undefined);
+
       const name = model.name ?? me?.name ?? "";
       const email = model.email ?? me?.email ?? "";
       const placeholderEmail = (me?.email ?? "").endsWith("@users.farstep.invalid");

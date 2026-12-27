@@ -5,11 +5,11 @@ use rune::TextEdit;
 
 use crate::app::{Data, State, Update, navigate, run_job};
 use crate::generated::contract::{
-    DeleteCredential, DeleteCredentialPayload, DeletePasskey, DeletePasskeyPayload, GetMe, GetTeamSpend, Invite, InviteMember,
-    InviteMemberPayload, ListDevices, ListMembers, ListPasskeys, ListTeamCredentials, NewDeviceToken,
+    DeleteCredential, DeleteCredentialPayload, DeletePasskey, DeletePasskeyPayload, GetMe, GetTeamSpend, Invite,
+    InviteMember, InviteMemberPayload, ListDevices, ListMembers, ListPasskeys, ListTeamCredentials, NewDeviceToken,
     NewDeviceTokenPayload, NewInviteLink, NewInviteLinkPayload, Num, Provider, RemoveMember, RevokeDevice,
-    RevokeDevicePayload, Role, SetAgentProjects, SetAgentProjectsPayload, SetMemberRole, SetMemberRolePayload, SetTeamLimit, SetTeamLimitPayload, UpdateMe,
-    UpdateMePayload,
+    RevokeDevicePayload, Role, SetAgentProjects, SetAgentProjectsPayload, SetMemberRole, SetMemberRolePayload,
+    SetTeamLimit, SetTeamLimitPayload, UpdateMe, UpdateMePayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};

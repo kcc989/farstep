@@ -129,10 +129,11 @@ describe("OutsideAgents", () => {
 
   it("sends a code only to an address that the agent registered and that runs no code", async () => {
     const id = await register();
+
     const at = (change: Record<string, string>) =>
       query(id, change).then((text) => OutsideAgents.asked(SECRET, text, RESOURCE));
 
-    // An app on this computer takes a new port each time.
+    // An app on this device takes a new port each time.
     expect(await at({ redirect_uri: "http://localhost:9/callback" })).toMatchObject({ ok: true });
 
     for (const change of [

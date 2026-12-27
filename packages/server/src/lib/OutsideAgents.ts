@@ -84,7 +84,7 @@ const UNSAFE = new Set([
 
 const isLoopback = (url: URL) => url.protocol === "http:" && LOOPBACK.has(url.hostname);
 
-/** An address that a code may go to: https, this computer, or the own scheme of an app. */
+/** An address that a code may go to: https, this device, or the own scheme of an app. */
 export const isRedirect = (address: string) => {
   if (address.length > MAX_REDIRECT_LENGTH || !URL.canParse(address)) return false;
 
@@ -95,7 +95,7 @@ export const isRedirect = (address: string) => {
   return url.protocol === "http:" ? isLoopback(url) : !UNSAFE.has(url.protocol);
 };
 
-/** The same address. An app on this computer takes a free port each time (RFC 8252, 7.3). */
+/** The same address. An app on this device takes a free port each time (RFC 8252, 7.3). */
 const sameRedirect = (known: string, asked: string) => {
   if (known === asked) return true;
 
@@ -234,7 +234,7 @@ export const asked = async (
 const isResource = (named: string | null, resource: string) =>
   named === null || named.replace(/\/$/, "") === resource;
 
-/** Where the person sees that the agent gets the code: null for an app on this computer. */
+/** Where the person sees that the agent gets the code: null for an app on this device. */
 export const hostOf = (redirect: string) => {
   const url = new URL(redirect);
 

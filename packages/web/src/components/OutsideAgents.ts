@@ -164,7 +164,7 @@ export const OutsideAgentsSection = Html.component({
             model.open === id
               ? h.div
                   .key(`${id}-projects`)
-                  .class("st-form")
+                  .class("st-form outside-projects")
                   .children(
                     projectSwitches(h, projects, model.picked, (project) =>
                       Message.Flipped({ id: project }),

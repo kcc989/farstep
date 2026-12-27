@@ -33,7 +33,7 @@ export type ConsentBody = typeof ConsentBody.Type;
 export const ConsentAnswer = Schema.Struct({
   /** The name that the agent gives itself. Nobody checked it. */
   name: Schema.String,
-  /** Where the browser goes back to: a host, or null for an app on this computer. */
+  /** Where the browser goes back to: a host, or null for an app on this device. */
   host: Schema.NullOr(Schema.String),
   /** After an answer: the address that takes the browser back to the agent. */
   next: Schema.NullOr(Schema.String),

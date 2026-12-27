@@ -5,12 +5,13 @@ use rune::{El, col, row};
 
 use super::controls;
 use super::flat::{
-    avatar, bad, buttons, copy_row, danger, field, input, item, line, more, note, page, press_if, primary, rows, section,
-    share, soft_button,
+    avatar, bad, buttons, copy_row, danger, field, input, item, line, more, note, page, press_if, primary, rows,
+    section, share, soft_button,
 };
 use super::parts::{icon, label, mark, quiet_button};
 use crate::account::{
-    Form, disconnect_agent, make_token, no_email, remove_passkey, revoke_device, save_agent_projects, save_profile, toggle,
+    Form, disconnect_agent, make_token, no_email, remove_passkey, revoke_device, save_agent_projects, save_profile,
+    toggle,
 };
 use crate::app::{State, ago, save_access, save_token};
 use crate::config::{self, Deployment};
@@ -244,7 +245,15 @@ fn devices(s: &State, p: &Palette) -> El {
             .child(copy_row(s, p, "device-token", token))
             .child(note(p, "Shown once. Paste it where the app or CLI asks for a token."))
     });
-    let list = rows(p, s.data.devices.iter().filter(|device| device.agent.is_none()).map(|device| device_row(s, p, device)).chain([add]));
+    let list = rows(
+        p,
+        s.data
+            .devices
+            .iter()
+            .filter(|device| device.agent.is_none())
+            .map(|device| device_row(s, p, device))
+            .chain([add]),
+    );
     section(p, "Signed in on", None, [Some(list), form, made].into_iter().flatten())
 }
 
@@ -281,16 +290,17 @@ fn agent_row(s: &State, p: &Palette, device: &Device, projects: &[&Project]) -> 
         let switches = projects.iter().map(|project| {
             let on = s.account.picked.contains(&project.id);
             let id = project.id.clone();
-            let control = controls::switch(p, on).key(format!("agent-project-{id}")).label(project.name.clone()).on_press(
-                move |s: &mut State| {
+            let control = controls::switch(p, on)
+                .key(format!("agent-project-{id}"))
+                .label(project.name.clone())
+                .on_press(move |s: &mut State| {
                     let picked = &mut s.account.picked;
                     if picked.contains(&id) {
                         picked.retain(|other| *other != id);
                     } else {
                         picked.push(id.clone());
                     }
-                },
-            );
+                });
             line(p, None, &project.name, "", [control])
         });
         let ready = !s.account.busy && !s.account.picked.is_empty();

@@ -4970,6 +4970,15 @@ input.search-input:focus {
   overflow-y: auto;
 }
 
+/* In the settings: below the name of its agent, and apart from the next one. */
+.st-form.outside-projects {
+  padding: 0 0 16px 54px;
+}
+
+.outside-projects + .st-row {
+  border-top: 1px solid var(--line);
+}
+
 /* ---------- People and account ---------- */
 
 .notice-card {

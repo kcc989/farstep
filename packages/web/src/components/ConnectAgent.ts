@@ -109,7 +109,7 @@ export const ConnectAgentPage = Html.component({
         h.p
           .class("signin-notice")
           .children(
-            `${asks.host === null ? "The access goes to an app on this computer." : `The access goes to ${asks.host}.`} Connect only if you started this yourself. The agent chose the name that you see.`,
+            `${asks.host === null ? "The access goes to an app on this device." : `The access goes to ${asks.host}.`} Connect only if you started this yourself. The agent chose the name that you see.`,
           ),
         error === null ? null : h.p.class("bad").attr("role", "alert").children(error),
         h.button

@@ -669,6 +669,13 @@ const bearer = (request: HttpServerRequest.HttpServerRequest) =>
 /** How long the end of a deploy waits for a new preview to answer. */
 const PREVIEW_WAIT_MS = 90_000;
 
+/** An answer of the OAuth server. No cache may keep a token. */
+const oauthAnswer = (body: Readonly<Record<string, Schema.Json>>, status = 200) =>
+  HttpServerResponse.json(body, { status, headers: { "cache-control": "no-store" } });
+
+const oauthRefusal = ({ error, why }: OutsideAgents.Refusal) =>
+  oauthAnswer({ error, error_description: why }, 400);
+
 const withCors = (response: HttpServerResponse.HttpServerResponse) =>
   HttpServerResponse.setHeaders(response, CORS);
 
@@ -8224,12 +8231,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /* ---------- outside agents (docs/outside-agents.md) ---------- */
 
     const webOf = (issuer: string) => people().webAddress(webAddress(), issuer);
-
-    const oauthAnswer = (body: object, status = 200) =>
-      HttpServerResponse.json(body, { status, headers: { "cache-control": "no-store" } });
-
-    const oauthRefusal = ({ error, why }: OutsideAgents.Refusal) =>
-      oauthAnswer({ error, error_description: why }, 400);
 
     /** What an outside agent may reach now: the owner's choice, while it is open to its person. */
     const reachOf =

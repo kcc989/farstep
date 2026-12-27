@@ -93,6 +93,7 @@ export default defineConfig({
             "connect/cloudflare",
             "connect/linear",
             "connect/mcp",
+            "connect/outside-agents",
           ],
         },
         {

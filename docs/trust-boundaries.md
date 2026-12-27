@@ -12,7 +12,7 @@ flowchart LR
   subgraph Edge["Cloudflare Workers runtime (trusted)"]
     W["Web Worker<br/>reads: nothing"]
     A["Api Worker<br/>reads: data key"]
-    U["Users DO<br/>reads: device token hashes, OAuth client secrets, data key"]
+    U["Users DO<br/>reads: hashes of device and outside agent tokens, OAuth client secrets, data key"]
     O["Owner DO<br/>reads: MCP tokens and refresh tokens, data key"]
     P["Project DO<br/>reads: network secrets (encrypted at rest), data key"]
     T["Thread DO<br/>reads: the model credential of its turn, never a ChatGPT refresh token; MCP token on call (Mode A)"]
@@ -145,6 +145,9 @@ flowchart LR
 23. A guard refuses a request that it cannot read as the host will read it: an address with codes
     in place of letters, a packed body, or settings with a key given twice.
 24. A stored secret goes only to the host that it was written for. Another host needs the value again.
+25. An agent outside Farstep has tokens of its own kind, which open only `/mcp`. It reaches the projects that
+    a person picked, never as an admin, and none of its words count as the owner's yes
+    ([outside-agents.md](outside-agents.md)).
 
 ## Canary
 
@@ -169,7 +172,8 @@ An outer gate in front of the app's own sign-in (see [people.md](people.md)), on
 - **`<name>` public callbacks**: hostname rules (they win over Worker rules)
   that bypass Access for `/mcp/callback`, `/mcp/client.json`, `/mcp/events/*`, `/github/*` and `/linear/*` (redirects and webhooks), `/hooks/*` (error
   reports; the key in the path is the check, and an agent gets the text as data), `/feedback/*` (its key is public: all it can do is add an item
-  that a model with no tools reads, [feedback.md](feedback.md)) and the MCP Apps
+  that a model with no tools reads, [feedback.md](feedback.md)), `/mcp`, `/oauth/*` but for the consent route and `/.well-known/*`
+  (the OAuth and MCP server for [outside agents](outside-agents.md)) and the MCP Apps
   sandbox page on the Api host. Each checks its own secret or serves static HTML.
 
 The browser reaches the Api through the web Worker at `/api` (a service

@@ -1346,13 +1346,17 @@ fn origin_of<'a>(relayed: Option<&str>, text: &'a str) -> Option<Origin<'a>> {
     Some(Origin { thread: Some((&text[start..start + "thr_".len() + number.len()], title)), outside: None, text: task })
 }
 
-/// The thread whose agent started this one, with the title that it has now (`starterOf`).
-fn starter_of(s: &State) -> Option<(&str, &str)> {
-    let (id, title) = s.data.entries.iter().find_map(|entry| match entry {
-        Entry::User { text, relayed, .. } => Some(origin_of(relayed.as_deref(), text).and_then(|origin| origin.thread)),
+/// Who started this thread (`starterOf`): the id of the thread whose agent did, with the title that
+/// it has now, or no id and the name of an outside agent.
+fn starter_of(s: &State) -> Option<(Option<&str>, &str)> {
+    let origin = s.data.entries.iter().find_map(|entry| match entry {
+        Entry::User { text, relayed, .. } => Some(origin_of(relayed.as_deref(), text)),
         _ => None,
     })??;
-    Some((id, title_now(s, id).unwrap_or(title)))
+    match origin.thread {
+        Some((id, title)) => Some((Some(id), title_now(s, id).unwrap_or(title))),
+        None => origin.outside.map(|name| (None, name)),
+    }
 }
 
 fn title_now<'a>(s: &'a State, id: &str) -> Option<&'a str> {
@@ -1451,7 +1455,8 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
     let facts = col()
         .child(el().mb(6.0).child(label("Thread", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c())))
         .child(match starter_of(s).filter(|_| own) {
-            Some((id, title)) => link(
+            Some((None, name)) => fact("Started by", name.to_owned()),
+            Some((Some(id), title)) => link(
                 fact("Started by", title.to_owned()),
                 Route::Thread(s.route.project_id().unwrap_or_default().to_owned(), id.to_owned()),
             )
