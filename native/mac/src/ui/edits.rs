@@ -1,7 +1,7 @@
 //! What agents changed in how agents work (`AgentEdits.ts`): the card in a chat, and the list on
 //! Plugins. Each one shows why, the changed lines, and the way back.
 
-use rune::{El, ScrollSpec, col, el, row};
+use rune::{El, ScrollSpec, col, row};
 
 use super::parts::{button, elevate, label, quiet_button};
 use crate::app::{GENERAL_SCOPE, State, ago};
@@ -65,13 +65,24 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
     let meta = sans(tokens::TYPE_META, 18.75, 400.0);
     let Some(edit) = edits::find(s, at) else { return label(text, meta, p.ink3.c()).wrap() };
     let waits = edit.state == AgentEditState::Proposed;
+    // The title says it for one that took effect.
     let state = match edit.state {
-        AgentEditState::Proposed => "Waits for you",
-        AgentEditState::Applied => "Changed",
-        AgentEditState::Dismissed => "Dismissed",
-        AgentEditState::Undone => "Undone",
+        AgentEditState::Proposed => Some("Waits for you"),
+        AgentEditState::Applied => None,
+        AgentEditState::Dismissed => Some("Dismissed"),
+        AgentEditState::Undone => Some("Undone"),
     };
-    let everywhere = if at.project_id == GENERAL_SCOPE { " · All projects" } else { "" };
+    let when = match ago(edit.at.0, s.now) {
+        now if now == "now" => now,
+        time => format!("{time} ago"),
+    };
+    let everywhere = if at.project_id == GENERAL_SCOPE { "All projects · " } else { "" };
+    let dot = if state.is_some() { " · " } else { "" };
+    let from = format!("{dot}{everywhere}{}, {when}", edit.thread_title);
+    let sub = row()
+        .w_full()
+        .children(state.map(|state| label(state, meta, if waits { p.signal.c() } else { p.ink3.c() })))
+        .child(label(from, meta, p.ink3.c()).truncate().min_w(0.0));
     let head = row()
         .w_full()
         .gap(12.0)
@@ -81,8 +92,8 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
                 .grow(1.0)
                 .flex_basis(0.0)
                 .min_w(0.0)
-                .child(label(&edit.title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                .child(label(format!("{state}{everywhere}"), meta, if waits { p.signal.c() } else { p.ink3.c() })),
+                .child(label(&edit.title, sans(14.0, 21.0, 500.0), p.ink.c()).wrap())
+                .child(sub),
         )
         .children(actions(p, edit, at));
     let open = s.edits.open.contains(&edit.id);
@@ -90,12 +101,6 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
     let more = label(if open { "Hide changes" } else { "Show changes" }, meta, p.ink2.c())
         .key(format!("edit-more-{id}"))
         .on_press(move |s: &mut State| edits::toggle_lines(s, &id));
-    let when = match ago(edit.at.0, s.now) {
-        now if now == "now" => now,
-        time => format!("{time} ago"),
-    };
-    let from = label(format!("{}, {when}", edit.thread_title), meta, p.ink3.c()).truncate().min_w(0.0);
-    let foot = row().w_full().gap(12.0).child(more).child(el().grow(1.0)).child(from);
     let failed = s.edits.failed.as_ref().filter(|(id, _)| *id == edit.id);
     let card = col()
         .key(format!("edit-{}", edit.id))
@@ -109,7 +114,7 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
         .child(label(&edit.reason, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap())
         .children(edit.asks.as_ref().filter(|_| waits).map(|asks| label(asks, meta, p.ink3.c()).wrap()))
         .children(failed.map(|(_, reason)| label(reason, meta, p.danger.c()).wrap()))
-        .child(foot)
+        .child(row().w_full().child(more))
         .children(open.then(|| lines(p, &edit.id, &edit.patch)));
     elevate(card, p.group)
 }
