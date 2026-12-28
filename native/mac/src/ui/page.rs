@@ -27,11 +27,14 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
     let in_thread = matches!(s.route, Route::Thread(..));
     // A page from the list, or beside a thread, has no tab that says its name.
     let named = !on || in_thread;
-    let hint = if in_thread || in_chat { "Close" } else { "All pages" };
-    let back = (named && full.is_none())
-        .then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
+    // Beside a chat it closes, as the diff and the browser do. The one way back is in the bar over it.
+    let closes = in_thread || in_chat;
+    let back = (named && !closes)
+        .then(|| icon_button(p, &icons::BACK).help("All pages").key("page-back").on_press(page::close));
+    let close = (closes && full.is_none())
+        .then(|| icon_button(p, &icons::CLOSE).help("Close").key("page-close").on_press(page::close));
     // The bar of the project's side panel has this button for all its tabs.
-    let fill = (in_thread || in_chat).then(|| {
+    let fill = closes.then(|| {
         let (glyph, hint) =
             if full.is_some() { (&icons::SHRINK, "Show the chat again") } else { (&icons::EXPAND, "Full screen") };
         icon_button(p, glyph).help(hint).key("page-full").on_press(page::toggle_full)
@@ -43,7 +46,13 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
     let head = row()
         .w_full()
         .h(if full.is_some() { tokens::BAR_HEIGHT } else { 40.0 })
-        .pl(full.unwrap_or(if named { 4.0 } else { 12.0 }))
+        .pl(full.unwrap_or(if back.is_some() {
+            4.0
+        } else if closes {
+            16.0
+        } else {
+            12.0
+        }))
         .pr(10.0)
         .gap(8.0)
         .items_center()
@@ -60,7 +69,8 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
                     page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
                 })
         }))
-        .children(fill);
+        .children(fill)
+        .children(close);
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the page"),
         Some((_, Some(None))) => wait("This page could not be loaded."),

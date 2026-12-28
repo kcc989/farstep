@@ -275,7 +275,7 @@ fn beside(page: &State, s: &State, p: &Palette, width: f32, lead: f32, room: boo
     let bar = if panel.is_some() { THREAD_BAR } else { tokens::BAR_HEIGHT };
     let close = icon_button(p, &icons::BACK)
         .size(30.0, 30.0)
-        .help("Back to the list")
+        .help("All threads")
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(8.0), Some(((bar - 1.0 - 30.0) / 2.0).round()), None, None);
