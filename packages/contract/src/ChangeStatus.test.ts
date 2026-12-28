@@ -91,6 +91,26 @@ it("says ready to merge only when the checks passed and no serious problem is op
   expect(says(stored, checks("none"), [], 2)).toBe("Ready for review");
 });
 
+/** A commit whose test stands like this while its preview deploys. */
+const during = (test: string) => [
+  Schema.decodeUnknownSync(CheckSummary)({
+    repository: "notes",
+    sha: "abc",
+    state: "pending",
+    checks: [
+      { name: "test", state: test, seconds: null },
+      { name: "ship", state: "pending", seconds: null, preview: true },
+    ],
+    pipelineId: null,
+    updatedAt: 1,
+  }),
+];
+
+it("does not wait for the preview of a change, but for its tests", () => {
+  expect(says(threadWith(null), during("success"), [], 2)).toBe("Ready for review");
+  expect(says(threadWith(null), during("pending"), [], 2)).toBe("Checks running");
+});
+
 it("says over the message box that a change merges, whatever its checks and reviews say", () => {
   const thread = threadWith(null);
 

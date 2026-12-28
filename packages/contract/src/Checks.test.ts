@@ -19,4 +19,14 @@ it("says what failed before what runs, and does not count a skipped check as pas
   });
 
   expect(says("neutral")).toEqual({ state: "neutral", label: "1 skipped" });
+
+  // The deploy of a preview is no check that somebody waits for.
+  const ship = { state: "pending", preview: true } as const;
+
+  expect(checksResult([{ state: "success" }, ship])).toEqual({
+    state: "success",
+    label: "1 passed",
+  });
+
+  expect(checksResult([ship])).toEqual({ state: "pending", label: "Deploying preview" });
 });

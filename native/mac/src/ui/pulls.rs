@@ -129,12 +129,16 @@ fn card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
     let checks: Vec<CheckLine> = match change.url {
         Some(_) => {
             let found = s.data.checks.iter().filter(|check| own(&check.repository));
-            found.map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0))).collect()
+            found.map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0), false)).collect()
         }
         None => {
             let found = changes::checks_of(&s.data.change_checks, change);
             let found = found.into_iter().flat_map(|found| &found.checks);
-            found.map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0))).collect()
+            found
+                .map(|check| {
+                    (check.name.as_str(), check.state, check.seconds.map(|n| n.0), check.preview == Some(true))
+                })
+                .collect()
         }
     };
     let actions = if alone { Actions::Both } else { Actions::Review(&change.repository) };
@@ -165,8 +169,9 @@ fn earlier_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     elevate(card, p.e1)
 }
 
-fn check_note(state: CheckState, seconds: Option<f64>) -> String {
+fn check_note(state: CheckState, seconds: Option<f64>, preview: bool) -> String {
     match state {
+        _ if changes::is_deploying(state, preview) => "Deploying preview".into(),
         CheckState::Pending => "Running".into(),
         CheckState::Failure => "Failed".into(),
         CheckState::Neutral => "Skipped".into(),
@@ -178,18 +183,18 @@ fn check_note(state: CheckState, seconds: Option<f64>) -> String {
     }
 }
 
-/// One check of a change: its name, how it stands and the seconds that it ran.
-type CheckLine<'a> = (&'a str, CheckState, Option<f64>);
+/// One check of a change: its name, how it stands, the seconds that it ran, and if it deploys the preview.
+type CheckLine<'a> = (&'a str, CheckState, Option<f64>, bool);
 
 /// `.pr-checks`: the checks by name, and how each one stands.
 fn check_rows<'a>(p: &Palette, checks: impl Iterator<Item = &'a CheckLine<'a>>) -> El {
-    col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds)| {
+    col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds, preview)| {
         row()
             .gap(8.0)
             .items_center()
             .child(check_glyph(p, *state, &icons::CLOSE_W2))
             .child(label(*name, sans(13.0, 19.5, 400.0), p.ink.c()).grow(1.0).truncate())
-            .child(label(check_note(*state, *seconds), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+            .child(label(check_note(*state, *seconds, *preview), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
     }))
 }
 
@@ -208,7 +213,7 @@ fn check_list(s: &State, p: &Palette, change: &ThreadChange, checks: &[CheckLine
     if checks.is_empty() {
         return None;
     }
-    let states: Vec<CheckState> = checks.iter().map(|(_, state, _)| *state).collect();
+    let states: Vec<_> = checks.iter().map(|(_, state, _, preview)| (*state, *preview)).collect();
     let (state, says) = changes::checks_result(&states);
     let failed = |check: &&CheckLine| check.1 == CheckState::Failure;
     let others = checks.iter().any(|check| !failed(&check));

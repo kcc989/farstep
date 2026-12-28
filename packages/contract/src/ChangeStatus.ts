@@ -1,8 +1,8 @@
-import type { CheckSummary, CommitRef } from "./Checks.ts";
+import { type CheckSummary, type CommitRef, onlyPreviewLeft } from "./Checks.ts";
 import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
 import type { InboxChange } from "./Inbox.ts";
 import type { QueuedMerge } from "./Merge.ts";
-import { changesOf, type ThreadSummary } from "./Thread.ts";
+import { changesOf, type ThreadChange, type ThreadSummary } from "./Thread.ts";
 
 /** The reviews of a thread's open changes. */
 const reviewsOf = (thread: ThreadSummary, reviews: ReadonlyArray<Review>) => {
@@ -15,6 +15,23 @@ const reviewsOf = (thread: ThreadSummary, reviews: ReadonlyArray<Review>) => {
   );
 };
 
+/** How the checks of a change stand. "deploying": only its preview is left, which tests nothing. */
+const stateOf = (change: ThreadChange, checks: ReadonlyArray<CheckSummary>) => {
+  if (change.checks !== undefined && change.checks.sha === change.head) return change.checks.state;
+
+  const found = checks.find(
+    (item) => item.repository === change.repository && item.sha === change.head,
+  );
+
+  return found !== undefined && onlyPreviewLeft(found) ? "deploying" : found?.state;
+};
+
+/** The preview of an open change still deploys, and no check of it runs. */
+export const isPreviewDeploying = (thread: ThreadSummary, checks: ReadonlyArray<CheckSummary>) =>
+  changesOf(thread).some(
+    (change) => change.state === "open" && stateOf(change, checks) === "deploying",
+  );
+
 /** A review of an open change runs: a merge is best left until it ends. */
 export const isInReview = (thread: ThreadSummary, reviews: ReadonlyArray<Review>, now: number) =>
   reviewsOf(thread, reviews).some((review) => isRunning(review, now));
@@ -23,6 +40,7 @@ export const isInReview = (thread: ThreadSummary, reviews: ReadonlyArray<Review>
  * What the Threads panel and the inbox say after a thread's open change. The Mac app has the same rules
  * (`status_of` in native/mac/src/changes.rs). "Ready to merge" is a promise: it needs checks that
  * passed. The checks of a pull request come with the change itself, as last read from its Git host.
+ * While only the preview of a change deploys, the change is the person's to look at.
  */
 export const changeStatus = (
   thread: ThreadSummary,
@@ -32,12 +50,7 @@ export const changeStatus = (
 ): { readonly text: string; readonly tone: "danger" | "signal" | null } | null => {
   const open = changesOf(thread).filter((change) => change.state === "open");
 
-  const states = open.map(
-    (change) =>
-      (change.checks?.sha === change.head ? change.checks?.state : undefined) ??
-      checks.find((item) => item.repository === change.repository && item.sha === change.head)
-        ?.state,
-  );
+  const states = open.map((change) => stateOf(change, checks));
 
   if (states.includes("failure")) return { text: "Checks failed", tone: "danger" };
 

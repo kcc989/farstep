@@ -1,5 +1,5 @@
 import type { AgentEdit } from "@farstep/contract/AgentEdit";
-import { openChangeOf } from "@farstep/contract/ChangeStatus";
+import { isPreviewDeploying, openChangeOf } from "@farstep/contract/ChangeStatus";
 import type { CheckSummary } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
 import type { InboxChange, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
@@ -110,7 +110,12 @@ const isChecked = (thread: ThreadSummary, change: InboxChange | null, now: numbe
   now - thread.updatedAt >= CHECK_MS;
 
 /** What the person decides about a finished change: `held` is why the merge rule left it to them. */
-const changeAsks = ({ count, ready, status }: InboxChange, base: string, held: string | null) => {
+const changeAsks = (
+  { count, ready, status }: InboxChange,
+  base: string,
+  held: string | null,
+  deploying: boolean,
+) => {
   const them = count === 1 ? "this change" : `these ${count} changes`;
   const because = held === null ? "" : ` ${held}`;
 
@@ -118,7 +123,9 @@ const changeAsks = ({ count, ready, status }: InboxChange, base: string, held: s
     return `Merge ${them} into ${base}? ${
       status === "Ready to merge"
         ? "The checks passed."
-        : "No checks confirm that it works, so look first."
+        : deploying
+          ? "Its preview still deploys. If you say yes now, it merges after that."
+          : "No checks confirm that it works, so look first."
     }${because}`;
 
   switch (status) {
@@ -133,7 +140,12 @@ const changeAsks = ({ count, ready, status }: InboxChange, base: string, held: s
   }
 };
 
-const changeWords = (thread: ThreadSummary, change: InboxChange, held: string | null) => {
+const changeWords = (
+  thread: ThreadSummary,
+  change: InboxChange,
+  held: string | null,
+  deploying: boolean,
+) => {
   const bases = new Set(
     changesOf(thread).flatMap(({ base, state }) => (state === "open" ? [base] : [])),
   );
@@ -142,7 +154,7 @@ const changeWords = (thread: ThreadSummary, change: InboxChange, held: string | 
   const base = bases.size > 1 ? "their branches" : only;
 
   return {
-    asks: changeAsks(change, base, held),
+    asks: changeAsks(change, base, held, deploying),
     opens: "See the changes",
     merges: change.count === 1 ? `Merge into ${base}` : `Merge ${change.count} changes`,
   };
@@ -257,7 +269,17 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
     };
 
     return [
-      change === null ? item : { ...item, ...changeWords(thread, change, held?.reason ?? null) },
+      change === null
+        ? item
+        : {
+            ...item,
+            ...changeWords(
+              thread,
+              change,
+              held?.reason ?? null,
+              isPreviewDeploying(thread, source.checks),
+            ),
+          },
     ];
   }),
   ...source.edits

@@ -1,7 +1,7 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import { chipStatus, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
-import { type CheckSummary, checksResult } from "@farstep/contract/Checks";
+import { type Check, type CheckSummary, checksResult, isDeploying } from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
   briefOf,
@@ -2581,6 +2581,8 @@ const prStatus: Record<ThreadSummary["state"], string> = {
 const changeWord = (summary: ThreadSummary, change: ThreadChange) =>
   ({ merged: "Merged", closed: "Closed", open: prStatus[summary.state] })[change.state];
 
+type ShownCheck = PullRequestCheck & Pick<Check, "preview">;
+
 const checkGlyph: Record<PullRequestCheck["state"], IconName> = {
   success: "check",
   failure: "close",
@@ -2588,7 +2590,9 @@ const checkGlyph: Record<PullRequestCheck["state"], IconName> = {
   neutral: "arrowRight",
 };
 
-const checkNote = (check: PullRequestCheck) => {
+const checkNote = (check: ShownCheck) => {
+  if (isDeploying(check)) return "Deploying preview";
+
   if (check.state === "pending") return "Running";
 
   if (check.state === "failure") return "Failed";
@@ -2600,7 +2604,7 @@ const checkNote = (check: PullRequestCheck) => {
   return check.seconds < 60 ? `${check.seconds}s` : `${Math.round(check.seconds / 60)}m`;
 };
 
-const checkRows = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
+const checkRows = (h: H, checks: ReadonlyArray<ShownCheck>) =>
   checks.length === 0
     ? null
     : h.ul.class("pr-checks").children(
@@ -2618,7 +2622,7 @@ const checkRows = (h: H, checks: ReadonlyArray<PullRequestCheck>) =>
       );
 
 /** The checks of a change in one line that opens. Those that failed are always on show. */
-const checkList = (h: H, key: string, checks: ReadonlyArray<PullRequestCheck>) => {
+const checkList = (h: H, key: string, checks: ReadonlyArray<ShownCheck>) => {
   if (checks.length === 0) return null;
 
   const { state, label } = checksResult(checks);
@@ -2907,7 +2911,7 @@ const changeCard = (
   h: H,
   summary: ThreadSummary,
   change: ThreadChange,
-  checks: ReadonlyArray<PullRequestCheck>,
+  checks: ReadonlyArray<ShownCheck>,
   records: ReadonlyArray<MergeRecord>,
   reviewing: boolean,
   at: CardPlace,
@@ -3020,7 +3024,7 @@ const changeCard = (
 const changeCards = (
   h: H,
   summary: ThreadSummary,
-  checks: ReadonlyArray<PullRequestCheck>,
+  checks: ReadonlyArray<ShownCheck>,
   records: ReadonlyArray<MergeRecord>,
   reviewing: boolean,
   at: CardPlace,
@@ -3125,7 +3129,7 @@ const earlierCard = (
 const pullsPage = (
   h: H,
   summary: ThreadSummary,
-  checks: ReadonlyArray<PullRequestCheck>,
+  checks: ReadonlyArray<ShownCheck>,
   records: ReadonlyArray<MergeRecord>,
   reviews: ReadonlyArray<Review>,
   at: CardPlace,
@@ -5908,7 +5912,7 @@ export const ThreadPageNoDeps = Html.component({
           (): ReadonlyArray<CheckSummary> => [],
         );
 
-        const checks: ReadonlyArray<PullRequestCheck> = [
+        const checks: ReadonlyArray<ShownCheck> = [
           ...AsyncResult.getOrElse(h.queries.checks, () => []),
           ...storedChecks.flatMap((item) =>
             item.checks.map((check) => ({ ...check, repository: item.repository })),

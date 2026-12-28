@@ -4,8 +4,8 @@
 use std::borrow::Cow;
 
 use crate::generated::contract::{
-    ChangeRequestState, CheckState, CheckSummary, InboxChange, InboxChangeTone, MergeRecord, Merges, Num, QueuedMerge,
-    QueuedMergeState, Review, ThreadChange, ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
+    ChangeRequestState, Check, CheckState, CheckSummary, InboxChange, InboxChangeTone, MergeRecord, Merges, Num,
+    QueuedMerge, QueuedMergeState, Review, ThreadChange, ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
 };
 use crate::thread_menu::is_aside;
 
@@ -106,15 +106,36 @@ pub fn checks_of<'a>(checks: &'a [CheckSummary], change: &ThreadChange) -> Optio
     checks.iter().find(|item| item.repository == change.repository && Some(&item.sha) == change.head.as_ref())
 }
 
-/// How the checks of one change ended, and in a few words (`checksResult`).
-pub fn checks_result(states: &[CheckState]) -> (CheckState, String) {
-    let count = |state: CheckState| states.iter().filter(|item| **item == state).count();
+/// The preview of a change deploys now. A person can look at the change and merge it meanwhile
+/// (`isDeploying`).
+pub fn is_deploying(state: CheckState, preview: bool) -> bool {
+    preview && state == CheckState::Pending
+}
+
+/// Nothing of a commit's checks runs or failed but the deploy of its preview (`onlyPreviewLeft`).
+fn only_preview_left(found: &CheckSummary) -> bool {
+    let is_preview = |check: &Check| check.preview == Some(true);
+    let is_fine = |check: &Check| match check.state {
+        CheckState::Failure => false,
+        CheckState::Pending => is_preview(check),
+        _ => true,
+    };
+    found.state == Checks::Pending && found.checks.iter().any(is_preview) && found.checks.iter().all(is_fine)
+}
+
+/// How the checks of one change ended, each with whether it deploys the preview, and in a few words (`checksResult`).
+pub fn checks_result(checks: &[(CheckState, bool)]) -> (CheckState, String) {
+    let states: Vec<_> = checks.iter().filter(|(state, preview)| !is_deploying(*state, *preview)).collect();
+    if states.is_empty() && !checks.is_empty() {
+        return (CheckState::Pending, "Deploying preview".into());
+    }
+    let count = |state: CheckState| states.iter().filter(|item| item.0 == state).count();
     let (failed, runs, passed) = (count(CheckState::Failure), count(CheckState::Pending), count(CheckState::Success));
     if failed > 0 {
-        return (CheckState::Failure, format!("{failed} of {} failed", states.len()));
+        return (CheckState::Failure, format!("{failed} of {} failed", checks.len()));
     }
     if runs > 0 {
-        return (CheckState::Pending, format!("{runs} of {} running", states.len()));
+        return (CheckState::Pending, format!("{runs} of {} running", checks.len()));
     }
     match (passed, states.len() - passed) {
         (_, 0) => (CheckState::Success, format!("{passed} passed")),
@@ -171,7 +192,8 @@ pub fn in_review(thread: &ThreadSummary, reviews: &[Review], now: f64) -> bool {
 
 /// What the lists say after a thread's open change (`changeStatus`), with no tone when nobody has
 /// to do anything. "Ready to merge" is a promise: it needs checks that passed. The checks of a pull
-/// request come with the change itself, as last read from its Git host.
+/// request come with the change itself, as last read from its Git host. While only the preview of a
+/// change deploys, the change is the person's to look at.
 fn status_of(
     thread: &ThreadSummary,
     checks: &[CheckSummary],
@@ -182,7 +204,10 @@ fn status_of(
     let open: Vec<_> = changes.iter().filter(|change| is_open(change)).collect();
     let state_of = |change: &&ThreadChange| {
         let own = change.checks.as_ref().filter(|own| Some(&own.sha) == change.head.as_ref());
-        own.map(|own| own.state).or_else(|| checks_of(checks, change).map(|item| item.state))
+        own.map(|own| own.state).or_else(|| {
+            // With no state it is ready to look at, but not "Ready to merge".
+            checks_of(checks, change).filter(|found| !only_preview_left(found)).map(|found| found.state)
+        })
     };
     let states: Vec<_> = open.iter().map(state_of).collect();
     if states.contains(&Some(Checks::Failure)) {
@@ -280,12 +305,16 @@ mod tests {
     fn a_skipped_check_does_not_count_as_passed() {
         use CheckState::{Failure, Neutral, Pending, Success};
         let is = |states: &[CheckState], state, says: &str| {
-            assert!(checks_result(states) == (state, says.to_owned()), "{says}");
+            let checks: Vec<_> = states.iter().map(|state| (*state, false)).collect();
+            assert!(checks_result(&checks) == (state, says.to_owned()), "{says}");
         };
         is(&[Success, Pending, Failure], Failure, "1 of 3 failed");
         is(&[Success, Pending], Pending, "1 of 2 running");
         is(&[Neutral, Neutral, Success, Success], Success, "2 passed, 2 skipped");
         is(&[Neutral], Neutral, "1 skipped");
+        // The deploy of a preview is no check that somebody waits for.
+        assert!(checks_result(&[(Success, false), (Pending, true)]) == (Success, "1 passed".into()));
+        assert!(checks_result(&[(Pending, true)]) == (Pending, "Deploying preview".into()));
     }
 
     fn thread(more: serde_json::Value) -> ThreadSummary {
@@ -375,5 +404,26 @@ mod tests {
         };
         assert_eq!(says(pull("abc"), None, "medium"), "Ready to merge");
         assert_eq!(says(pull("old"), None, "medium"), "Ready for review");
+    }
+
+    /// The same cases as in `ChangeStatus.test.ts`.
+    #[test]
+    fn a_change_does_not_wait_for_its_preview() {
+        let says = |test: &str| {
+            let ready = thread(serde_json::json!({
+                "state": "ReadyForReview", "changes": [change("notes", serde_json::json!({}))],
+            }));
+            let checks: CheckSummary = serde_json::from_value(serde_json::json!({
+                "repository": "notes", "sha": "abc", "state": "pending", "pipelineId": null, "updatedAt": 1,
+                "checks": [
+                    { "name": "test", "state": test, "seconds": null },
+                    { "name": "ship", "state": "pending", "seconds": null, "preview": true },
+                ],
+            }))
+            .unwrap();
+            open_change(&ready, &[checks], &[], 2.0).unwrap().status
+        };
+        assert_eq!(says("success"), "Ready for review");
+        assert_eq!(says("pending"), "Checks running");
     }
 }

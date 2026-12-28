@@ -1618,6 +1618,8 @@ pub struct Check {
     pub state: CheckState,
     #[serde(default)]
     pub seconds: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
