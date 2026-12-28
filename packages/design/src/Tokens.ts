@@ -9,9 +9,10 @@
  * anywhere), code in Geist Mono. Change a value here; no other file holds a color.
  *
  * The grays hold a hint of the Forest green (hue 155, OKLCH chroma .0035; Casey, 2026-12-22).
- * Color has three jobs (Casey, 2026-12-22), and all else stays gray:
+ * Color has four jobs (Casey, 2026-12-22 and 2026-12-28), and all else stays gray:
  * `primary` is the send button and the logo; `signal` and `notice` are
- * notifications and links; a `hue` is a project's icon and the owner's messages in it.
+ * notifications and links; a `hue` is a project's icon and the owner's messages in it;
+ * `comment` is a comment on a text, a diff or a page, yellow as a marker pen.
  * The count of added lines is green, as on every code host: `diffAddInk` (Casey, 2026-12-25).
  * The bars at the top are apart from what is under them by `barLine`, clearer than `line` (Casey,
  * 2026-12-25).
@@ -49,6 +50,10 @@ export const color = {
     hueOrange: "#B3560F",
     huePink: "#B93A7E",
     danger: "#C93A27",
+    comment: "#FFF7DB",
+    commentLine: "#E8CB72",
+    commentInk: "#7A5600",
+    commentMark: "#FFE38F",
     diffAdd: "rgba(23,23,22,.045)",
     diffAddInk: "#27774A",
     diffDel: "rgba(201,58,39,.07)",
@@ -104,6 +109,10 @@ export const color = {
     hueOrange: "#F2A065",
     huePink: "#EE8FBE",
     danger: "#F0705E",
+    comment: "#332C14",
+    commentLine: "#80681F",
+    commentInk: "#EBC55C",
+    commentMark: "#5C4B17",
     diffAdd: "rgba(255,255,255,.05)",
     diffAddInk: "#5DB681",
     diffDel: "rgba(240,112,94,.10)",
@@ -245,6 +254,10 @@ const vars = (palette: Palette) =>
     `--hue-orange: ${palette.hueOrange};`,
     `--hue-pink: ${palette.huePink};`,
     `--danger: ${palette.danger};`,
+    `--comment: ${palette.comment};`,
+    `--comment-line: ${palette.commentLine};`,
+    `--comment-ink: ${palette.commentInk};`,
+    `--comment-mark: ${palette.commentMark};`,
     `--diff-add: ${palette.diffAdd};`,
     `--diff-add-ink: ${palette.diffAddInk};`,
     `--diff-del: ${palette.diffDel};`,

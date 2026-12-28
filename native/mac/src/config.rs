@@ -11,7 +11,7 @@
 //! `FARSTEP_ACCESS_CLIENT_SECRET` win over it.
 
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -196,6 +196,33 @@ pub fn read_reviews() -> BTreeMap<String, crate::review::Waiting> {
 
 pub fn write_reviews(reviews: &BTreeMap<String, crate::review::Waiting>) -> std::io::Result<()> {
     put(reviews_path(), &serde_json::to_vec_pretty(reviews).map_err(std::io::Error::other)?)
+}
+
+/// `hidden-comments.json` in the deployment's folder: the documents and changes whose comments the
+/// person hid.
+fn hidden_comments_path() -> Option<PathBuf> {
+    Some(folder()?.join("hidden-comments.json"))
+}
+
+fn read_hidden_comments() -> BTreeSet<String> {
+    let bytes = hidden_comments_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn are_comments_hidden(place: &str) -> bool {
+    read_hidden_comments().contains(place)
+}
+
+pub fn hide_comments(place: String, hidden: bool) {
+    let mut all = read_hidden_comments();
+    let is_new = if hidden { all.insert(place) } else { all.remove(&place) };
+    if !is_new {
+        return;
+    }
+    let bytes = serde_json::to_vec_pretty(&all).map_err(std::io::Error::other);
+    if let Err(e) = bytes.and_then(|bytes| put(hidden_comments_path(), &bytes)) {
+        eprintln!("Farstep: could not keep which comments are hidden: {e}");
+    }
 }
 
 /// `browser-comments.json` in the deployment's folder: the comments on pages that wait, by thread.

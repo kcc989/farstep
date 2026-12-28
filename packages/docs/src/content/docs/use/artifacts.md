@@ -56,7 +56,7 @@ A document opens beside the chat, as a page does, with its own link and its earl
 
 **Change the text yourself.** Click in the text and type. The bar above it makes headings, bold text, links, lists, task boxes, quotes, code and tables. In a table, the bar adds and deletes rows and columns, and Tab goes to the next cell. Press **Save** (⌘S) to make a new version. If the agent saved one in the meantime, Farstep tells you and asks which one to keep.
 
-**Comment on it.** Select words and press **Comment**. **Add** makes a comment on the whole document. When you are ready, press **Send** at the foot of the document: the agent gets all your comments in one message, changes the text and answers each comment. Reply to go on, or press **Resolve** when it is done.
+**Comment on it.** Select words and press **Comment**. **Add** makes a comment on the whole document. When you are ready, press **Send** at the foot of the document: the agent gets all your comments in one message, changes the text and answers each comment. Reply to go on, or press **Resolve** when it is done. To read the text alone, press the eye beside the number of comments. Press it again to show them.
 
 The download button gives you the document as a Markdown file.
 

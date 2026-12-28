@@ -67,6 +67,8 @@ pub struct Pane {
     pub edit: Option<Edit>,
     /// The resolved comments show too.
     pub resolved: bool,
+    /// The text shows with no comments and no marks.
+    pub hidden: bool,
     pub notice: Option<String>,
     /// A change runs: the buttons wait.
     pub busy: bool,
@@ -157,7 +159,19 @@ fn key(project_id: &str, artifact_id: &str) -> String {
     format!("{project_id}:{artifact_id}")
 }
 
+fn hidden_key(view: &ArtifactView) -> String {
+    format!("document:{}", key(&view.summary.project_id, &view.summary.id))
+}
+
 impl Pane {
+    /// Shows the text with its comments or without them, also the next time.
+    fn hide(&mut self, view: &ArtifactView, hidden: bool) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            crate::config::hide_comments(hidden_key(view), hidden);
+        }
+    }
+
     /// Puts the version that was read on show, or the edit that an earlier look at this document
     /// left. What the person changes now stays.
     pub fn show(&mut self, view: &ArtifactView) {
@@ -165,6 +179,7 @@ impl Pane {
         let version = view.current.version.0;
         match &mut self.edit {
             None => {
+                self.hidden = crate::config::are_comments_hidden(&hidden_key(view));
                 let draft = crate::config::read_documents().remove(&key(&view.summary.project_id, &view.summary.id));
                 let draft = draft.filter(|draft| !same_text(&draft.markdown, saved));
                 self.edit = Some(match draft {
@@ -239,7 +254,8 @@ pub fn field(s: &mut State, at: At) -> Option<&mut TextEdit> {
 }
 
 pub fn write(s: &mut State, tx: &mut Tx, about: About) {
-    let Some((_, pane)) = on_show(s) else { return };
+    let Some((view, pane)) = on_show(s) else { return };
+    pane.hide(view, false);
     pane.writing = Some((about, TextEdit::default()));
     pane.notice = None;
     tx.focus(s.at("doc-comment"), false);
@@ -255,6 +271,12 @@ pub fn stop_writing(s: &mut State) {
 pub fn back_to_text(s: &mut State, tx: &mut Tx) {
     if let Some(at) = edit(s).map(|edit| edit.at) {
         tx.focus(s.at(&field_key(at)), false);
+    }
+}
+
+pub fn toggle_hidden(s: &mut State) {
+    if let Some((view, pane)) = on_show(s) {
+        pane.hide(view, !pane.hidden);
     }
 }
 

@@ -15,7 +15,7 @@ Choose **Last turn** to see only what changed since your last message. It also s
 
 When the thread opened several pull requests, choose one from the list above the diff. The merged and closed ones are there too. Comments on one of those go to the agent as new work.
 
-Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
+Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub. The eye above the diff hides all comments, also those of the review agents, and shows them again.
 
 With nothing to say, merge from the same pane. The button is there when the change is ready and you have no comment that waits.
 

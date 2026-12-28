@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { KeepHidden, readHidden } from "../client/HiddenComments.ts";
 import { DiffTag, GetThreadDiff, ListReviews, SendReview } from "../client/Rpc.ts";
 import { languageOfPath } from "../ui/Code.ts";
 import { codeSpans } from "./Code.ts";
@@ -49,6 +50,7 @@ const Message = UiSchema.TaggedEnum({
   ChangedNote: { text: Schema.String },
   ToggledFile: { path: Schema.String },
   PickedScope: { scope: DiffScope },
+  ToggledHidden: {},
   ClickedRefresh: {},
   ClickedSend: {},
   ClickedMerge: { now: Schema.Boolean },
@@ -90,6 +92,9 @@ const placeOf = (props: {
   readonly repository: string | null;
   readonly change: string | null;
 }) => [props.threadId, props.repository, props.change].filter((part) => part !== null).join(":");
+
+const keepHidden = (place: string, hidden: boolean) =>
+  KeepHidden.make({ place: `review.${place}`, hidden }).pipe(Command.asNoop);
 
 const loadSaved = (place: string): Saved => {
   try {
@@ -245,6 +250,8 @@ type Drafts = {
   readonly found: ReadonlyArray<Found>;
   readonly comments: ReadonlyArray<ReviewComment>;
   readonly editing: ReviewComment | null;
+  /** The lines show with nothing under them. */
+  readonly hidden: boolean;
 };
 
 const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts) => {
@@ -267,6 +274,7 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
   const editing = drafts.editing !== null && commentKey(drafts.editing) === key;
   const found = drafts.found.filter((item) => commentKey(item.finding) === key);
   const sign = SIGN[row.kind];
+  const { hidden } = drafts;
 
   return [
     h.button
@@ -294,15 +302,15 @@ const rowView = (h: H, path: string, row: DiffRow, index: number, drafts: Drafts
           .attr("aria-hidden", "true")
           .children(icon(h, "plus", 12, 2.4)),
       ),
-    found.length === 0
+    hidden || found.length === 0
       ? null
       : h.div
           .key(`f${index}`)
           .class("review-thread")
           .children(found.map((item) => foundBox(h, item))),
-    editing && drafts.editing !== null
+    editing && drafts.editing !== null && !hidden
       ? h.div.key(`e${index}`).class("review-thread").children(commentBox(h, drafts.editing.text))
-      : saved === undefined
+      : hidden || saved === undefined
         ? null
         : h.div.key(`c${index}`).class("review-thread").children(savedComment(h, saved)),
   ];
@@ -419,6 +427,8 @@ export const ReviewPanel = Html.component({
     note: Schema.String,
     /** Files whose head was clicked: closed, or opened when large. */
     collapsed: Schema.Array(Schema.String),
+    /** The diff shows with no comments: the person's, and those of the review agents. */
+    hidden: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
   }),
   message: Message,
@@ -448,10 +458,16 @@ export const ReviewPanel = Html.component({
       scope: $.props.pushed ? "all" : "turn",
       editing: null,
       collapsed: [],
+      hidden: readHidden(`review.${placeOf($.props)}`),
       notice: null,
     }),
     update: {
-      ClickedLine: ($, { comment }) => $.evolve({ editing: comment, notice: null }),
+      ClickedLine: ($, { comment }) =>
+        $.evolve({ editing: comment, notice: null, hidden: false }).run(
+          keepHidden(placeOf($.props), false),
+        ),
+      ToggledHidden: ($) =>
+        $.evolve({ hidden: !$.model.hidden }).run(keepHidden(placeOf($.props), !$.model.hidden)),
       ChangedComment: ($, { text }) =>
         $.evolve({ editing: (editing) => (editing === null ? null : { ...editing, text }) }),
       CancelledComment: ($) => $.evolve({ editing: null }),
@@ -561,7 +577,13 @@ export const ReviewPanel = Html.component({
           : openFindings(review).map((finding): Found => ({ agent: review.agentName, finding })),
       );
 
-      const drafts = { comments: model.comments, editing: model.editing, found };
+      const drafts = {
+        comments: model.comments,
+        editing: model.editing,
+        found,
+        hidden: model.hidden,
+      };
+
       const pending = model.comments.length;
       const sending = h.isRunning(SendReview);
       const written = pending > 0 || model.note.trim() !== "" || model.editing !== null;
@@ -587,7 +609,9 @@ export const ReviewPanel = Html.component({
             );
 
       const orphans =
-        keys === null ? [] : model.comments.filter((item) => !keys.has(commentKey(item)));
+        keys === null || model.hidden
+          ? []
+          : model.comments.filter((item) => !keys.has(commentKey(item)));
 
       return h.section.class("review").children(
         h.header.class("review-head").children(
@@ -608,6 +632,16 @@ export const ReviewPanel = Html.component({
                     ),
             ),
           h.span.class("spacer"),
+          diff === null || pending + found.length === 0
+            ? null
+            : h.button
+                .key("hide")
+                .class("icon-button")
+                .attr("type", "button")
+                .attr("aria-label", model.hidden ? "Show comments" : "Hide comments")
+                .attr("title", model.hidden ? "Show comments" : "Hide comments")
+                .on("click", Message.ToggledHidden())
+                .children(icon(h, model.hidden ? "eyeOff" : "eye", 16)),
           h.button
             .class("icon-button")
             .attr("type", "button")
