@@ -6,7 +6,7 @@
 //! (`WorkspaceTools.ts`).
 
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use serde::Deserialize;
@@ -73,9 +73,9 @@ pub fn main() {
 fn run(folder: &Path, asked: &str) -> FolderAnswer {
     let done = match serde_json::from_str(asked) {
         Ok(Call::Read { path, offset, limit }) => read(folder, &path, whole(offset, 1), whole(limit, LINES)),
-        Ok(Call::Write { path, content }) => write(&folder.join(&path), &path, &content),
+        Ok(Call::Write { path, content }) => write(folder, &path, &content),
         Ok(Call::Edit { path, old_text, new_text, replace_all }) => {
-            edit(&folder.join(&path), &path, &old_text, &new_text, replace_all)
+            edit(folder, &path, &old_text, &new_text, replace_all)
         }
         Ok(Call::Glob { pattern, path }) => glob(folder, &pattern, path.as_deref().unwrap_or(".")),
         Ok(Call::Grep { pattern, path, glob }) => grep(folder, &pattern, path.as_deref().unwrap_or("."), glob),
@@ -104,6 +104,68 @@ fn why(path: &str, error: &std::io::Error) -> String {
     }
 }
 
+fn denied(path: &str) -> String {
+    why(path, &std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+}
+
+/// Resolves an existing path inside `folder`. System files that `folder.sb` lets commands run are
+/// still outside the folder's own file tools.
+fn existing_in(folder: &Path, path: &str) -> Result<PathBuf, String> {
+    let root = folder.canonicalize().map_err(|error| why(path, &error))?;
+    let real = folder.join(path).canonicalize().map_err(|error| why(path, &error))?;
+    if !real.starts_with(&root) {
+        return Err(denied(path));
+    }
+    Ok(real)
+}
+
+/// Resolves a path to write inside `root`, also when some of its directories or a broken link are there.
+fn write_at(root: &Path, target: &Path, shown: &str, depth: usize) -> Result<PathBuf, String> {
+    if depth > 8 {
+        return Err(denied(shown));
+    }
+    let mut normalized = if target.is_absolute() { PathBuf::new() } else { root.to_path_buf() };
+    for part in target.components() {
+        match part {
+            Component::RootDir => normalized.push("/"),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !normalized.pop() {
+                    normalized.push("/");
+                }
+            }
+            Component::Normal(name) => normalized.push(name),
+            Component::Prefix(_) => return Err(denied(shown)),
+        }
+    }
+    let Ok(inside) = normalized.strip_prefix(root) else {
+        return Err(denied(shown));
+    };
+    if inside.as_os_str().is_empty() {
+        return Err(format!("{shown} is a folder."));
+    }
+    let parts: Vec<_> = inside.components().collect();
+    let mut at = root.to_path_buf();
+    for (index, part) in parts.iter().enumerate() {
+        at.push(part);
+        if std::fs::symlink_metadata(&at).is_ok() {
+            match at.canonicalize() {
+                Ok(real) if real.starts_with(root) => at = real,
+                Ok(_) => return Err(denied(shown)),
+                Err(_) => {
+                    let link = std::fs::read_link(&at).map_err(|error| why(shown, &error))?;
+                    let mut next = at.parent().unwrap_or(root).join(link);
+                    for rest in &parts[index + 1..] {
+                        next.push(rest);
+                    }
+                    return write_at(root, &next, shown, depth + 1);
+                }
+            }
+        }
+    }
+    Ok(at)
+}
+
 /// The file, when it is one that ends: a pipe or a device would never.
 fn open(at: &Path, path: &str) -> Result<Vec<u8>, String> {
     let about = std::fs::metadata(at).map_err(|error| why(path, &error))?;
@@ -117,7 +179,7 @@ fn open(at: &Path, path: &str) -> Result<Vec<u8>, String> {
 }
 
 fn read(folder: &Path, path: &str, start: usize, count: usize) -> Done {
-    let at = folder.join(path);
+    let at = existing_in(folder, path)?;
     if at.is_dir() {
         let list = std::fs::read_dir(&at).map_err(|error| why(path, &error))?;
         let mut names: Vec<String> = list
@@ -132,10 +194,11 @@ fn read(folder: &Path, path: &str, start: usize, count: usize) -> Done {
         return says(format!("{path} is a folder:\n{}", names.join("\n")));
     }
     if let Some(mime_type) = picture(path) {
-        if std::fs::metadata(&at).is_ok_and(|about| about.len() > LARGEST_PICTURE) {
+        let bytes = open(&at, path)?;
+        if bytes.len() as u64 > LARGEST_PICTURE {
             return Err(format!("{path} is larger than 1 MB. Make a smaller picture first, for example with sips."));
         }
-        let data = crate::audio::base64(&open(&at, path)?);
+        let data = crate::audio::base64(&bytes);
         let image = Some(FolderAnswerImage { data, mime_type: mime_type.into() });
         return Ok(FolderAnswer { text: path.to_owned(), is_error: false, image });
     }
@@ -183,19 +246,22 @@ fn numbered(text: &str, start: usize, count: usize) -> String {
     shown
 }
 
-fn write(at: &Path, path: &str, content: &str) -> Done {
+fn write(folder: &Path, path: &str, content: &str) -> Done {
+    let root = folder.canonicalize().map_err(|error| why(path, &error))?;
+    let at = write_at(&root, Path::new(path), path, 0)?;
     if let Some(above) = at.parent() {
         std::fs::create_dir_all(above).map_err(|error| why(path, &error))?;
     }
-    std::fs::write(at, content).map_err(|error| why(path, &error))?;
+    std::fs::write(&at, content).map_err(|error| why(path, &error))?;
     says(format!("Wrote {path}."))
 }
 
-fn edit(at: &Path, path: &str, old: &str, new: &str, all: bool) -> Done {
+fn edit(folder: &Path, path: &str, old: &str, new: &str, all: bool) -> Done {
     if old.is_empty() {
         return Err("old_text is empty. To make a file, use write.".into());
     }
-    let text = String::from_utf8(open(at, path)?).map_err(|_| format!("{path} is not a text file."))?;
+    let at = existing_in(folder, path)?;
+    let text = String::from_utf8(open(&at, path)?).map_err(|_| format!("{path} is not a text file."))?;
     let places: Vec<usize> =
         text.match_indices(old).map(|(start, _)| text[..start].matches('\n').count() + 1).collect();
     match places.len() {
@@ -210,7 +276,7 @@ fn edit(at: &Path, path: &str, old: &str, new: &str, all: bool) -> Done {
         }
         _ => {}
     }
-    std::fs::write(at, text.replace(old, new)).map_err(|error| why(path, &error))?;
+    std::fs::write(&at, text.replace(old, new)).map_err(|error| why(path, &error))?;
     says(format!("Changed {} place{}.", places.len(), if places.len() == 1 { "" } else { "s" }))
 }
 
@@ -271,7 +337,7 @@ fn files(at: &Path, name: &str, found: &mut Vec<String>) {
 }
 
 fn glob(folder: &Path, pattern: &str, path: &str) -> Done {
-    let at: PathBuf = folder.join(path);
+    let at = existing_in(folder, path)?;
     std::fs::read_dir(&at).map_err(|error| why(path, &error))?;
     let pattern = if pattern.contains('/') {
         pattern.trim_start_matches("./").trim_start_matches('/').into()
@@ -296,6 +362,7 @@ fn glob(folder: &Path, pattern: &str, path: &str) -> Done {
 }
 
 fn grep(folder: &Path, pattern: &str, path: &str, only: Option<String>) -> Done {
+    existing_in(folder, path)?;
     let mut command = Command::new("grep");
     command.args(["-rnIE", "--exclude-dir=.git", "--exclude-dir=node_modules"]);
     if let Some(only) = only {
@@ -369,6 +436,20 @@ mod tests {
                 .text
                 .starts_with("     2\t  two\n\n[Lines 2 to 2 of 3. Read on")
         );
+
+        let outside = std::env::temp_dir().join(format!("farstep-tools-out-{}", std::process::id()));
+        std::fs::write(&outside, "outside").unwrap();
+        std::os::unix::fs::symlink(&outside, folder.join("out-link")).unwrap();
+        std::os::unix::fs::symlink(outside.with_file_name("dangling-out"), folder.join("dangling-link")).unwrap();
+        std::os::unix::fs::symlink(folder.join("src/deep/a.ts"), folder.join("in-link")).unwrap();
+        assert!(!call("read", serde_json::json!({ "path": "in-link" })).is_error);
+        for bad in ["out-link", "/etc/hosts", "../.."] {
+            assert!(call("read", serde_json::json!({ "path": bad })).is_error, "{bad}");
+            assert!(call("grep", serde_json::json!({ "pattern": ".", "path": bad })).is_error, "{bad}");
+        }
+        assert!(call("write", serde_json::json!({ "path": "dangling-link", "content": "x" })).is_error);
+        assert!(call("write", serde_json::json!({ "path": "new/../../out", "content": "x" })).is_error);
+        std::fs::remove_file(outside).unwrap();
         std::fs::remove_dir_all(folder).unwrap();
     }
 }

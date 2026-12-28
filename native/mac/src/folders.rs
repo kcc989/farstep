@@ -439,11 +439,24 @@ fn look(deployment: &Deployment) {
     }
 }
 
+type Look = Arc<Mutex<Option<Result<(), String>>>>;
+static LOOKS: Mutex<Option<HashMap<String, Look>>> = Mutex::new(None);
+
+fn forget_look(id: &str, only_done: bool) {
+    if let Some(looks) = locked(&LOOKS).as_mut()
+        && (!only_done || looks.get(id).is_some_and(|look| locked(look).is_some()))
+    {
+        looks.remove(id);
+    }
+}
+
 /// Takes the calls of one chat until its turn ends.
 fn listen(deployment: Deployment, grant: Grant) {
     if !locked(&LISTENING).get_or_insert_default().insert(grant.id.clone()) {
         return;
     }
+    // The person can have added a repository between two turns.
+    forget_look(&grant.id, true);
     std::thread::spawn(move || {
         config::on(deployment.clone(), || {
             let payload = TakeFolderCallPayload {
@@ -488,8 +501,13 @@ struct Job {
     /// Its process group.
     group: u32,
     output: Mutex<File>,
-    /// How it ended; `None` while it runs.
-    end: Mutex<Option<End>>,
+    /// Its process while it runs, so its group number cannot belong to another program yet.
+    state: Mutex<JobState>,
+}
+
+enum JobState {
+    Running(Child),
+    Ended(End),
 }
 
 #[derive(Clone, Copy)]
@@ -529,7 +547,7 @@ fn run(grant: &Grant, call: &FolderCall) -> FolderAnswer {
                     .filter(|job| job.grant == grant.id)
                     .ok_or("There is no such command. Its result was given already, or Farstep started again.")?;
                 if call.tool == "stop" {
-                    end_group(job.group);
+                    stop_job(&job);
                 }
                 Ok(result(&asked.id, &job))
             })
@@ -542,6 +560,9 @@ fn run(grant: &Grant, call: &FolderCall) -> FolderAnswer {
 
 /// Where the files of a grant are: `scratch` for its commands, and what they printed beside it.
 fn own_place(id: &str) -> Option<PathBuf> {
+    if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-') {
+        return None;
+    }
     // No space in the path: many scripts put `$TMPDIR` in no quotes.
     Some(
         home()?
@@ -553,6 +574,7 @@ fn own_place(id: &str) -> Option<PathBuf> {
 
 /// The place of a grant, ready for a command. An error when the folder is not what the person opened.
 fn place_of(grant: &Grant) -> Result<Place, String> {
+    use std::os::unix::fs::PermissionsExt;
     let home = home().ok_or("The home folder was not found.")?;
     if folder_sandbox::allowed(&grant.path, &home).as_ref() != Ok(&grant.path) {
         return Err(format!(
@@ -560,9 +582,15 @@ fn place_of(grant: &Grant) -> Result<Place, String> {
             grant.path.display()
         ));
     }
-    let scratch = own_place(&grant.id).ok_or("No place for temporary files.")?.join("scratch");
+    let own = own_place(&grant.id).ok_or("No place for temporary files.")?;
+    let scratch = own.join("scratch");
     for dir in ["home", "tmp"] {
         std::fs::create_dir_all(scratch.join(dir)).map_err(|error| format!("No place for temporary files: {error}"))?;
+    }
+    let _private = std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o700));
+    let scratch = scratch.canonicalize().map_err(|error| format!("No place for temporary files: {error}"))?;
+    if scratch.to_str().is_none() || !folder_sandbox::fits_depth(&scratch) {
+        return Err("No place for temporary files: its path is too long.".into());
     }
     Ok(Place { folder: grant.path.clone(), scratch })
 }
@@ -578,10 +606,8 @@ fn start_in(grant: &Grant, prepare: impl FnOnce(&Place) -> std::io::Result<Comma
 }
 
 /// Whether the folder has a repository that the wall does not know (`folder_sandbox::REPOSITORIES`).
-/// It looks once for each folder while the app runs. A large folder can take longer than one call.
+/// It looks once for each turn of a folder. A large folder can take longer than one call.
 fn check_repositories(grant: &Grant) -> Result<(), String> {
-    type Look = Arc<Mutex<Option<Result<(), String>>>>;
-    static LOOKS: Mutex<Option<HashMap<String, Look>>> = Mutex::new(None);
     let known = locked(&LOOKS).get_or_insert_default().get(&grant.id).cloned();
     let look = match known {
         Some(look) => look,
@@ -597,11 +623,11 @@ fn check_repositories(grant: &Grant) -> Result<(), String> {
             std::thread::spawn(move || {
                 let found = child.wait_with_output();
                 *locked(&result) = Some(match found {
-                    Ok(out) if out.status.success() && out.stdout.is_empty() => Ok(()),
-                    Ok(out) if out.status.success() => Err(format!(
+                    Ok(out) if !out.stdout.is_empty() => Err(format!(
                         "Nothing ran: {} is a Git repository with an unusual name, and Farstep cannot protect its settings. The owner can choose another folder, or move it out of this one.",
                         String::from_utf8_lossy(&out.stdout)
                     )),
+                    Ok(out) if out.status.success() => Ok(()),
                     _ => Err("Nothing ran: Farstep could not look through the folder.".into()),
                 });
             });
@@ -660,36 +686,57 @@ fn bash(grant: &Grant, script: &str, seconds: f64) -> Result<FolderAnswer, Strin
     let _unnamed = std::fs::remove_file(&path);
     let writes = file.try_clone().and_then(|out| Ok((out.try_clone()?, out)));
     let (out, errors) = writes.map_err(|error| format!("No place for the output: {error}"))?;
-    let mut child = start_in(grant, |place| {
+    let child = start_in(grant, |place| {
         let mut command = folder_sandbox::command(place, "/bin/bash");
         command.arg("-c").arg(script).envs(author().iter().cloned()).stdout(out).stderr(errors);
         Ok(command)
     })?;
-    let job =
-        Arc::new(Job { grant: grant.id.clone(), group: child.id(), output: Mutex::new(file), end: Mutex::new(None) });
+    let group = child.id();
+    let job = Arc::new(Job {
+        grant: grant.id.clone(),
+        group,
+        output: Mutex::new(file),
+        state: Mutex::new(JobState::Running(child)),
+    });
     locked(&JOBS).get_or_insert_default().insert(id.clone(), job.clone());
     let running = job.clone();
     std::thread::spawn(move || {
         let from = Instant::now();
         let mut late = None;
-        let status = loop {
-            match child.try_wait() {
-                Ok(None) if late.is_none() && from.elapsed().as_secs_f64() > seconds => {
-                    late = Some(seconds as u64);
-                    end_group(running.group);
+        loop {
+            {
+                let mut state = locked(&running.state);
+                let JobState::Running(child) = &mut *state else { return };
+                match child.try_wait() {
+                    Ok(None) if late.is_none() && from.elapsed().as_secs_f64() > seconds => {
+                        late = Some(seconds as u64);
+                        end_group(running.group);
+                    }
+                    Ok(None) => {}
+                    Ok(Some(status)) => {
+                        let code = status.code().unwrap_or(128 + status.signal().unwrap_or(0));
+                        *state = JobState::Ended(End { code, late });
+                        return;
+                    }
+                    Err(_) => {
+                        *state = JobState::Ended(End { code: 1, late });
+                        return;
+                    }
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-                Ok(Some(status)) => break Some(status),
-                Err(_) => break None,
             }
-        };
-        let code = status.map_or(1, |status| status.code().unwrap_or(128 + status.signal().unwrap_or(0)));
-        *locked(&running.end) = Some(End { code, late });
+            std::thread::sleep(Duration::from_millis(20));
+        }
     });
     Ok(result(&id, &job))
 }
 
-/// Ends a command with all that is still in its group.
+/// Ends a command with all that is still in its group, only before its leader is reaped.
+fn stop_job(job: &Job) {
+    if matches!(*locked(&job.state), JobState::Running(_)) {
+        end_group(job.group);
+    }
+}
+
 fn end_group(group: u32) {
     let _gone = Command::new("/bin/kill").args(["-KILL", "--", &format!("-{group}")]).stderr(Stdio::null()).status();
 }
@@ -698,7 +745,10 @@ fn end_group(group: u32) {
 fn result(id: &str, job: &Job) -> FolderAnswer {
     let from = Instant::now();
     loop {
-        let end = *locked(&job.end);
+        let end = match *locked(&job.state) {
+            JobState::Ended(end) => Some(end),
+            JobState::Running(_) => None,
+        };
         if let Some(End { code, late }) = end {
             if let Some(jobs) = locked(&JOBS).as_mut() {
                 jobs.remove(id);
@@ -759,11 +809,13 @@ fn file_tool(grant: &Grant, tool: &str, input: &str) -> Result<FolderAnswer, Str
     if let Some(mut to) = child.stdin.take() {
         std::thread::spawn(move || to.write_all(asked.as_bytes()));
     }
-    let done = Arc::new(Mutex::new(false));
+    let done = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
     let watched = done.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(ANSWER);
-        if !*locked(&watched) {
+        let (lock, cvar) = &*watched;
+        let guard = locked(lock);
+        let (guard, _) = cvar.wait_timeout_while(guard, ANSWER, |ended| !*ended).unwrap_or_else(|e| e.into_inner());
+        if !*guard {
             end_group(group);
         }
     });
@@ -771,25 +823,34 @@ fn file_tool(grant: &Grant, tool: &str, input: &str) -> Result<FolderAnswer, Str
     if let Some(out) = child.stdout.take() {
         let _read = out.take(LARGEST_ANSWER).read_to_string(&mut text);
     }
+    {
+        let (lock, cvar) = &*done;
+        *locked(lock) = true;
+        cvar.notify_all();
+    }
+    if child.try_wait().ok().flatten().is_none() {
+        end_group(group);
+    }
     let _ended = child.wait();
-    *locked(&done) = true;
     serde_json::from_str(&text).map_err(|_| "The tool gave no answer, or it took too long. Use a command.".to_owned())
 }
 
 /* ---------- ending ---------- */
 
 fn place_named(grant: &Grant) -> Option<Place> {
-    Some(Place { folder: grant.path.clone(), scratch: own_place(&grant.id)?.join("scratch") })
+    let scratch = own_place(&grant.id)?.join("scratch").canonicalize().ok()?;
+    Some(Place { folder: grant.path.clone(), scratch })
 }
 
 /// Ends all that a chat started, and deletes what is kept for it. The folder itself stays as it is.
 fn clear(grant: &Grant) {
+    forget_look(&grant.id, false);
     if let Some(place) = place_named(grant) {
         folder_sandbox::end_all(&place);
     }
     if let Some(jobs) = locked(&JOBS).as_mut() {
         for (_, job) in jobs.extract_if(|_, job| job.grant == grant.id) {
-            end_group(job.group);
+            stop_job(&job);
         }
     }
     if let Some(own) = own_place(&grant.id) {
@@ -802,7 +863,7 @@ pub fn end_processes() {
     let _gate = locked(&GATE);
     for deployment in crate::deployments::list() {
         for grant in config::on(deployment, config::read_folders) {
-            if let Some(place) = place_named(&grant).filter(|place| place.scratch.exists()) {
+            if let Some(place) = place_named(&grant) {
                 folder_sandbox::end_all(&place);
             }
         }

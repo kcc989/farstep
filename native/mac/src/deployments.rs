@@ -200,6 +200,7 @@ fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
     if moves {
         show(s, &before, &saved);
     } else if leaves {
+        config::on(before, crate::folders::end_deployment);
         crate::cache::forget();
         put_on_show(s, Box::default());
         navigate(s, s.route.clone());

@@ -40,10 +40,12 @@ and run. There is no network, also not to this Mac.
   the directories of submodules and worktrees. No repository can be made, in the folder or in the
   scratch. Git takes any directory with a `HEAD` for one, so no file can get that name.
 - **A repository with an unusual name** has settings that the wall cannot tell from other files. The app
-  looks for one before the first call (`check_repositories`), and then runs nothing in that folder.
+  looks for one before each turn (`check_repositories`), and runs nothing in that folder when one is
+  there or when a directory cannot be read.
 - **Which folders**: one inside the home folder or on another disk. Not the home folder itself, the
-  Library, or a hidden folder at its top (`allowed`). It is checked again before each command, so a link
-  that takes the place of the folder opens nothing.
+  Library, Applications, a hidden folder at its top, the folder that holds Farstep itself, or an HFS+
+  disk (`allowed`). It is checked again before each command, so a link that takes the place of the
+  folder opens nothing.
 - `sandbox-exec` is marked as deprecated by Apple. We know no other way to put
   a wall around a command that is not an app.
 

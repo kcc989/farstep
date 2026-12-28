@@ -833,7 +833,7 @@ export const make = (deps: Deps) => {
 
       const allowed =
         !ALWAYS_ASKED.includes(tool) &&
-        (ruleFor(controls, tool) === "allow" || grants.always.includes(tool));
+        (ruleFor(controls, FolderMcp.keyOf(tool)) === "allow" || grants.always.includes(tool));
 
       return allowed
         ? [
@@ -922,7 +922,7 @@ const workflowAnswer = (decision: Decision, reason: string) =>
 
 /** Why the controls turn a tool off, or null. Asking is not turning off. */
 export const refusal = (controls: EffectiveControls, tool: string) =>
-  decide(controls, tool) === "deny" ? denyText(tool) : null;
+  decide(controls, FolderMcp.keyOf(tool)) === "deny" ? denyText(tool) : null;
 
 const denyText = (tool: string) =>
   `${tool} is turned off for this chat by the owner's controls. Do not try to get around it; go on without it, or ask the owner.`;

@@ -109,12 +109,16 @@ pub fn write(config: &Config) -> std::io::Result<()> {
 
 /// Puts the new file in place at once, so that a quit in the middle leaves the old one whole.
 fn put(path: Option<PathBuf>, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
     let path = path.ok_or_else(|| std::io::Error::other("no home folder"))?;
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let new = path.with_extension("json.new");
-    std::fs::write(&new, bytes)?;
+    let _old = std::fs::remove_file(&new);
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
+    file.write_all(bytes)?;
     std::fs::rename(new, path)
 }
 

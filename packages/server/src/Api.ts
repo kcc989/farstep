@@ -2968,8 +2968,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (threadId === "") return null;
 
         const stub = threads.getByName(threadId);
+        const summary = yield* stub.summary();
 
-        if ((yield* stub.summary())?.folder === undefined) return null;
+        if (summary === null || summary.projectId !== props.projectId)
+          return denied("MCP needs a thread of this project");
+
+        if (summary.folder === undefined) return null;
 
         if (request.method !== "POST")
           return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
@@ -6494,6 +6498,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   message: "In a project, a new thread works in the folder.",
                 });
 
+              if (summary.folder !== undefined && summary.folder.id !== payload.folder.id)
+                return yield* new Invalid({
+                  message: "Disconnect the current folder before opening another one.",
+                });
+
               const changed = yield* stub.openFolder(payload.folder, payload.key);
 
               yield* owner().openFolder(summary.id, summary.projectId, payload.folder.id);
@@ -6535,6 +6544,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           TakeFolderCall: ({ folderId, key, threadId }) =>
             Effect.gen(function* () {
+              if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+                return yield* notFound("folder", folderId);
+
               const { stub } = yield* threadOf(threadId);
 
               return (
@@ -6544,6 +6556,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           AnswerFolderCall: ({ answer, callId, folderId, key, threadId }) =>
             Effect.gen(function* () {
+              if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+                return yield* notFound("folder", folderId);
+
               const { stub } = yield* threadOf(threadId);
 
               if (!(yield* stub.answerFolderCall(folderId, key, callId, answer)))

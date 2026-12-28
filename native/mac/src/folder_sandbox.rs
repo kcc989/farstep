@@ -13,7 +13,8 @@ const PROFILE: &str = include_str!("../assets/folder.sb");
 
 /// Names the first repository that `folder.sb` does not know by its name, for a folder where there is
 /// one: a chat could change its settings. No chat can make one.
-pub const REPOSITORIES: &str = r#"find . -type d \( -iname '*.git' -o -iname .bare \) -prune -o -iname HEAD \( -type f -o -type l \) -print0 |
+pub const REPOSITORIES: &str = r#"set -o pipefail
+find . -type d \( -iname '*.git' -o -iname .bare \) -prune -o -iname HEAD \( -type f -o -type l \) -print0 |
 while IFS= read -r -d '' at; do
   if [ -L "$at" ] || head -c 64 "$at" | grep -Eqi '^(ref:|[0-9a-f]{40})'; then printf '%s' "${at%/*}"; exit; fi
 done"#;
@@ -30,14 +31,47 @@ pub struct Place {
 /// The most folders above the folder. `folder.sb` has a parameter for each.
 const DEPTH: usize = 24;
 
+pub fn fits_depth(path: &Path) -> bool {
+    path.ancestors().count() <= DEPTH
+}
+
+/// HFS+ leaves out some invisible Unicode letters when it looks up a name, so `.g\u{feff}it` is `.git`
+/// to git and not to `folder.sb`. Directories have no hard links, so the same inode means such a disk.
+fn ignores_invisible_letters(real: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let aliases = |dir: &Path, name: &OsStr| {
+        let mut ghost = name.to_os_string();
+        ghost.push("\u{feff}");
+        match (std::fs::symlink_metadata(dir.join(name)), std::fs::symlink_metadata(dir.join(ghost))) {
+            (Ok(a), Ok(b)) => a.is_dir() && a.dev() == b.dev() && a.ino() == b.ino(),
+            _ => false,
+        }
+    };
+    if real.parent().zip(real.file_name()).is_some_and(|(above, name)| aliases(above, name)) {
+        return true;
+    }
+    std::fs::read_dir(real)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .any(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()) && aliases(real, &entry.file_name()))
+}
+
 /// The folder as the kernel names it, or why no chat can have it.
 pub fn allowed(folder: &Path, home: &Path) -> Result<PathBuf, String> {
     let real = folder.canonicalize().map_err(|_| "That folder is not there.".to_owned())?;
     if !real.is_dir() {
         return Err("That is not a folder.".into());
     }
-    if real.to_str().is_none() || real.ancestors().count() > DEPTH {
+    if real.to_str().is_none() || !fits_depth(&real) {
         return Err("A chat cannot use this folder: its path is too long or has unusual characters.".into());
+    }
+    if ignores_invisible_letters(&real) {
+        return Err("A chat cannot use a folder on this disk: macOS cannot protect Git settings on HFS+.".into());
+    }
+    if std::env::current_exe().and_then(|exe| exe.canonicalize()).is_ok_and(|exe| exe.starts_with(&real)) {
+        return Err("This folder holds Farstep itself. Choose another one.".into());
     }
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     if home.starts_with(&real) {
@@ -45,10 +79,14 @@ pub fn allowed(folder: &Path, home: &Path) -> Result<PathBuf, String> {
     }
     if let Ok(inside) = real.strip_prefix(&home) {
         let first = inside.components().next().map(|part| part.as_os_str().to_string_lossy().into_owned());
-        // Keys, sign-ins and the data of other apps, also Farstep's own.
+        // Keys, sign-ins, apps and the data of other apps, also Farstep's own.
         return match first {
-            Some(name) if name.starts_with('.') || name.eq_ignore_ascii_case("library") => {
-                Err("This folder holds settings and sign-ins of your apps. Choose another one.".into())
+            Some(name)
+                if name.starts_with('.')
+                    || name.eq_ignore_ascii_case("library")
+                    || name.eq_ignore_ascii_case("applications") =>
+            {
+                Err("This folder holds apps or their settings and sign-ins. Choose another one.".into())
             }
             _ => Ok(real),
         };
@@ -353,6 +391,13 @@ pub fn try_out() -> bool {
     check("the first commit of a new repository", first, true);
     check("a directory named config", "mkdir config && rmdir config", true);
     check("no unknown repository", &format!("test -z \"$({REPOSITORIES})\""), true);
+    check(
+        "an unreadable directory stops the repository look",
+        &format!(
+            "mkdir closed && chmod 000 closed && ! ({REPOSITORIES}); s=$?; chmod 700 closed; rmdir closed; exit $s"
+        ),
+        true,
+    );
     check("other settings for git", "echo ../evil > real/.git/commondir", false);
     check("the same in capitals", "echo ../evil > real/.git/CommonDir", false);
     check("another place for a worktree", "echo 'gitdir: evil' > tree/.git", false);
@@ -369,6 +414,7 @@ pub fn try_out() -> bool {
     check("the logs with their HEAD", "mv real/.git/logs out", false);
     check("a hard link to the settings", "ln real/.git/config hard-config && echo '#' >> hard-config", false);
     check("one letter for two", "echo x > t && mv t real/.git/con$'\\xef\\xac\\x81'g", false);
+    check("a non-ASCII hook deeper in git", "mkdir -p real/.git/info/hoo$'\\xc5\\xbf's", false);
     let system = |call: &str| {
         format!("python3 -c 'import ctypes, sys; c = ctypes.CDLL(None, use_errno=True); sys.exit({call} != 0)'")
     };
@@ -416,6 +462,13 @@ pub fn try_out() -> bool {
         false,
     );
     tool("the tools list outside", r#"{"tool":"glob","input":{"pattern":"*","path":".."}}"#, false);
+    tool("the tools read a system file", r#"{"tool":"read","input":{"path":"/private/etc/hosts"}}"#, false);
+    let scratch_file = inside.scratch.join("tmp/tool.txt").display().to_string();
+    tool(
+        "the tools write in scratch",
+        &format!(r#"{{"tool":"write","input":{{"path":"{scratch_file}","content":"x"}}}}"#),
+        false,
+    );
 
     // Access that ends takes every process with it, however it hid, and nothing else.
     let hide = "rm -rf $TMPDIR; perl -MPOSIX -e 'fork && exit; setsid(); fork && exit; while (1) { open F, \">beat\"; print F time; close F; select undef, undef, undef, 0.1 }' > /dev/null 2>&1";
@@ -466,15 +519,32 @@ mod tests {
     fn opens_no_folder_that_holds_more_than_work() {
         let root = std::env::temp_dir().join(format!("farstep-allowed-{}", std::process::id()));
         let home = root.join("home");
-        for dir in ["code/app", ".ssh", "Library/Keychains"] {
+        for dir in ["code/app", ".ssh", "Library/Keychains", "Applications/Farstep.app"] {
             std::fs::create_dir_all(home.join(dir)).unwrap();
         }
         std::fs::write(home.join("file"), "").unwrap();
         std::os::unix::fs::symlink(home.join(".ssh"), home.join("code/keys")).unwrap();
         let real = home.canonicalize().unwrap();
         assert_eq!(allowed(&home.join("code/../code/app"), &home), Ok(real.join("code/app")));
-        for no in ["", ".ssh", "Library", "Library/Keychains", "code/keys", "file", "none", "..", "../.."] {
+        for no in [
+            "",
+            ".ssh",
+            "Library",
+            "Library/Keychains",
+            "Applications",
+            "Applications/Farstep.app",
+            "code/keys",
+            "file",
+            "none",
+            "..",
+            "../..",
+        ] {
             assert!(allowed(&home.join(no), &home).is_err(), "{no}");
+        }
+        if let Ok(exe) = std::env::current_exe().and_then(|path| path.canonicalize())
+            && let Some(dir) = exe.parent()
+        {
+            assert!(allowed(dir, &home).is_err());
         }
         for no in ["/", "/usr", "/etc", "/Volumes"] {
             assert!(allowed(Path::new(no), &home).is_err(), "{no}");

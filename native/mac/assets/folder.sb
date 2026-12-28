@@ -128,7 +128,7 @@
   (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?[rR][eE][fF][sS]/[rR][eE][mM][oO][tT][eE][sS](/|$)"))
 ; Some letters that are not ASCII are the same name to the disk, such as one letter for "fi".
 (deny file-write-create file-write-unlink
-  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/[^/]*[^ -~][^/]*$"))
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/(.*/)?[^/]*[^ -~][^/]*$"))
 
 ; A clone can copy a whole directory in one step, and the kernel asks only for its own name, not for the
 ; repository in it. A clone of one file is how many programs copy, and stays.

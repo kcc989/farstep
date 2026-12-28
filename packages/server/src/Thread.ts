@@ -136,6 +136,7 @@ import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
 import { allAfter } from "./lib/Replay.ts";
+import * as Crypto from "./lib/Crypto.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
@@ -905,7 +906,7 @@ const shellIn = (
 
 /** Whether the caller is the app that the person opened the thread's folder in. */
 const holdsFolder = ({ folderKey, summary }: Meta, id: string, key: string) =>
-  summary.folder?.id === id && folderKey === key;
+  summary.folder?.id === id && folderKey !== undefined && Crypto.sameSecret(folderKey, key);
 
 /** Sections about code that a thread in a folder on a Mac does not have. */
 const NOT_IN_FOLDER: ReadonlyArray<string> = ["repositories", "reviews", MERGES_SECTION];
@@ -7083,15 +7084,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
          */
         joinTeam: (context: TurnContext) =>
           Effect.gen(function* () {
-            const { failedTurn: _failed, ...current } = replaced(yield* meta);
+            const { failedTurn: _failed, folderKey: _key, ...current } = replaced(yield* meta);
+            const { folder: _folder, ...withoutFolder } = current.summary;
 
             live = null;
             boxAge++;
 
             const said = yield* entriesUpTo(current.seq);
 
+            yield* folderCalls.close;
             yield* saveMeta({
               ...current,
+              summary: withoutFolder,
               override: null,
               turn: null,
               context: current.context === null ? null : context,
@@ -7104,6 +7108,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* kv.remove(LEFT);
             yield* setBackground([]);
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
+            yield* state.storage.delete(FOLDER_LEFT_KEY).pipe(Effect.ignore);
             yield* setSummary({ model: context.model });
             yield* dropBox;
           }),
