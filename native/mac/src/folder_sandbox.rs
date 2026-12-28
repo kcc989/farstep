@@ -127,16 +127,16 @@ fn plain(mut command: Command, place: &Place) -> Command {
 /// some still run.
 ///
 /// The kernel says which ones they are: they may read the scratch of this place, which no other wall
-/// opens, and may not read the home folder, as a process with no wall may.
+/// opens, and not what is beside it, as a process with no wall or a wider one may.
 #[cfg(target_os = "macos")]
 pub fn end_all(place: &Place) -> bool {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
-    let (own, outside) = (place.scratch.join("tmp"), home.join("farstep-outside"));
+    // The scratch itself: a command can delete what is in it, but not the scratch.
+    let (own, outside) = (&place.scratch, place.scratch.with_file_name("outside"));
     let mut quiet = 0;
     for _ in 0..500 {
         let found: Vec<i32> = wall::processes()
             .into_iter()
-            .filter(|pid| wall::reads(*pid, &own) && wall::refuses(*pid, &outside))
+            .filter(|pid| wall::reads(*pid, own) && wall::refuses(*pid, &outside))
             .collect();
         quiet = if found.is_empty() { quiet + 1 } else { 0 };
         // A second look, for a child that began during the first.
@@ -331,7 +331,7 @@ pub fn try_out() -> bool {
     tool("the tools list outside", r#"{"tool":"glob","input":{"pattern":"*","path":".."}}"#, false);
 
     // Access that ends takes every process with it, however it hid, and nothing else.
-    let hide = "perl -MPOSIX -e 'fork && exit; setsid(); fork && exit; while (1) { open F, \">beat\"; print F time; close F; select undef, undef, undef, 0.1 }' > /dev/null 2>&1";
+    let hide = "rm -rf $TMPDIR; perl -MPOSIX -e 'fork && exit; setsid(); fork && exit; while (1) { open F, \">beat\"; print F time; close F; select undef, undef, undef, 0.1 }' > /dev/null 2>&1";
     run(&inside, hide);
     run(&other, hide);
     let mut unwalled = Command::new("/bin/sleep").arg("60").spawn().expect("sleep");
