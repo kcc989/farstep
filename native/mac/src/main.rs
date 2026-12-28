@@ -30,6 +30,9 @@ mod explain;
 mod export;
 mod files;
 mod first;
+// EXPERIMENT
+#[allow(dead_code)]
+mod folder_sandbox;
 mod generated;
 mod in_force;
 mod inbox;
@@ -414,6 +417,9 @@ fn main() -> std::process::ExitCode {
     }
     #[cfg(target_os = "macos")]
     if args.get(1).is_some_and(|flag| flag == "--try-app") {
+        if !folder_sandbox::try_out() {
+            return std::process::ExitCode::FAILURE;
+        }
         mcp_app::try_app();
         return std::process::ExitCode::FAILURE;
     }

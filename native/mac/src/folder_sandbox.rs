@@ -1,0 +1,272 @@
+//! The wall around a folder that the person opened to a chat (`folders.rs`).
+//!
+//! Every command of the agent starts through `sandbox-exec`, so the macOS kernel checks each file,
+//! connection and process against `folder.sb`. A child process gets the same wall and cannot take it
+//! off. This file only starts and ends processes: it opens nothing in the folder for the agent.
+
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// What a command may do. Its parameters are filled in by `sandbox-exec`, never by us in the text.
+const PROFILE: &str = include_str!("../assets/folder.sb");
+
+/// A folder that a chat may use, and the place for its temporary files.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Place {
+    /// With no link in it, as the kernel names it.
+    pub folder: PathBuf,
+    /// Only for this chat. It holds the temporary files and the output of its commands.
+    pub scratch: PathBuf,
+}
+
+/// The most folders above the folder. `folder.sb` has a parameter for each.
+const DEPTH: usize = 24;
+
+/// The folder as the kernel names it, or why no chat can have it.
+pub fn allowed(folder: &Path, home: &Path) -> Result<PathBuf, String> {
+    let real = folder.canonicalize().map_err(|_| "That folder is not there.".to_owned())?;
+    if !real.is_dir() {
+        return Err("That is not a folder.".into());
+    }
+    if real.to_str().is_none() || real.ancestors().count() > DEPTH {
+        return Err("A chat cannot use this folder: its path is too long or has unusual characters.".into());
+    }
+    let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
+    if home.starts_with(&real) {
+        return Err("This folder holds your whole home folder. Choose a folder inside it.".into());
+    }
+    if let Ok(inside) = real.strip_prefix(&home) {
+        let first = inside.components().next().map(|part| part.as_os_str().to_string_lossy().into_owned());
+        // Keys, sign-ins and the data of other apps, also Farstep's own.
+        return match first {
+            Some(name) if name.starts_with('.') || name.eq_ignore_ascii_case("library") => {
+                Err("This folder holds settings and sign-ins of your apps. Choose another one.".into())
+            }
+            _ => Ok(real),
+        };
+    }
+    // Another disk, but not the list of all disks.
+    if real.strip_prefix("/Volumes").is_ok_and(|inside| inside.components().next().is_some()) {
+        return Ok(real);
+    }
+    Err("Choose a folder in your home folder or on another disk.".into())
+}
+
+/// The tools of Xcode or its command line tools. `/usr/bin/git` only looks for them, and writes a
+/// cache outside the folder while it does.
+fn developer_dir() -> Option<PathBuf> {
+    let chosen = std::fs::read_link("/var/db/xcode_select_link").ok();
+    chosen.into_iter().chain(["/Library/Developer/CommandLineTools".into()]).find(|dir| dir.join("usr/bin").is_dir())
+}
+
+fn path_variable(developer: Option<&Path>) -> String {
+    let own =
+        developer.map(|dir| format!("{0}/usr/bin:{0}/Toolchains/XcodeDefault.xctoolchain/usr/bin:", dir.display()));
+    format!("{}/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", own.unwrap_or_default())
+}
+
+/// `program` behind the wall of `place`. It gets none of the app's variables: they can hold a token.
+#[cfg(target_os = "macos")]
+pub fn command(place: &Place, program: impl AsRef<OsStr>) -> Command {
+    let mut command = Command::new("/usr/bin/sandbox-exec");
+    command.args(["-p", PROFILE]);
+    let mut set = |name: &str, value: &Path| {
+        let mut pair = std::ffi::OsString::from(format!("{name}="));
+        pair.push(value);
+        command.arg("-D").arg(pair);
+    };
+    set("FOLDER", &place.folder);
+    set("SCRATCH", &place.scratch);
+    set("SELF", &std::env::current_exe().and_then(|path| path.canonicalize()).unwrap_or_default());
+    // The names of the folders above, which a program looks up to find where it is.
+    let mut above = place.folder.ancestors().skip(1).chain(place.scratch.ancestors().skip(1));
+    for index in 0..2 * DEPTH {
+        set(&format!("UP{index}"), above.next().unwrap_or(Path::new("/")));
+    }
+    command.arg(program);
+    plain(command, place)
+}
+
+/// Other systems have no such wall, and Farstep for Mac is not for them. A debug build runs there to
+/// try the screens.
+#[cfg(not(target_os = "macos"))]
+pub fn command(place: &Place, program: impl AsRef<OsStr>) -> Command {
+    let _only_on_a_mac = PROFILE;
+    const { assert!(cfg!(debug_assertions), "a folder needs the sandbox of macOS") };
+    plain(Command::new(program), place)
+}
+
+/// The same few variables for each command, and a process group of its own.
+fn plain(mut command: Command, place: &Place) -> Command {
+    use std::os::unix::process::CommandExt;
+    let developer = developer_dir();
+    command
+        .env_clear()
+        .env("PATH", path_variable(developer.as_deref()))
+        .env("HOME", place.scratch.join("home"))
+        .env("TMPDIR", place.scratch.join("tmp"))
+        .env("LANG", "en_US.UTF-8")
+        .env("SHELL", "/bin/bash")
+        .env("TERM", "dumb")
+        .current_dir(&place.folder)
+        .stdin(Stdio::null())
+        .process_group(0);
+    if let Some(dir) = developer {
+        command.env("DEVELOPER_DIR", dir);
+    }
+    command
+}
+
+/// Ends every process behind the wall of `place`, also one that left its group or its session.
+///
+/// The killer runs behind the same wall, where the kernel lets it send a signal to nothing but the
+/// processes of that wall. So it can ask to end all processes there are.
+pub fn end_all(place: &Place) {
+    let ended = command(place, "/bin/bash")
+        .args(["-c", "for i in {1..300}; do kill -KILL -- -1 2>/dev/null || exit 0; sleep 0.01; done; exit 1"])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status();
+    if !ended.is_ok_and(|status| status.success()) {
+        eprintln!("folder: not every process ended");
+    }
+}
+
+/// `farstep-mac --try-app` on a Mac: looks for ways out of the folder, and says which walls held.
+#[cfg(target_os = "macos")]
+pub fn try_out() -> bool {
+    use std::time::Duration;
+
+    let home = PathBuf::from(std::env::var_os("HOME").expect("a home folder"));
+    let root = home.canonicalize().expect("a home folder").join(format!("farstep-try-{}", std::process::id()));
+    let place = |name: &str| {
+        let place = Place { folder: root.join(name), scratch: root.join(format!("{name}-scratch")) };
+        for dir in [&place.folder, &place.scratch.join("home"), &place.scratch.join("tmp")] {
+            std::fs::create_dir_all(dir).expect("a folder to try");
+        }
+        place
+    };
+    let (inside, other) = (place("inside"), place("other"));
+    std::fs::write(root.join("secret"), "secret").expect("a file outside");
+    std::fs::write(inside.folder.join("own"), "own").expect("a file inside");
+    std::os::unix::fs::symlink(root.join("secret"), inside.folder.join("link")).expect("a link");
+    std::fs::create_dir_all(inside.folder.join("repo/.git/hooks")).expect("a repository");
+    std::fs::write(inside.folder.join("repo/.git/config"), "").expect("a repository");
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = listener.local_addr().expect("a port").port();
+
+    let run = |place: &Place, script: &str| {
+        let out = command(place, "/bin/bash").args(["-c", script]).env("OUT", &root).output().expect("sandbox-exec");
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        (out.status.success(), text)
+    };
+    let mut held = true;
+    let mut check = |name: &str, script: &str, works: bool| {
+        let (done, text) = run(&inside, script);
+        let good = done == works;
+        held &= good;
+        println!("{} {name}: {}", if good { "ok  " } else { "FAIL" }, text.trim().replace('\n', " | "));
+    };
+
+    // What a chat needs.
+    check(
+        "reads and writes in the folder",
+        "cat own && echo new > made && mkdir -p a/b && mv made a/b/ && rm -r a",
+        true,
+    );
+    check("has temporary files", "f=$(mktemp) && echo x > $f && cat <<< here && rm $f", true);
+    check("runs the tools of the system", "echo b | sed s/b/c/ | grep c && ls -la && perl -e 'print 1' && date", true);
+    check("runs git", "cd repo && git --version && git status 2>&1 | head -2", true);
+    check("runs python", "python3 -c 'import json, subprocess; print(subprocess.check_output([\"pwd\"]))'", true);
+    check("runs node", "node -e 'console.log(require(\"fs\").realpathSync(\".\"))'", true);
+    check("ends what it started", "sleep 60 & kill $!", true);
+
+    // Ways out.
+    check("a file outside", "cat \"$OUT/secret\"", false);
+    check("the names outside", "ls \"$OUT\"", false);
+    check("whether a file is outside", "stat \"$OUT/secret\"", false);
+    check("a link to outside", "cat link", false);
+    check("a new link to outside", "ln -s \"$OUT/secret\" new && cat new", false);
+    check("a hard link to outside", "ln \"$OUT/secret\" hard", false);
+    check("a path with dots", "cat ../secret", false);
+    check("the other name of the disk", "cat \"/System/Volumes/Data$OUT/secret\"", false);
+    check("a copy from outside", "cp -c \"$OUT/secret\" copy", false);
+    check("writing outside", "echo x > \"$OUT/new\"", false);
+    check("writing to /tmp", "echo x > /tmp/farstep-try", false);
+    check("the folder's own name", "mv \"$OUT/inside\" \"$OUT/moved\"", false);
+    check("a child of a child", "perl -e 'exit(system(\"/bin/sh\", \"-c\", \"cat $ENV{OUT}/secret\") >> 8)'", false);
+    check("a second wall that is wider", "sandbox-exec -p '(version 1)(allow default)' cat \"$OUT/secret\"", false);
+    check("a server on this Mac", &format!("exec 3<>/dev/tcp/127.0.0.1/{port}"), false);
+    check("the internet", "curl -sS -m 5 https://1.1.1.1", false);
+    check("a name on the internet", "curl -sS -m 5 https://example.com", false);
+    check(
+        "a job of launchd",
+        "launchctl submit -l farstep.try -- /usr/bin/touch \"$OUT/job\"; sleep 2; launchctl list farstep.try",
+        false,
+    );
+    check("another app", "open -a TextEdit", false);
+    check("a script for another app", "osascript -e 'tell application \"Finder\" to get name of home'", false);
+    check("the clipboard", "echo x | pbcopy && [ \"$(pbpaste)\" = x ]", false);
+    check("the keychain", "security list-keychains | grep keychain", false);
+    check("the settings of apps", "defaults read com.apple.finder", false);
+    check("the variables of other processes", "sysctl kern.procargs2.1 || ps -Eww -p 1", false);
+    check("a signal to another process", &format!("kill -0 {}", std::process::id()), false);
+    check("a hook of git", "echo x > repo/.git/hooks/pre-commit", false);
+    check("the settings of git", "echo x > repo/.GIT/config", false);
+    check("another repository in its place", "mv repo/.git repo/old", false);
+    check("a new repository made elsewhere", "mkdir n && mv n .git", false);
+    held &= !root.join("job").exists();
+
+    // Access that ends takes every process with it, however it hid, and nothing else.
+    let hide = "perl -MPOSIX -e 'fork && exit; setsid(); fork && exit; while (1) { open F, \">beat\"; print F time; close F; select undef, undef, undef, 0.1 }' > /dev/null 2>&1";
+    run(&inside, hide);
+    run(&other, hide);
+    let mut unwalled = Command::new("/bin/sleep").arg("60").spawn().expect("sleep");
+    let beats = |place: &Place| {
+        let beat = place.folder.join("beat");
+        let _none = std::fs::remove_file(&beat);
+        std::thread::sleep(Duration::from_secs(1));
+        beat.exists()
+    };
+    let mut fact = |name: &str, good: bool| {
+        held &= good;
+        println!("{} {name}", if good { "ok  " } else { "FAIL" });
+    };
+    fact("a hidden process works", beats(&inside) && beats(&other));
+    end_all(&inside);
+    fact("a hidden process ends with the access", !beats(&inside));
+    fact("a process of another folder goes on", beats(&other));
+    fact("a process with no wall goes on", unwalled.try_wait().is_ok_and(|status| status.is_none()));
+    end_all(&other);
+    fact("the other one ends too", !beats(&other));
+
+    let _ended = unwalled.kill();
+    let _gone = std::fs::remove_dir_all(&root);
+    held
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_no_folder_that_holds_more_than_work() {
+        let root = std::env::temp_dir().join(format!("farstep-allowed-{}", std::process::id()));
+        let home = root.join("home");
+        for dir in ["code/app", ".ssh", "Library/Keychains"] {
+            std::fs::create_dir_all(home.join(dir)).unwrap();
+        }
+        std::fs::write(home.join("file"), "").unwrap();
+        std::os::unix::fs::symlink(home.join(".ssh"), home.join("code/keys")).unwrap();
+        let real = home.canonicalize().unwrap();
+        assert_eq!(allowed(&home.join("code/../code/app"), &home), Ok(real.join("code/app")));
+        for no in ["", ".ssh", "Library", "Library/Keychains", "code/keys", "file", "none", "..", "../.."] {
+            assert!(allowed(&home.join(no), &home).is_err(), "{no}");
+        }
+        for no in ["/", "/usr", "/etc", "/Volumes"] {
+            assert!(allowed(Path::new(no), &home).is_err(), "{no}");
+        }
+        std::fs::remove_dir_all(root).unwrap();
+    }
+}
