@@ -20,8 +20,9 @@ import {
   titleOf,
 } from "../packages/server/src/lib/AgentEdits.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
+import * as Sent from "../packages/server/src/lib/SentComments.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
-import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
+import { type DiffFile, reviewMessage, sentFromReview } from "@farstep/contract/Review";
 import { type Review, type RunNotes, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import {
@@ -69,6 +70,8 @@ import {
   type ArtifactTool,
   type ArtifactVersion,
   type DocumentComment,
+  commentsMessage,
+  sentFromDocument,
   waitingComments,
   type PageChecks,
 } from "@farstep/contract/Artifact";
@@ -114,6 +117,7 @@ import {
   type BrowserElement,
   type BrowserFrame,
   browserMessage,
+  sentFromApp,
   type BrowserState,
 } from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
@@ -3186,6 +3190,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         requestId: message.requestId,
         ...(message.author && { author: message.author }),
         ...Replies.kept(message.replyTo),
+        ...Sent.kept(message.comments),
         ...(!answers && { unanswered: true }),
       }),
     );
@@ -5380,7 +5385,13 @@ const handlers = Api.toLayer({
 
       yield* append(
         threadId,
-        Entry.cases.User.make({ id: id("e"), at: Date.now(), text, attachments: [] }),
+        Entry.cases.User.make({
+          id: id("e"),
+          at: Date.now(),
+          text,
+          attachments: [],
+          ...Sent.kept(page === undefined ? sentFromReview(comments, note) : sentFromApp(page)),
+        }),
       );
       yield* Effect.forkDetach(reply(threadId, text));
     }),
@@ -5674,10 +5685,20 @@ const handlers = Api.toLayer({
 
       return changed.comments;
     }),
-  SendDocumentComments: ({ artifactId }) =>
-    Effect.sync(() => {
+  SendDocumentComments: ({ artifactId, requestId }) =>
+    Effect.gen(function* () {
       const all = documentComments.get(artifactId) ?? [];
-      const sent = Documents.markSent(all, waitingComments(all));
+      const waiting = waitingComments(all);
+      const sent = Documents.markSent(all, waiting);
+      const document = artifactSummaries.get(artifactId);
+
+      if (document !== undefined)
+        yield* take(document.threadId, {
+          requestId,
+          text: commentsMessage(document, waiting),
+          attachments: [],
+          ...Sent.kept(sentFromDocument(document, waiting)),
+        });
 
       documentComments.set(artifactId, sent);
 

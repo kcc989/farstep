@@ -501,6 +501,10 @@ permission, and the text of a page must not give any. The file of a component co
 Vue, Svelte and Astro put in the page in development; a production build has only the selector.
 
 A browser server that started before an update does not know the path `/element`, and the app says so.
+
+A message made of comments (from a document, a diff or the running app) has them twice: in `text`, which
+the agent reads, and as data in `comments` (`SentComments`), from which both apps draw a yellow card for
+each. A message with no `comments`, such as one from before this field or a very long one, shows as text.
 Both parts use calls that were there before, because TypeScript cannot check a larger `Api` group.
 
 ## MCP

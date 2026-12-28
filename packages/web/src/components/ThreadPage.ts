@@ -24,6 +24,7 @@ import {
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
+import { said } from "./SentComments.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
@@ -2270,6 +2271,10 @@ const originCard = (
     prose(h, id, text),
   );
 
+/** Opens the document that sent comments are on. */
+const openCommented = ({ id, version }: { readonly id: string; readonly version: number }) =>
+  ThreadPageMessage.OpenedArtifact({ artifactId: id, version });
+
 /** Below a message that the project chat passed on: where it is from. It opens to the chat's note. */
 const forwardedLine = (h: H, id: string, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
@@ -3993,7 +3998,7 @@ const transcript = (
               authorLine(h, block.entry.author, ui.me),
               answeredLine(h, block.entry.replyTo),
               messageAttachments(h, projectId, block.entry.attachments),
-              block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
+              said(h, block.entry.id, block.entry, openCommented),
               forwardedLine(h, block.entry.id, block.entry.forwarded),
               block.entry.unanswered === true && index === shown.length - 1
                 ? unansweredLine(h)
@@ -4303,7 +4308,7 @@ const waitingMessages = (
             authorLine(h, message.author, me),
             answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
-            message.text.trim() === "" ? null : bubble(h, message.requestId, message.text),
+            said(h, message.requestId, message, openCommented),
           ),
         h.div
           .class("waiting-actions")
@@ -4525,7 +4530,7 @@ const chatTranscript = (
             authorLine(h, item.author, ui.me),
             answeredLine(h, item.replyTo),
             messageAttachments(h, projectId, item.attachments),
-            item.text.trim() === "" ? null : bubble(h, item.id, item.text),
+            said(h, item.id, item, openCommented),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
             reactionChips(h, item.id, item.reactions, ui.me),
           );

@@ -108,6 +108,7 @@ impl First {
             relayed: None,
             forwarded: None,
             reply_to: None,
+            comments: None,
             request_id: None,
             reactions: None,
         }

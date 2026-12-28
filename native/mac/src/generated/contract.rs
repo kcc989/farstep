@@ -605,6 +605,55 @@ pub struct ReplyTo {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SentCommentsOn {
+    #[serde(rename = "document")]
+    Document,
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "app")]
+    App,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentCommentsDocument {
+    pub id: String,
+    pub title: String,
+    pub version: Num,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SentCommentRepliesBy {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "agent")]
+    Agent,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentCommentReplies {
+    pub by: SentCommentRepliesBy,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentComment {
+    pub place: String,
+    pub quote: String,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies: Option<Vec<SentCommentReplies>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentComments {
+    pub on: SentCommentsOn,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<SentCommentsDocument>,
+    pub note: String,
+    pub items: Vec<SentComment>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WaitingMessage {
     #[serde(rename = "requestId")]
@@ -615,6 +664,8 @@ pub struct WaitingMessage {
     pub author: Option<Author>,
     #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<SentComments>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -939,18 +990,10 @@ pub struct Forwarded {
     pub question: Option<bool>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum ReactionBy {
-    #[serde(rename = "person")]
-    Person,
-    #[serde(rename = "agent")]
-    Agent,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reaction {
     pub emoji: String,
-    pub by: ReactionBy,
+    pub by: SentCommentRepliesBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Author>,
 }
@@ -1078,6 +1121,8 @@ pub enum Entry {
         forwarded: Option<Forwarded>,
         #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<ReplyTo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comments: Option<SentComments>,
         #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -3351,7 +3396,7 @@ pub struct SaveDocumentSuccess {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DocumentReply {
-    pub by: ReactionBy,
+    pub by: SentCommentRepliesBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Author>,
     pub text: String,

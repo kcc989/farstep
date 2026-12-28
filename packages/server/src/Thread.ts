@@ -51,6 +51,7 @@ import {
   type Fault as FaultShown,
   NO_SPEND,
   ReplyTo,
+  SentComments,
   RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
@@ -204,6 +205,7 @@ import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Replies from "./lib/Replies.ts";
+import * as Sent from "./lib/SentComments.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
@@ -385,6 +387,7 @@ const Queued = Schema.Struct({
   /** `text` is a person's message to the project chat. */
   forwarded: Schema.optionalKey(Forwarded),
   replyTo: Schema.optionalKey(ReplyTo),
+  comments: Schema.optionalKey(SentComments),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
   /** Farstep's own news that the running agent gets like a waiting message. Its notice is shown. */
@@ -484,6 +487,10 @@ const Meta = Schema.Struct({
   rewoundForward: Schema.optionalKey(Forwarded),
   /** The same for the message that it answered. */
   rewoundReply: Schema.optionalKey(ReplyTo),
+  /** Its comments, with its words: a message with other words does not have them. */
+  rewoundComments: Schema.optionalKey(
+    Schema.Struct({ text: Schema.String, comments: SentComments }),
+  ),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -839,6 +846,7 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
             attachments: item.attachments ?? [],
             ...Runs.authored(item.author),
             ...Replies.kept(item.replyTo),
+            ...Sent.kept(item.comments),
           },
         ]
       : [],
@@ -3563,6 +3571,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
             ...Replies.kept(item.replyTo),
+            ...Sent.kept(item.comments),
             ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
@@ -6739,6 +6748,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           /** End the running turn, whose work nobody needs any more, and run this one next. */
           instead = false,
           replyTo?: ReplyTo,
+          comments?: SentComments,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -6763,6 +6773,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const passed = {
               ...passedOn(forwarded ?? (source === "person" ? before.rewoundForward : undefined)),
               ...Replies.kept(replyTo ?? (source === "person" ? before.rewoundReply : undefined)),
+              ...Sent.kept(
+                comments ??
+                  (source === "person" ? Sent.again(before.rewoundComments, text) : undefined),
+              ),
             };
 
             // An owner message waits for the turn before it, and can be taken back until then.
@@ -6788,7 +6802,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
-            const { rewoundForward: _used, rewoundReply: _too, ...rest } = current;
+            const {
+              rewoundForward: _used,
+              rewoundReply: _too,
+              rewoundComments: _also,
+              ...rest
+            } = current;
 
             yield* saveMeta({
               ...rest,
@@ -7954,10 +7973,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const {
               rewoundForward: _older,
               rewoundReply: _too,
+              rewoundComments: _also,
               ...current
             } = replaced(yield* meta);
 
-            const { forwarded, replyTo } = target.value;
+            const { comments, forwarded, replyTo, text } = target.value;
             const generation = (current.generation ?? 0) + 1;
             const copy = point === null ? null : copyOf(point, generation);
 
@@ -7978,6 +7998,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...rewound,
               ...(forwarded !== undefined && { rewoundForward: forwarded }),
               ...(replyTo !== undefined && { rewoundReply: replyTo }),
+              ...(comments !== undefined && { rewoundComments: { text, comments } }),
             });
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {

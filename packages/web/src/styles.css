@@ -6699,7 +6699,8 @@ input.search-input:focus {
 .doc-card:not(.resolved),
 .doc-cards > .doc-composer,
 .review-compose,
-.review-comment {
+.review-comment,
+.sent-comment {
   --ink-3: var(--comment-ink);
   --line: var(--comment-line);
   --sunken: var(--comment-mark);
@@ -8250,6 +8251,110 @@ button.msg-answered {
 
 button.msg-answered:hover {
   color: var(--ink-2);
+}
+
+/* Comments that a person sent from a document, a diff or the running app. */
+.sent-comments {
+  display: flex;
+  width: min(480px, 85%);
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.msg-user-body:has(> .sent-comments) {
+  width: 100%;
+}
+
+.sent-comments > .bubble {
+  max-width: 100%;
+  align-self: flex-end;
+}
+
+.sent-comments-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  gap: 6px;
+}
+
+.sent-comments-head .icon {
+  flex: none;
+}
+
+.sent-comments-title {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sent-comments-open {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+}
+
+.sent-comments-open:hover {
+  text-decoration: underline;
+}
+
+.sent-comment {
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  font-size: var(--text-ui);
+}
+
+.sent-comment p {
+  margin: 0;
+}
+
+.sent-comment-place {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The words that the comment is about, at most three lines of them. */
+.sent-comment-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-left: 10px;
+  border-left: 2px solid var(--comment-line);
+  -webkit-box-orient: vertical;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+
+.sent-comment-quote.code {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+}
+
+.sent-comment-place + .sent-comment-quote {
+  margin-top: 4px;
+}
+
+.sent-comment-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.sent-comment-place + .sent-comment-text,
+.sent-comment-quote + .sent-comment-text {
+  margin-top: 6px;
 }
 
 .composer-answering {
