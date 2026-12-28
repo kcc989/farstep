@@ -568,6 +568,7 @@ happens after it. The last row takes the person's own words.
 
 - The server writes the card of a call from its input (`lib/ApprovalCards.ts`). The card is only
   words. The yes is for the exact tool and input, which the approval also holds.
+- A merge that another chat asks about names its thread (`AskCard.thread`), and a press opens it.
 - A card never hides what runs. A command shows word for word. `covered` is false when the input
   has something that the card does not say, and then the exact input is open on the card, as names
   and values.
