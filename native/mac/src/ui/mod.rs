@@ -17,6 +17,7 @@ mod edits;
 mod environment;
 mod explain;
 mod flat;
+mod folders;
 mod general;
 mod home;
 mod in_force;

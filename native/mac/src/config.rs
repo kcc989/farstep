@@ -210,6 +210,24 @@ pub fn write_browser_comments(comments: &BrowserComments) -> std::io::Result<()>
     put(browser_comments_path(), &serde_json::to_vec_pretty(comments).map_err(std::io::Error::other)?)
 }
 
+/// `folders.json` in the deployment's folder: the folders of this Mac that its chats may use.
+fn folders_path() -> Option<PathBuf> {
+    Some(folder()?.join("folders.json"))
+}
+
+pub fn read_folders() -> Vec<crate::folders::Grant> {
+    let bytes = folders_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_folders(grants: &[crate::folders::Grant]) -> std::io::Result<()> {
+    let path = folders_path();
+    if grants.is_empty() && !path.as_ref().is_some_and(|path| path.exists()) {
+        return Ok(());
+    }
+    put(path, &serde_json::to_vec_pretty(grants).map_err(std::io::Error::other)?)
+}
+
 /// `documents.json` in the deployment's folder: the edits of documents that are not saved yet.
 fn documents_path() -> Option<PathBuf> {
     Some(folder()?.join("documents.json"))

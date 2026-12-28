@@ -94,6 +94,11 @@
   (literal (param "UP40")) (literal (param "UP41")) (literal (param "UP42")) (literal (param "UP43"))
   (literal (param "UP44")) (literal (param "UP45")) (literal (param "UP46")) (literal (param "UP47")))
 
+; The two folders themselves stay where they are: a link in their place would lead the app elsewhere.
+(deny file-write-create file-write-unlink
+  (literal (param "FOLDER"))
+  (literal (param "SCRATCH")))
+
 ; Git runs the programs that a repository's settings and hooks name, also when the person's own shell
 ; or editor only asks for the state of the folder. That would be a command with no wall. So a chat
 ; can commit and make branches, but not change those files or put another repository in their place.

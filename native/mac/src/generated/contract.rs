@@ -715,6 +715,14 @@ pub struct BackgroundTask {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadFolder {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub mac: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -768,6 +776,8 @@ pub struct ThreadSummary {
     pub doing: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Vec<BackgroundTask>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<ThreadFolder>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5120,6 +5130,95 @@ pub struct RemoveAuthOriginPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ConnectFolderPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    pub folder: ThreadFolder,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartFolderThreadPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub text: String,
+    #[serde(rename = "requestId")]
+    pub request_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attachments: Option<Vec<Attachment>>,
+    pub folder: ThreadFolder,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DisconnectFolderPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "folderId")]
+    pub folder_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OpenFolder {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "folderId")]
+    pub folder_id: String,
+    pub waiting: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TakeFolderCallPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "folderId")]
+    pub folder_id: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderCall {
+    pub id: String,
+    pub tool: String,
+    pub input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TakeFolderCallSuccess {
+    #[serde(default)]
+    pub call: Option<FolderCall>,
+    pub working: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderAnswerImage {
+    pub data: String,
+    #[serde(rename = "mimeType")]
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FolderAnswer {
+    pub text: String,
+    #[serde(rename = "isError")]
+    pub is_error: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<FolderAnswerImage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnswerFolderCallPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "folderId")]
+    pub folder_id: String,
+    pub key: String,
+    #[serde(rename = "callId")]
+    pub call_id: String,
+    pub answer: FolderAnswer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum ApiError {
     #[serde(rename = "NotFound")]
@@ -7331,4 +7430,58 @@ impl Rpc for RemoveAuthOrigin {
     const TAG: &'static str = "RemoveAuthOrigin";
     type Payload = RemoveAuthOriginPayload;
     type Success = AuthSettings;
+}
+
+/// The `ConnectFolder` RPC.
+pub struct ConnectFolder;
+
+impl Rpc for ConnectFolder {
+    const TAG: &'static str = "ConnectFolder";
+    type Payload = ConnectFolderPayload;
+    type Success = ThreadSummary;
+}
+
+/// The `StartFolderThread` RPC.
+pub struct StartFolderThread;
+
+impl Rpc for StartFolderThread {
+    const TAG: &'static str = "StartFolderThread";
+    type Payload = StartFolderThreadPayload;
+    type Success = ThreadSummary;
+}
+
+/// The `DisconnectFolder` RPC.
+pub struct DisconnectFolder;
+
+impl Rpc for DisconnectFolder {
+    const TAG: &'static str = "DisconnectFolder";
+    type Payload = DisconnectFolderPayload;
+    type Success = ();
+}
+
+/// The `ListFolders` RPC.
+pub struct ListFolders;
+
+impl Rpc for ListFolders {
+    const TAG: &'static str = "ListFolders";
+    type Payload = ();
+    type Success = Vec<OpenFolder>;
+}
+
+/// The `TakeFolderCall` RPC.
+pub struct TakeFolderCall;
+
+impl Rpc for TakeFolderCall {
+    const TAG: &'static str = "TakeFolderCall";
+    type Payload = TakeFolderCallPayload;
+    type Success = TakeFolderCallSuccess;
+}
+
+/// The `AnswerFolderCall` RPC.
+pub struct AnswerFolderCall;
+
+impl Rpc for AnswerFolderCall {
+    const TAG: &'static str = "AnswerFolderCall";
+    type Payload = AnswerFolderCallPayload;
+    type Success = ();
 }

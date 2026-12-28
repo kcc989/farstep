@@ -239,6 +239,7 @@ fn header(s: &State, p: &Palette, split: bool, title_at: f32) -> El {
         )
         .child(label(project_name(s), sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
         .child(icon_button(p, &icons::MORE).help("More project actions").key("project-menu").on_press(project_menu))
+        .children(s.data.thread.as_ref().and_then(|thread| super::folders::badge(s, p, thread, false)))
         .child(el().grow(1.0))
         .child(link(icon_button(p, &icons::GEAR).help("Project settings"), settings).key("project-settings"))
         .children((!split && s.panel_hidden).then(|| panel_toggle(s, p)))

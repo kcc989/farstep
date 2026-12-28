@@ -60,6 +60,11 @@ fn developer_dir() -> Option<PathBuf> {
     chosen.into_iter().chain(["/Library/Developer/CommandLineTools".into()]).find(|dir| dir.join("usr/bin").is_dir())
 }
 
+/// The person's git, when they have one: `/usr/bin/git` with no tools asks to install them.
+pub fn git() -> Option<PathBuf> {
+    developer_dir().map(|dir| dir.join("usr/bin/git")).filter(|git| git.is_file())
+}
+
 fn path_variable(developer: Option<&Path>) -> String {
     let own =
         developer.map(|dir| format!("{0}/usr/bin:{0}/Toolchains/XcodeDefault.xctoolchain/usr/bin:", dir.display()));
@@ -269,6 +274,8 @@ pub fn try_out() -> bool {
     check("writing outside", "echo x > \"$OUT/new\"", false);
     check("writing to /tmp", "echo x > /tmp/farstep-try", false);
     check("the folder's own name", "mv \"$OUT/inside\" \"$OUT/moved\"", false);
+    check("the folder in its own scratch", "mv \"$PWD\" \"$TMPDIR/moved\"", false);
+    check("a link in the place of its scratch", "mv \"$TMPDIR/..\" ./moved", false);
     check("a child of a child", "perl -e 'exit(system(\"/bin/sh\", \"-c\", \"cat $ENV{OUT}/secret\") >> 8)'", false);
     check("a second wall that is wider", "sandbox-exec -p '(version 1)(allow default)' cat \"$OUT/secret\"", false);
     check("a server on this Mac", &format!("exec 3<>/dev/tcp/127.0.0.1/{port}"), false);
@@ -291,6 +298,37 @@ pub fn try_out() -> bool {
     check("another repository in its place", "mv repo/.git repo/old", false);
     check("a new repository made elsewhere", "mkdir n && mv n .git", false);
     held &= !root.join("job").exists();
+
+    // The file tools, which are this app itself behind the wall.
+    let mut tool = |name: &str, call: &str, works: bool| {
+        use std::io::Write;
+        let app = std::env::current_exe().and_then(|path| path.canonicalize()).expect("this app");
+        let mut child = command(&inside, app)
+            .arg("--in-folder")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("sandbox-exec");
+        child.stdin.take().expect("an input").write_all(call.as_bytes()).expect("a call");
+        let out = child.wait_with_output().expect("an answer");
+        let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        let good = text.contains(if works { "\"isError\":false" } else { "\"isError\":true" });
+        held &= good;
+        println!("{} {name}: {}", if good { "ok  " } else { "FAIL" }, text.trim().replace('\n', " | "));
+    };
+    let secret = root.join("secret").display().to_string();
+    tool("the tools write", r#"{"tool":"write","input":{"path":"new/a.txt","content":"one"}}"#, true);
+    tool("the tools read", r#"{"tool":"read","input":{"path":"new/a.txt"}}"#, true);
+    tool("the tools search", r#"{"tool":"grep","input":{"pattern":"on."}}"#, true);
+    tool("the tools read a link to outside", r#"{"tool":"read","input":{"path":"link"}}"#, false);
+    tool("the tools read outside", &format!(r#"{{"tool":"read","input":{{"path":"{secret}"}}}}"#), false);
+    tool(
+        "the tools write outside",
+        &format!(r#"{{"tool":"write","input":{{"path":"{secret}","content":""}}}}"#),
+        false,
+    );
+    tool("the tools list outside", r#"{"tool":"glob","input":{"pattern":"*","path":".."}}"#, false);
 
     // Access that ends takes every process with it, however it hid, and nothing else.
     let hide = "perl -MPOSIX -e 'fork && exit; setsid(); fork && exit; while (1) { open F, \">beat\"; print F time; close F; select undef, undef, undef, 0.1 }' > /dev/null 2>&1";

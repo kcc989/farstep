@@ -4,6 +4,7 @@
 
 use crate::app::{Route, State, Update, deliver, entry_id, now_ms, put_back, request_id, run_jobs, thread_on_show};
 use crate::files::Staged;
+use crate::folders::{self, Chosen};
 use crate::generated::contract::{Attachment, Entry};
 use crate::generated::num::Num;
 use crate::preview::staged_key;
@@ -18,6 +19,8 @@ pub struct Sending {
     pub attachments: Vec<Attachment>,
     pub files: Vec<Staged>,
     pub answering: Option<Answering>,
+    /// It starts a thread in this folder on this Mac.
+    pub folder: Option<Chosen>,
     /// The newest entry of the chat when it was sent.
     after: u64,
     /// The server has it.
@@ -29,6 +32,8 @@ pub enum News {
     /// It goes out only now: the message that it takes the place of had to go first.
     Started(Box<Sending>),
     Delivered,
+    /// The thread of the project that it started.
+    Began(Route, Route),
     /// Why not, and the chat that gets its text back.
     Failed(Route, String),
 }
@@ -43,6 +48,7 @@ impl Sending {
             attachments: Vec::new(),
             files: Vec::new(),
             answering: None,
+            folder: None,
             after,
             delivered: false,
         }
@@ -71,6 +77,7 @@ pub fn start(
     text: String,
     files: Vec<Staged>,
     answering: Option<Answering>,
+    folder: Option<Chosen>,
 ) {
     let mut message = Sending::new(s, thread_id, text);
     message.attachments = files
@@ -84,13 +91,23 @@ pub fn start(
         .collect();
     message.files = files;
     message.answering = answering;
+    message.folder = folder;
     // Their pictures are here already, and storage does not have them under these names.
     s.thumbs_asked.extend(message.files.iter().map(staged_key));
     s.sending.push(message.clone());
     s.now = now_ms();
     let route = s.route.clone();
     run_jobs(s, move |client, send| {
-        let Sending { thread_id, request_id, text, files, answering, .. } = message;
+        let Sending { thread_id, request_id, text, files, answering, folder, .. } = message;
+        if let Some(folder) = folder {
+            let began = folders::start(client, &folder, &project_id, &thread_id, &request_id, &text, &files);
+            let news = match began {
+                Ok(thread) => News::Began(route, Route::Thread(project_id, thread)),
+                Err(reason) => News::Failed(route, reason),
+            };
+            send(Update::Sending(request_id, news));
+            return;
+        }
         let sent = deliver(client, &project_id, thread_id, request_id.clone(), &text, &files, answering.as_ref());
         send(Update::Sending(request_id, self::sent(route, sent)));
     });
@@ -108,11 +125,22 @@ pub fn take(s: &mut State, id: &str, news: News) {
     }
     // The transcript can have it before the job says so.
     let Some(index) = s.sending.iter().position(|message| message.request_id == id) else { return };
-    let News::Failed(route, reason) = news else {
-        s.sending[index].delivered = true;
-        return;
+    let (route, reason) = match news {
+        News::Failed(route, reason) => (route, reason),
+        News::Began(from, to) => {
+            s.sending.remove(index);
+            if s.route == from {
+                crate::beside::go(s, to);
+            }
+            return;
+        }
+        News::Started(_) | News::Delivered => {
+            s.sending[index].delivered = true;
+            return;
+        }
     };
-    let Sending { text, files, answering, .. } = s.sending.remove(index);
+    let Sending { text, files, answering, folder, .. } = s.sending.remove(index);
+    folders::put_back(s, &route, folder);
     if route == s.route {
         put_back(s, reason, text, files, answering);
     } else {

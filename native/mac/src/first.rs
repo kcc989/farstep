@@ -7,6 +7,7 @@ use crate::app::{
     run_jobs,
 };
 use crate::files::Staged;
+use crate::folders::{self, Chosen};
 use crate::generated::contract::{
     Attachment, CreateProject, CreateProjectPayload, Entry, ModelChoice, Project, ProjectKind, ThreadState,
     UpdateProject, UpdateProjectPayload,
@@ -20,6 +21,7 @@ pub struct First {
     project: Project,
     text: String,
     files: Vec<Staged>,
+    folder: Option<Chosen>,
     at: f64,
     made: bool,
     /// The transcript has the message from the server. The agent starts a moment later.
@@ -57,7 +59,7 @@ fn title_of(text: &str) -> String {
 }
 
 impl First {
-    fn new(text: String, files: Vec<Staged>, model: Option<ModelChoice>) -> Self {
+    fn new(text: String, files: Vec<Staged>, folder: Option<Chosen>, model: Option<ModelChoice>) -> Self {
         let at = now_ms();
         let project = Project {
             id: new_id(),
@@ -86,7 +88,7 @@ impl First {
             state: None,
             active_at: None,
         };
-        Self { project, text, files, at, made: false, taken: false }
+        Self { project, text, files, folder, at, made: false, taken: false }
     }
 
     fn entry(&self) -> Entry {
@@ -133,9 +135,9 @@ pub fn unsent(s: &State) -> bool {
 }
 
 /// Opens a new conversation with its first message, and has the server make it.
-pub fn start(s: &mut State, text: String, files: Vec<Staged>) {
+pub fn start(s: &mut State, text: String, files: Vec<Staged>, folder: Option<Chosen>) {
     let choice = new_chat_choice(s);
-    let chat = First::new(text.clone(), files.clone(), choice.clone());
+    let chat = First::new(text.clone(), files.clone(), folder.clone(), choice.clone());
     let (id, name) = (chat.project.id.clone(), chat.project.name.clone());
     // Their pictures are here already, and storage does not have them under these names.
     s.thumbs_asked.extend(files.iter().map(staged_key));
@@ -145,7 +147,7 @@ pub fn start(s: &mut State, text: String, files: Vec<Staged>) {
         let made = |project| {
             send(Update::First(id.clone(), News::Made(Box::new(project))));
         };
-        if let Err(reason) = make(client, &id, name, &text, &files, choice, made) {
+        if let Err(reason) = make(client, &id, name, &text, &files, folder.as_ref(), choice, made) {
             send(Update::First(id.clone(), News::Failed(reason)));
         }
     });
@@ -153,12 +155,14 @@ pub fn start(s: &mut State, text: String, files: Vec<Staged>) {
 
 /// Makes the chat, sets its model and sends the message. `made` gets the chat before the message
 /// goes, so that the page follows the answer from its start.
+#[allow(clippy::too_many_arguments)]
 fn make(
     client: &Client,
     id: &str,
     name: String,
     text: &str,
     files: &[Staged],
+    folder: Option<&Chosen>,
     model: Option<ModelChoice>,
     made: impl FnOnce(Project),
 ) -> Result<(), String> {
@@ -197,6 +201,9 @@ fn make(
     }
     made(project);
     set?;
+    if let Some(folder) = folder {
+        folders::connect(client, folder, &thread_id)?;
+    }
     deliver(client, id, thread_id, request_id(), text, files, None)
 }
 
@@ -222,7 +229,7 @@ pub fn take(s: &mut State, id: &str, news: News) {
         News::Failed(reason) => {
             let chat = s.first.remove(index);
             s.data.entries.retain(|entry| entry_id(entry) != shown_id());
-            let (mut text, mut files) = (chat.text, chat.files);
+            let (mut text, mut files, folder) = (chat.text, chat.files, chat.folder);
             // The message goes back to the box that it came from, or to its chat if there is one.
             let back = if chat.made { route.clone() } else { Route::Home };
             if !chat.made {
@@ -237,6 +244,7 @@ pub fn take(s: &mut State, id: &str, news: News) {
                     navigate(s, Route::Home);
                 }
             }
+            folders::put_back(s, &back, folder);
             if s.route == back {
                 put_back(s, reason, text, files, None);
             } else {
@@ -308,7 +316,7 @@ mod tests {
     use crate::generated::contract::ThreadEvent;
 
     fn sent(text: &str) -> State {
-        let chat = First::new(text.into(), Vec::new(), None);
+        let chat = First::new(text.into(), Vec::new(), None, None);
         let mut s = State { route: Route::Project(chat.project.id.clone()), ..State::default() };
         s.first.push(chat);
         show(&mut s);

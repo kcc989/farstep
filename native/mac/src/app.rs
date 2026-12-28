@@ -309,6 +309,8 @@ pub struct State {
     pub send_error: Option<String>,
     /// Files waiting in the composer.
     pub staged: Vec<Staged>,
+    /// The folder on this Mac for the next message, and the page whose message box has it.
+    pub folder: Option<(Route, crate::folders::Chosen)>,
     /// The message that the next one answers.
     pub answering: Option<Answering>,
     /// Files from another app are dragged over the window, and over this side of it.
@@ -670,6 +672,7 @@ impl Default for State {
             voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
+            folder: None,
             answering: None,
             files_near: false,
             files_over: false,
@@ -984,6 +987,9 @@ impl Default for Live {
 pub fn setup(s: &mut State, waker: Waker) {
     crate::update::watch(s.update.clone(), waker.clone());
     crate::notices::follow();
+    if !rune_notify::is_headless() {
+        crate::folders::follow();
+    }
     crate::drafts::restore(s);
     s.live.waker = Some(waker);
     if s.live.generation.load(Ordering::SeqCst) == 0 {
@@ -1408,19 +1414,26 @@ pub fn send(s: &mut State) {
     s.set_draft(String::new());
     let files = std::mem::take(&mut s.staged);
     let answering = s.answering.take();
-    send_answer(s, text, files, answering);
+    let folder = crate::folders::take(s);
+    send_answer(s, text, files, answering, folder);
 }
 
 /// Sends `text` and `files` to the chat on show, or starts one from Home. The composer keeps
 /// what is typed in it.
 pub fn send_text(s: &mut State, text: String, files: Vec<Staged>) {
-    send_answer(s, text, files, None);
+    send_answer(s, text, files, None, None);
 }
 
-fn send_answer(s: &mut State, text: String, files: Vec<Staged>, answering: Option<Answering>) {
+fn send_answer(
+    s: &mut State,
+    text: String,
+    files: Vec<Staged>,
+    answering: Option<Answering>,
+    folder: Option<crate::folders::Chosen>,
+) {
     s.send_error = None;
     if s.route == Route::Home {
-        crate::first::start(s, text, files);
+        crate::first::start(s, text, files, folder);
         return;
     }
     let target = match &s.route {
@@ -1431,7 +1444,10 @@ fn send_answer(s: &mut State, text: String, files: Vec<Staged>, answering: Optio
         _ => None,
     };
     let Some((project_id, thread_id)) = target else { return };
-    crate::sending::start(s, project_id, thread_id, text, files, answering);
+    if s.data.thread.as_ref().is_some_and(|thread| thread.folder.is_some()) {
+        crate::folders::look_soon();
+    }
+    crate::sending::start(s, project_id, thread_id, text, files, answering, folder);
 }
 
 /// Says why a message was not sent, and puts it back in the composer before what is typed there.

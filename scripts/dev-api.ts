@@ -1609,39 +1609,6 @@ addThread(
 );
 
 addThread(
-  summary("thr_folder", "Sort the photos by year", "Idle", 5, {
-    branch: null,
-    folder: { id: "fld_photos", name: "Photos", path: "/Users/kim/Photos", mac: "Kim's MacBook" },
-  }),
-  [
-    Entry.cases.User.make({
-      id: "f1",
-      at: now - 9 * MINUTE,
-      text: "Put these photos in a folder for each year. Delete nothing.",
-    }),
-    Entry.cases.ToolCall.make({
-      id: "f2",
-      at: now - 8 * MINUTE,
-      callId: "cf1",
-      name: "mcp__folder__bash",
-      input: '{"command":"ls | wc -l"}',
-    }),
-    Entry.cases.ToolResult.make({
-      id: "f3",
-      at: now - 8 * MINUTE,
-      callId: "cf1",
-      output: "     214",
-      isError: false,
-    }),
-    Entry.cases.Assistant.make({
-      id: "f4",
-      at: now - 5 * MINUTE,
-      text: "The 214 photos are in the folders `2023`, `2024` and `2025` now. I deleted nothing.",
-    }),
-  ],
-);
-
-addThread(
   summary("thr_auth", "Add Codex device sign-in", "WaitingOnYou", 8, {
     waitingReason: "The Codex credential was rejected. Sign in again to continue.",
     reauthUrl: "/settings#credential-cred_codex",
@@ -3264,6 +3231,45 @@ const threadOf = (threadId: string) => {
 
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
+
+/** A thread that works in a folder on a Mac. It is there once a person starts one. */
+const startFolderThread = (folder: ThreadFolder) =>
+  Effect.gen(function* () {
+    addThread(
+      summary("thr_folder", "Sort the photos by year", "Idle", 5, {
+        branch: null,
+        folder,
+      }),
+      [
+        Entry.cases.User.make({
+          id: "f1",
+          at: now - 9 * MINUTE,
+          text: "Put these photos in a folder for each year. Delete nothing.",
+        }),
+        Entry.cases.ToolCall.make({
+          id: "f2",
+          at: now - 8 * MINUTE,
+          callId: "cf1",
+          name: "mcp__folder__bash",
+          input: '{"command":"ls | wc -l"}',
+        }),
+        Entry.cases.ToolResult.make({
+          id: "f3",
+          at: now - 8 * MINUTE,
+          callId: "cf1",
+          output: "     214",
+          isError: false,
+        }),
+        Entry.cases.Assistant.make({
+          id: "f4",
+          at: now - 5 * MINUTE,
+          text: "The 214 photos are in the folders `2023`, `2024` and `2025` now. I deleted nothing.",
+        }),
+      ],
+    );
+
+    return (yield* threadOf("thr_folder")).summary;
+  });
 
 /** A thread works in this folder on a Mac from now on, or in none. */
 const showFolder = (threadId: ThreadId, folder: ThreadFolder | null) =>
@@ -5575,7 +5581,7 @@ const handlers = Api.toLayer({
       return thread.summary;
     }),
   ConnectFolder: ({ folder, threadId }) => showFolder(threadId, folder),
-  StartFolderThread: ({ folder }) => showFolder(ThreadId.make("thr_folder"), folder),
+  StartFolderThread: ({ folder }) => startFolderThread(folder),
   DisconnectFolder: ({ threadId }) => Effect.asVoid(showFolder(threadId, null)),
   ListFolders: () =>
     Effect.sync(() =>

@@ -547,6 +547,7 @@ fn header(
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
+        .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
     let head = head.children(tabs.map(|tabs| row().pl(12.0).min_w(0.0).child(tabs)));
