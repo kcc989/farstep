@@ -40,6 +40,8 @@ const EVERY: Duration = Duration::from_secs(5);
 const LOOK: Duration = Duration::from_secs(40);
 /// A call is answered within this, also while its command goes on (`ANSWERED_WITHIN` in FolderMcp.ts).
 const ANSWER: Duration = Duration::from_secs(22);
+/// The look for repositories comes before the call, in the time that the server gives for both.
+const LOOKED_WITHIN: Duration = Duration::from_secs(5);
 /// How long a command may run (`COMMAND_SECONDS` in WorkspaceTools.ts).
 const USUAL: f64 = 300.0;
 const MOST: f64 = 1800.0;
@@ -616,7 +618,7 @@ fn check_repositories(grant: &Grant) -> Result<(), String> {
             }
             return done;
         }
-        if from.elapsed() > ANSWER {
+        if from.elapsed() > LOOKED_WITHIN {
             return Err(
                 "Nothing ran yet: Farstep still looks through the folder, which is large. Make the same call again."
                     .into(),

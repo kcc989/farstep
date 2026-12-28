@@ -33,7 +33,7 @@ Your rules for tools and [auto mode](/agents/controls/) hold here too.
 ## What does not work there
 
 - Commands that need the network, such as `git push`, `git clone` and `npm install`. Run these yourself.
-- `git init`, and changes to the settings and the hooks of a Git repository. Git would run them later with no guard. Commits and branches work.
+- `git init`, commits in a submodule or a linked worktree, and changes to the settings and the hooks of a Git repository. Git would run them later with no guard. Commits and branches in the repository itself work.
 - Tools that are in your home folder, such as those of `nvm` or `rustup`. Tools of macOS, Xcode and Homebrew work.
 
 ## Keep the Mac awake

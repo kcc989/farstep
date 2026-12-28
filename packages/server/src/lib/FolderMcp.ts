@@ -119,7 +119,7 @@ export const guide = ({ mac, path: at }: ThreadFolder, worker: boolean) =>
     "# The folder on the owner's Mac",
     `You work in \`${at}\` on "${mac}", the owner's own Mac, with the tools of the "${FOLDER_SERVER}" MCP server. Where other instructions speak of your workspace or of /workspace, they mean this folder.`,
     "- These are the owner's real files, and there is no copy. Look at the state of the folder (such as `git status`) before you change it. Keep work that is not yours, and delete or overwrite nothing that cannot come back unless the owner asked for it.",
-    "- macOS keeps every command in this folder. It has no network, no other files, no other apps, and none of the owner's keys. Programs come from macOS, Xcode's tools and Homebrew. The settings and hooks of git cannot change, and no repository can be made. When something needs more, say what the owner can run themselves. Do not look for a way around it.",
+    "- macOS keeps every command in this folder. It has no network, no other files, no other apps, and none of the owner's keys. Programs come from macOS, Xcode's tools and Homebrew. You can commit and make branches, but git's settings and hooks, its submodules and its worktrees cannot change, and no repository can be made or copied, also not in `$TMPDIR`. No file can have the name HEAD. When something needs more, say what the owner can run themselves. Do not look for a way around it.",
     "- The Mac has bash 3.2 and the BSD tools, not those of Linux. Temporary files go in `$TMPDIR`, so give `mktemp` a path there.",
     "- When the Mac is not connected, end your turn and say so: Farstep must be open on it, and the Mac awake. The owner can take the folder away at any time.",
     ...(worker

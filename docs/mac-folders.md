@@ -35,8 +35,12 @@ and run. There is no network, also not to this Mac.
 - **The app reads nothing that a command can write.** The file tools are the app itself, started again
   with `--in-folder` behind the wall. A link that leads out is then the kernel's to refuse. The output of a
   command goes to a file that only the app can open.
-- **Git's hooks and settings cannot change**, and no `.git` can be made or moved. The person's own git
-  runs what they name, with no wall.
+- **Git's hooks and settings cannot change.** The person's own git runs what they name, with no wall. So
+  nothing that leads git to other settings can change either: `commondir`, a `.git` that is a file, and
+  the directories of submodules and worktrees. No repository can be made, in the folder or in the
+  scratch. Git takes any directory with a `HEAD` for one, so no file can get that name.
+- **A repository with an unusual name** has settings that the wall cannot tell from other files. The app
+  looks for one before the first call (`check_repositories`), and then runs nothing in that folder.
 - **Which folders**: one inside the home folder or on another disk. Not the home folder itself, the
   Library, or a hidden folder at its top (`allowed`). It is checked again before each command, so a link
   that takes the place of the folder opens nothing.
