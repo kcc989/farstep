@@ -47,8 +47,9 @@ and run. There is no network, also not to this Mac.
 
 Disconnect marks the grant as ended first, under the same lock that a command needs to start. Then
 `end_all` ends every process behind the wall of this folder, also one that left its process group. It
-asks the kernel about each process: those that may read this grant's scratch and may not read the home
-folder are the ones. The server hears it last, and again later if it could not be reached.
+asks the kernel about each process: those in a sandbox that may read this grant's scratch and may not
+read the folder beside it are the ones. A wrong answer would end other programs of the person. So the
+app first asks about itself, and sends no signal when that answer is wrong. The server hears it last, and again later if it could not be reached.
 
 The app does the same when the folder is not in `ListFolders` any more, when it quits, when it starts,
 and when the person signs out.
