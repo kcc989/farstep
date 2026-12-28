@@ -335,7 +335,7 @@ button.side-row {
   opacity: 1;
 }
 
-/* What needs the person: the one blue mark in the navigation. */
+/* What needs the person or is there to read: the one blue mark in the navigation. */
 .side-count {
   display: inline-grid;
   min-width: 18px;
@@ -349,12 +349,6 @@ button.side-row {
   font-variant-numeric: tabular-nums;
   font-weight: 600;
   place-items: center;
-}
-
-/* It counts what is there to read, and asks for nothing. */
-.side-count.unread {
-  background: var(--sunken);
-  color: var(--ink-2);
 }
 
 .side-meta {
@@ -853,7 +847,6 @@ button.side-row {
 }
 
 /* It counts, and asks for nothing. */
-.rail-tab-count.unread,
 .thread-tabs .rail-tab-count {
   background: var(--sunken);
   color: var(--ink-2);
@@ -5195,10 +5188,6 @@ input.search-input:focus {
   height: 7px;
   border-radius: var(--pill);
   background: var(--signal);
-}
-
-.panel-toggle-dot.unread {
-  background: var(--ink-3);
 }
 
 @media (width < 1100px) {

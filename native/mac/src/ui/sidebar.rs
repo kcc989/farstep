@@ -208,24 +208,18 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
-/// What needs the person, of all projects: the one blue mark in the navigation (`.side-count`).
+/// What needs the person or is there to read, of all projects: the one blue mark in the navigation (`.side-count`).
 /// An older deployment has no inbox, and then no row.
 fn inbox_row(s: &State, p: &Palette) -> Option<El> {
     s.inbox.now.as_ref()?;
-    let pill = |count: usize, fill: rune::Color, ink: rune::Color| {
-        (count > 0).then(|| {
-            row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(fill).child(label(
-                count.to_string(),
-                sans(tokens::TYPE_MICRO, 18.0, 600.0),
-                ink,
-            ))
-        })
-    };
-    let needs = pill(crate::inbox::count(s), p.notice.c(), p.on_notice.c());
-    // What is there to read is gray: it asks for nothing.
-    let unread = pill(crate::inbox::unread_count(s), p.sunken.c(), p.ink2.c());
-    let count =
-        (needs.is_some() || unread.is_some()).then(|| row().gap(4.0).items_center().children(needs).children(unread));
+    let count = crate::inbox::count(s);
+    let count = (count > 0).then(|| {
+        row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.notice.c()).child(label(
+            count.to_string(),
+            sans(tokens::TYPE_MICRO, 18.0, 600.0),
+            p.on_notice.c(),
+        ))
+    });
     let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);
     Some(link(line, Route::Inbox).key("side-inbox"))
 }

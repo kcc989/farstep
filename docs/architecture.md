@@ -96,12 +96,13 @@ finds what an event missed. A card that ends so is `withdrawn`, and its `over` s
 permission, and it does not count as a no of the person. A new kind of question needs its rule there.
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
-  person, and changes for review that are not in the merge queue. Proposals of agents do not count.
+  person, changes for review that are not in the merge queue, and unread answers. A thread that is both
+  counts once. Proposals of agents do not count, unless their answer is unread.
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
-  history and no Later. A thread that has an item is not in that list: the item says `unread`. The gray
-  number beside the blue one counts both. Older apps do not see them.
+  history and no Later. A thread that has an item is not in that list: the item says `unread`. Older
+  apps do not see them.
 - **Mark as read** is in the menu of a row (right click) here and in the Threads panel. **Mark all as
   read** (`ReadAllThreads`) covers every thread of every project that the person can open, also those that the
   inbox does not list, such as one that works again. An answer that comes after the press stays unread.

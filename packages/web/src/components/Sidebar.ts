@@ -1,5 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
-import { type Inbox, inboxCount, unreadCount } from "@farstep/contract/Inbox";
+import { type Inbox, inboxCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -91,10 +91,8 @@ const navRow = (
     readonly active: boolean;
     /** Starts a new chat: the shortcut presses this row. */
     readonly fresh?: boolean;
-    /** How many things in it need the person. */
+    /** How many things in it need the person or are there to read. */
     readonly count?: number;
-    /** How many answers in it nobody has read. */
-    readonly unread?: number;
   },
 ) =>
   h.a
@@ -111,14 +109,8 @@ const navRow = (
         ? null
         : h.span
             .class("side-count")
-            .attr("aria-label", `${options.count} need you`)
+            .attr("aria-label", `${options.count} need you or are unread`)
             .children(String(options.count)),
-      options.unread === undefined || options.unread === 0
-        ? null
-        : h.span
-            .class("side-count unread")
-            .attr("aria-label", `${options.unread} unread`)
-            .children(String(options.unread)),
     );
 
 /** The mark on a project or chat that works, needs the owner or has work to review. */
@@ -582,8 +574,7 @@ export const SidebarNoDeps = Html.component({
           label: "Inbox",
           glyph: "inbox",
           active: section === "inbox",
-          count: inboxCount(inbox?.items ?? []),
-          unread: inbox === null || inbox === undefined ? 0 : unreadCount(inbox),
+          count: inbox === null || inbox === undefined ? 0 : inboxCount(inbox),
         }),
         navRow(h, {
           href: AppRoute.Projects.href(),

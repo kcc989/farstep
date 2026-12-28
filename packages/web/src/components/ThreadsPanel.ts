@@ -150,18 +150,18 @@ const groupOf = (thread: ThreadSummary, queue: Merges["queue"]): Group => {
 const brokenOf = (merges: Merges) =>
   merges.records.filter((record) => isBroken(record) && record.revertThreadId === null);
 
-/** What the person has to do, and what they only have to read. */
+/** What the person has to do. */
 const NEED_YOU: ReadonlySet<Group> = new Set(["waiting", "review"]);
 
-/** How many things in this project wait for the person: the rule of the inbox. */
-export const needYou = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =>
+/**
+ * How many things in this project need the person or are there to read. A thread that is both
+ * counts once.
+ */
+export const forPerson = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =>
   threads.filter(
-    (thread) => thread.kind === "worker" && NEED_YOU.has(groupOf(thread, merges.queue)),
+    (thread) =>
+      thread.kind === "worker" && (NEED_YOU.has(groupOf(thread, merges.queue)) || isUnread(thread)),
   ).length + brokenOf(merges).length;
-
-/** How many answers in this project nobody has read, also of threads that need the person. */
-export const unreadIn = (threads: ReadonlyArray<ThreadSummary>) =>
-  threads.filter((thread) => thread.kind === "worker" && isUnread(thread)).length;
 
 const saved = Command.match({
   onSuccess: () => PanelMessage.Saved({ error: null }),
