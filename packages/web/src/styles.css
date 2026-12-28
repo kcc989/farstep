@@ -9390,6 +9390,8 @@ button.msg-answered:hover {
 }
 
 .folder-mark {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
   max-width: 180px;
 }
