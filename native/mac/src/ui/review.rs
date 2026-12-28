@@ -3,7 +3,7 @@
 use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, text_input};
 
 use super::general::select_box;
-use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button, segmented, spinner};
+use super::parts::{TEXT_BOX, button, comment_card, hide_button, icon, label, quiet_button, segmented, spinner};
 use super::prose::color_of;
 use super::reviews::severity_word;
 use crate::app::State;
@@ -49,10 +49,14 @@ fn shade(p: &Palette) -> El {
     el().fill(p.ink.c().alpha(0.06)).pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0))
 }
 
-/// `.review-comment` and `.review-compose`: a raised card.
+/// `.review-comment` and `.review-compose`.
 fn card(p: &Palette) -> El {
-    let look = col().w_full().py(10.0).px(12.0).gap(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
-    elevate(look, p.control)
+    comment_card(p).gap(8.0)
+}
+
+/// `hint` on a comment.
+fn comment_hint(text: &str, p: &Palette) -> El {
+    label(text, META, p.comment_ink.c())
 }
 
 /// `.review-thread`: what stands under a line. It stays in view when the code goes sideways.
@@ -72,7 +76,7 @@ fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
                 .child(el().min_w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 16.5, 600.0), ink)))
                 .child(label(&finding.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().shrink().min_w(0.0))
                 .child(el().grow(1.0))
-                .child(hint(agent, p)),
+                .child(comment_hint(agent, p)),
         )
         .child(label(&finding.explanation, crate::theme::UI, p.ink.c()).wrap())
 }
@@ -80,9 +84,11 @@ fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
 fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
     let (edited, removed) = (comment.clone(), comment.clone());
     let edit = quiet_button(p, "Edit")
+        .hover_fill(p.comment_mark.c())
         .key(format!("review-edit-{id}"))
         .on_press(move |s: &mut State, tx: &mut Tx| review::edit(s, tx, edited.clone()));
     let remove = quiet_button(p, "Remove")
+        .hover_fill(p.comment_mark.c())
         .key(format!("review-remove-{id}"))
         .on_press(move |s: &mut State| review::remove_comment(s, &removed));
     card(p)
@@ -121,7 +127,7 @@ fn comment_box(s: &State, p: &Palette, text: &TextEdit) -> El {
     });
     let add = button(p, "Add comment", true, 32.0).key(s.at("review-add"));
     let add = if text.text.trim().is_empty() { add.opacity(0.45) } else { add.on_press(review::add_comment) };
-    let foot = row().w_full().gap(8.0).items_center().child(hint("⌘ Enter to add", p));
+    let foot = row().w_full().gap(8.0).items_center().child(comment_hint("⌘ Enter to add", p));
     card(p).role(TEXT_BOX).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
 }
 
@@ -146,6 +152,8 @@ struct FileLook<'a> {
     comments: Vec<&'a ReviewComment>,
     found: Vec<(&'a str, &'a Finding)>,
     editing: Option<&'a (ReviewComment, TextEdit)>,
+    /// The lines show with nothing under them.
+    hidden: bool,
     /// The width of what stands under a line.
     under: f32,
 }
@@ -199,6 +207,9 @@ fn line(s: &State, p: &Palette, look: &FileLook<'_>, index: usize, item: &Row) -
         Some(fill) => line.fill(fill),
         None => line,
     }];
+    if look.hidden {
+        return lines;
+    }
     if !found.is_empty() {
         lines.push(under(look.under, found));
     }
@@ -245,7 +256,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
         .child(icon(if closed { &icons::CHEVRON_RIGHT_W22 } else { &icons::CHEVRON_DOWN_W22 }, 14.0, p.ink3.c()))
         .child(label(name, mono(tokens::TYPE_CODE, 16.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate().elide_head())
         .children(status.map(|text| hint(text, p)))
-        .children(noted.map(|text| label(text, META, p.signal.c())))
+        .children(noted.map(|text| label(text, META, p.comment_ink.c())))
         .child(el().grow(1.0))
         .child(counts(p, file.additions.0, file.deletions.0))
         .on_press(move |s: &mut State| review::toggle_file(s, &path));
@@ -268,7 +279,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
             let comments: Vec<_> =
                 look.comments.iter().map(|item| (item.line.0.to_bits(), item.side, &item.text)).collect();
             let found: Vec<_> = look.found.iter().map(|(_, finding)| (&finding.id, &finding.title)).collect();
-            let version = (&file.path, &file.patch, p.sheet.rgb, look.under.to_bits(), comments, found);
+            let version = (&file.path, &file.patch, p.sheet.rgb, look.under.to_bits(), look.hidden, comments, found);
             memo(format!("review-rows-{}", look.id), version, lines)
         })
     };
@@ -288,6 +299,7 @@ fn files(s: &State, p: &Palette, pane: &Pane, diff: &BranchDiff, rows: &[Vec<Row
             comments: pane.comments.iter().filter(|comment| comment.path == item.path).collect(),
             found: found.iter().filter(|(_, finding)| finding.path == item.path).copied().collect(),
             editing: pane.editing.as_ref().filter(|(comment, _)| comment.path == item.path),
+            hidden: pane.hidden,
             under: (width - 27.0).min(680.0),
         };
         file(s, p, pane, &look, rows)
@@ -324,6 +336,7 @@ fn head(s: &State, p: &Palette, pane: &Pane) -> El {
             sum(|file| file.deletions.0),
         ))
     });
+    let has_comments = diff.is_some() && !(pane.comments.is_empty() && review::found(s, pane).is_empty());
     let refresh = if pane.reading {
         head_button(p, spinner(14.0, p, p.ink2.c()))
     } else {
@@ -356,6 +369,10 @@ fn head(s: &State, p: &Palette, pane: &Pane) -> El {
                 .child(label("Review changes", sans(14.0, 21.0, 600.0), p.ink.c()).truncate())
                 .children(sub),
         )
+        .children(
+            has_comments
+                .then(|| hide_button(p, 32.0, pane.hidden).key(s.at("review-hide")).on_press(review::toggle_hidden)),
+        )
         .child(refresh.key(s.at("review-refresh")).help("Read the diff again"))
         .children(host)
         .child(
@@ -377,7 +394,7 @@ fn problems_hint(problems: usize) -> String {
 /// `.review-foot`: comments that lost their line, the note, and Send review.
 fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
     let right = s.right;
-    let orphans = pane.orphans();
+    let orphans = if pane.hidden { Vec::new() } else { pane.orphans() };
     let lost = match orphans.len() {
         0 => None,
         1 => Some("1 comment is on a line the diff no longer shows. It is still sent.".to_owned()),

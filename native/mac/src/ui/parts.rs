@@ -36,6 +36,24 @@ pub fn elevate(mut element: El, layers: &[Shadow]) -> El {
     element
 }
 
+/// The yellow card of a comment on a text, a line of a diff or a part of a page.
+pub fn comment_card(p: &Palette) -> El {
+    col().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_CARD).fill(p.comment.c()).border(1.0, p.comment_line.c())
+}
+
+/// The eye that hides the comments, or shows them again.
+pub fn hide_button(p: &Palette, size: f32, hidden: bool) -> El {
+    let (glyph, name) = if hidden { (&icons::EYE_OFF, "Show comments") } else { (&icons::EYE, "Hide comments") };
+    row()
+        .size(size, size)
+        .center()
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(p.sunken.c())
+        .child(icon(glyph, 16.0, p.ink2.c()))
+        .help(name)
+        .label(name)
+}
+
 /// A line icon from the web app's set, `size` px square, in `color`.
 pub fn icon(source: &'static Icon, size: f32, color: Color) -> El {
     rune::icon(source, size).color(color)
