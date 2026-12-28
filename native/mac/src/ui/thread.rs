@@ -411,6 +411,7 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.bar_line.c())
         .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
+        .children(s.data.thread.as_ref().and_then(|thread| super::folders::badge(s, p, thread, false)))
         .child(el().grow(1.0))
         .child(
             icon_button(p, &icons::GLOBE)
