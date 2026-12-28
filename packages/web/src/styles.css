@@ -1100,7 +1100,10 @@ button.side-row {
   color: var(--ink-2);
 }
 
+/* A table that is too wide scrolls on its own, so it does not go out of the text. */
 .prose table {
+  display: block;
+  overflow-x: auto;
   border-collapse: collapse;
   font-family: var(--font-sans);
   font-size: var(--text-ui);
@@ -6641,6 +6644,7 @@ input.search-input:focus {
 }
 
 .doc-table table {
+  display: table;
   width: 100%;
   margin: 0;
 }

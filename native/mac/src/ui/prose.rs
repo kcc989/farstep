@@ -143,15 +143,16 @@ impl Inline {
         }
     }
 
-    /// The text so far as an element, and an empty run after it.
-    fn flush(&mut self, look: Look<'_>, font: rune::tok::TextStyle, ink: Rgba) -> Option<El> {
+    /// The text so far as an element, and an empty run after it. With `breaks`, a word that is wider
+    /// than the line goes on in the next one.
+    fn flush(&mut self, look: Look<'_>, font: rune::tok::TextStyle, ink: Rgba, breaks: bool) -> Option<El> {
         let run = std::mem::take(self);
         if run.text.trim().is_empty() {
             return None;
         }
         let linked = !run.links.is_empty();
-        // A long address breaks where the line ends, or it covers the next column of a table.
-        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap_anywhere().text_highlights(run.boxes);
+        let text = rich(run.text, run.spans).font(font).color(ink.c()).text_highlights(run.boxes);
+        let text = if breaks { text.wrap_anywhere() } else { text.wrap() };
         let mut text = run.links.into_iter().fold(text, El::link);
         if linked {
             text = text.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
@@ -229,7 +230,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
         }
         let is_heading = matches!(event, Event::End(TagEnd::Heading(_)));
         let (font, ink) = if is_heading { (heading, p.ink) } else { (body, p.prose) };
-        if let Some(view) = inline.flush(look, font, ink) {
+        if let Some(view) = inline.flush(look, font, ink, true) {
             let (above, below) = if is_heading { (18.0, 6.0) } else { (0.0, gap) };
             blocks.push(Block { view, above, below });
             ends_with_list = false;
@@ -256,7 +257,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
         };
         blocks.push(Block { view, above: 0.0, below });
     }
-    if let Some(view) = inline.flush(look, body, p.prose) {
+    if let Some(view) = inline.flush(look, body, p.prose, true) {
         blocks.push(Block { view, above: 0.0, below: gap });
         ends_with_list = false;
     }
@@ -304,8 +305,7 @@ fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, lo
     col().w_full().gap(size * 0.75).children(rows)
 }
 
-/// A table: 13.5px, a hairline under each row. A column is as wide as its longest text. When the
-/// table has no place for that, the widest columns give way first, so short words stay whole.
+/// A table: 13.5px, a hairline under each row.
 fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment], look: Look<'_>) -> El {
     let p = look.p;
     let mut rows: Vec<Vec<El>> = Vec::new();
@@ -318,9 +318,12 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
             Event::End(TagEnd::TableCell) => {
                 let head = rows.len() == 1;
                 let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
-                let cell = inline.flush(look, font, if head { p.ink } else { p.prose }).unwrap_or_else(el);
+                let breaks = has_long_word(&inline.text);
+                let text = inline.flush(look, font, if head { p.ink } else { p.prose }, breaks).unwrap_or_else(el);
+                let line = rows.len().saturating_sub(1);
                 if let Some(row) = rows.last_mut() {
-                    row.push(cell);
+                    let align = side_of(aligns.get(row.len()));
+                    row.push(table_cell(p, line, row.len(), breaks, text.w_full().align(align)));
                 }
             }
             Event::End(TagEnd::Table) => break,
@@ -328,25 +331,43 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
         }
     }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let cells = rows.into_iter().enumerate().flat_map(|(line, cells)| {
-        cells.into_iter().enumerate().map(move |(at, cell)| {
-            let align = match aligns.get(at) {
-                Some(Alignment::Right) => Align::End,
-                Some(Alignment::Center) => Align::Center,
-                _ => Align::Start,
-            };
-            col()
-                .grid_place(at, 1, line, 1)
-                .min_w(0.0)
-                .py(6.0)
-                .px(10.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-                .border_layout()
-                .child(cell.w_full().align(align))
-        })
-    });
-    let grid = el().grid_columns(&vec![GridTrack::auto(); columns]).shrink().min_w(0.0).children(cells);
-    row().w_full().child(grid)
+    table_grid(columns, rows.into_iter().flatten(), false)
+}
+
+/// The columns of a table. Each is as wide as its longest text. When the table has no place for that,
+/// the widest columns give way first, down to their longest word. A table that is still too wide
+/// scrolls sideways, so no text covers the next column. With `full`, it is as wide as the page.
+pub fn table_grid(columns: usize, cells: impl IntoIterator<Item = El>, full: bool) -> El {
+    let grid = el().grid_columns(&vec![GridTrack::auto(); columns]).shrink().children(cells);
+    let grid = if full { grid.grow(1.0) } else { grid };
+    // A row that scrolls gives its child all the width that it asks for, and then no text wraps. A
+    // track is as wide as the page, or as the longest words when they need more.
+    el().w_full().scroll_x().grid_columns(&[GridTrack::auto()]).child(row().child(grid))
+}
+
+/// A cell of `table_grid`. One whose text `breaks` inside a word keeps some width of its own.
+pub fn table_cell(p: &Palette, line: usize, column: usize, breaks: bool, text: El) -> El {
+    col()
+        .grid_place(column, 1, line, 1)
+        .min_w(if breaks { 160.0 } else { 0.0 })
+        .py(6.0)
+        .px(10.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(text)
+}
+
+/// A word, such as an address, that must break in a table, or its column gets too wide to read.
+pub fn has_long_word(text: &str) -> bool {
+    text.split_whitespace().any(|word| word.chars().count() > 24)
+}
+
+pub fn side_of(align: Option<&Alignment>) -> Align {
+    match align {
+        Some(Alignment::Right) => Align::End,
+        Some(Alignment::Center) => Align::Center,
+        _ => Align::Start,
+    }
 }
 
 /// `.code-comment` and the others, for the light and the dark sheet.

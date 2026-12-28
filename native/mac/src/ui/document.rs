@@ -4,14 +4,13 @@
 
 use std::cell::RefCell;
 
-use pulldown_cmark::Alignment;
 use rune::{
     Align, Block, ClipboardContent, CodeBlockStyle, Cx, El, Icon, InlineImage, InputCause, Key, Mark, Pixels,
     RichStyle, ScrollSpec, Side, Span, TextEdit, TextHighlight, Tx, col, el, row, text_input,
 };
 
 use super::parts::{TEXT_BOX, button, comment_card, elevate, hide_button, icon, label, quiet_button};
-use super::prose::prose;
+use super::prose::{has_long_word, prose, side_of, table_cell, table_grid};
 use crate::app::State;
 use crate::beside::on_side;
 use crate::doc_text::{self, At, DONE_TASK, Island, OPEN_TASK, Table};
@@ -537,29 +536,18 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         .child(col().w_full().items_center().pt(28.0).px(24.0).pb(48.0).child(column))
 }
 
-/// A table with a field in each cell. A column is as wide as its longest text asks for.
+/// A table with a field in each cell.
 fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn Fn(At) -> Vec<TextHighlight>) -> El {
     let right = s.right;
-    let widths: Vec<f32> = (0..table.columns())
-        .map(|at| {
-            let longest = table.rows.iter().filter_map(|row| row.get(at)).map(|cell| cell.text.chars().count()).max();
-            (longest.unwrap_or(0) as f32 * 7.4).clamp(56.0, 320.0) + 20.0
-        })
-        .collect();
-    let rows = table.rows.iter().enumerate().map(|(row_at, cells)| {
-        let cells = cells.iter().enumerate().map(|(column, cell)| {
+    let cells = table.rows.iter().enumerate().flat_map(|(row_at, cells)| {
+        cells.iter().enumerate().map(move |(column, cell)| {
             let head = row_at == 0;
             let at = At::Cell(island, row_at, column);
-            let align = match table.aligns.get(column) {
-                Some(Alignment::Right) => Align::End,
-                Some(Alignment::Center) => Align::Center,
-                _ => Align::Start,
-            };
             let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
             let input = dressed(s, p, text_input(cell, font), at, marked(at))
                 .label(if head { "Head of the column" } else { "Cell" })
                 .color(if head { p.ink.c() } else { p.prose.c() })
-                .align(align)
+                .align(side_of(table.aligns.get(column)))
                 .indent_with_tab(false)
                 .on_input_key(move |s: &mut State, ev, tx: &mut Tx| {
                     on_side(s, right, |s| {
@@ -574,21 +562,13 @@ fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn
                         true
                     })
                 });
-            col()
-                .role(TEXT_BOX)
-                .key(format!("cell-{column}"))
-                .grow(widths[column])
-                .flex_basis(0.0)
-                .min_w(0.0)
-                .py(6.0)
-                .px(10.0)
-                .child(input)
-        });
-        row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout().children(cells)
+            let breaks = has_long_word(&cell.text);
+            let input = if breaks { input.wrap_anywhere() } else { input };
+            table_cell(p, row_at, column, breaks, input).role(TEXT_BOX).key(format!("cell-{row_at}-{column}"))
+        })
     });
-    // A new table has no text yet, so its columns get some room.
-    let width = widths.iter().sum::<f32>().max(widths.len() as f32 * 140.0);
-    col().w_full().max_w(width).children(rows)
+    // As wide as the text (`.doc-table table`), so the columns of a new table have room.
+    table_grid(table.columns(), cells, true)
 }
 
 /* ---------- Comments ---------- */
