@@ -10,6 +10,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Layer, is_chat, is_pinned, open_search, rename_chat, row_menu};
 use crate::theme::{UI, sans};
+use crate::trail::{self, Way};
 use crate::version::Older;
 
 const ROW_H: f32 = 34.0;
@@ -20,13 +21,13 @@ const RENEW_WITHIN_MS: f64 = 30.0 * 86_400_000.0;
 pub const TOP_ROW: f32 = tokens::BAR_HEIGHT;
 
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
-/// the page.
-pub fn view(app: &State, s: &State, p: &Palette) -> El {
+/// the page. `lead`: where the window's own buttons end.
+pub fn view(app: &State, s: &State, p: &Palette, lead: f32) -> El {
     col()
         .w(crate::sizes::sidebar(app))
         .h_full()
         .fill(p.side.c())
-        .child(top().child(toggle(p, "Hide sidebar")))
+        .child(row().w_full().h(TOP_ROW).pl(lead).items_center().window_drag().child(controls(app, p, "Hide sidebar")))
         .child(col().px(12.0).gap(1.0).children(navigation(s, p)))
         .child(
             col()
@@ -43,14 +44,40 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
         .child(account(app, s, p))
 }
 
-/// The row of the window's own buttons: it moves the window, and has the button that hides the
-/// sidebar at its far end. The web app has the logo here; on the Mac it would crowd the buttons.
-fn top() -> El {
-    row().w_full().h(TOP_ROW).px(12.0).items_center().justify_end().window_drag()
+/// The width of `controls`.
+pub const CONTROLS: f32 = 36.0 + 2.0 * ARROW;
+const ARROW: f32 = 30.0;
+
+/// The buttons beside the window's own, in the same place with the sidebar and without it: the one
+/// that hides it or shows it, then back and forward.
+pub fn controls(s: &State, p: &Palette, help: &'static str) -> El {
+    row()
+        .h(36.0)
+        .items_center()
+        .child(toggle(p, help))
+        .child(arrow(s, p, &icons::BACK, "Back", Way::Back))
+        .child(arrow(s, p, &icons::FORWARD, "Forward", Way::Forward))
+}
+
+/// Dim when there is no place to go to that way.
+fn arrow(s: &State, p: &Palette, glyph: &'static Icon, help: &'static str, way: Way) -> El {
+    let button = el()
+        .size(ARROW, 36.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .center()
+        .child(icon(glyph, 17.0, p.side_ink3.c()))
+        .help(help)
+        .label(help)
+        .key(if way == Way::Back { "go-back" } else { "go-forward" });
+    if trail::can_go(s, way) {
+        button.hover_fill(p.side_hover.c()).on_press(move |s: &mut State| trail::go(s, way))
+    } else {
+        button.opacity(0.45)
+    }
 }
 
 /// The button that hides the sidebar, or shows it again.
-pub fn toggle(p: &Palette, help: &'static str) -> El {
+fn toggle(p: &Palette, help: &'static str) -> El {
     el().size(36.0, 36.0)
         .radius(tokens::RADIUS_CONTROL)
         .center()

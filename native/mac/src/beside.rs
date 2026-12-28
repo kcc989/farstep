@@ -34,6 +34,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.thread_menu, &mut other.thread_menu);
     std::mem::swap(&mut s.alone, &mut other.alone);
     std::mem::swap(&mut s.spot, &mut other.spot);
+    std::mem::swap(&mut s.trail, &mut other.trail);
     (s.appearance, s.pointer, s.behind) = (other.appearance, other.pointer, other.behind);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);
@@ -70,12 +71,17 @@ impl Spot {
             panel_hidden: s.panel_hidden,
             panel_full: s.panel_full,
         };
-        // A window over the page changes nothing of the page.
-        let s = s.under.as_deref().unwrap_or(s);
-        match s.beside.as_deref() {
-            Some(other) if s.right => Self(view(other), Some(view(s))),
-            other => Self(view(s), other.map(view)),
-        }
+        let (page, beside) = sides(s);
+        Self(view(page), beside.map(view))
+    }
+}
+
+/// The page and the thread beside it, whichever is in use. A window over the page changes nothing of them.
+pub fn sides(s: &State) -> (&State, Option<&State>) {
+    let s = s.under.as_deref().unwrap_or(s);
+    match s.beside.as_deref() {
+        Some(other) if s.right => (other, Some(s)),
+        other => (s, other),
     }
 }
 
