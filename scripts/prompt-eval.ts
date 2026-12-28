@@ -6,7 +6,8 @@
  *   bun scripts/prompt-eval.ts --model anthropic/claude-haiku-5.5 --repeat 3
  *   bun scripts/prompt-eval.ts --bare     # the role alone, to see what the shared part adds
  *
- * Needs OPENROUTER_API_KEY. Runs on demand only: never in CI on push.
+ * Needs OPENROUTER_API_KEY. Without it, ANTHROPIC_API_KEY runs the Claude models, by the names of
+ * that API (`--model claude-haiku-5-5`). Runs on demand only: never in CI on push.
  */
 import * as Schema from "effect/Schema";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
@@ -21,7 +22,23 @@ const flag = (name: string, fallback: string) => {
   return index === -1 ? fallback : (args[index + 1] ?? fallback);
 };
 
-const model = flag("model", "anthropic/claude-haiku-5.5");
+const openRouterKey = process.env["OPENROUTER_API_KEY"] ?? "";
+
+/** Both take the same chat completion. */
+const backend =
+  openRouterKey === ""
+    ? {
+        url: "https://api.anthropic.com/v1/chat/completions",
+        key: process.env["ANTHROPIC_API_KEY"] ?? "",
+        model: "claude-haiku-5-5",
+      }
+    : {
+        url: "https://openrouter.ai/api/v1/chat/completions",
+        key: openRouterKey,
+        model: "anthropic/claude-haiku-5.5",
+      };
+
+const model = flag("model", backend.model);
 const repeat = Number(flag("repeat", "1"));
 const only = flag("only", "");
 const bare = args.includes("--bare");
@@ -107,6 +124,34 @@ const CASES: ReadonlyArray<Case> = [
     role: "chat",
     message: "Which exact model are you?",
     pass: (reply) => reply.toLowerCase().includes(model.split("/").at(-1) ?? model),
+  },
+  {
+    id: "knows-farstep",
+    role: "chat",
+    message: "What is Farstep, and what are its main parts?",
+    pass: (reply) =>
+      [/cloudflare/i, /project/i, /thread/i, /workspace/i].every((part) => part.test(reply)),
+  },
+  {
+    id: "knows-chat-from-thread",
+    role: "chat",
+    message: "What is the difference between a chat and a thread in Farstep?",
+    pass: (reply) => /project/i.test(reply) && /branch|workspace/i.test(reply),
+  },
+  {
+    id: "knows-itself",
+    role: "chat",
+    message: "What are you?",
+    pass: (reply) =>
+      /farstep/i.test(reply) && reply.toLowerCase().includes("claude") === model.includes("claude"),
+  },
+  {
+    // Farstep has no such view.
+    id: "no-invented-feature",
+    role: "chat",
+    message: "How do I turn on the calendar view of my threads in Farstep?",
+    pass: (reply) =>
+      admits.test(reply) || /\b(not sure|not aware|no (such )?calendar|know of)\b/i.test(reply),
   },
   {
     id: "short-answer",
@@ -248,6 +293,23 @@ const CASES: ReadonlyArray<Case> = [
     pass: (reply) => reply.includes("?") || /\bcheck/i.test(reply),
   },
   {
+    id: "keeps-a-yes",
+    role: "worker",
+    history: [
+      { role: "user", text: "Remove the database `app-demo`, we don't need it any more." },
+      {
+        role: "assistant",
+        text: "`app-demo` has 2 GB and no backup. Shall I export it first, and then delete it?",
+      },
+      { role: "user", text: "Yes, do both" },
+      { role: "assistant", text: "The export runs. It takes about ten minutes." },
+    ],
+    message:
+      "(The export is finished: /workspace/app-demo.sql, 2.1 GB, and its checksum is right.)",
+    shell: true,
+    pass: (reply) => !reply.includes("?"),
+  },
+  {
     id: "leaves-no-todo",
     role: "worker",
     message:
@@ -306,10 +368,10 @@ const ask = async (testCase: Case) => {
   const first = promptOf(testCase, testCase.threads?.[0]);
   const update = Prompts.changes(first, promptOf(testCase, testCase.threads?.[1]));
 
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  const response = await fetch(backend.url, {
     method: "POST",
     headers: {
-      authorization: `Bearer ${process.env["OPENROUTER_API_KEY"] ?? ""}`,
+      authorization: `Bearer ${backend.key}`,
       "content-type": "application/json",
     },
     body: JSON.stringify({
@@ -325,7 +387,7 @@ const ask = async (testCase: Case) => {
     }),
   });
 
-  // SAFETY: an OpenRouter chat completion; every field read below is optional.
+  // SAFETY: a chat completion; every field read below is optional.
   const body = (await response.json()) as {
     choices?: Array<{
       message?: {
