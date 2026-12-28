@@ -24,9 +24,10 @@ type H = Html.H<typeof Message.Type>;
 
 const SIGN = { add: "+", del: "-", context: " ", hunk: "" } as const;
 
+/** The title says it for one that took effect. */
 const STATE = {
   proposed: "Waits for you",
-  applied: "Changed",
+  applied: null,
   dismissed: "Dismissed",
   undone: "Undone",
 } as const;
@@ -119,6 +120,8 @@ export const AgentEditCard = Html.component({
 
       if (edit === undefined) return h.div.class("notice").children(h.props.text);
 
+      const state = STATE[edit.state];
+
       return h.div.class("agent-edit").children(
         h.div
           .class("agent-edit-head")
@@ -128,10 +131,14 @@ export const AgentEditCard = Html.component({
               .children(
                 h.div.class("agent-edit-title").children(edit.title),
                 h.div
-                  .class("agent-edit-sub", edit.state === "proposed" && "signal")
+                  .class("agent-edit-sub")
                   .children(
-                    STATE[edit.state],
-                    h.props.projectId === GENERAL_SCOPE ? " · All projects" : "",
+                    state === null
+                      ? null
+                      : h.span.class(edit.state === "proposed" && "signal").children(state),
+                    state === null ? "" : " · ",
+                    h.props.projectId === GENERAL_SCOPE ? "All projects · " : "",
+                    `${edit.threadTitle}, ${day(edit.at)}`,
                   ),
               ),
             h.div.class("button-row").children(...actions(h, edit)),
@@ -143,15 +150,12 @@ export const AgentEditCard = Html.component({
         model.error === null
           ? null
           : h.p.class("mcp-error bad").attr("role", "alert").children(model.error),
-        h.div.class("agent-edit-foot").children(
-          h.button
-            .class("agent-edit-more")
-            .attr("type", "button")
-            .attr("aria-expanded", model.open ? "true" : "false")
-            .on("click", Message.ToggledLines())
-            .children(model.open ? "Hide changes" : "Show changes"),
-          h.span.children(`${edit.threadTitle}, ${day(edit.at)}`),
-        ),
+        h.button
+          .class("agent-edit-more")
+          .attr("type", "button")
+          .attr("aria-expanded", model.open ? "true" : "false")
+          .on("click", Message.ToggledLines())
+          .children(model.open ? "Hide changes" : "Show changes"),
         model.open ? lines(h, edit.patch) : null,
       );
     },

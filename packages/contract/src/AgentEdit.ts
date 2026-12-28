@@ -37,7 +37,7 @@ export const AgentEdit = Schema.Struct({
   /** The thread whose agent did it. */
   threadId: Schema.String,
   threadTitle: Schema.String,
-  /** What changes, such as `Skill release-notes`. */
+  /** What happened, or what a yes does, such as `Updated the “release-notes” skill`. */
   title: Schema.String,
   /** A path under `.claude/`, `instructions`, `buttons`, `automation:<id>` or `host:<name>`. */
   target: Schema.String,

@@ -60,7 +60,8 @@ use the caller's own change. The same tools work on both hosts.
 agent's reason and the changed lines. The project (or the person's general storage) keeps it
 with the text from before, so Undo puts that back. Undo and Apply refuse when someone changed
 the text since. The thread and the project chat show a card, and Plugins > Changes by agents
-lists them all.
+lists them all. Its title says what happened or what a yes does, such as “Updated the “verify”
+skill” (`titled`). It is made when the edit is read, so it follows the state.
 
 | Group            | What                                                                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

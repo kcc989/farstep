@@ -17,7 +17,7 @@ import {
   buttonsIn,
   buttonsText,
   patchOf,
-  titleOf,
+  titled,
 } from "../packages/server/src/lib/AgentEdits.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
@@ -1332,13 +1332,13 @@ addThread(
     Entry.cases.Notice.make({
       id: "e10",
       at: now - 1 * MINUTE,
-      text: "Proposed: Project instructions.",
+      text: "Update the project instructions.",
       edit: { projectId, editId: "edt_rule" },
     }),
     Entry.cases.Notice.make({
       id: "e11",
       at: now - 1 * MINUTE,
-      text: "Proposed: Buttons in the project chat.",
+      text: "Update the buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
   ],
@@ -1368,18 +1368,18 @@ const agentEdit = (
   return {
     before,
     after,
-    edit: {
+    edit: titled({
       id: editId,
       at: now - minutes * MINUTE,
       threadId: "thr_safari",
       threadTitle: "Fix Safari export button",
-      title: titleOf(target),
+      title: "",
       target,
       reason,
       asks,
       state: asks === null || applied ? ("applied" as const) : ("proposed" as const),
       patch: patchOf(before, after),
-    },
+    }),
   };
 };
 
@@ -5987,10 +5987,10 @@ const handlers = Api.toLayer({
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
-      found.edit = {
+      found.edit = titled({
         ...found.edit,
         state: EDIT_STATE[action],
-      };
+      });
 
       if (action !== "undo") acted(Inbox.editAct(editId, action));
 
