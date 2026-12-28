@@ -647,6 +647,14 @@ pub fn show_passage(s: &mut State, artifact_id: String, quote: String, nth: usiz
     s.page.sought = Some(Sought { quote, nth, waits: true });
 }
 
+/// `show_listed` for a card in the project's chat: the side panel can be closed, or a thread can have
+/// its place.
+pub fn show_from_chat(s: &mut State, artifact_id: String) {
+    crate::beside::close(s);
+    s.panel_hidden = false;
+    show_listed(s, artifact_id);
+}
+
 /// The page that has the place of all chats. The diff and the browser stand over it.
 pub fn in_full(s: &State) -> Option<&str> {
     s.page.open.as_deref().filter(|_| s.page.full && s.review.is_none() && s.browser.is_none())
