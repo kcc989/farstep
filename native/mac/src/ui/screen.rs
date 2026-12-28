@@ -34,8 +34,12 @@ pub fn view(p: &Palette, screen: &ProjectScreen, frame: Option<&Frame>) -> El {
         .min_h(0.0)
         .child(line(format!("{} · from the extension {}", screen.name, screen.extension), p.ink3.c()))
         .children(frame.and_then(|frame| frame.fault.as_deref()).map(|fault| {
-            line(format!("Something on this screen does not work: {}", one_line(fault)), p.danger.c())
-                .help(one_line(fault))
+            let text = one_line(fault);
+            // WebKit does not tell what is wrong in a page of a sandbox.
+            if text.starts_with("Script error") {
+                return line("Something on this screen does not work.".into(), p.danger.c());
+            }
+            line(format!("Something on this screen does not work: {text}"), p.danger.c()).help(text)
         }))
         .child(body)
 }

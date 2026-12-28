@@ -145,6 +145,11 @@ fn covers(source: &str, url: &str) -> bool {
     }
 }
 
+/// Runs first in each frame, also in one that a page makes: no page has a use for video calls.
+#[cfg(target_os = "macos")]
+const NO_CALLS: &str = r#"for (const name of ["RTCPeerConnection", "webkitRTCPeerConnection"])
+  Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });"#;
+
 /// Puts a web view with `site` in `slot`. `heard` gets what the page of ours says, and `gone` is
 /// called when the process that drew the page ended.
 #[cfg(target_os = "macos")]
@@ -174,6 +179,7 @@ pub fn open(
                 _ => answer.respond(response(HTML, String::new())),
             }
         })
+        .with_initialization_script_for_main_only(NO_CALLS, false)
         // Every frame can reach this handler, but only the page of ours may use it.
         .with_ipc_handler(move |request: Request<String>| {
             if request.uri().scheme_str() == Some("farstep-app") && request.uri().host() == Some("host") {

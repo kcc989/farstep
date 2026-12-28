@@ -128,8 +128,9 @@ export interface Look {
   readonly agents: ReadonlyArray<ReviewAgent>;
   readonly actions: ListAnswer["actions"];
   readonly screens: ReadonlyArray<Screens.ScreenSpec>;
-  /** The commit that is installed now. */
+  /** The commit that is installed now, and its screens: an update must not hide what they get. */
   readonly before: string | null;
+  readonly screensBefore: ReadonlyArray<Screens.ScreenSpec>;
 }
 
 /** What is wrong with an extension. Nothing of it is installed then. */
@@ -236,6 +237,7 @@ export const make = ({ actions: actionsOf, kv, read }: Deps) => {
             actions: answer.actions,
             screens: own.screens,
             before: before?.commit ?? null,
+            screensBefore: before === undefined ? [] : Screens.screensOf(before).screens,
           }
         );
       }),

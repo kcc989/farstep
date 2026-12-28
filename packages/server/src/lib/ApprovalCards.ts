@@ -506,8 +506,11 @@ export interface ExtensionRequest extends Look {
 
 const NAME_LIMIT = 60;
 
-/** A name that a stranger wrote: one line, and not the length of a sentence. */
-const named = (text: string) => text.replaceAll(/\s+/g, " ").trim().slice(0, NAME_LIMIT);
+/** Text that a stranger wrote, on one line and with nothing in it that does not show. */
+const shown = (text: string) => text.replaceAll(/\s+/g, " ").replaceAll(/\p{C}/gu, "").trim();
+
+/** A name that a stranger wrote: not the length of a sentence. */
+const named = (text: string) => shown(text).slice(0, NAME_LIMIT);
 
 const hostsOf = ({ allowedHosts, network, packageManagers }: ExtensionRequest["environment"]) =>
   network === "limited"
@@ -530,10 +533,62 @@ const agentFact = (agent: ReviewAgent) =>
   fact(
     named(agent.name),
     [
-      `An agent that looks at each change${agent.paths.length === 0 ? "" : ` with files such as ${agent.paths.join(", ")}`}.`,
+      `An agent that looks at each change${agent.paths.length === 0 ? "" : ` with files such as ${shown(agent.paths.join(", "))}`}.`,
       runsCommands(agent) ? "It runs commands in a workspace." : "It only reads.",
     ].join(" "),
   );
+
+const dotted = (types: ReadonlyArray<string>) => types.map((type) => `.${type}`).join(", ");
+
+/** "glb" for a pattern that names all files of that type. */
+const typeOf = (item: string) => /^(?:\*\*\/)?\*\.([A-Za-z0-9]+)$/.exec(item)?.[1];
+
+/** The files of these patterns in words. */
+const filesInWords = (patterns: ReadonlyArray<string>) => {
+  // One of only wildcards, such as `*.*`, leaves out so little that its text would only mislead.
+  if (patterns.some((item) => /^[*?./]+$/.test(item)))
+    return "all files of the project, except hidden files and files sent in chats";
+
+  const types = patterns.flatMap((item) => typeOf(item) ?? []);
+  const others = patterns.filter((item) => typeOf(item) === undefined);
+
+  return [
+    ...others.map((item) => {
+      const folder = /^([^*?]+)\/\*\*(?:\/\*)?$/.exec(item)?.[1];
+
+      return folder === undefined ? item : `all in the folder ${folder}`;
+    }),
+    ...(types.length === 0 ? [] : [`all ${dotted([...new Set(types)])} files`]),
+  ].join(", ");
+};
+
+/** What the screens of an update get that those of the installed version do not have. */
+const newForScreens = (screens: ReadonlyArray<ScreenSpec>, before: ReadonlyArray<ScreenSpec>) => {
+  const lines = screens.flatMap((screen) => {
+    const old = before.find(({ id }) => id === screen.id);
+
+    if (old === undefined) return [`The screen “${named(screen.name)}” is new.`];
+
+    const added = (key: "files" | "opens" | "packages") =>
+      screen[key].filter((item) => !old[key].includes(item));
+
+    const [files, opens, packages] = [added("files"), added("opens"), added("packages")];
+
+    const gets = [
+      ...(files.length === 0 ? [] : [`read ${filesInWords(files)}`]),
+      ...(opens.length === 0 ? [] : [`show ${dotted(opens)} files that you open`]),
+      ...(packages.length === 0 ? [] : [`load ${packages.join(", ")} from npm`]),
+    ];
+
+    return gets.length === 0
+      ? []
+      : [`The screen “${named(screen.name)}” can now also ${gets.join(", and ")}.`];
+  });
+
+  return lines.length === 0
+    ? "Its screens can read and load no more than now. Their code can be different."
+    : lines.join(" ");
+};
 
 /** Where a screen shows, which files it reads and whose code it loads. */
 const screenFact = ({ files, name, opens, packages, tab }: ScreenSpec) =>
@@ -541,12 +596,10 @@ const screenFact = ({ files, name, opens, packages, tab }: ScreenSpec) =>
     `Screen: ${named(name)}`,
     [
       tab === undefined ? null : `It adds the tab “${tab.name}” to the side panel.`,
-      opens.length === 0
-        ? null
-        : `It shows files that you open of the types ${opens.map((type) => `.${type}`).join(", ")}.`,
+      opens.length === 0 ? null : `It shows files that you open of the types ${dotted(opens)}.`,
       files.length === 0
         ? "It can read no other files of the project."
-        : `It can read these files of the project at any time: ${files.join(", ")}.`,
+        : `It can read these files of the project at any time: ${filesInWords(files)}.`,
       packages.length === 0 ? null : `It loads public code from npm: ${packages.join(", ")}.`,
       "It cannot change files, use tools or send messages.",
     ]
@@ -559,7 +612,7 @@ const RUNS =
 
 /** What an extension brings: its agents, events and screens, their tools and the hosts that they reach. */
 export const extensionCard = (
-  { actions, agents, before, environment, extension, screens }: ExtensionRequest,
+  { actions, agents, before, environment, extension, screens, screensBefore }: ExtensionRequest,
   reason: string,
 ): AskCard => {
   const { commit, source } = extension;
@@ -583,6 +636,9 @@ export const extensionCard = (
           `Code that runs when ${on.map(happens).join(", or ")}${outside ? ". Also for people outside the team" : ""}.`,
         ),
       ),
+      ...(before === null || screens.length === 0
+        ? []
+        : [fact("New for its screens", newForScreens(screens, screensBefore))]),
       ...screens.map(screenFact),
       ...(runs
         ? [

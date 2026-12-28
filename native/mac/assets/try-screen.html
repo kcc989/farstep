@@ -3,7 +3,7 @@
   <body>
     <script>
       // Looks for ways out of the frame of an extension's screen, and reads the file that was opened
-      // with it (`farstep-mac --try-page`). It tells what it found with an error of its own.
+      // with it (`farstep-mac --try-page`). The app reads what it found from the last request.
       const held = (act) =>
         Promise.resolve()
           .then(act)
@@ -33,12 +33,21 @@
           noHost: await held(() => says("farstep-app://host/page")),
           noBytes: await held(() => says("farstep-app://host/bytes/0")),
         };
-        const lost = Object.keys(found).filter((name) => !found[name]);
-        setTimeout(() => {
-          throw new Error(
-            lost.length === 0 ? "everything held" : `did not hold: ${lost.join(", ")}`,
-          );
+        // A page without calls must not get them from a frame of its own. WebKit does not let it look into
+        // that frame, so the frame tells. One that says nothing ran no code.
+        const inside = document.createElement("iframe");
+        const told = new Promise((done) => {
+          addEventListener("message", (event) => {
+            if (event.source === inside.contentWindow) done(event.data);
+          });
+          setTimeout(done, 2000, "undefined");
         });
+        inside.srcdoc = `<script>parent.postMessage(typeof RTCPeerConnection, "*")<\/script>`;
+        document.body.append(inside);
+        found.noCalls = typeof RTCPeerConnection === "undefined";
+        found.noCallsInside = (await told) === "undefined";
+        const lost = Object.keys(found).filter((name) => !found[name]);
+        farstep.files.read(`found:${lost.join(", ")}`);
       });
     </script>
   </body>
