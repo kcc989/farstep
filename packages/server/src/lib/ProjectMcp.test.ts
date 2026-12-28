@@ -300,6 +300,7 @@ const setup = (
           actions: [{ name: "size", on: ["change.opened"], outside: false }],
           screens: [],
           before: null,
+          screensBefore: [],
         }),
       installExtension: ({ commit, source }) =>
         Effect.sync(() => void acts.push(`install ${source} ${commit}`)),

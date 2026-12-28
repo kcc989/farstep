@@ -33,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Acceptance from "./Acceptance.ts";
 import { quote } from "./Box.ts";
 import * as GitServers from "./GitServers.ts";
+import { matches } from "./Globs.ts";
 import { placesOf } from "./Principles.ts";
 import { waitsWithReport } from "./Report.ts";
 import * as Speaker from "./Speaker.ts";
@@ -563,23 +564,6 @@ export const settle = (stored: Stored, waitingReason: string | null, now: number
 
 /* ---------- Path filters ---------- */
 
-const WILDCARDS = new Map([
-  ["**/", "(?:.*/)?"],
-  ["**", ".*"],
-  ["*", "[^/]*"],
-  ["?", "[^/]"],
-]);
-
-/** `**` is any folders, `*` is any name part. A pattern with no `/` fits a file name anywhere. */
-const patternOf = (glob: string) => {
-  const source = glob
-    .replace(/^\.?\//, "")
-    .replaceAll(/[.+^${}()|[\]\\]/g, String.raw`\$&`)
-    .replaceAll(/\*\*\/|\*\*|\*|\?/g, (part) => WILDCARDS.get(part) ?? part);
-
-  return new RegExp(`^${glob.includes("/") ? "" : "(?:.*/)?"}${source}$`);
-};
-
 /** Whether a change that touches `files` is one for these patterns. */
 export const fits = (patterns: ReadonlyArray<string>, files: ReadonlyArray<string>) => {
   const wanted = patterns.filter((item) => item.trim() !== "");
@@ -587,9 +571,9 @@ export const fits = (patterns: ReadonlyArray<string>, files: ReadonlyArray<strin
   return (
     wanted.length === 0 ||
     wanted.some((glob) => {
-      const pattern = patternOf(glob.trim());
+      const isNamed = matches(glob.trim());
 
-      return files.some((file) => pattern.test(file));
+      return files.some((file) => isNamed(file));
     })
   );
 };

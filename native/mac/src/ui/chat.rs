@@ -272,8 +272,13 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
     let screens = crate::screen::tabs(s)
         .filter_map(|screen| screen.tab.as_ref().map(|tab| (crate::screen::tab_id(screen), &tab.name, tab.icon)));
     let pages: Vec<_> = pages.chain(screens).collect();
-    // Pages make the row long: on a narrow panel only the tab on show keeps its name.
-    let short = !pages.is_empty() && width < 502.0;
+    // Added tabs make the row long: on a panel with no room for all names, only the tab on show has one.
+    let short = match pages.len() {
+        0 => false,
+        1 => width < 522.0,
+        2 | 3 => width < 722.0,
+        _ => width < 922.0,
+    };
     let (waiting, unread) = (super::threads::need_you(s), super::threads::unread_in(s));
     // Gray: to read, and nothing to do.
     let counts = [(waiting, p.signal.c(), p.sheet.c()), (unread, p.sunken.c(), p.ink2.c())];
@@ -290,15 +295,9 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
             }));
         if short { t.help(text) } else { t }
     };
-    row()
-        .w(width)
-        .h(tokens::BAR_HEIGHT)
-        .pl(lead)
-        .pr(10.0)
+    let tabs = row()
         .gap(2.0)
         .items_center()
-        .border_sides([0.0, 0.0, 1.0, if over { 0.0 } else { 1.0 }], p.bar_line.c())
-        .border_layout()
         .child(
             tab(&icons::THREADS, "Threads", !context && !issues && added.is_none(), &counts)
                 .key("tab-threads")
@@ -316,13 +315,27 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
             crate::context::show(s);
         }))
         .children(pages.into_iter().map(|(id, name, icon)| {
-            tab(glyph(icon), name, added == Some(id.as_str()), &[]).key(format!("tab-page-{id}")).on_press(
-                move |s: &mut State| {
+            let key = format!("tab-page-{id}");
+            tab(glyph(icon), name, added == Some(id.as_str()), &[]).key(key.clone()).on_press(
+                move |s: &mut State, tx: &mut Tx| {
                     back(s);
                     page::show(s, id.clone());
+                    // Its name comes on now, and can go past the end of the row.
+                    tx.scroll_into_view(key.clone());
                 },
             )
-        }))
+        }));
+    row()
+        .w(width)
+        .h(tokens::BAR_HEIGHT)
+        .pl(lead)
+        .pr(10.0)
+        .gap(2.0)
+        .items_center()
+        .border_sides([0.0, 0.0, 1.0, if over { 0.0 } else { 1.0 }], p.bar_line.c())
+        .border_layout()
+        // Many added tabs: the row moves sideways.
+        .child(el().h(32.0).min_w(0.0).shrink().key("panel-tabs").scroll_x().child(tabs))
         .child(el().grow(1.0))
         .children(chat_fits.then(|| {
             icon_button(p, if s.panel_full { &icons::SHRINK } else { &icons::EXPAND })

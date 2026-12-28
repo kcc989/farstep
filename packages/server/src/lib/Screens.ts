@@ -35,6 +35,14 @@ const LIST_LIMIT = 40;
 
 const PACKAGES_LIMIT = 5;
 
+/** A longer pattern is not one that a person reads on the card. */
+const PATTERN_LIMIT = 200;
+
+const WILDCARDS_LIMIT = 10;
+
+/** What a person does not see, such as a mark that turns the direction of the text on the card. */
+const HIDDEN = /(?![\t\r\n])[\p{C}\p{Zl}\p{Zp}]/u;
+
 const KEYS = ["name", "tab", "icon", "opens", "files", "packages"];
 
 /** What a screen file says of itself, with its page. */
@@ -90,6 +98,8 @@ const parse = (extension: string, path: string, text: string | null): ScreenSpec
 
   if (head === undefined) return "it does not start with a comment that has its keys.";
 
+  if (HIDDEN.test(head)) return "its keys have a character that does not show.";
+
   const fields = fieldsOf(head, KEYS);
 
   if (isText(fields)) return fields;
@@ -115,6 +125,13 @@ const parse = (extension: string, path: string, text: string | null): ScreenSpec
   const type = opens.find((item) => !/^[a-z0-9]{1,12}$/.test(item));
 
   if (type !== undefined) return `"${type}" is not a file type such as .glb.`;
+
+  const long = files.find(
+    (item) => item.length > PATTERN_LIMIT || item.split("*").length - 1 > WILDCARDS_LIMIT,
+  );
+
+  if (long !== undefined)
+    return `"${long.slice(0, 40)}…" is too long: a pattern can have ${PATTERN_LIMIT} characters and ${WILDCARDS_LIMIT} stars.`;
 
   if (packages.length > PACKAGES_LIMIT) return `"packages" can have ${PACKAGES_LIMIT} items.`;
 
@@ -194,4 +211,4 @@ export const mayRead = (
 };
 
 /** For agents who write one. */
-export const SCREENS_GUIDE = `A screen is one self-contained file ${SCREEN_DIR}/<name>.html, at most ${SCREEN_BYTES} bytes. It starts with a comment "<!--", then one key on each line, then "-->" on a line of its own. Keys: name; tab: a name, for a tab in the side panel; icon: ${ProjectIcon.literals.join(", ")}; opens: [.glb, .mp3], the types of the files that it shows when a person opens one (Farstep's own previews of text, Markdown and pictures go first); files: [assets/**], the project files that it may read at any time; packages: [three@0.180.0], npm packages at exact versions, which it loads from https://cdn.jsdelivr.net/npm/<package>/<file>. It needs tab or opens. It has no network and no other rights. Its code calls: await farstep.files.opened() for the file that the person opened, or null in the tab: {path, name, size, type, updatedAt}; await farstep.files.list() for the files that it may read; await farstep.files.read(path) for a Blob. <link rel="stylesheet" href="farstep.css"> gives it Farstep's look.`;
+export const SCREENS_GUIDE = `A screen is one self-contained file ${SCREEN_DIR}/<name>.html, at most ${SCREEN_BYTES} bytes. It starts with a comment "<!--", then one key on each line, then "-->" on a line of its own. Keys: name; tab: a name, for a tab in the side panel; icon: ${ProjectIcon.literals.join(", ")}; opens: [.glb, .mp3], the types of the files that it shows when a person opens one (Farstep's own previews of text, Markdown and pictures go first); files: [assets/**], the project files that it may read at any time; packages: [three@0.180.0], npm packages at exact versions, which it loads from https://cdn.jsdelivr.net/npm/<package>/<file>. It needs tab or opens. It has no network and no other rights. Its code calls: await farstep.files.opened() for the file that the person opened, or null in the tab: {path, name, size, type, updatedAt}; await farstep.files.list() for the files that it may read; await farstep.files.read(path) for a Blob. Safari and the Mac app do not tell Farstep what an error in it was, so it catches its errors and says on the page what is wrong. A frame that it makes cannot be read from outside, only with postMessage. <link rel="stylesheet" href="farstep.css"> gives it Farstep's look.`;

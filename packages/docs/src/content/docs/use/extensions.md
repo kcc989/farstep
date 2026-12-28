@@ -74,7 +74,7 @@ packages: [three@0.188.0]
 
 - `tab`: the name of a tab in the side panel. `icon` is its picture.
 - `opens`: the types of files that it shows when a person opens one. Farstep's own previews of text, Markdown and pictures go first.
-- `files`: the project files that it can read at any time. Files that people sent in a chat are never part of this.
+- `files`: the project files that it can read at any time. Files that people sent in a chat are never part of this. A pattern can have 200 characters and 10 stars.
 - `packages`: npm packages at exact versions. The screen loads them from `https://cdn.jsdelivr.net/npm/<package>/<file>`.
 
 It needs `tab` or `opens`. The other keys are optional.
@@ -84,5 +84,7 @@ It needs `tab` or `opens`. The other keys are optional.
 | `farstep.files.opened()`   | The file that the person opened, or `null` in the tab                   |
 | `farstep.files.list()`     | The files that it can read: `path`, `name`, `size`, `type`, `updatedAt` |
 | `farstep.files.read(path)` | The file as a `Blob`                                                    |
+
+Catch the errors of your code and show them on the screen: Safari and the Mac app do not tell Farstep what went wrong.
 
 A screen cannot change files, use tools, send messages or save data. It can be 100 KB, and an extension can have 5.

@@ -5244,9 +5244,21 @@ input.search-input:focus {
   scrollbar-width: none;
 }
 
-/* Pages with a tab make the row long: on a narrow panel only the tab on show keeps its name. */
-@container panel-head (width < 480px) {
+/* Added tabs make the row long: on a panel with no room for all names, only the tab on show has one. */
+@container panel-head (width < 500px) {
   .rail-tabs-more .rail-tab:not(.rail-tab-on) .rail-tab-name {
+    display: none;
+  }
+}
+
+@container panel-head (width < 700px) {
+  .rail-tabs-many .rail-tab:not(.rail-tab-on) .rail-tab-name {
+    display: none;
+  }
+}
+
+@container panel-head (width < 900px) {
+  .rail-tabs-most .rail-tab:not(.rail-tab-on) .rail-tab-name {
     display: none;
   }
 }

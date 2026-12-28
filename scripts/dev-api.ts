@@ -1928,6 +1928,7 @@ if (process.env["FARSTEP_DEV_EXTENSION"] === "1")
         ],
         screens: devScreens,
         before: null,
+        screensBefore: [],
         environment: {
           network: "limited",
           packageManagers: true,
