@@ -2,7 +2,8 @@ import { ListProjects, NoteTimeZone } from "./client/Rpc.ts";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Head, Router, UiSchema } from "effect/ui";
+import * as Stream from "effect/Stream";
+import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
 import { SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
@@ -21,6 +22,7 @@ import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/P
 import { InboxPage } from "./components/Inbox.ts";
 import { SearchPalette } from "./components/Search.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
+import { Trail, Travel, Way, readTrail, trails } from "./client/Trail.ts";
 import {
   ThreadPage,
   ArtifactPage,
@@ -39,6 +41,7 @@ import { Sidebar } from "./components/Sidebar.ts";
 import { ConnectAgentPage } from "./components/ConnectAgent.ts";
 import { SignInOnPage } from "./components/SignInOn.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
+import { arrows } from "./ui/Arrows.ts";
 import { resizer } from "./ui/Resizer.ts";
 import { icon, mark } from "./ui/Icons.ts";
 
@@ -66,6 +69,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ToggledDrawer: {},
   ClosedDrawer: {},
   ToggledCollapsed: {},
+  ChangedTrail: { trail: Schema.NullOr(Trail) },
+  ClickedArrow: { way: Way },
   OpenedSearch: {},
   ClosedWindow: {},
   Navigated: {},
@@ -150,6 +155,8 @@ export const App = Html.component({
     session: Session,
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
+    /** Null when the browser cannot tell where back and forward lead. */
+    trail: Schema.NullOr(Trail),
     search: Schema.Boolean,
     /** A thread fits beside the chat of its project (`ROOM_FOR_TWO`). */
     room: Schema.Boolean,
@@ -187,6 +194,7 @@ export const App = Html.component({
         session: "checking",
         drawer: false,
         collapsed: false,
+        trail: readTrail(),
         search: false,
         room: globalThis.matchMedia(ROOM_FOR_TWO).matches,
         token: "",
@@ -259,6 +267,8 @@ export const App = Html.component({
         ),
       Navigated: ($) => $.model,
       ClosedSearch: ($) => $.evolve({ search: false }),
+      ChangedTrail: ($, { trail }) => $.evolve({ trail }),
+      ClickedArrow: ($, { way }) => $.run(Travel.make({ way }).pipe(Command.asNoop)),
       ToggledCollapsed: ($) => $.evolve({ collapsed: (value) => !value }),
       CheckedSession: ($, { session, notice, link }) => {
         // Nothing of the account loads before the person has decided about the link.
@@ -358,6 +368,10 @@ export const App = Html.component({
     ],
     subscriptions: ({ model }) => [
       Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
+      Subscription.make(
+        "trail",
+        trails.pipe(Stream.map((trail) => AppMessage.ChangedTrail({ trail }))),
+      ),
       HtmlSubscription.onMediaQuery(ROOM_FOR_TWO, (room) => AppMessage.ChangedRoom({ room })),
       model.session === "ready" &&
         HtmlSubscription.shortcuts(
@@ -772,10 +786,11 @@ export const App = Html.component({
           h.aside.class("sidebar").children(
             Sidebar(h, {
               key: "sidebar",
-              props: focus,
+              props: { ...focus, trail: model.trail },
               onEmit: {
                 Navigated: () => AppMessage.ClosedDrawer(),
                 Collapsed: () => AppMessage.ToggledCollapsed(),
+                Traveled: ({ way }) => AppMessage.ClickedArrow({ way }),
                 Searched: () => AppMessage.OpenedSearch(),
               },
             }),
@@ -783,11 +798,15 @@ export const App = Html.component({
           h.div.class("scrim").attr("aria-hidden", "true").on("click", AppMessage.ClosedDrawer()),
           h.main.class("sheet", beside !== null && "sheet-split").children(
             model.collapsed
-              ? h.button
-                  .class("icon-button expand-sidebar")
-                  .attr("aria-label", "Show sidebar")
-                  .on("click", AppMessage.ToggledCollapsed())
-                  .children(icon(h, "panel"))
+              ? h.div.class("expand-sidebar").children(
+                  h.button
+                    .class("icon-button")
+                    .attr("type", "button")
+                    .attr("aria-label", "Show sidebar")
+                    .on("click", AppMessage.ToggledCollapsed())
+                    .children(icon(h, "panel")),
+                  arrows(h, model.trail, (way) => AppMessage.ClickedArrow({ way })),
+                )
               : null,
             model.collapsed ? null : resizer(h, "sidebar", "Resize the sidebar"),
             page,

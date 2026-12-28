@@ -211,6 +211,12 @@ const settingsPlaces: ReadonlyArray<
 export const accountSettingsOf = (route: AppRoute): SettingsPlace | null =>
   settingsPlaces.find(([is]) => is(route))?.[1] ?? null;
 
+/** A page to go back to: no window over a page, and no step of a sign-in. */
+export const isPlace = (route: AppRoute) =>
+  focusOf(route).section !== "none" &&
+  !guards.NewProject(route) &&
+  projectSettingsOf(route) === null;
+
 /** The parts of the Plugins page. */
 export const PluginsTab = Schema.Literals(["connections", "skills", "plugins", "changes"]);
 

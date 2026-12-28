@@ -107,8 +107,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .then(|| parts::lets_files_through(s, controls::tools_popover(s, &p)));
     let share = share::sheet(s, &p);
     let usage = composer::usage_panel(s, &p).map(|usage| parts::lets_files_through(s, usage));
-    // With the sidebar hidden, its button stands past the window's own buttons, and a chat's
-    // title past both. In full screen the window has no buttons.
+    // The sidebar's button and the arrows stand past the window's own buttons, and with the sidebar
+    // hidden a chat's title past them all. In full screen the window has no buttons.
     let lead = cx.titlebar_inset() + 10.0;
     let hidden = s.sidebar_hidden;
     // What the page and a thread beside it have together.
@@ -117,12 +117,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let page_room = if split { space - beside_width } else { space };
     // A thread in a window of its own has no sidebar to show.
     let alone = s.alone.is_some();
-    let show = (hidden && !alone).then(|| {
-        sidebar::toggle(&p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
-    });
+    let show = (hidden && !alone)
+        .then(|| sidebar::controls(s, &p).pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None));
     let title_at = match (hidden, alone) {
         (_, true) => lead + 14.0,
-        (true, _) => lead + 46.0,
+        (true, _) => lead + sidebar::CONTROLS + 10.0,
         _ => 24.0,
     };
     // A page in full screen has the place of both sides.
@@ -142,7 +141,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .h_full()
             .children((!whole).then(|| side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT)))
             .children(second.map(|second| {
-                // The bar over the thread stands past the button that shows the sidebar.
+                // The bar over the thread stands past the buttons that stay when the sidebar hides.
                 let lead = if whole && hidden { title_at } else { 12.0 };
                 beside(page, second, &p, beside_width, lead, room)
             }))
@@ -156,7 +155,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
         .h_full()
         .fill(p.canvas.c())
         .children((!hidden).then(|| {
-            sidebar::view(s, page, &p).on_hover_change(|s: &mut State, inside, _| {
+            sidebar::view(s, page, &p, lead).on_hover_change(|s: &mut State, inside, _| {
                 if inside {
                     point(s, false);
                 }

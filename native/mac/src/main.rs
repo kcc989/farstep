@@ -68,6 +68,7 @@ mod tasks;
 mod theme;
 mod thread_menu;
 mod thread_window;
+mod trail;
 mod transcripts;
 mod ui;
 mod update;

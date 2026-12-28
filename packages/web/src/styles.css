@@ -185,15 +185,17 @@ button {
   border-left: 0;
 }
 
+/* The button that shows the sidebar, with back and forward. A bar under them starts past them. */
 .expand-sidebar {
   position: absolute;
   z-index: 5;
+  display: flex;
   top: 4px;
   left: 10px;
 }
 
 .shell.collapsed .thread-head {
-  padding-left: 56px;
+  padding-left: 124px;
 }
 
 /* ---------- Sidebar ---------- */
@@ -209,8 +211,21 @@ button {
   position: relative;
   display: flex;
   align-items: center;
-  padding: 14px 12px 10px;
-  gap: 6px;
+  padding: 2px 12px 10px;
+}
+
+/* The button that hides the sidebar stands where the one that shows it does (`.expand-sidebar`). */
+.side-bar {
+  display: flex;
+  height: var(--bar-height);
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px 0 10px;
+}
+
+.side-arrows {
+  display: flex;
 }
 
 .brand-link {
@@ -257,6 +272,16 @@ button {
 
 .icon-button:hover {
   background: var(--side-hover);
+}
+
+.side-arrow {
+  width: 34px;
+}
+
+.side-arrow:disabled {
+  background: transparent;
+  cursor: default;
+  opacity: 0.45;
 }
 
 .side-nav {
@@ -5157,7 +5182,7 @@ input.search-input:focus {
 }
 
 .shell.collapsed .panel-full .panel-head {
-  padding-left: 56px;
+  padding-left: 124px;
 }
 
 /* The side panel's own bar: the line at its left goes on down the panel. */
@@ -7487,6 +7512,19 @@ input.search-input:focus {
   .side-collapse,
   .expand-sidebar {
     display: none;
+  }
+
+  /* With no button to hide the sidebar, the arrows stand beside the name. */
+  .side-bar {
+    position: absolute;
+    z-index: 1;
+    top: 12px;
+    right: 0;
+  }
+
+  .side-brand {
+    padding-top: 14px;
+    padding-right: 88px;
   }
 
   .sheet,
@@ -12181,8 +12219,9 @@ button.ask-choice:hover {
   padding-bottom: 0;
 }
 
+.shell.collapsed .artifact-standalone .artifact-head,
 .shell.collapsed .page-full .artifact-head {
-  padding-left: 56px;
+  padding-left: 124px;
 }
 
 .sheet-split > .beside:has(> .page-full) {

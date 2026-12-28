@@ -249,6 +249,7 @@ fn delete(s: &mut State, thread_id: String) {
     if s.beside.as_deref().is_some_and(shows) {
         crate::beside::close(s);
     }
+    crate::trail::forget(s, &thread_id);
     crate::thread_window::close(&thread_id);
     s.data.threads.retain(|thread| thread.id != thread_id);
     let route = s.route.clone();
