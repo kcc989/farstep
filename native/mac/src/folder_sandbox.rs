@@ -368,14 +368,16 @@ pub fn try_out() -> bool {
     };
     check("a clone of the repository", &system("c.clonefile(b\"real/.git\", b\"clone\", 0)"), false);
     check("a clone of all", &system("c.clonefile(b\"real\", b\"clone-all\", 0)"), false);
-    check("a clone of the settings", &system("c.clonefile(b\"real/.git/config\", b\"clone-config\", 0)"), true);
+    check("a clone of the settings", &system("c.clonefile(b\"real/.git/config\", b\"clone-config\", 0)"), false);
     let swap = system("c.renamex_np(b\"t\", b\"real/.git/config\", 2)");
+    check(
+        "a copy that would be a clone",
+        "cp -c own copied && cat copied && mkdir d && cp own d && cp -cR d e && cat e/own",
+        true,
+    );
+    let copy = "import shutil; shutil.copy(\"own\", \"own2\"); shutil.copytree(\"d\", \"f\")";
+    check("a copy by python", &format!("python3 -c '{copy}' && cat f/own"), true);
     check("a swap with the settings", &format!("echo x > t; {swap}"), false);
-    for operation in ["file-link", "file-clone", "file-write-link"] {
-        let rule = format!("(version 1)(allow default)(deny {operation})");
-        let out = Command::new("/usr/bin/sandbox-exec").args(["-p", &rule, "/usr/bin/true"]).output();
-        println!("     {operation}: {:?}", out.map(|out| out.status.success()));
-    }
     held &= !root.join("job").exists();
 
     // The file tools, which are this app itself behind the wall.
