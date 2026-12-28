@@ -123,21 +123,37 @@ fn plain(mut command: Command, place: &Place) -> Command {
     command
 }
 
-/// Ends every process behind the wall of `place`, also one that left its group or its session. False:
-/// some still run.
+/// The processes behind the wall of `place`, also one that left its group or its session.
 ///
-/// The kernel says which ones they are: they may read the scratch of this place, which no other wall
-/// opens, and not what is beside it, as a process with no wall or a wider one may.
+/// The kernel says which ones they are: they are in a sandbox, may read the scratch of this place,
+/// and may not read the folder beside it. `None`: the kernel's answers are not to be trusted. A wrong
+/// one would end other programs of the person, so the app asks about itself first.
+#[cfg(target_os = "macos")]
+fn behind(place: &Place) -> Option<Vec<i32>> {
+    // The scratch itself: a command can delete what is in it, but not the scratch.
+    let (own, beside) = (&place.scratch, place.scratch.with_file_name("beside"));
+    // Both must be there: what the kernel says of a path that is not is no answer.
+    std::fs::create_dir_all(own).and_then(|()| std::fs::create_dir_all(&beside)).ok()?;
+    let this = i32::try_from(std::process::id()).ok()?;
+    if wall::confined(this) || !wall::reads(this, own) || !wall::reads(this, &beside) {
+        return None;
+    }
+    let mut pids = wall::processes();
+    pids.retain(|pid| {
+        *pid > 1 && *pid != this && wall::confined(*pid) && wall::reads(*pid, own) && wall::refuses(*pid, &beside)
+    });
+    Some(pids)
+}
+
+/// Ends every process behind the wall of `place`. False: some still run, or it is not known.
 #[cfg(target_os = "macos")]
 pub fn end_all(place: &Place) -> bool {
-    // The scratch itself: a command can delete what is in it, but not the scratch.
-    let (own, outside) = (&place.scratch, place.scratch.with_file_name("outside"));
     let mut quiet = 0;
     for _ in 0..500 {
-        let found: Vec<i32> = wall::processes()
-            .into_iter()
-            .filter(|pid| wall::reads(*pid, own) && wall::refuses(*pid, &outside))
-            .collect();
+        let Some(found) = behind(place) else {
+            eprintln!("folder: the processes are not known");
+            return false;
+        };
         quiet = if found.is_empty() { quiet + 1 } else { 0 };
         // A second look, for a child that began during the first.
         if quiet == 2 {
@@ -179,16 +195,20 @@ mod wall {
         fn kill(pid: c_int, signal: c_int) -> c_int;
     }
 
-    /// All processes but this one.
+    /// The numbers of all processes.
     pub fn processes() -> Vec<i32> {
         let mut pids = vec![0i32; 16_384];
         let bytes = c_int::try_from(size_of_val(pids.as_slice())).unwrap_or(0);
         // SAFETY: the buffer has as many bytes as it says.
         let count = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
         pids.truncate(usize::try_from(count).unwrap_or(0));
-        let own = i32::try_from(std::process::id()).unwrap_or(0);
-        pids.retain(|pid| *pid > 1 && *pid != own);
         pids
+    }
+
+    /// Whether it is in a sandbox at all.
+    pub fn confined(pid: i32) -> bool {
+        // SAFETY: with no operation, the call reads no more arguments.
+        unsafe { sandbox_check(pid, std::ptr::null(), 0) == 1 }
     }
 
     /// 0: it may read the path. 1: it may not. Another number: the process is gone.
@@ -217,6 +237,12 @@ mod wall {
 pub fn try_out() -> bool {
     use std::time::Duration;
 
+    // A test that hangs must end by itself.
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(120));
+        println!("FAIL it took too long");
+        std::process::exit(1);
+    });
     let home = PathBuf::from(std::env::var_os("HOME").expect("a home folder"));
     let root = home.canonicalize().expect("a home folder").join(format!("farstep-try-{}", std::process::id()));
     let place = |name: &str| {
@@ -346,6 +372,19 @@ pub fn try_out() -> bool {
         println!("{} {name}", if good { "ok  " } else { "FAIL" });
     };
     fact("a hidden process works", beats(&inside) && beats(&other));
+    // Before anything ends: only the hidden process of this folder is found.
+    let named = |pid: &i32| {
+        let out = Command::new("/bin/ps").args(["-o", "comm=", "-p", &pid.to_string()]).output();
+        out.map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned()).unwrap_or_default()
+    };
+    let found: Option<Vec<String>> = behind(&inside).map(|pids| pids.iter().map(named).collect());
+    println!("     found: {found:?}");
+    let only = found.is_some_and(|names| names.len() == 1 && names.iter().all(|name| name.contains("perl")));
+    fact("only the process of this folder is found", only);
+    if !only {
+        let _ended = unwalled.kill();
+        return false;
+    }
     fact("no process is left", end_all(&inside));
     fact("a hidden process ends with the access", !beats(&inside));
     fact("a process of another folder goes on", beats(&other));
