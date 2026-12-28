@@ -38,6 +38,8 @@ export interface ToolCall {
 export interface ToolResult {
   readonly text: string;
   readonly isError: boolean;
+  /** A picture after the text, as base64. */
+  readonly image?: { readonly data: string; readonly mimeType: string } | undefined;
   /** The same for a program to read. */
   readonly structured?: object;
 }
@@ -97,8 +99,11 @@ const resultOf = <E, R>(
     case "tools/call":
       return Effect.map(
         call({ name: params?.name ?? "", arguments: params?.arguments }),
-        ({ isError, structured, text }) => ({
-          content: [{ type: "text", text }],
+        ({ image, isError, structured, text }) => ({
+          content: [
+            { type: "text", text },
+            ...(image === undefined ? [] : [{ type: "image", ...image }]),
+          ],
           isError,
           structuredContent: structured,
         }),

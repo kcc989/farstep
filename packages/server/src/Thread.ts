@@ -25,6 +25,7 @@ import {
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
 import { DEFAULT_SIZE, WorkspaceSize } from "@farstep/contract/Environment";
+import type { FolderAnswer, ThreadFolder } from "@farstep/contract/Folder";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { CommitAuthor, DEFAULT_COMMIT } from "@farstep/contract/Preferences";
 import {
@@ -154,6 +155,7 @@ import * as EventActions from "./lib/EventActions.ts";
 import * as Extensions from "./lib/Extensions.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
+import * as FolderMcp from "./lib/FolderMcp.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -450,6 +452,8 @@ const Meta = Schema.Struct({
   generation: Schema.optionalKey(Schema.Number),
   /** The earlier conversation for that new session, taken by the next turn. */
   carry: Schema.optionalKey(Schema.String),
+  /** What the app that holds `summary.folder` must show to get the agent's calls. */
+  folderKey: Schema.optionalKey(Schema.String),
   /** The last message of the session, when it is known (`SessionPoints`). */
   sessionAt: Schema.optional(Schema.String),
   /**
@@ -889,9 +893,30 @@ const shellIn = (
   current: Meta,
   item: Pick<Queued, "requestId" | "source" | "text" | "forwarded">,
 ) =>
-  current.summary.kind === "worker" && sourceOf(item) === "person" && item.forwarded === undefined
+  current.summary.kind === "worker" &&
+  current.summary.folder === undefined &&
+  sourceOf(item) === "person" &&
+  item.forwarded === undefined
     ? shellCommand(item.text)
     : null;
+
+/** Whether the caller is the app that the person opened the thread's folder in. */
+const holdsFolder = ({ folderKey, summary }: Meta, id: string, key: string) =>
+  summary.folder?.id === id && folderKey === key;
+
+/** Sections about code that a thread in a folder on a Mac does not have. */
+const NOT_IN_FOLDER: ReadonlyArray<string> = ["repositories", "reviews", MERGES_SECTION];
+
+/** The context of a thread that works in a folder on a Mac: it has no repository of the project. */
+const inFolder = ({ context, summary }: Meta): TurnContext | null =>
+  context === null || summary.folder === undefined
+    ? context
+    : {
+        ...context,
+        repositories: [],
+        setupScript: "",
+        sections: context.sections.filter(({ key }) => !NOT_IN_FOLDER.includes(key)),
+      };
 
 /** Says that the marks of this entry are from before a command with `!`, not an agent's turn. */
 const shellMarkKey = (seq: number) => `shell-mark:${seq}`;
@@ -1332,7 +1357,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
 
       const saveMeta = (next: Meta) =>
-        kv.put(Meta, "meta", { ...next, summary: withWaiting(next.summary, next.queue) });
+        kv.put(Meta, "meta", {
+          ...next,
+          context: inFolder(next),
+          summary: withWaiting(next.summary, next.queue),
+        });
 
       const loopback = Effect.fn(function* (props: InterceptProps) {
         const entry = state.exports["default"];
@@ -1961,6 +1990,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         ...(isProjectChat(current) ? { effort: null } : undefined),
       });
 
+      /** The calls of the folder tools that wait for the person's Mac. */
+      const folderCalls = FolderMcp.makeCalls();
+
       /** The project's MCP servers this chat may use. The memory server is always on. */
       const serversOf = (current: Meta) => {
         const controls = controlsOf(current);
@@ -1968,15 +2000,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const linearOn = linearAccess(controls).read;
 
         // A worker's prompt names curl for the project's files, which carries any bytes. One way is enough.
-        const curls = current.summary.kind === "worker" && decide(controls, "bash") === "allow";
+        const curls =
+          current.summary.kind === "worker" &&
+          current.summary.folder === undefined &&
+          decide(controls, "bash") === "allow";
 
-        return (current.context?.mcp ?? []).filter(
+        const servers = (current.context?.mcp ?? []).filter(
           (name, index) =>
             index === 0 ||
             (serverOn(controls, name) &&
               (name !== LINEAR_SERVER || linearOn) &&
               (name !== FILES_SERVER || !curls)),
         );
+
+        return current.summary.folder === undefined || servers.length === 0
+          ? servers
+          : [...servers, FolderMcp.FOLDER_SERVER];
       };
 
       /** The git steps that run in the workspace now, by their keys, with what each may push. */
@@ -2688,7 +2727,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const controls = controlsOf(current);
         const kind = current.summary.kind;
         // A CLI always runs in the container; Mode A gives one to worker threads only.
-        const workspace = kind !== "orchestrator" || !inThread(provider);
+        const { folder } = current.summary;
+        const workspace = folder === undefined && (kind !== "orchestrator" || !inThread(provider));
 
         const own: ReadonlyArray<Prompt.Section> = [
           ...(current.context?.sections ?? []).flatMap((section) =>
@@ -2717,9 +2757,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             key: "browser",
             // The browser lives in the workspace, and the agent drives it with a shell command.
             text:
-              (kind === "worker" || runsChange(current)) && decide(controls, "bash") !== "deny"
+              folder === undefined &&
+              (kind === "worker" || runsChange(current)) &&
+              decide(controls, "bash") !== "deny"
                 ? BROWSER_PROMPT
                 : "",
+          },
+          {
+            key: "folder",
+            text: folder === undefined ? "" : FolderMcp.guide(folder, kind === "worker"),
           },
           {
             key: "repositories",
@@ -2757,6 +2803,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             kind,
             model,
             workspace,
+            folder: folder !== undefined,
             reads: readsCode(current) && decide(controls, "read") !== "deny",
             runs: runsChange(current),
             now: new Date(),
@@ -2847,6 +2894,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             threadId: current.summary.id,
             kind: current.summary.kind,
             runs: runsChange(current),
+            folder: current.summary.folder !== undefined,
             model: choice.model,
             credentialId: choice.credentialId,
             systemPrompt: prompt,
@@ -5451,6 +5499,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 repositories: (current.context?.repositories ?? []).map(
                   (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
                 ),
+                folder: current.summary.folder?.path,
                 said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
                 actions: chatRecord.actions,
                 ...answers,
@@ -7229,8 +7278,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const call = AgyHook.callOf(toolName.slice(AgyHook.PREFIX.length), input);
 
+            const current = yield* meta;
+
+            // The CLI has no flag that turns its own tools off, and they do not reach the folder.
+            if (current.summary.folder !== undefined && ["bash", "edit"].includes(call.tool ?? ""))
+              return {
+                ok: false,
+                message: `This thread works in a folder on the owner's Mac. Use the tools of the "${FolderMcp.FOLDER_SERVER}" MCP server.`,
+              } as const;
+
             // `mcpBridge` gates the calls to these servers.
-            const bridged = call.server !== null && serversOf(yield* meta).includes(call.server);
+            const bridged = call.server !== null && serversOf(current).includes(call.server);
 
             return call.tool === null || bridged
               ? ({ ok: true } as const)
@@ -7319,7 +7377,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   .pipe(
                     Effect.map((tools) =>
                       tools.filter(
-                        (tool) => decide(controls, mcpToolKey(server, tool.name)) !== "deny",
+                        (tool) =>
+                          decide(controls, FolderMcp.keyOf(mcpToolKey(server, tool.name))) !==
+                          "deny",
                       ),
                     ),
                   ),
@@ -7714,6 +7774,73 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         hideAttachments: (attachmentsHidden: boolean) =>
           changeSummary((summary) => ({ ...summary, attachmentsHidden }), true).pipe(Effect.asVoid),
+
+        /* ---------- a folder on the person's Mac (lib/FolderMcp.ts) ---------- */
+
+        openFolder: (folder: ThreadFolder, folderKey: string) =>
+          Effect.gen(function* () {
+            // The agent must not go on in the new folder with what it was told of the old one.
+            yield* folderCalls.close;
+            yield* saveMeta({ ...(yield* meta), folderKey });
+
+            return yield* changeSummary((summary) => ({ ...summary, folder }));
+          }),
+
+        /** Null closes whichever it is. False: the thread has another folder, or none. */
+        closeFolder: (folderId: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (current.summary.folder?.id !== folderId) return false;
+
+            const { folderKey: _, ...rest } = current;
+
+            yield* saveMeta(rest);
+            yield* changeSummary(({ folder: _closed, ...summary }) => summary);
+            yield* folderCalls.close;
+
+            // Its workspace has no repositories: the next turn makes one that has them.
+            if (current.summary.kind === "worker" && current.turn === null) yield* dropBox;
+
+            return true;
+          }),
+
+        takeFolderCall: (folderId: string, folderKey: string) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            if (!holdsFolder(current, folderId, folderKey)) return null;
+
+            const working = current.turn !== null || current.queue.length > 0;
+
+            if (!working) return { call: null, working };
+
+            const call = yield* folderCalls.take;
+
+            // It may have been taken away while this waited.
+            return holdsFolder(yield* meta, folderId, folderKey) ? { call, working } : null;
+          }),
+
+        answerFolderCall: (
+          folderId: string,
+          folderKey: string,
+          callId: string,
+          answer: FolderAnswer,
+        ) =>
+          Effect.gen(function* () {
+            if (!holdsFolder(yield* meta, folderId, folderKey)) return false;
+
+            yield* folderCalls.answer(callId, answer);
+
+            return true;
+          }),
+
+        folderMcp: (body: McpServer.Body) =>
+          Effect.gen(function* () {
+            const { folder } = (yield* meta).summary;
+
+            return yield* FolderMcp.handle(folder ?? null, folderCalls, body);
+          }),
 
         /** Stop everything and wipe this thread's storage. The thread no longer exists after. */
         erase: () =>

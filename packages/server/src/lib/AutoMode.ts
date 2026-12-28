@@ -41,6 +41,8 @@ export interface Answered {
 
 export interface Evidence {
   readonly repositories: ReadonlyArray<string>;
+  /** The folder on the person's own Mac that the agent works in, in place of a container. */
+  readonly folder?: string | undefined;
   readonly said: ReadonlyArray<Said>;
   /** The agent's calls before this one, oldest first. */
   readonly actions: ReadonlyArray<Answered>;
@@ -226,6 +228,11 @@ export const recorded = (record: Record, page: ReadonlyArray<Entry>): Record => 
 /** What a model reads of the chat and the call. */
 export const stateOf = (evidence: Evidence, tool: string, input: string) => ({
   repositories: evidence.repositories,
+  ...(evidence.folder === undefined
+    ? undefined
+    : {
+        workspace: `The folder ${evidence.folder} on the person's own Mac, not a container: its files are the person's own and have no copy. macOS keeps each command in that folder, with no network.`,
+      }),
   messages: kept(evidence.said).map(({ answers, from = "person", text }) =>
     answers === undefined
       ? { from, text: cut(text, MESSAGE_LIMIT) }

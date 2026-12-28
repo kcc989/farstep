@@ -2,6 +2,7 @@ import { AgentEditRef } from "./AgentEdit.ts";
 import { AskCard, AskChoice } from "./Ask.ts";
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
+import { ThreadFolder } from "./Folder.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import { ProjectIcon, ThreadState } from "./Project.ts";
 
@@ -360,6 +361,8 @@ export const ThreadSummary = Schema.Struct({
   doing: Schema.optionalKey(Schema.String),
   /** What runs in the background now, oldest first; missing when nothing does. */
   background: Schema.optionalKey(Schema.Array(BackgroundTask)),
+  /** The folder on a person's Mac that the thread works in, in place of a workspace. */
+  folder: Schema.optionalKey(ThreadFolder),
 });
 
 /** Longest thread title the owner can set. */

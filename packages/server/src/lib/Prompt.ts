@@ -88,6 +88,9 @@ const WORKSPACE = `# Tools
 You have a workspace: a Linux container where you can run commands and keep files while you work. Run independent tool calls at the same time.
 When a command in the background can take more than 10 minutes, set its \`timeout\` to the longest that the tool allows. Else the tool stops it early.`;
 
+const IN_FOLDER = `# Tools
+You work in a folder on the owner's Mac, not in a container. Run independent tool calls at the same time.`;
+
 const READ_ONLY = `# Tools
 You have a workspace with the code: a Linux container where you can read and search files under /workspace, with absolute paths. You cannot run commands or change files. Run independent tool calls at the same time.`;
 
@@ -108,6 +111,8 @@ export interface Agent {
   readonly kind: "orchestrator" | "worker" | "reviewer";
   readonly model: string;
   readonly workspace: boolean;
+  /** It works in a folder on the owner's Mac; its section "folder" says how. */
+  readonly folder?: boolean;
   /** A project chat that can read the project's code, with no shell. */
   readonly reads?: boolean;
   /** A reviewer that runs the change: it has a shell. */
@@ -150,11 +155,13 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
     text:
       agent.kind === "reviewer" && agent.runs !== true
         ? READ_ONLY
-        : agent.workspace
-          ? WORKSPACE
-          : agent.reads === true
-            ? READS_CODE
-            : NO_WORKSPACE,
+        : agent.folder === true
+          ? IN_FOLDER
+          : agent.workspace
+            ? WORKSPACE
+            : agent.reads === true
+              ? READS_CODE
+              : NO_WORKSPACE,
   },
   ...(agent.kind === "reviewer" ? [] : [{ key: "reactions", text: REACTIONS }]),
   ...(agent.kind === "worker" ? [{ key: "code", text: CODE }] : []),

@@ -23,8 +23,9 @@ import {
   EnvironmentId,
   type McpConnectionId,
   ProjectId,
-  type ThreadId,
+  ThreadId,
 } from "@farstep/contract/Ids";
+import type { OpenFolder } from "@farstep/contract/Folder";
 import { MemoryFile, PendingMemory } from "@farstep/contract/Project";
 import type { TeamSpend } from "@farstep/contract/Usage";
 import { type Author, Notification, ThreadShare } from "@farstep/contract/Thread";
@@ -140,6 +141,16 @@ const PersonSpend = Schema.Struct({
 
 const RefusalList = Schema.Array(Pages.Refusal);
 
+/** A thread that works in a folder on this person's Mac. */
+const FolderRecord = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  folderId: Schema.String,
+});
+
+/** A call of a folder tool waits no longer than this for the Mac. */
+const FOLDER_CALL_MS = 30_000;
+
 const KEEP_NOTIFICATIONS = 200;
 
 /**
@@ -157,6 +168,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       const mcp = yield* McpConnections.make({ kv, dataKey });
       const state = kv.state;
       const notifications = yield* PubSub.unbounded<Notification>();
+      /** When each thread last called a folder tool. A restart forgets it, and the call then fails. */
+      const folderCalls = new Map<ThreadId, number>();
       const { push, ...pushDevices } = PushStore.make(kv, dataKey);
 
       const refusals = kv
@@ -727,7 +740,39 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             const linear = yield* kv.get(Schema.String, "linear:project");
 
             if (Option.isSome(linear) && linear.value === id) yield* kv.remove("linear:project");
+
+            // Deleted, or shared now: nobody else may work on this person's Mac.
+            for (const [key, folder] of yield* kv.list(FolderRecord, "folder:"))
+              if (folder.projectId === id) yield* kv.remove(key);
           }),
+
+        /* ---------- folders on this person's Macs (lib/FolderMcp.ts) ---------- */
+
+        openFolder: (threadId: ThreadId, projectId: ProjectId, folderId: string) =>
+          kv.put(FolderRecord, `folder:${threadId}`, { threadId, projectId, folderId }),
+
+        closeFolder: (threadId: ThreadId) => kv.remove(`folder:${threadId}`),
+
+        /** A call waits for the Mac. False: the folder was taken away. */
+        callFolder: (threadId: ThreadId) =>
+          Effect.gen(function* () {
+            const known = Option.isSome(yield* kv.get(FolderRecord, `folder:${threadId}`));
+
+            if (known) folderCalls.set(threadId, Date.now());
+
+            return known;
+          }),
+
+        folders: () =>
+          kv.list(FolderRecord, "folder:").pipe(
+            Effect.map((rows) =>
+              rows.map(([, { folderId, threadId }]): OpenFolder => ({
+                threadId,
+                folderId,
+                waiting: (folderCalls.get(threadId) ?? 0) > Date.now() - FOLDER_CALL_MS,
+              })),
+            ),
+          ),
 
         renameProject: (id: ProjectId, name: string) =>
           kv.get(ProjectRef, `project:${id}`).pipe(

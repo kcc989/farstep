@@ -106,6 +106,7 @@ import {
 } from "./Review.ts";
 import { Review, ReviewAgent, RunNotes } from "./ReviewAgent.ts";
 import { ExplainSettings, Explanation } from "./Explain.ts";
+import { FolderAnswer, FolderCall, OpenFolder, ThreadFolder } from "./Folder.ts";
 import {
   Automation,
   AutomationDraft,
@@ -877,6 +878,66 @@ const SaveExplainSettings = Rpc.make("SaveExplainSettings", {
 const SetAutoFix = Rpc.make("SetAutoFix", {
   payload: { threadId: ThreadId, on: Schema.Boolean },
   success: ThreadSummary,
+  error: ApiError,
+});
+
+/**
+ * A chat outside a project works in a folder on this person's Mac from now on. `key` is the app's
+ * secret for this folder: only who has it gets the agent's calls.
+ */
+const ConnectFolder = Rpc.make("ConnectFolder", {
+  payload: { threadId: ThreadId, folder: ThreadFolder, key: Schema.String },
+  success: ThreadSummary,
+  error: ApiError,
+});
+
+/** Start a thread of a project that works in a folder on this person's Mac, with its first message. */
+const StartFolderThread = Rpc.make("StartFolderThread", {
+  payload: {
+    projectId: ProjectId,
+    text: Schema.String,
+    /** Tried again with the same one, it is the same thread. */
+    requestId: Schema.String,
+    attachments: Schema.optionalKey(Schema.Array(Attachment)),
+    folder: ThreadFolder,
+    key: Schema.String,
+  },
+  success: ThreadSummary,
+  error: ApiError,
+});
+
+/** Take the folder away from a thread. Another folder that it has by now stays. */
+const DisconnectFolder = Rpc.make("DisconnectFolder", {
+  payload: { threadId: ThreadId, folderId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** The folders that this person's threads have. An app closes each one that is not here any more. */
+const ListFolders = Rpc.make("ListFolders", {
+  success: Schema.Array(OpenFolder),
+  error: ApiError,
+});
+
+/**
+ * The next call for the app that holds the folder. It waits for one while the thread works, and
+ * answers at once with `working: false` when it does not.
+ */
+const TakeFolderCall = Rpc.make("TakeFolderCall", {
+  payload: { threadId: ThreadId, folderId: Schema.String, key: Schema.String },
+  success: Schema.Struct({ call: Schema.NullOr(FolderCall), working: Schema.Boolean }),
+  error: ApiError,
+});
+
+const AnswerFolderCall = Rpc.make("AnswerFolderCall", {
+  payload: {
+    threadId: ThreadId,
+    folderId: Schema.String,
+    key: Schema.String,
+    callId: Schema.String,
+    answer: FolderAnswer,
+  },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -2271,6 +2332,12 @@ export class Api extends RpcGroup.make(
   GetExplainSettings,
   SaveExplainSettings,
   SetAutoFix,
+  ConnectFolder,
+  StartFolderThread,
+  DisconnectFolder,
+  ListFolders,
+  TakeFolderCall,
+  AnswerFolderCall,
   SetThreadModel,
   ShareThread,
   GetThreadShare,

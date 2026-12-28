@@ -1502,7 +1502,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       const extensions = [
         // Before the Stop hooks: the work is not over while a command runs.
-        ...(worker ? [workspace, planTools, commands.extension] : []),
+        ...(worker && context.folder !== true ? [workspace] : []),
+        ...(worker ? [planTools, commands.extension] : []),
         ...(context.kind === "reviewer" ? [workspace, searchTools(host), commands.extension] : []),
         ...(context.kind === "orchestrator" && host.readsCode && offered(context.controls, "read")
           ? [codingTools(host, context.controls, sees, commands, ["read"]), searchTools(host)]
