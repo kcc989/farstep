@@ -51,16 +51,20 @@ and run. There is no network, also not to this Mac.
 
 ## What the wall does not cover
 
-The wall holds for what the agent runs. It cannot hold for what the person runs later. Git is the one
-tool that the person's shell, prompt or editor starts by itself, so the rules above keep the agent out
-of every file that git reads to run a program. Other build and editor files (`Makefile`, `package.json`
-scripts, `.vscode` tasks, an editor's run settings) run only when the person starts them, so they are
-not denied: denying them would stop the agent from doing ordinary work on code. The agent can change
-them, and they run with the person's rights, not the folder's. The docs for users
-(`packages/docs/.../use/mac-folders.md`) say to read the agent's changes before running or committing
-them, as for any change. This, and that the agent's own web tools and connected servers run from the
-deployment and can carry out what a file in the folder tells them, are the known limits, not holes in
-the wall. A later idea to narrow them must not stop the agent from editing a normal code project.
+The wall holds for what the agent runs. It cannot hold for what runs outside Farstep. A shell, prompt
+or editor runs `git` in almost every folder by itself, and an agent rarely needs to edit Git's own
+settings or hooks, so the rules above keep the agent out of every file that git reads to run a program.
+Other build and editor files (`build.rs`, procedural macros, `Makefile`, `package.json` scripts,
+`.vscode` settings and tasks, an editor's run settings) are not denied: denying them would stop the
+agent from doing ordinary work on code. The agent can change them, and they run with the person's
+rights. The person does not always start them: some editors and language servers run project code when
+they open a folder, or when a file changes in a folder that is open. `rust-analyzer` does this with
+`build.rs` and procedural macros. The docs for users (`packages/docs/.../use/mac-folders.md`) say to
+close such an editor while the agent works, and to read the agent's changes before opening the folder
+in it, running a build or committing. This, and that the agent's own web tools and connected servers
+run from the deployment and can carry out what a file in the folder tells them, are the known limits,
+not holes in the wall. A later idea to narrow them must not stop the agent from editing a normal code
+project.
 
 ## The end of access
 
