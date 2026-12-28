@@ -598,8 +598,8 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
         let view = if !files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
             file_chip(p, &item.name, item.size.0)
         } else {
-            match s.thumbs.get(&item.path).map(|image| (image.pixels(), image.pixels().size())) {
-                Some((pixels, (across, down))) if across > 0 && down > 0 => {
+            match s.thumbs.get(&item.path).map(|image| (image, image.pixels().size())) {
+                Some((image, (across, down))) if across > 0 && down > 0 => {
                     let ratio = across as f32 / down as f32;
                     let width = (TALL * ratio).min(WIDE);
                     el().aspect_fit(ratio)
@@ -608,7 +608,8 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
                         .radius(tokens::RADIUS_CARD)
                         .clip_rounded(tokens::RADIUS_CARD)
                         .border(1.0, p.line.c())
-                        .pixels_fit(pixels, rune::SurfaceFit::Fit)
+                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                        .image_menu(rune::ImageMenu::new(image))
                 }
                 _ => thumb(p, None, 120.0),
             }
@@ -624,6 +625,7 @@ fn thumb(p: &Palette, image: Option<&rune::Image>, size: f32) -> El {
     match image {
         Some(image) => tile
             .clip_rounded(tokens::RADIUS_CARD)
+            .image_menu(rune::ImageMenu::new(image))
             .child(el().size(size, size).pixels_fit(image.pixels(), rune::SurfaceFit::Fill)),
         None => tile.child(icon(&icons::FILE, 18.0, p.ink3.c())),
     }

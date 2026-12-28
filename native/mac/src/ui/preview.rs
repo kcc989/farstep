@@ -1,6 +1,6 @@
 //! The card of a message's file over the app (`preview` in `Attachments.ts`).
 
-use rune::{El, ScrollSpec, SurfaceFit, Tx, col, el, row};
+use rune::{El, ImageMenu, ScrollSpec, SurfaceFit, Tx, col, el, row};
 
 use super::context::format_bytes;
 use super::parts::{button, elevate, icon_button, label};
@@ -56,17 +56,18 @@ pub fn view(s: &State, p: &Palette, preview: &Preview, width: f32, height: f32) 
     let pad = |body: El| col().w_full().px(20.0).pb(20.0).gap(14.0).items_start().child(body);
 
     if preview.kind() == Kind::Image {
-        let picture = s.thumbs.get(&preview.file.path).map(|image| image.pixels());
-        let size = picture.as_ref().map(|pixels| pixels.size()).filter(|(across, down)| *across > 0 && *down > 0);
+        let picture = s.thumbs.get(&preview.file.path);
+        let size = picture.map(|image| image.pixels().size()).filter(|(across, down)| *across > 0 && *down > 0);
         return match (picture, size) {
-            (Some(pixels), Some((across, down))) => {
+            (Some(image), Some((across, down))) => {
                 let room = (most - 2.0 * PAD, tall - HEAD - PAD);
                 let (across, down) = picture_size((across as f32, down as f32), room);
                 let view = el()
                     .size(across, down)
                     .radius(tokens::RADIUS_CONTROL)
                     .clip_rounded(tokens::RADIUS_CONTROL)
-                    .pixels_fit(pixels, SurfaceFit::Fit);
+                    .pixels_fit(image.pixels(), SurfaceFit::Fit)
+                    .image_menu(ImageMenu::new(image));
                 card((across + 2.0 * PAD).max(360.0_f32.min(most)))
                     .child(row().w_full().justify_center().pb(PAD).child(view))
             }
