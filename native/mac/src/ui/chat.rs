@@ -287,18 +287,15 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         2 | 3 => width < 722.0,
         _ => width < 922.0,
     };
-    let (waiting, unread) = (super::threads::need_you(s), super::threads::unread_in(s));
-    // Gray: to read, and nothing to do.
-    let counts = [(waiting, p.signal.c(), p.sheet.c()), (unread, p.sunken.c(), p.ink2.c())];
-    let tab = |glyph, text: &str, on: bool, counts: &[(usize, rune::Color, rune::Color)]| {
+    let tab = |glyph, text: &str, on: bool, count: usize| {
         let t = bar_tab(p, 32.0, on)
             .child(icon(glyph, 15.0, p.ink.c()))
             .children((on || !short).then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink.c())))
-            .children(counts.iter().filter(|(count, ..)| *count > 0).map(|&(count, fill, ink)| {
-                row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(fill).child(label(
+            .children((count > 0).then(|| {
+                row().h(17.0).min_w(17.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.signal.c()).child(label(
                     count.to_string(),
                     sans(tokens::TYPE_MICRO, 17.0, 600.0),
-                    ink,
+                    p.sheet.c(),
                 ))
             }));
         if short { t.help(text) } else { t }
@@ -307,24 +304,24 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .gap(2.0)
         .items_center()
         .child(
-            tab(&icons::THREADS, "Threads", !context && !issues && added.is_none(), &counts)
+            tab(&icons::THREADS, "Threads", !context && !issues && added.is_none(), super::threads::for_person(s))
                 .key("tab-threads")
                 .on_press(move |s: &mut State| {
                     back(s);
                     crate::context::show_threads(s);
                 }),
         )
-        .child(tab(&icons::REPORT, "Issues", issues, &[]).key("tab-issues").on_press(move |s: &mut State| {
+        .child(tab(&icons::REPORT, "Issues", issues, 0).key("tab-issues").on_press(move |s: &mut State| {
             back(s);
             crate::issues::show(s);
         }))
-        .child(tab(&icons::BOOK, "Context", context, &[]).key("tab-context").on_press(move |s: &mut State| {
+        .child(tab(&icons::BOOK, "Context", context, 0).key("tab-context").on_press(move |s: &mut State| {
             back(s);
             crate::context::show(s);
         }))
         .children(pages.into_iter().map(|(id, name, icon)| {
             let key = format!("tab-page-{id}");
-            tab(glyph(icon), name, added == Some(id.as_str()), &[]).key(key.clone()).on_press(
+            tab(glyph(icon), name, added == Some(id.as_str()), 0).key(key.clone()).on_press(
                 move |s: &mut State, tx: &mut Tx| {
                     back(s);
                     page::show(s, id.clone());
@@ -366,16 +363,14 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         })
 }
 
-/// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner,
-/// a gray one that there is only something to read.
+/// `.panel-toggle`: opens and closes the side panel. A dot says that a thread needs the owner
+/// or has something to read.
 fn panel_toggle(s: &State, p: &Palette) -> El {
     let hidden = s.panel_hidden;
-    let needs = super::threads::need_you(s) > 0;
-    let dot = hidden && (needs || super::threads::unread_in(s) > 0);
+    let dot = hidden && super::threads::for_person(s) > 0;
     icon_button(p, &icons::PANEL_RIGHT)
         .children(dot.then(|| {
-            let fill = if needs { p.signal.c() } else { p.ink3.c() };
-            el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill).pin(None, Some(7.0), Some(6.0), None)
+            el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)
         }))
         .help(if hidden { "Open the side panel" } else { "Close the side panel" })
         .key("panel-toggle")

@@ -78,15 +78,13 @@ fn workers(s: &State) -> Vec<&ThreadSummary> {
     threads
 }
 
-/// How many things in this project wait for the person: the rule of the inbox (`needYou`).
-pub fn need_you(s: &State) -> usize {
-    let theirs = |thread: &&&ThreadSummary| matches!(group_of(s, thread), Group::Waiting | Group::Review);
+/// How many things in this project need the person or are there to read. A thread that is both counts
+/// once (`forPerson`).
+pub fn for_person(s: &State) -> usize {
+    let theirs = |thread: &&&ThreadSummary| {
+        matches!(group_of(s, thread), Group::Waiting | Group::Review) || changes::is_unread(thread)
+    };
     workers(s).iter().filter(theirs).count() + broken(s).len()
-}
-
-/// How many answers in this project nobody has read, also of threads that need the person (`unreadIn`).
-pub fn unread_in(s: &State) -> usize {
-    workers(s).iter().filter(|thread| changes::is_unread(thread)).count()
 }
 
 const FILTERS: [(Filter, &str, &str); 3] = [

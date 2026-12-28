@@ -171,7 +171,7 @@ import {
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { clockOf, MergeButton } from "./Merging.ts";
-import { needYou, ThreadsPanel, unreadIn } from "./ThreadsPanel.ts";
+import { forPerson, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
@@ -3599,14 +3599,11 @@ const railTabName: Record<OwnTab, string> = {
 
 const railTabIcon = { threads: "threads", issues: "report", context: "book" } as const;
 
-/** Opens and closes the side panel. It stays in one place, at the right end of the bar. */
-/** What the threads of a project have for the person: things to do, and answers to read. */
-interface ForPerson {
-  readonly waiting: number;
-  readonly unread: number;
-}
-
-const panelToggle = (h: H, open: boolean, { unread, waiting }: ForPerson) =>
+/**
+ * Opens and closes the side panel. It stays in one place, at the right end of the bar.
+ * `count` is what the threads have for the person: things to do, and answers to read.
+ */
+const panelToggle = (h: H, open: boolean, count: number) =>
   h.button
     .class("icon-button panel-toggle", !open && "panel-toggle-open")
     .attr("type", "button")
@@ -3615,11 +3612,9 @@ const panelToggle = (h: H, open: boolean, { unread, waiting }: ForPerson) =>
     .on("click", ThreadPageMessage.ToggledPanel())
     .children(
       icon(h, "panelRight", 17),
-      open || waiting + unread === 0
+      open || count === 0
         ? null
-        : h.span
-            .class("panel-toggle-dot", waiting === 0 && "unread")
-            .attr("aria-label", waiting === 0 ? `${unread} unread` : `${waiting} need you`),
+        : h.span.class("panel-toggle-dot").attr("aria-label", `${count} need you or are unread`),
     );
 
 /**
@@ -3633,13 +3628,13 @@ const panelHead = (
     pages,
     picked,
     tab,
-    counts,
+    count,
   }: {
     readonly tab: RailTab | null;
     readonly pages: ReadonlyArray<AddedTab>;
     readonly picked: boolean;
     readonly full: boolean;
-    readonly counts: ForPerson;
+    readonly count: number;
   },
 ) => {
   const name = full ? "Show the chat again" : "Full screen";
@@ -3648,7 +3643,7 @@ const panelHead = (
     tab === null
       ? null
       : h.div.class("panel-head", picked && "rail-picked").children(
-          railTabs(h, tab, pages, counts),
+          railTabs(h, tab, pages, count),
           h.span.class("spacer"),
           h.button
             .class("icon-button panel-full-toggle")
@@ -3657,10 +3652,10 @@ const panelHead = (
             .attr("aria-label", name)
             .attr("title", name)
             .children(icon(h, full ? "shrink" : "expand", 16)),
-          panelToggle(h, true, counts),
+          panelToggle(h, true, count),
         ),
     // Shown by the styles while the panel is not on show.
-    panelToggle(h, false, counts),
+    panelToggle(h, false, count),
   ];
 };
 
@@ -3695,12 +3690,7 @@ const RailTabInView = Mount.make("RailTabInView", {}, (row: HTMLElement) =>
 );
 
 /** Threads, Issues and Context, then the added tabs: what the side panel can show. */
-const railTabs = (
-  h: H,
-  tab: RailTab,
-  pages: ReadonlyArray<AddedTab>,
-  { unread, waiting }: ForPerson,
-) =>
+const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<AddedTab>, count: number) =>
   h.div
     .class(
       "rail-tabs",
@@ -3731,17 +3721,11 @@ const railTabs = (
           .children(
             icon(h, glyph, 15),
             h.span.class("rail-tab-name").children(name),
-            item === "threads" && waiting > 0
+            item === "threads" && count > 0
               ? h.span
                   .class("rail-tab-count")
-                  .attr("aria-label", `${waiting} need you`)
-                  .children(String(waiting))
-              : null,
-            item === "threads" && unread > 0
-              ? h.span
-                  .class("rail-tab-count unread")
-                  .attr("aria-label", `${unread} unread`)
-                  .children(String(unread))
+                  .attr("aria-label", `${count} need you or are unread`)
+                  .children(String(count))
               : null,
           ),
       ),
@@ -6011,10 +5995,7 @@ export const ThreadPageNoDeps = Html.component({
                         pages,
                         picked: model.railPicked,
                         full: model.panelFull,
-                        counts: {
-                          waiting: needYou(threads, merges),
-                          unread: unreadIn(threads),
-                        },
+                        count: forPerson(threads, merges),
                       })
                     : orchestrator
                       ? null
