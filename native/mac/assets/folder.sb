@@ -130,9 +130,9 @@
 (deny file-write-create file-write-unlink
   (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/[^/]*[^ -~][^/]*$"))
 
-; A clone copies a whole directory in one step, and the kernel asks only for its own name, not for the
-; repository in it. Programs that clone copy the files one by one instead.
-(deny file-clone)
+; A clone can copy a whole directory in one step, and the kernel asks only for its own name, not for the
+; repository in it. A clone of one file is how many programs copy, and stays.
+(deny file-clone (vnode-type DIRECTORY))
 
 ; Sockets of its own. A socket in the folder can belong to a server with no wall.
 (allow network-bind (local unix-socket (subpath (param "SCRATCH"))))

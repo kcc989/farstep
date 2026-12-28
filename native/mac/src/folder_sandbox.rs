@@ -378,6 +378,27 @@ pub fn try_out() -> bool {
     let copy = "import shutil; shutil.copy(\"own\", \"own2\"); shutil.copytree(\"d\", \"f\")";
     check("a copy by python", &format!("python3 -c '{copy}' && cat f/own"), true);
     check("a swap with the settings", &format!("echo x > t; {swap}"), false);
+    // PROBE
+    for rule in [
+        "(deny file-clone (vnode-type DIRECTORY))",
+        "(deny file-clone (require-not (vnode-type REGULAR-FILE)))",
+        "(deny file-clone (regex #\"/d$\"))",
+        "(deny file-clone (regex #\"/target$\"))",
+        "(deny file-write-create (vnode-type DIRECTORY))",
+    ] {
+        for (kind, from) in [("dir", "d"), ("file", "own")] {
+            let to = root.join("inside/target");
+            let call = system(&format!("c.clonefile(b\\"{from}\\", b\\"target\\", 0)"));
+            let out = Command::new("/usr/bin/sandbox-exec")
+                .args(["-p", &format!("(version 1)(allow default){rule}"), "/bin/bash", "-c", &call])
+                .current_dir(&inside.folder)
+                .output()
+                .expect("sandbox-exec");
+            println!("     {rule} {kind}: {} {}", out.status.success(), String::from_utf8_lossy(&out.stderr).trim());
+            let _dir = std::fs::remove_dir_all(&to);
+            let _file = std::fs::remove_file(&to);
+        }
+    }
     held &= !root.join("job").exists();
 
     // The file tools, which are this app itself behind the wall.
