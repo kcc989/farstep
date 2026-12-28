@@ -1329,6 +1329,13 @@ addThread(
       at: now - 1 * MINUTE,
       text: "The side panel now has a Release tab: the threads and issues that are open, and whether their checks passed.",
     }),
+    Entry.cases.Artifact.make({
+      id: "e9p",
+      at: now - 1 * MINUTE,
+      artifactId: "export-timing",
+      title: "Export timing after the fix",
+      version: 2,
+    }),
     Entry.cases.Notice.make({
       id: "e10",
       at: now - 1 * MINUTE,

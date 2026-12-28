@@ -1,5 +1,5 @@
-//! Pages of agents in the side panel (`pageRail` in `ThreadPage.ts`), and the card in the chat
-//! that says a page got a tab or lost it (`tabCard`).
+//! Pages of agents in the side panel (`pageRail` in `ThreadPage.ts`), and their cards in the chat:
+//! an agent saved a page (`pageCard`), or a page got a tab or lost it (`tabCard`).
 
 use rune::{El, ScrollSpec, col, el, row};
 
@@ -194,8 +194,44 @@ pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
         .child(label(text, font, p.ink.c()).wrap().selectable(true).w_full())
 }
 
+/// An agent saved a page or a document. The chat says what a press does. `id` is the entry's.
+pub fn saved_card(p: &Palette, id: &str, title: &str, version: f64, is_document: bool) -> El {
+    let (kind, glyph) = if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
+    let sub = if version == 1.0 { kind.to_owned() } else { format!("{kind} · version {version}") };
+    let card = row()
+        .w_full()
+        .max_w(460.0)
+        .pt(10.0)
+        .pr(14.0)
+        .pb(10.0)
+        .pl(10.0)
+        .gap(12.0)
+        .items_center()
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.raised.c());
+    elevate(card, p.group)
+        .child(
+            el().size(40.0, 40.0)
+                .center()
+                .radius(tokens::RADIUS_CONTROL)
+                .fill(p.sunken.c())
+                .border(1.0, p.line.c())
+                .child(icon(glyph, 18.0, p.ink2.c())),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
+                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
+        )
+        .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+        .key(format!("artifact-{id}"))
+}
+
 /// A thread put a page in the side panel, or took it out. The button turns that around, whoever
-/// changed the tab since: it goes by the tabs the project has now. `id` is the entry's.
+/// changed the tab since: it goes by the tabs the project has now. `id` is the entry's. `panel`: the card is in the project's own chat.
 pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &ArtifactTabChange, panel: bool) -> El {
     let on = page::tab_of(s, artifact_id).is_some();
     let added = change.change == ArtifactTabChangeChange::Added;
@@ -230,7 +266,10 @@ pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &Ar
         )
         .key(format!("page-open-{id}"));
     let (open, artifact) = (artifact_id.to_owned(), artifact_id.to_owned());
-    let main = if on && panel { main.on_press(move |s: &mut State| page::show(s, open.clone())) } else { main };
+    let main = main.on_press(move |s: &mut State| match panel {
+        true => page::show_from_chat(s, open.clone()),
+        false => page::show_listed(s, open.clone()),
+    });
     let back = (!on).then(|| (change.name.clone(), change.icon));
     let card = row().w_full().max_w(460.0).pr(10.0).items_center().radius(tokens::RADIUS_CARD).fill(p.raised.c());
     elevate(card, p.group).child(main).child(
