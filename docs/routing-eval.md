@@ -33,7 +33,7 @@ Cases are in `scripts/route-eval/cases.ts`, against a fixed set of seven threads
 | Category       | Checks                                                                                             |
 | -------------- | -------------------------------------------------------------------------------------------------- |
 | answer         | Questions about the project start nothing                                                          |
-| ask            | A question about one open thread's work goes to that thread, as a question                         |
+| ask            | A question, doubt or wish for advice about one open thread's work goes to it, as a question        |
 | new            | New work starts one thread                                                                         |
 | followup       | Changes to a thread's work go to that thread, also terse replies ("go with tokens")                |
 | split          | One message with independent asks routes each one                                                  |
@@ -201,6 +201,18 @@ does. `later-merged` must be silent beside its message, 2 of 2, and `later-nothi
 that needs nobody brings no word, 1 of 1. A first form of that case was about the search API. There the chat told
 the sidebar thread of the merge, 2 of 2, which nobody had asked for. So it still helps a thread unasked when
 that thread's report waits for the merge.
+
+## Advice and decisions reach the thread (2026-12-28)
+
+An owner doubted the design of a thread in the project chat. The chat answered with a new plan by itself,
+and the thread heard of it only when the owner asked for that. The rule "a wish for advice: answer it
+yourself" now holds only for what no open thread works on, and a decision made in the talk goes to each
+thread that it changes. Four cases are new: `ask-doubt-design`, `ask-advice-working`,
+`followup-settled-in-chat` and `followup-idea-in-chat`.
+
+With Opus 5.6, `ask-advice-working` was right in 0 of 3 runs before and 3 of 3 after. The three others
+were right in 3 of 3 after. Two of them also passed before, and `followup-idea-in-chat` did not run then,
+so they only guard. One run of the 118 cases that are not about merges, with Sonnet 5.6: all right.
 
 ## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 

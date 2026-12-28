@@ -307,6 +307,27 @@ const API_READY =
 
 const API_MERGED = 'Thread "Add thread search API" (thr_api)\n- Its change merged.';
 
+/** A thread that waits for a yes to its design, while the owner talks about it with the project chat. */
+const IMPORT_DESIGN: ThreadFixture = {
+  id: "thr_import",
+  title: "Import contacts from a spreadsheet",
+  state: "WaitingOnYou",
+  prUrl: null,
+  report:
+    "Blocked. The design is ready: an import has three stages (upload, preview, apply), with a queue between them and a page that shows each stage. Question for the owner: do you approve the design?",
+};
+
+const SIMPLER_IMPORT: ReadonlyArray<Turn> = [
+  {
+    role: "user",
+    text: "Do we need three stages for the contacts import? I may be making this too complicated",
+  },
+  {
+    role: "assistant",
+    text: "I think it is too much for a first version. One script that reads the spreadsheet and adds the contacts is enough. We lose the preview and the page, and can add them later. Do you agree with one script, without the queue and the page?",
+  },
+];
+
 const o = (c: Omit<OrchestratorCase, "kind">): OrchestratorCase => ({ kind: "orchestrator", ...c });
 
 const w = (c: Omit<WorkerCase, "kind" | "category">): WorkerCase => ({
@@ -415,6 +436,23 @@ export const CASES: ReadonlyArray<Case> = [
   }),
 
   o({
+    id: "ask-doubt-design",
+    category: "ask",
+    threads: [IMPORT_DESIGN],
+    message:
+      "Do we really need those three stages, or could it just be one script that people run? I may be making this too complicated",
+    expect: [["thr_import"]],
+    note: "A wish for advice, but on the design of one thread. Answered here, the thread would go on with the old design.",
+  }),
+  o({
+    id: "ask-advice-working",
+    category: "ask",
+    message: "Is matching on report text a good idea for search, or are titles enough?",
+    expect: [["thr_api"]],
+    note: "The thread builds this now, so it must hear the doubt now.",
+  }),
+
+  o({
     id: "answer-busy",
     category: "answer",
     message: "How far along is the search API?",
@@ -512,6 +550,26 @@ export const CASES: ReadonlyArray<Case> = [
     message: "oh and make it case-insensitive",
     expect: [["thr_api"]],
     mustMention: ["case"],
+  }),
+  o({
+    id: "followup-settled-in-chat",
+    category: "followup",
+    threads: [IMPORT_DESIGN],
+    history: SIMPLER_IMPORT,
+    message: "Okay, that makes sense.",
+    expect: [["thr_import"]],
+    habit: { asks: false, gives: [/\bscript\b/i] },
+    note: "The owner settled it with the chat. The thread has the old design and must hear the new one, with no push.",
+  }),
+  o({
+    id: "followup-idea-in-chat",
+    category: "followup",
+    threads: [IMPORT_DESIGN],
+    history: SIMPLER_IMPORT,
+    message: "I would also like a small page that shows people how to use the script.",
+    expect: [["thr_import"]],
+    habit: { asks: false },
+    note: "The talk began here, but it changes the design of the thread. One more plan from the chat leaves the thread behind.",
   }),
   o({
     id: "followup-debounce",

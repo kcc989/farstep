@@ -117,8 +117,8 @@ request, and shows "No report" with the agent's last message (`missing` in `Work
 
 ## Questions to a thread
 
-The owner asks in the project chat how a thread's work goes. The project chat does not answer for
-the thread: it calls `message_thread` with `question: true` and writes nothing. The thread gets the
+The owner asks in the project chat how a thread's work goes, doubts its design or wants advice on it.
+The project chat does not answer for the thread: it calls `message_thread` with `question: true` and writes nothing. The thread gets the
 question between two steps of its running turn, or as a new turn when it is idle, with a line on how
 to answer (`forwardedText` in `lib/Routing.ts`). It calls `chat_answer`, and its turn goes on.
 
