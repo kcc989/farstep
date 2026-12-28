@@ -100,16 +100,35 @@
   (literal (param "SCRATCH")))
 
 ; Git runs the programs that a repository's settings and hooks name, also when the person's own shell
-; or editor only asks for the state of the folder. That would be a command with no wall. So a chat
-; can commit and make branches, but not change those files or put another repository in their place.
+; or editor only asks for the state of the folder. That would be a command with no wall. So a chat can
+; commit and make branches, but not change those files, lead git to others, or make a repository.
+; These rules hold for the scratch too: a directory made there can be moved into the folder with all
+; that is in it. A name in capitals is the same file on most Macs.
+;
+; Git takes each directory with a HEAD for a repository, whatever its name. So no HEAD can be made or
+; changed outside a repository that is there (`folder_sandbox::REPOSITORIES` looks for old ones).
 (deny file-write*
+  (regex #"/[hH][eE][aA][dD]$"))
+(allow file-write*
   (require-all
     (subpath (param "FOLDER"))
-    (regex #"/\.[gG][iI][tT]/(.*/)?([hH][oO][oO][kK][sS](/|$)|[cC][oO][nN][fF][iI][gG](\.[^/]*)?$)")))
+    (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?HEAD$")))
+; The repository itself, or the file that says where it is.
+(deny file-write*
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])$"))
+; Its hooks and settings, and what names another place for them.
+(deny file-write*
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/(.*/)?([hH][oO][oO][kK][sS](/|$)|([cC][oO][nN][fF][iI][gG]|[cC][oO][mM][mM][oO][nN][dD][iI][rR]|[gG][iI][tT][dD][iI][rR])(\.[^/]*)?$)"))
+; Submodules and worktrees have settings of their own, and a whole directory could take their place.
+(deny file-write*
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([mM][oO][dD][uU][lL][eE][sS]|[wW][oO][rR][kK][tT][rR][eE][eE][sS])(/|$)"))
+; Directories with a HEAD in them stay where they are.
 (deny file-write-create file-write-unlink
-  (require-all
-    (subpath (param "FOLDER"))
-    (regex #"/\.[gG][iI][tT]$")))
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([rR][eE][fF][sS]|[lL][oO][gG][sS]|[lL][oO][gG][sS]/[rR][eE][fF][sS])$")
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?[rR][eE][fF][sS]/[rR][eE][mM][oO][tT][eE][sS](/|$)"))
+; Some letters that are not ASCII are the same name to the disk, such as one letter for "fi".
+(deny file-write-create file-write-unlink
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/[^/]*[^ -~][^/]*$"))
 
 ; Sockets of its own. A socket in the folder can belong to a server with no wall.
 (allow network-bind (local unix-socket (subpath (param "SCRATCH"))))

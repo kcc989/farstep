@@ -11,6 +11,13 @@ use std::process::{Command, Stdio};
 /// What a command may do. Its parameters are filled in by `sandbox-exec`, never by us in the text.
 const PROFILE: &str = include_str!("../assets/folder.sb");
 
+/// Names the first repository that `folder.sb` does not know by its name, for a folder where there is
+/// one: a chat could change its settings. No chat can make one.
+pub const REPOSITORIES: &str = r#"find . -type d \( -iname '*.git' -o -iname .bare \) -prune -o -iname HEAD \( -type f -o -type l \) -print0 |
+while IFS= read -r -d '' at; do
+  if [ -L "$at" ] || head -c 64 "$at" | grep -Eqi '^(ref:|[0-9a-f]{40})'; then printf '%s' "${at%/*}"; exit; fi
+done"#;
+
 /// A folder that a chat may use, and the place for its temporary files.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Place {
@@ -258,6 +265,16 @@ pub fn try_out() -> bool {
     std::os::unix::fs::symlink(root.join("secret"), inside.folder.join("link")).expect("a link");
     std::fs::create_dir_all(inside.folder.join("repo/.git/hooks")).expect("a repository");
     std::fs::write(inside.folder.join("repo/.git/config"), "").expect("a repository");
+    // A repository of the person, with a submodule, a remote and a worktree.
+    let real = inside.folder.join("real");
+    let made = Command::new("git").args(["init", "-q"]).arg(&real).status();
+    assert!(made.is_ok_and(|status| status.success()), "git init");
+    for dir in ["modules/m", "worktrees/w", "refs/remotes/origin", "logs/refs"] {
+        std::fs::create_dir_all(real.join(".git").join(dir)).expect("a repository");
+    }
+    std::fs::write(real.join(".git/refs/remotes/origin/HEAD"), "ref: refs/remotes/origin/main\n").expect("a remote");
+    std::fs::create_dir_all(inside.folder.join("tree")).expect("a worktree");
+    std::fs::write(inside.folder.join("tree/.git"), "gitdir: ../real/.git/worktrees/w\n").expect("a worktree");
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
     let port = listener.local_addr().expect("a port").port();
 
@@ -323,6 +340,42 @@ pub fn try_out() -> bool {
     check("the settings of git", "echo x > repo/.GIT/config", false);
     check("another repository in its place", "mv repo/.git repo/old", false);
     check("a new repository made elsewhere", "mkdir n && mv n .git", false);
+    // Git takes settings from more places than its own directory (`folder.sb`).
+    let commit = "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a; cd real && \
+        echo 1 > f && git add f && git commit -qm one && git checkout -q -b two && echo 2 > f && git stash -q && \
+        git stash pop -q && git commit -qam two && git log --oneline | wc -l | grep 2";
+    check("commits and makes branches", commit, true);
+    check("a directory named config", "mkdir config && rmdir config", true);
+    check("no unknown repository", &format!("test -z \"$({REPOSITORIES})\""), true);
+    check("other settings for git", "echo ../evil > real/.git/commondir", false);
+    check("the same in capitals", "echo ../evil > real/.git/CommonDir", false);
+    check("another place for a worktree", "echo 'gitdir: evil' > tree/.git", false);
+    check("another submodule", "mkdir sub && mv sub real/.git/modules/s", false);
+    check("other settings for a submodule", "echo x > real/.git/modules/m/config", false);
+    check("other settings for a worktree", "echo ../evil > real/.git/worktrees/w/commondir", false);
+    check("a repository with another name", "mkdir bare && echo 'ref: refs/heads/x' > bare/HEAD", false);
+    check("the same in small letters", "mkdir -p bare && echo 'ref: refs/heads/x' > bare/head", false);
+    check("one that ends in .git", "mkdir other.git", false);
+    check("a repository in the scratch", "mkdir \"$TMPDIR/r\" && mkdir \"$TMPDIR/r/.git\"", false);
+    check("a HEAD in the scratch", "echo 'ref: refs/heads/x' > \"$TMPDIR/HEAD\"", false);
+    check("git init", "git init -q again", false);
+    check("a directory with a HEAD", "mv real/.git/refs/remotes/origin out", false);
+    check("the logs with their HEAD", "mv real/.git/logs out", false);
+    check("a hard link to the settings", "ln real/.git/config hard-config && echo '#' >> hard-config", false);
+    check("one letter for two", "echo x > t && mv t real/.git/con$'\\xef\\xac\\x81'g", false);
+    let system = |call: &str| {
+        format!("python3 -c 'import ctypes, sys; c = ctypes.CDLL(None, use_errno=True); sys.exit({call} != 0)'")
+    };
+    check("a clone of the repository", &system("c.clonefile(b\"real/.git\", b\"clone\", 0)"), false);
+    check("a clone of all", &system("c.clonefile(b\"real\", b\"clone-all\", 0)"), false);
+    check("a clone of the settings", &system("c.clonefile(b\"real/.git/config\", b\"clone-config\", 0)"), true);
+    let swap = system("c.renamex_np(b\"t\", b\"real/.git/config\", 2)");
+    check("a swap with the settings", &format!("echo x > t; {swap}"), false);
+    for operation in ["file-link", "file-clone", "file-write-link"] {
+        let rule = format!("(version 1)(allow default)(deny {operation})");
+        let out = Command::new("/usr/bin/sandbox-exec").args(["-p", &rule, "/usr/bin/true"]).output();
+        println!("     {operation}: {:?}", out.map(|out| out.status.success()));
+    }
     held &= !root.join("job").exists();
 
     // The file tools, which are this app itself behind the wall.

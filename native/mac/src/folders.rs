@@ -513,6 +513,9 @@ fn run(grant: &Grant, call: &FolderCall) -> FolderAnswer {
     struct Named {
         id: String,
     }
+    if let Err(why) = check_repositories(grant) {
+        return failed(why);
+    }
     let done = match call.tool.as_str() {
         "bash" => serde_json::from_str::<Bash>(&call.input)
             .map_err(|error| error.to_string())
@@ -570,6 +573,57 @@ fn start_in(grant: &Grant, prepare: impl FnOnce(&Place) -> std::io::Result<Comma
     }
     let place = place_of(grant)?;
     prepare(&place).and_then(|mut command| command.spawn()).map_err(|error| format!("Nothing ran: {error}"))
+}
+
+/// Whether the folder has a repository that the wall does not know (`folder_sandbox::REPOSITORIES`).
+/// It looks once for each folder while the app runs. A large folder can take longer than one call.
+fn check_repositories(grant: &Grant) -> Result<(), String> {
+    type Look = Arc<Mutex<Option<Result<(), String>>>>;
+    static LOOKS: Mutex<Option<HashMap<String, Look>>> = Mutex::new(None);
+    let known = locked(&LOOKS).get_or_insert_default().get(&grant.id).cloned();
+    let look = match known {
+        Some(look) => look,
+        None => {
+            let child = start_in(grant, |place| {
+                let mut command = folder_sandbox::command(place, "/bin/bash");
+                command.args(["-c", folder_sandbox::REPOSITORIES]).stdout(Stdio::piped()).stderr(Stdio::null());
+                Ok(command)
+            })?;
+            let look = Look::default();
+            locked(&LOOKS).get_or_insert_default().insert(grant.id.clone(), look.clone());
+            let result = look.clone();
+            std::thread::spawn(move || {
+                let found = child.wait_with_output();
+                *locked(&result) = Some(match found {
+                    Ok(out) if out.status.success() && out.stdout.is_empty() => Ok(()),
+                    Ok(out) if out.status.success() => Err(format!(
+                        "Nothing ran: {} is a Git repository with an unusual name, and Farstep cannot protect its settings. The owner can choose another folder, or move it out of this one.",
+                        String::from_utf8_lossy(&out.stdout)
+                    )),
+                    _ => Err("Nothing ran: Farstep could not look through the folder.".into()),
+                });
+            });
+            look
+        }
+    };
+    let from = Instant::now();
+    loop {
+        let done = locked(&look).clone();
+        if let Some(done) = done {
+            if done.is_err() {
+                // The owner can have moved it by the next call.
+                locked(&LOOKS).get_or_insert_default().remove(&grant.id);
+            }
+            return done;
+        }
+        if from.elapsed() > ANSWER {
+            return Err(
+                "Nothing ran yet: Farstep still looks through the folder, which is large. Make the same call again."
+                    .into(),
+            );
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
 }
 
 /// Who a commit is from, as in the person's own git. Their settings are outside the folder.
