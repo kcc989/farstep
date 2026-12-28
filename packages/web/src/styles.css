@@ -6154,6 +6154,12 @@ input.search-input:focus {
   font: var(--text-code) / 1.6 var(--font-mono);
 }
 
+/* Text to read wraps; code keeps its lines. */
+.file-text {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .file-image {
   max-width: 100%;
   border-radius: var(--radius-control);
