@@ -3505,12 +3505,19 @@ const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
       }),
     );
 
-/** The project chat's Context panel. */
-const contextRail = (h: H, projectId: string, picked: boolean, now: number) =>
+/** The project chat's Context panel, and the line around it while files are dragged (`styles.css`). */
+const contextRail = (h: H, projectId: string, picked: boolean, now: number) => [
   h.aside
     .class("rail rail-context", picked && "rail-picked")
     .attr("aria-label", "Context")
-    .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } }));
+    .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } })),
+  h.div
+    .class("drop-hint ctx-drop-hint")
+    .attr("aria-hidden", "true")
+    .children(
+      h.span.class("ctx-drop-text").children(icon(h, "plus", 16, 2), "Drop to add to the project"),
+    ),
+];
 
 /** The project chat's Issues panel. */
 const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>

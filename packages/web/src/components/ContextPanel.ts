@@ -900,26 +900,32 @@ const ContextPanelNoDeps = Html.component({
         ? null
         : h.p.class("ctx-notice").attr("role", "alert").children(model.notice);
 
+    // Files dropped anywhere on the panel go to the project, not to the message of the chat around it.
+    const panel = h.div
+      .class("ctx", model.over === "all" && "ctx-takes")
+      .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+      .on("dragenter", Message.EnteredZone({ zone: "all" }))
+      .on("dragleave", Message.LeftZone())
+      .on("drop", ({ files: dropped }) => Message.DroppedFiles({ files: dropped, pin: false }));
+
     if (open !== null) {
       const name = open.path.slice(open.path.lastIndexOf("/") + 1);
 
-      return h.div
-        .class("ctx")
-        .children(
-          h.div
-            .class("ctx-files-head")
-            .children(
-              crumbsOf(h, open.path),
-              ...fileActions(h, open, name, model.confirmDelete === open.path),
-            ),
-          notice,
-          h.p
-            .class("ctx-file-meta")
-            .children(
-              `${kindOf(open)} · ${formatBytes(open.size)} · edited ${agoText(open.updatedAt, h.props.now)}`,
-            ),
-          fileView(h, h.props.projectId, open),
-        );
+      return panel.children(
+        h.div
+          .class("ctx-files-head")
+          .children(
+            crumbsOf(h, open.path),
+            ...fileActions(h, open, name, model.confirmDelete === open.path),
+          ),
+        notice,
+        h.p
+          .class("ctx-file-meta")
+          .children(
+            `${kindOf(open)} · ${formatBytes(open.size)} · edited ${agoText(open.updatedAt, h.props.now)}`,
+          ),
+        fileView(h, h.props.projectId, open),
+      );
     }
 
     const query = model.query ?? "";
@@ -934,7 +940,7 @@ const ContextPanelNoDeps = Html.component({
 
     const taken = files.some((file) => file.path === notePath(model.noteName.trim()));
 
-    return h.div.class("ctx").children(
+    return panel.children(
       h.div.class("ctx-files-head").children(
         crumbsOf(h, model.folder),
         uploading ? h.span.class("ctx-uploading").children(spinner(h, 13), "Uploading") : null,
@@ -996,11 +1002,7 @@ const ContextPanelNoDeps = Html.component({
           )
         : null,
       h.section
-        .class("ctx-section ctx-files", model.over === "all" && "ctx-over")
-        .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-        .on("dragenter", Message.EnteredZone({ zone: "all" }))
-        .on("dragleave", Message.LeftZone())
-        .on("drop", ({ files: dropped }) => Message.DroppedFiles({ files: dropped, pin: false }))
+        .class("ctx-section ctx-files")
         .children(
           h.div
             .class("ctx-columns")

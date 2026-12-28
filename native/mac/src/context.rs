@@ -77,6 +77,24 @@ pub struct Panel {
     pub notice: Option<String>,
     /// What runs now, such as "Uploading".
     pub busy: Option<&'static str>,
+    /// Where the files go that are dragged over the panel.
+    pub over: Option<Zone>,
+}
+
+/// The parts of the panel that take files. Pinned stands in the other.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Zone {
+    All,
+    Pinned,
+}
+
+/// Files came over a part of the panel, or left it.
+pub fn dragged(s: &mut State, zone: Zone, over: bool) {
+    if over {
+        s.context.over = Some(zone);
+    } else if s.context.over == Some(zone) {
+        s.context.over = None;
+    }
 }
 
 /// What a job of the panel brought back.

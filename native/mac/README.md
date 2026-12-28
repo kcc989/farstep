@@ -159,7 +159,8 @@ The app reads `FARSTEP_API_URL` and `FARSTEP_TOKEN`, then what Settings > Accoun
 none, it uses the local Api and its `devtoken`.
 
 Attachments: the composer's + button opens the file dialog, and files can be dropped on the
-chat, also under an open menu (10 files, 30 MB each). A pasted text of more than 4,000 characters
+chat, also under an open menu (10 files, 30 MB each). The Context panel takes a drop for the
+project's files, and so does the New project dialog. A pasted text of more than 4,000 characters
 becomes a file too. On send they are uploaded with `PUT {api}/files/...` into
 `attachments/<threadId>/`, then sent with the message. Messages show images as 120px
 thumbnails (fetched with the owner token) and other files as chips. Try it headless:

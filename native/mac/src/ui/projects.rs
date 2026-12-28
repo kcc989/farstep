@@ -249,16 +249,16 @@ fn code(p: &Palette, form: &Form, now: f64) -> El {
         .children(form.picker.as_ref().map(|picker| repo_picker(p, picker, &form.repos, now)))
 }
 
-/// `.np-context`: the files every thread can use. Files can be dropped on it.
+/// `.np-context`: the files every thread can use. It lights up while files are dragged over the dialog.
 fn context(p: &Palette, form: &Form) -> El {
     let body = col()
         .w_full()
         .padding(14.0)
         .gap(10.0)
         .radius(tokens::RADIUS_CARD)
-        .border(1.0, p.line.c())
-        .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| add_files(s, paths))
+        .border(1.0, if form.over { p.ink2.c() } else { p.line.c() })
         .child(field_label(p, "Files", true));
+    let body = if form.over { body.fill(p.sunken.c()) } else { body };
     let files = form.files.iter().map(|file| {
         let name = file.name.clone();
         let size = label(format_bytes(file.size as f64), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
@@ -368,7 +368,17 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
         .child(el().grow(1.0))
         .child(button(p, "Cancel", false, 36.0).key("new-project-cancel").on_press(close))
         .child(submit);
-    elevate(col().w(560.0).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2).child(head).child(body).child(foot)
+    elevate(col().w(560.0).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2)
+        .child(head)
+        .child(body)
+        .child(foot)
+        // Files dropped anywhere on the dialog go to its Files box.
+        .on_drop_files(|s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| add_files(s, paths))
+        .on_drop_hover(|s: &mut State, over, _| {
+            if let Some(form) = projects::form(s) {
+                form.over = over;
+            }
+        })
 }
 
 fn close(s: &mut State) {
