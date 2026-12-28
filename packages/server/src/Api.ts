@@ -4918,7 +4918,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return judged ?? true;
       });
 
-    /** Give a thread a message that a person sent. In a shared project it carries their name. */
     /** The attachments of a message that a person sends, or why it cannot be sent. */
     const checkedFiles = (
       projectId: ProjectId,
@@ -4965,6 +4964,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (yield* stub.closeFolder(folderId)) yield* owner().closeFolder(threadId);
       });
 
+    /** Give a thread a message that a person sent. In a shared project it carries their name. */
     const deliver = (
       { stub, summary }: Effect.Success<ReturnType<typeof threadOf>>,
       message: {

@@ -702,6 +702,9 @@ const BUSY_AGAIN_MS = 5 * 60 * 1000;
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
 
+/** Set when a worker lost the folder on the person's Mac: its next turn gets a workspace with the code. */
+const FOLDER_LEFT_KEY = "folder:left";
+
 /** Set when the worker's workspace was made once: its branch can have work of an agent from then. */
 const MADE_KEY = "box:made";
 
@@ -4715,7 +4718,43 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         return true;
       });
 
+      /**
+       * The workspace beside a folder on a Mac has no repositories, and the session knows only the
+       * folder. Between two turns both are replaced, and the conversation goes along.
+       */
+      const leaveFolder = Effect.gen(function* () {
+        const current = yield* meta;
+
+        if (current.turn !== null || current.queue.length === 0) return;
+
+        if ((yield* state.storage.get<boolean>(FOLDER_LEFT_KEY).pipe(Effect.orDie)) !== true)
+          return;
+
+        live = null;
+        boxAge++;
+
+        // The messages that wait come after it, as the next turns.
+        const said = (yield* entriesUpTo(current.seq)).filter(
+          (entry) =>
+            !Entry.guards.User(entry) ||
+            !current.queue.some(({ requestId }) => requestId === entry.requestId),
+        );
+
+        yield* saveMeta({
+          ...replaced(current),
+          sessionKey: null,
+          generation: (current.generation ?? 0) + 1,
+          carry: carryOf(said, "switched", current.summary.kind),
+        });
+        yield* points.dropFrom(0);
+        yield* state.storage.delete(SNAP_KEY).pipe(Effect.ignore);
+        yield* dropBox;
+        yield* state.storage.delete(FOLDER_LEFT_KEY).pipe(Effect.orDie);
+      });
+
       const driveOnce = Effect.gen(function* () {
+        yield* leaveFolder;
+
         const current = yield* meta;
 
         if (current.summary.state === "Resolved") return false;
@@ -7804,8 +7843,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* changeSummary(({ folder: _closed, ...summary }) => summary);
             yield* folderCalls.close;
 
-            // Its workspace has no repositories: the next turn makes one that has them.
-            if (current.summary.kind === "worker" && current.turn === null) yield* dropBox;
+            if (current.summary.kind === "worker")
+              yield* state.storage.put(FOLDER_LEFT_KEY, true).pipe(Effect.orDie);
 
             return true;
           }),
