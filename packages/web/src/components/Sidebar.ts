@@ -515,13 +515,20 @@ export const SidebarNoDeps = Html.component({
           h.span.class("brand-mark").attr("aria-hidden", "true").children(mark(h, 26)),
           h.span.class("brand-name").children("Farstep"),
         ),
-      h.button
-        .class("icon-button side-collapse")
-        .attr("aria-label", "Collapse sidebar")
-        .on("click", SidebarMessage.ClickedCollapse())
-        .children(icon(h, "panel")),
-      arrows(h, h.props.trail, (way) => SidebarMessage.ClickedArrow({ way })),
     );
+
+    const bar = h.div
+      .class("side-bar")
+      .children(
+        h.button
+          .class("icon-button side-collapse")
+          .attr("aria-label", "Collapse sidebar")
+          .on("click", SidebarMessage.ClickedCollapse())
+          .children(icon(h, "panel")),
+        h.div
+          .class("side-arrows")
+          .children(arrows(h, h.props.trail, (way) => SidebarMessage.ClickedArrow({ way }))),
+      );
 
     const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
     const admin = me?.role === "admin";
@@ -559,6 +566,7 @@ export const SidebarNoDeps = Html.component({
     );
 
     return h.div.class("sidebar-inner").children(
+      bar,
       brand,
       h.div.class("side-nav").children(
         navRow(h, {

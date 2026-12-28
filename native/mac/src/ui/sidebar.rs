@@ -27,7 +27,18 @@ pub fn view(app: &State, s: &State, p: &Palette, lead: f32) -> El {
         .w(crate::sizes::sidebar(app))
         .h_full()
         .fill(p.side.c())
-        .child(row().w_full().h(TOP_ROW).pl(lead).items_center().window_drag().child(controls(app, p, "Hide sidebar")))
+        .child(
+            row()
+                .w_full()
+                .h(TOP_ROW)
+                .pl(lead)
+                .pr(12.0)
+                .items_center()
+                .justify_between()
+                .window_drag()
+                .child(toggle(p, "Hide sidebar"))
+                .child(arrows(app, p)),
+        )
         .child(col().px(12.0).gap(1.0).children(navigation(s, p)))
         .child(
             col()
@@ -46,17 +57,23 @@ pub fn view(app: &State, s: &State, p: &Palette, lead: f32) -> El {
 
 /// The width of `controls`.
 pub const CONTROLS: f32 = 36.0 + 2.0 * ARROW;
-const ARROW: f32 = 30.0;
+/// The narrowest sidebar has just room for two of them past the window's own buttons.
+const ARROW: f32 = 34.0;
 
-/// The buttons beside the window's own, in the same place with the sidebar and without it: the one
-/// that hides it or shows it, then back and forward.
-pub fn controls(s: &State, p: &Palette, help: &'static str) -> El {
-    row()
-        .h(36.0)
-        .items_center()
-        .child(toggle(p, help))
-        .child(arrow(s, p, &icons::BACK, "Back", Way::Back))
-        .child(arrow(s, p, &icons::FORWARD, "Forward", Way::Forward))
+/// What stays when the sidebar is hidden: the button that shows it, in its place, and the arrows.
+pub fn controls(s: &State, p: &Palette) -> El {
+    row().h(36.0).items_center().child(toggle(p, "Show sidebar")).child(arrows(s, p))
+}
+
+/// Back and forward, at the far end of the sidebar's top row.
+fn arrows(s: &State, p: &Palette) -> El {
+    row().child(arrow(s, p, &icons::BACK, "Back", Way::Back)).child(arrow(
+        s,
+        p,
+        &icons::FORWARD,
+        "Forward",
+        Way::Forward,
+    ))
 }
 
 /// Dim when there is no place to go to that way.

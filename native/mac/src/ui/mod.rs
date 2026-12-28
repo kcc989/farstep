@@ -117,9 +117,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let page_room = if split { space - beside_width } else { space };
     // A thread in a window of its own has no sidebar to show.
     let alone = s.alone.is_some();
-    let show = (hidden && !alone).then(|| {
-        sidebar::controls(s, &p, "Show sidebar").pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None)
-    });
+    let show = (hidden && !alone)
+        .then(|| sidebar::controls(s, &p).pin(Some(lead), Some((sidebar::TOP_ROW - 36.0) / 2.0), None, None));
     let title_at = match (hidden, alone) {
         (_, true) => lead + 14.0,
         (true, _) => lead + sidebar::CONTROLS + 10.0,

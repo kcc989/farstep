@@ -252,7 +252,7 @@ The widths of the sidebar and the side panel (a thread in its place has the same
 A page of an agent beside a chat has a button for full screen (`page::in_full`, `--scene document-full`):
 it takes the place of both sides, and the sidebar stays.
 
-Back and forward, beside the button of the sidebar, go through the pages and the threads beside them
+Back and forward, at the far end of the sidebar's top row, go through the pages and the threads beside them
 (`src/trail.rs`). Settings are a window over a page and no step of their own. The web app does the same with
 the browser's own history (`client/Trail.ts`).
 
