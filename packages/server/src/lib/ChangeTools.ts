@@ -877,6 +877,7 @@ const merge = (deps: Deps, target: Target) =>
             target.host === null || pull === null
               ? null
               : { label: `View ${target.host.noun} ${target.number}`, url: pull.url },
+          thread: thread === undefined || thread.id === deps.caller ? null : thread,
           base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
           commit: ci.sha,
           checks: ci.state,

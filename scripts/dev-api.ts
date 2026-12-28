@@ -1841,6 +1841,7 @@ addAsking(
       {
         title: "Move Plugins to the main sidebar",
         link: { label: "View pull request 224", url: "https://github.com/acme/app/pull/224" },
+        thread: null,
         base: "main",
         commit: PLUGINS_COMMIT,
         checks: "success",
@@ -2668,6 +2669,7 @@ const MERGE_CARD = {
     {
       title: "Rename the notes endpoint",
       link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+      thread: { id: "thr_two", title: "Rename the notes endpoint" },
       base: "main",
       commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
       checks: "success",

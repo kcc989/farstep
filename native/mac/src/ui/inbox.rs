@@ -262,6 +262,10 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) ->
         .children(item.asks.as_ref().map(|words| text(words, p.ink.c())))
         .children(about)
         .children(item.note.as_ref().map(|words| text(words, p.ink2.c())))
+        .children(
+            card.and_then(|card| card.thread.as_ref())
+                .map(|thread| ask::thread_link(p, format!("inbox-{}-thread", item.id), &item.project_id, thread)),
+        )
         .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| {
             let words = if card.is_some() { format!("Auto mode stopped this. {reason}") } else { reason.clone() };
             text(&words, p.danger.c())

@@ -3735,6 +3735,7 @@ const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<AddedTab>, count: num
 
 const approvalCard = (
   h: H,
+  projectId: string,
   threadId: string,
   entry: Extract<Entry, { _tag: "Approval" }>,
   done: ApprovalDone | null,
@@ -3748,6 +3749,10 @@ const approvalCard = (
       input: entry.input,
       reason: entry.reason ?? null,
       card: entry.card ?? null,
+      threadHref:
+        entry.card?.thread === undefined
+          ? null
+          : AppRoute.Thread.href({ params: { projectId, threadId: entry.card.thread.id } }),
       done: done === null ? null : endOf(done),
       over: done?.over ?? null,
       said: done?.said ?? null,
@@ -4057,7 +4062,7 @@ const transcript = (
         case "said":
           return h.div.class("bubble").children(block.text);
         case "approval":
-          return approvalCard(h, currentThreadId, block.entry, block.done);
+          return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
         case "input":
           return McpInputCard(h, {
             key: `in-${block.entry.inputId}`,
@@ -4605,7 +4610,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("msg")
-          .children(approvalCard(h, currentThreadId, item.entry, item.done));
+          .children(approvalCard(h, projectId, currentThreadId, item.entry, item.done));
       case "input":
         return h.div
           .key(item.id)

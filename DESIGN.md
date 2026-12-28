@@ -337,7 +337,7 @@ A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono
 
 Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then the actions. A card is for one thing that needs a look or an answer: a change, a question, an offer.
 
-A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question and the answer that the person picked or wrote, with a green check. It stands where they gave the answer. A press on the question shows the other answers too.
+A card that asks for a decision has the question as its title, in the size of the prose, then the facts, then a line across the card, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. A card about the work of another thread has the name of that thread above the question, as a link that opens it, also after the answer. Short results, the link to the change and "Exact input" share one row. The last row takes the person's own words, with no box around the field. After the answer the card shrinks to its question and the answer that the person picked or wrote, with a green check. It stands where they gave the answer. A press on the question shows the other answers too.
 
 ### Fields
 
