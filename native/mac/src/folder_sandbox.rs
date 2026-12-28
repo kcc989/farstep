@@ -344,8 +344,8 @@ pub fn try_out() -> bool {
         println!("{} {name}: {}", if good { "ok  " } else { "FAIL" }, text.trim().replace('\n', " | "));
     };
     let secret = root.join("secret").display().to_string();
-    tool("the tools write", r#"{"tool":"write","input":{"path":"new/a.txt","content":"one"}}"#, true);
-    tool("the tools read", r#"{"tool":"read","input":{"path":"new/a.txt"}}"#, true);
+    tool("the tools write", r#"{"tool":"write","input":{"path":"written/a.txt","content":"one"}}"#, true);
+    tool("the tools read", r#"{"tool":"read","input":{"path":"written/a.txt"}}"#, true);
     tool("the tools search", r#"{"tool":"grep","input":{"pattern":"on."}}"#, true);
     tool("the tools read a link to outside", r#"{"tool":"read","input":{"path":"link"}}"#, false);
     tool("the tools read outside", &format!(r#"{{"tool":"read","input":{{"path":"{secret}"}}}}"#), false);
