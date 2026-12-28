@@ -23,12 +23,22 @@ const ANSWERED_WITHIN = "28 seconds";
 /** How long one look of the app waits for a call. */
 const LOOK = "20 seconds";
 
-const path = { type: "string", description: "Relative to the folder, such as src/main.ts." };
+interface Property {
+  readonly type: "string" | "number" | "boolean";
+  readonly description?: string;
+}
+
+type Properties = Readonly<Record<string, Property>>;
+
+const path: Property = {
+  type: "string",
+  description: "Relative to the folder, such as src/main.ts.",
+};
 
 const tool = (
   name: string,
   description: string,
-  properties: Readonly<Record<string, object>>,
+  properties: Properties,
   required: ReadonlyArray<string>,
   readOnlyHint = false,
 ) => ({
@@ -38,8 +48,8 @@ const tool = (
   annotations: { readOnlyHint },
 });
 
-const text = { type: "string" };
-const number = { type: "number" };
+const text: Property = { type: "string" };
+const number: Property = { type: "number" };
 
 export const TOOLS = [
   tool(
@@ -91,17 +101,17 @@ export const TOOLS = [
   ),
 ];
 
-const RULED: Readonly<Record<string, string>> = {
-  bash: "bash",
-  write: "edit",
-  edit: "edit",
-};
+const RULED = new Map([
+  ["bash", "bash"],
+  ["write", "edit"],
+  ["edit", "edit"],
+]);
 
 const PREFIX = `mcp__${FOLDER_SERVER}__`;
 
 /** The controls key of a folder tool: the same rule holds for a command here and in a workspace. */
 export const keyOf = (key: string) =>
-  key.startsWith(PREFIX) ? (RULED[key.slice(PREFIX.length)] ?? "read") : key;
+  key.startsWith(PREFIX) ? (RULED.get(key.slice(PREFIX.length)) ?? "read") : key;
 
 /** What the agent must know. It comes after its role, which speaks of a workspace. */
 export const guide = ({ mac, path: at }: ThreadFolder, worker: boolean) =>
@@ -110,7 +120,7 @@ export const guide = ({ mac, path: at }: ThreadFolder, worker: boolean) =>
     `You work in \`${at}\` on "${mac}", the owner's own Mac, with the tools of the "${FOLDER_SERVER}" MCP server. Where other instructions speak of your workspace or of /workspace, they mean this folder.`,
     "- These are the owner's real files, and there is no copy. Look at the state of the folder (such as `git status`) before you change it. Keep work that is not yours, and delete or overwrite nothing that cannot come back unless the owner asked for it.",
     "- macOS keeps every command in this folder. It has no network, no other files, no other apps, and none of the owner's keys. Programs come from macOS, Xcode's tools and Homebrew. The settings and hooks of git cannot change, and no repository can be made. When something needs more, say what the owner can run themselves. Do not look for a way around it.",
-    "- The Mac has bash 3.2 and the BSD tools, not those of Linux.",
+    "- The Mac has bash 3.2 and the BSD tools, not those of Linux. Temporary files go in `$TMPDIR`, so give `mktemp` a path there.",
     "- When the Mac is not connected, end your turn and say so: Farstep must be open on it, and the Mac awake. The owner can take the folder away at any time.",
     ...(worker
       ? [
@@ -218,6 +228,28 @@ export const makeCalls = () => {
 };
 
 export type Calls = ReturnType<typeof makeCalls>;
+
+const Pictures = Schema.Struct({
+  content: Schema.Array(
+    Schema.Struct({
+      type: Schema.String,
+      data: Schema.optionalKey(Schema.String),
+      mimeType: Schema.optionalKey(Schema.String),
+    }),
+  ),
+});
+
+/** The pictures of a tool's result, for a model that sees them. */
+export const picturesOf = (result: Schema.JsonObject) =>
+  Option.match(Schema.decodeUnknownOption(Pictures)(result), {
+    onNone: () => [],
+    onSome: ({ content }) =>
+      content.flatMap(({ data, mimeType, type }) =>
+        type === "image" && data !== undefined && mimeType !== undefined
+          ? [{ type: "image" as const, data, mimeType }]
+          : [],
+      ),
+  });
 
 const Arguments = Schema.fromJsonString(Schema.Unknown);
 

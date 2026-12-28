@@ -2008,7 +2008,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const servers = (current.context?.mcp ?? []).filter(
           (name, index) =>
             index === 0 ||
-            (serverOn(controls, name) &&
+            // A connection from before the built-in server took its name.
+            ((name !== FolderMcp.FOLDER_SERVER || current.summary.folder === undefined) &&
+              serverOn(controls, name) &&
               (name !== LINEAR_SERVER || linearOn) &&
               (name !== FILES_SERVER || !curls)),
         );
@@ -2656,7 +2658,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           mcp: {
             servers: mcpServers,
             list: (server) => mcp.listTools(server),
-            call: (server, tool, args, program) => mcp.call(server, tool, args, program),
+            call: (server, tool, args, program, whole) =>
+              mcp.call(server, tool, args, program, whole),
             resources: mcp.describeResources(mcpServers),
             read: (server, uri) =>
               mcpServers.includes(server)
@@ -7680,7 +7683,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             // Known at once: a stop for no use that is under way then leaves the workspace up.
             usedAt = Date.now();
-            yield* kickWarm;
+
+            // A thread in a folder on a Mac has a workspace only for a CLI, which starts it itself.
+            if (current.summary.folder === undefined) yield* kickWarm;
 
             return false;
           }),
@@ -7786,7 +7791,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* changeSummary((summary) => ({ ...summary, folder }));
           }),
 
-        /** Null closes whichever it is. False: the thread has another folder, or none. */
+        /** False: the thread has another folder, or none. */
         closeFolder: (folderId: string) =>
           Effect.gen(function* () {
             const current = yield* meta;

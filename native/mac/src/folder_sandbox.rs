@@ -118,18 +118,92 @@ fn plain(mut command: Command, place: &Place) -> Command {
     command
 }
 
-/// Ends every process behind the wall of `place`, also one that left its group or its session.
+/// Ends every process behind the wall of `place`, also one that left its group or its session. False:
+/// some still run.
 ///
-/// The killer runs behind the same wall, where the kernel lets it send a signal to nothing but the
-/// processes of that wall. So it can ask to end all processes there are.
-pub fn end_all(place: &Place) {
-    let ended = command(place, "/bin/bash")
-        .args(["-c", "for i in {1..300}; do kill -KILL -- -1 2>/dev/null || exit 0; sleep 0.01; done; exit 1"])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-    if !ended.is_ok_and(|status| status.success()) {
-        eprintln!("folder: not every process ended");
+/// The kernel says which ones they are: they may read the scratch of this place, which no other wall
+/// opens, and may not read the home folder, as a process with no wall may.
+#[cfg(target_os = "macos")]
+pub fn end_all(place: &Place) -> bool {
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+    let (own, outside) = (place.scratch.join("tmp"), home.join("farstep-outside"));
+    let mut quiet = 0;
+    for _ in 0..500 {
+        let found: Vec<i32> = wall::processes()
+            .into_iter()
+            .filter(|pid| wall::reads(*pid, &own) && wall::refuses(*pid, &outside))
+            .collect();
+        quiet = if found.is_empty() { quiet + 1 } else { 0 };
+        // A second look, for a child that began during the first.
+        if quiet == 2 {
+            return true;
+        }
+        // All stand still before the first one ends, so none can start another in the meantime.
+        for signal in [wall::STOP, wall::KILL] {
+            for pid in &found {
+                wall::send(*pid, signal);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    eprintln!("folder: not every process ended");
+    false
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn end_all(_place: &Place) -> bool {
+    true
+}
+
+/// What the kernel knows of the walls of other processes. Apple's own tools use the same calls.
+#[cfg(target_os = "macos")]
+#[expect(unsafe_code, reason = "only the system can say which wall a process is behind")]
+mod wall {
+    use std::ffi::{CString, c_char, c_int, c_void};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::Path;
+
+    pub const STOP: c_int = 17;
+    pub const KILL: c_int = 9;
+    /// The third argument is a path, and a refusal is not written to the log.
+    const PATH: c_int = 1 | 0x4000_0000;
+
+    unsafe extern "C" {
+        fn proc_listallpids(buffer: *mut c_void, size: c_int) -> c_int;
+        fn sandbox_check(pid: c_int, operation: *const c_char, kind: c_int, ...) -> c_int;
+        fn kill(pid: c_int, signal: c_int) -> c_int;
+    }
+
+    /// All processes but this one.
+    pub fn processes() -> Vec<i32> {
+        let mut pids = vec![0i32; 16_384];
+        let bytes = c_int::try_from(size_of_val(pids.as_slice())).unwrap_or(0);
+        // SAFETY: the buffer has as many bytes as it says.
+        let count = unsafe { proc_listallpids(pids.as_mut_ptr().cast(), bytes) };
+        pids.truncate(usize::try_from(count).unwrap_or(0));
+        let own = i32::try_from(std::process::id()).unwrap_or(0);
+        pids.retain(|pid| *pid > 1 && *pid != own);
+        pids
+    }
+
+    /// 0: it may read the path. 1: it may not. Another number: the process is gone.
+    fn answer(pid: i32, path: &Path) -> c_int {
+        let Ok(path) = CString::new(path.as_os_str().as_bytes()) else { return -1 };
+        // SAFETY: both texts end with a zero and live until the call returns.
+        unsafe { sandbox_check(pid, c"file-read-data".as_ptr(), PATH, path.as_ptr()) }
+    }
+
+    pub fn reads(pid: i32, path: &Path) -> bool {
+        answer(pid, path) == 0
+    }
+
+    pub fn refuses(pid: i32, path: &Path) -> bool {
+        answer(pid, path) == 1
+    }
+
+    pub fn send(pid: i32, signal: c_int) {
+        // SAFETY: a signal to a process that is gone does nothing.
+        let _gone = unsafe { kill(pid, signal) };
     }
 }
 
@@ -175,7 +249,7 @@ pub fn try_out() -> bool {
         "cat own && echo new > made && mkdir -p a/b && mv made a/b/ && rm -r a",
         true,
     );
-    check("has temporary files", "f=$(mktemp) && echo x > $f && cat <<< here && rm $f", true);
+    check("has temporary files", "f=$(mktemp \"$TMPDIR/try.XXXXXX\") && echo x > $f && cat <<< here && rm $f", true);
     check("runs the tools of the system", "echo b | sed s/b/c/ | grep c && ls -la && perl -e 'print 1' && date", true);
     check("runs git", "cd repo && git --version && git status 2>&1 | head -2", true);
     check("runs python", "python3 -c 'import json, subprocess; print(subprocess.check_output([\"pwd\"]))'", true);
@@ -234,11 +308,11 @@ pub fn try_out() -> bool {
         println!("{} {name}", if good { "ok  " } else { "FAIL" });
     };
     fact("a hidden process works", beats(&inside) && beats(&other));
-    end_all(&inside);
+    fact("no process is left", end_all(&inside));
     fact("a hidden process ends with the access", !beats(&inside));
     fact("a process of another folder goes on", beats(&other));
     fact("a process with no wall goes on", unwalled.try_wait().is_ok_and(|status| status.is_none()));
-    end_all(&other);
+    fact("no process of the other one is left", end_all(&other));
     fact("the other one ends too", !beats(&other));
 
     let _ended = unwalled.kill();

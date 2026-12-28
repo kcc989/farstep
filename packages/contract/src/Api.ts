@@ -2252,7 +2252,8 @@ const RemoveAuthOrigin = Rpc.make("RemoveAuthOrigin", {
   error: ApiError,
 });
 
-export class Api extends RpcGroup.make(
+/** No class: TypeScript reads the calls of a class one by one, and gives up at this many. */
+export const Api = RpcGroup.make(
   ListProjects,
   CreateProject,
   GetProject,
@@ -2332,12 +2333,6 @@ export class Api extends RpcGroup.make(
   GetExplainSettings,
   SaveExplainSettings,
   SetAutoFix,
-  ConnectFolder,
-  StartFolderThread,
-  DisconnectFolder,
-  ListFolders,
-  TakeFolderCall,
-  AnswerFolderCall,
   SetThreadModel,
   ShareThread,
   GetThreadShare,
@@ -2487,4 +2482,10 @@ export class Api extends RpcGroup.make(
   GetAuthSettings,
   SaveAuthProvider,
   RemoveAuthOrigin,
-) {}
+  ConnectFolder,
+  StartFolderThread,
+  DisconnectFolder,
+  ListFolders,
+  TakeFolderCall,
+  AnswerFolderCall,
+);
