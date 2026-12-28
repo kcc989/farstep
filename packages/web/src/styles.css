@@ -8317,12 +8317,11 @@ button.msg-answered:hover {
   margin: 0;
 }
 
+/* The whole path, because the line number is at its end. */
 .sent-comment-place {
-  overflow: hidden;
   color: var(--ink-3);
   font-size: var(--text-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 /* The words that the comment is about, at most three lines of them. */
@@ -8338,7 +8337,7 @@ button.msg-answered:hover {
   overflow-wrap: anywhere;
 }
 
-.sent-comment-quote.code {
+.sent-comment-quote.sent-comment-code {
   font-family: var(--font-mono);
   font-size: var(--text-code);
 }

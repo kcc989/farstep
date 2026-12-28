@@ -6193,19 +6193,15 @@
                                 "items": {
                                   "type": "object",
                                   "properties": {
-                                    "by": {
-                                      "type": "string",
-                                      "enum": [
-                                        "person",
-                                        "agent"
-                                      ]
+                                    "fromAgent": {
+                                      "type": "boolean"
                                     },
                                     "text": {
                                       "type": "string"
                                     }
                                   },
                                   "required": [
-                                    "by",
+                                    "fromAgent",
                                     "text"
                                   ],
                                   "additionalProperties": false
@@ -7618,19 +7614,15 @@
                                 "items": {
                                   "type": "object",
                                   "properties": {
-                                    "by": {
-                                      "type": "string",
-                                      "enum": [
-                                        "person",
-                                        "agent"
-                                      ]
+                                    "fromAgent": {
+                                      "type": "boolean"
                                     },
                                     "text": {
                                       "type": "string"
                                     }
                                   },
                                   "required": [
-                                    "by",
+                                    "fromAgent",
                                     "text"
                                   ],
                                   "additionalProperties": false
@@ -9584,19 +9576,15 @@
                                     "items": {
                                       "type": "object",
                                       "properties": {
-                                        "by": {
-                                          "type": "string",
-                                          "enum": [
-                                            "person",
-                                            "agent"
-                                          ]
+                                        "fromAgent": {
+                                          "type": "boolean"
                                         },
                                         "text": {
                                           "type": "string"
                                         }
                                       },
                                       "required": [
-                                        "by",
+                                        "fromAgent",
                                         "text"
                                       ],
                                       "additionalProperties": false
@@ -12112,19 +12100,15 @@
                                       "items": {
                                         "type": "object",
                                         "properties": {
-                                          "by": {
-                                            "type": "string",
-                                            "enum": [
-                                              "person",
-                                              "agent"
-                                            ]
+                                          "fromAgent": {
+                                            "type": "boolean"
                                           },
                                           "text": {
                                             "type": "string"
                                           }
                                         },
                                         "required": [
-                                          "by",
+                                          "fromAgent",
                                           "text"
                                         ],
                                         "additionalProperties": false
@@ -12745,19 +12729,15 @@
                                         "items": {
                                           "type": "object",
                                           "properties": {
-                                            "by": {
-                                              "type": "string",
-                                              "enum": [
-                                                "person",
-                                                "agent"
-                                              ]
+                                            "fromAgent": {
+                                              "type": "boolean"
                                             },
                                             "text": {
                                               "type": "string"
                                             }
                                           },
                                           "required": [
-                                            "by",
+                                            "fromAgent",
                                             "text"
                                           ],
                                           "additionalProperties": false
@@ -15273,19 +15253,15 @@
                                           "items": {
                                             "type": "object",
                                             "properties": {
-                                              "by": {
-                                                "type": "string",
-                                                "enum": [
-                                                  "person",
-                                                  "agent"
-                                                ]
+                                              "fromAgent": {
+                                                "type": "boolean"
                                               },
                                               "text": {
                                                 "type": "string"
                                               }
                                             },
                                             "required": [
-                                              "by",
+                                              "fromAgent",
                                               "text"
                                             ],
                                             "additionalProperties": false
@@ -15903,19 +15879,15 @@
                                       "items": {
                                         "type": "object",
                                         "properties": {
-                                          "by": {
-                                            "type": "string",
-                                            "enum": [
-                                              "person",
-                                              "agent"
-                                            ]
+                                          "fromAgent": {
+                                            "type": "boolean"
                                           },
                                           "text": {
                                             "type": "string"
                                           }
                                         },
                                         "required": [
-                                          "by",
+                                          "fromAgent",
                                           "text"
                                         ],
                                         "additionalProperties": false
@@ -18431,19 +18403,15 @@
                                         "items": {
                                           "type": "object",
                                           "properties": {
-                                            "by": {
-                                              "type": "string",
-                                              "enum": [
-                                                "person",
-                                                "agent"
-                                              ]
+                                            "fromAgent": {
+                                              "type": "boolean"
                                             },
                                             "text": {
                                               "type": "string"
                                             }
                                           },
                                           "required": [
-                                            "by",
+                                            "fromAgent",
                                             "text"
                                           ],
                                           "additionalProperties": false
@@ -32981,19 +32949,15 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
-                                  "by": {
-                                    "type": "string",
-                                    "enum": [
-                                      "person",
-                                      "agent"
-                                    ]
+                                  "fromAgent": {
+                                    "type": "boolean"
                                   },
                                   "text": {
                                     "type": "string"
                                   }
                                 },
                                 "required": [
-                                  "by",
+                                  "fromAgent",
                                   "text"
                                 ],
                                 "additionalProperties": false
@@ -37993,19 +37957,15 @@
                                 "items": {
                                   "type": "object",
                                   "properties": {
-                                    "by": {
-                                      "type": "string",
-                                      "enum": [
-                                        "person",
-                                        "agent"
-                                      ]
+                                    "fromAgent": {
+                                      "type": "boolean"
                                     },
                                     "text": {
                                       "type": "string"
                                     }
                                   },
                                   "required": [
-                                    "by",
+                                    "fromAgent",
                                     "text"
                                   ],
                                   "additionalProperties": false
@@ -57649,19 +57609,15 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
-                                  "by": {
-                                    "type": "string",
-                                    "enum": [
-                                      "person",
-                                      "agent"
-                                    ]
+                                  "fromAgent": {
+                                    "type": "boolean"
                                   },
                                   "text": {
                                     "type": "string"
                                   }
                                 },
                                 "required": [
-                                  "by",
+                                  "fromAgent",
                                   "text"
                                 ],
                                 "additionalProperties": false
@@ -59200,19 +59156,15 @@
                               "items": {
                                 "type": "object",
                                 "properties": {
-                                  "by": {
-                                    "type": "string",
-                                    "enum": [
-                                      "person",
-                                      "agent"
-                                    ]
+                                  "fromAgent": {
+                                    "type": "boolean"
                                   },
                                   "text": {
                                     "type": "string"
                                   }
                                 },
                                 "required": [
-                                  "by",
+                                  "fromAgent",
                                   "text"
                                 ],
                                 "additionalProperties": false

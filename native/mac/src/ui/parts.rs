@@ -10,7 +10,7 @@ use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ReplyTo, ReplyToFrom, ThreadState};
-use crate::generated::contract::{SentCommentRepliesBy, SentComments, SentCommentsOn};
+use crate::generated::contract::{SentComments, SentCommentsOn};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::model_menu::{Place, is_open, toggle};
@@ -638,7 +638,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
     let cards = comments.items.iter().map(|item| {
         let whole = item.place.is_empty() && item.quote.is_empty();
         let place = if whole { "The whole document" } else { &item.place };
-        let place = (!place.is_empty()).then(|| label(place, META, p.comment_ink.c()).truncate().w_full());
+        let place = (!place.is_empty()).then(|| label(place, META, p.comment_ink.c()).wrap_anywhere().w_full());
         let quote = (!item.quote.is_empty()).then(|| {
             let style =
                 if comments.on == SentCommentsOn::Change { mono(tokens::TYPE_CODE, 18.75, 400.0) } else { META };
@@ -650,7 +650,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
         let said =
             |text: &str| label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap_anywhere().selectable(true).w_full();
         let replies = item.replies.iter().flatten().map(|reply| {
-            let by = if reply.by == SentCommentRepliesBy::Agent { "Agent" } else { "Reply" };
+            let by = if reply.from_agent { "Agent" } else { "Reply" };
             col().w_full().mt(4.0).child(label(by, META, p.comment_ink.c())).child(said(&reply.text))
         });
         comment_card(p).gap(6.0).children(place).children(quote).child(said(&item.text)).children(replies)

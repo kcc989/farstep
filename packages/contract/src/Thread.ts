@@ -261,7 +261,7 @@ export const SentComment = Schema.Struct({
   text: Schema.String,
   /** What was said under it before it was sent. */
   replies: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ by: Schema.Literals(["person", "agent"]), text: Schema.String })),
+    Schema.Array(Schema.Struct({ fromAgent: Schema.Boolean, text: Schema.String })),
   ),
 });
 

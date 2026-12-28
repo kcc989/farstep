@@ -109,7 +109,7 @@ export const sentFromDocument = (
     quote,
     text,
     ...(replies.length > 0 && {
-      replies: replies.map(({ by, text: said }) => ({ by, text: said })),
+      replies: replies.map((reply) => ({ fromAgent: reply.by === "agent", text: reply.text })),
     }),
   })),
 });

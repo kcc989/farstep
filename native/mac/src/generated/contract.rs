@@ -622,17 +622,10 @@ pub struct SentCommentsDocument {
     pub version: Num,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum SentCommentRepliesBy {
-    #[serde(rename = "person")]
-    Person,
-    #[serde(rename = "agent")]
-    Agent,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SentCommentReplies {
-    pub by: SentCommentRepliesBy,
+    #[serde(rename = "fromAgent")]
+    pub from_agent: bool,
     pub text: String,
 }
 
@@ -990,10 +983,18 @@ pub struct Forwarded {
     pub question: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ReactionBy {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "agent")]
+    Agent,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Reaction {
     pub emoji: String,
-    pub by: SentCommentRepliesBy,
+    pub by: ReactionBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Author>,
 }
@@ -3396,7 +3397,7 @@ pub struct SaveDocumentSuccess {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DocumentReply {
-    pub by: SentCommentRepliesBy,
+    pub by: ReactionBy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub author: Option<Author>,
     pub text: String,

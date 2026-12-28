@@ -50,13 +50,11 @@ const cards = <Msg>(
         .key(String(index))
         .class("sent-comment")
         .children(
-          item.place === ""
-            ? null
-            : h.p.class("sent-comment-place").attr("title", item.place).children(item.place),
+          item.place === "" ? null : h.p.class("sent-comment-place").children(item.place),
           item.quote === ""
             ? null
             : h.p
-                .class("sent-comment-quote", comments.on === "change" && "code")
+                .class("sent-comment-quote", comments.on === "change" && "sent-comment-code")
                 .attr("title", item.quote)
                 .children(item.quote),
           item.place === "" && item.quote === ""
@@ -68,7 +66,7 @@ const cards = <Msg>(
               .key(`reply-${at}`)
               .class("doc-reply")
               .children(
-                h.span.class("doc-by").children(reply.by === "agent" ? "Agent" : "Reply"),
+                h.span.class("doc-by").children(reply.fromAgent ? "Agent" : "Reply"),
                 h.p.class("sent-comment-text").children(reply.text),
               ),
           ),
