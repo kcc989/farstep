@@ -32,12 +32,12 @@ Your rules for tools and [auto mode](/agents/controls/) hold here too.
 
 ## What stays yours to watch
 
-macOS guards what the agent itself runs. It cannot guard what **you** run later. The agent can change any file in the folder, so after it works, treat these as you would any change before you run it:
+macOS guards what the agent itself runs. It cannot guard what your own tools or editor run outside Farstep. The agent can change any file in the folder, so check its changes before another tool runs them:
 
-- Build and task files that your own tools run, such as `Makefile`, `package.json` scripts, a `.vscode` task, or an editor's run settings. The agent can change these; they run with your full rights when you start them, not the folder's.
+- Build, language-server and editor files, such as `build.rs` (which `rust-analyzer` runs when you open the project in an editor), `Makefile`, `package.json` scripts, `.vscode` settings and tasks, or an editor's run settings. The agent can change these, and they run with your full rights—some when an editor opens the folder, and others when you start a command—not the folder's.
 - The files themselves. The agent can change or delete anything in the folder, and there is no copy.
 
-What the agent reads in the folder goes to your model, as in any chat. So use a folder that you have in Git or a backup, keep secrets out of it, and read the agent's changes before you run or commit them, as you would a colleague's.
+What the agent reads in the folder goes to your model, as in any chat. So use a folder that you have in Git or a backup, keep secrets out of it, and read the agent's changes before you open the folder in an editor that runs project code, run a command or commit them, as you would a colleague's.
 
 ## What does not work there
 
