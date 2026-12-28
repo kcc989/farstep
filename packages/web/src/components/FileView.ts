@@ -8,7 +8,7 @@ import { Html, HtmlMount, Markdown, MarkdownParser } from "effect/ui/html";
 import { readAttachment } from "../client/Attachments.ts";
 import { WriteTextFile } from "../client/Rpc.ts";
 import { codeSpans } from "./Code.ts";
-import { languageOfPath } from "../ui/Code.ts";
+import { isPlain, languageOfPath } from "../ui/Code.ts";
 import { icon } from "../ui/Icons.ts";
 import { FocusStart } from "./Focus.ts";
 import { pictureLinks } from "./Picture.ts";
@@ -192,7 +192,7 @@ const content = Html.component({
                   { views: pictureLinks() },
                 ).class("prose file-prose")
               : h.pre
-                  .class("file-code")
+                  .class("file-code", isPlain(languageOfPath(h.props.file.path)) && "file-text")
                   .children(
                     h.code.children(codeSpans(h, value, languageOfPath(h.props.file.path))),
                   );

@@ -92,10 +92,15 @@ fn string_len(rest: &str, language: &str) -> Option<usize> {
     Some(rest.len())
 }
 
+/// Whether a file or a block is text to read, not code: its long lines wrap (`isPlain`).
+pub fn is_plain(language: &str) -> bool {
+    language.is_empty() || has(PLAIN, language)
+}
+
 /// The parts of `code` to color, in order. A language that is not named has none.
 pub fn pieces(code: &str, language: &str) -> Vec<(std::ops::Range<usize>, Kind)> {
     let language = language.to_lowercase();
-    if language.is_empty() || has(PLAIN, &language) {
+    if is_plain(&language) {
         return Vec::new();
     }
     let mut found = Vec::new();

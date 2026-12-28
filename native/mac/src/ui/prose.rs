@@ -6,7 +6,7 @@ use rune::{Align, El, GridTrack, Link, Span, TextHighlight, Tx, col, el, rich, r
 
 use super::parts::{icon, label};
 use crate::app::{State, copy};
-use crate::code::{Kind, pieces};
+use crate::code::{Kind, is_plain, language_of_path, pieces};
 use crate::generated::color::Rgba;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -188,10 +188,11 @@ pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
     view(markdown, Look { p, size, live: false, copied: None, typed: false })
 }
 
-/// A whole file of code, colored by the language its name says.
+/// A whole file, colored by the language its name says. Text to read wraps; code keeps its lines.
 pub fn code(source: &str, name: &str, p: &Palette) -> El {
-    let language = name.rsplit_once('.').map_or(name, |(_, extension)| extension).to_lowercase();
-    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None, typed: false })
+    let language = language_of_path(name);
+    let wraps = is_plain(&language);
+    code_block(source, &language, wraps, Look { p, size: SIZE, live: false, copied: None, typed: false })
 }
 
 fn view(markdown: &str, look: Look<'_>) -> El {
@@ -240,7 +241,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
                     CodeBlockKind::Fenced(info) => info.split([' ', ',', '{']).next().unwrap_or_default(),
                     CodeBlockKind::Indented => "",
                 };
-                (code_block(&text_to_end(events), language, look), CODE_GAP)
+                (code_block(&text_to_end(events), language, false, look), CODE_GAP)
             }
             Event::Start(Tag::List(first)) => (list(events, first, look), gap),
             Event::Start(Tag::BlockQuote(_)) => {
@@ -359,7 +360,7 @@ pub fn color_of(kind: Kind, p: &Palette) -> rune::Color {
 }
 
 /// `.prose pre`: a sunken box in Geist Mono 12.5px / 1.7, with a copy button on hover.
-fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
+fn code_block(source: &str, language: &str, wraps: bool, look: Look<'_>) -> El {
     let p = look.p;
     let source = source.trim_end_matches('\n');
     let spans = pieces(source, language)
@@ -368,7 +369,11 @@ fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
         .collect();
     let text = rich(source.to_owned(), spans).font(mono(tokens::TYPE_CODE, 21.25, 400.0)).color(p.prose.c());
     let text = if look.live { text } else { text.selectable(true) };
-    let pane = row().w_full().scroll_x().child(text.py(12.0).px(14.0));
+    let pane = if wraps {
+        el().w_full().py(12.0).px(14.0).child(text.wrap_anywhere().w_full())
+    } else {
+        row().w_full().scroll_x().child(text.py(12.0).px(14.0))
+    };
     let block =
         col().w_full().hover_group().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c()).child(pane);
     let Some(copied) = look.copied else { return block };
