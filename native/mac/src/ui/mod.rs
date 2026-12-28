@@ -245,16 +245,18 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
     .on_drop_hover(move |s: &mut State, over, _| s.side(right).files_over = over)
     // An open menu keeps the pointer to itself, but not the files (`lets_files_through`).
     .modal_exempt(s.files_near)
-    .children(drop_hint(s, p))
+    .children(drop_hint(s, p, chat::context_width(s, split, window)))
 }
 
 /// `.drop-hint`: while files are dragged over the window, a line around each chat that takes them.
-fn drop_hint(s: &State, p: &Palette) -> Option<El> {
-    if !s.files_over && !s.files_near {
+/// It ends beside the Context panel, `context` wide, which has its own.
+fn drop_hint(s: &State, p: &Palette, context: Option<f32>) -> Option<El> {
+    if (!s.files_over && !s.files_near) || (context.is_some() && s.panel_full) {
         return None;
     }
+    let right = 6.0 + context.unwrap_or_default();
     let hint =
-        row().pin(Some(6.0), Some(6.0), Some(6.0), Some(6.0)).center().gap(8.0).radius(tokens::RADIUS_CARD).inert();
+        row().pin(Some(6.0), Some(6.0), Some(right), Some(6.0)).center().gap(8.0).radius(tokens::RADIUS_CARD).inert();
     Some(if s.files_over {
         hint.fill(p.sheet.c().alpha(0.85))
             .border(2.0, p.ink.c())

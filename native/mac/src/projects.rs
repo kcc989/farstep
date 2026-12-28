@@ -71,6 +71,8 @@ pub struct Form {
     pub error: Option<String>,
     /// The project is being made.
     pub creating: bool,
+    /// Files are dragged over the dialog.
+    pub over: bool,
 }
 
 impl Form {
@@ -86,6 +88,7 @@ impl Form {
             picked,
             error: None,
             creating: false,
+            over: false,
         }
     }
 

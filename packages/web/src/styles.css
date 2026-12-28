@@ -5591,10 +5591,15 @@ input.search-input:focus {
   white-space: pre-line;
 }
 
+/* It covers the padding of the panel too: all of the panel takes files. */
 .ctx {
   display: flex;
-  min-height: 100%;
+  box-sizing: border-box;
+  min-height: calc(100% + 40px);
+  flex: none;
   flex-direction: column;
+  padding: 20px;
+  margin: -20px;
   gap: 16px;
 }
 
@@ -8322,6 +8327,65 @@ button.msg-answered:hover {
   border-color: var(--ink);
   background: color-mix(in srgb, var(--sheet) 85%, transparent);
   color: var(--ink);
+}
+
+/* The Context panel takes files for the project: it has a line of its own, and the chat's ends
+   beside it. The panel stays clear, because its Pinned box takes files too. */
+.ctx-drop-hint {
+  display: none;
+  width: calc(min(var(--panel-width), 100%) - 12px);
+  box-sizing: border-box;
+  align-items: flex-end;
+  padding-bottom: 16px;
+  left: auto;
+}
+
+[data-files] .rail-context + .ctx-drop-hint {
+  display: flex;
+}
+
+.rail-context:has(.ctx-takes) + .ctx-drop-hint {
+  border-style: solid;
+  border-color: var(--ink);
+}
+
+.ctx-drop-text {
+  display: none;
+  align-items: center;
+  padding: 10px 14px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--on-ink);
+  gap: 8px;
+}
+
+.rail-context:has(.ctx-takes) + .ctx-drop-hint .ctx-drop-text {
+  display: flex;
+}
+
+.thread:has(.ctx-drop-hint) > .drop-hint {
+  right: calc(var(--panel-width) + 6px);
+}
+
+/* Only the bar stays of the chat. */
+.panel-full:has(.ctx-drop-hint) > .drop-hint,
+.sheet-split .rail-context + .ctx-drop-hint {
+  display: none;
+}
+
+/* The panel is closed here until the person picks a tab, and then it stands over the chat. */
+@media (width < 1100px) {
+  .rail-context:not(.rail-picked) + .ctx-drop-hint {
+    display: none !important;
+  }
+
+  .ctx-drop-hint {
+    width: calc(min(var(--panel-width), 100% - 24px) - 12px);
+  }
+
+  .thread:not(:has(.rail-context.rail-picked)) > .drop-hint {
+    right: 6px;
+  }
 }
 
 /* What stands behind an open menu lets the files through to the chat under it, and so does a page
