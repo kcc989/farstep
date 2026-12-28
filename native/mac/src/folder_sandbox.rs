@@ -385,6 +385,11 @@ pub fn try_out() -> bool {
         echo 1 > f && git add f && git commit -qm one && git checkout -q -b two && echo 2 > f && git stash -q && \
         git stash pop -q && git commit -qam two && git log --oneline | wc -l | grep 2";
     check("commits and makes branches", commit, true);
+    let unicode_branch = "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a; \
+        cd real && git checkout -q -b 'añadir/日本語-1.0' && echo 3 > f && git commit -qam three && \
+        git tag 'v1.0-日本語' && git gc -q && git checkout -q two && git branch -D 'añadir/日本語-1.0' && \
+        git log --oneline 'v1.0-日本語' | wc -l | grep 3";
+    check("commits on a non-ASCII branch", unicode_branch, true);
     let first = "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a; cd fresh && \
         test ! -e .git/logs && echo 1 > f && git add f && git commit -qm first && git branch b && git branch -D b && \
         git gc -q && git log --oneline | grep first";

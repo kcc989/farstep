@@ -127,8 +127,12 @@
   (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([rR][eE][fF][sS]|[lL][oO][gG][sS]|[lL][oO][gG][sS]/[rR][eE][fF][sS])$")
   (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?[rR][eE][fF][sS]/[rR][eE][mM][oO][tT][eE][sS](/|$)"))
 ; Some letters that are not ASCII are the same name to the disk, such as one letter for "fi".
+; Branch and tag names can have letters from any language.
 (deny file-write-create file-write-unlink
-  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/(.*/)?[^/]*[^ -~][^/]*$"))
+  (require-all
+    (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/(.*/)?[^/]*[^ -~][^/]*$")
+    (require-not
+      (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?[rR][eE][fF][sS]/([hH][eE][aA][dD][sS]|[tT][aA][gG][sS])/"))))
 
 ; A clone can copy a whole directory in one step, and the kernel asks only for its own name, not for the
 ; repository in it. A clone of one file is how many programs copy, and stays.
