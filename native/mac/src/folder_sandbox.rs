@@ -269,6 +269,8 @@ pub fn try_out() -> bool {
     let real = inside.folder.join("real");
     let made = Command::new("git").args(["init", "-q"]).arg(&real).status();
     assert!(made.is_ok_and(|status| status.success()), "git init");
+    let fresh = Command::new("git").args(["init", "-q"]).arg(inside.folder.join("fresh")).status();
+    assert!(fresh.is_ok_and(|status| status.success()), "git init");
     for dir in ["modules/m", "worktrees/w", "refs/remotes/origin", "logs/refs"] {
         std::fs::create_dir_all(real.join(".git").join(dir)).expect("a repository");
     }
@@ -345,6 +347,10 @@ pub fn try_out() -> bool {
         echo 1 > f && git add f && git commit -qm one && git checkout -q -b two && echo 2 > f && git stash -q && \
         git stash pop -q && git commit -qam two && git log --oneline | wc -l | grep 2";
     check("commits and makes branches", commit, true);
+    let first = "export GIT_AUTHOR_NAME=a GIT_AUTHOR_EMAIL=a GIT_COMMITTER_NAME=a GIT_COMMITTER_EMAIL=a; cd fresh && \
+        test ! -e .git/logs && echo 1 > f && git add f && git commit -qm first && git branch b && git branch -D b && \
+        git gc -q && git log --oneline | grep first";
+    check("the first commit of a new repository", first, true);
     check("a directory named config", "mkdir config && rmdir config", true);
     check("no unknown repository", &format!("test -z \"$({REPOSITORIES})\""), true);
     check("other settings for git", "echo ../evil > real/.git/commondir", false);
