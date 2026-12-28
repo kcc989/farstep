@@ -168,6 +168,7 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
         Layer::Aside { question, answer } => aside(p, question, answer),
         Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
+        Layer::Folder(chosen) => super::folders::ask(s, p, chosen),
         Layer::User { .. } => return None,
         Layer::File(file) => super::preview::view(s, p, file, width, height),
         Layer::Look(id) => super::look::picker(p, s.data.projects.iter().find(|project| project.id == *id)?),

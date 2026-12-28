@@ -55,6 +55,7 @@ import {
 } from "@farstep/contract/Checks";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
+import type { ThreadFolder } from "@farstep/contract/Folder";
 import {
   CredentialId,
   EnvironmentId,
@@ -207,6 +208,7 @@ import * as ModelEfforts from "./lib/ModelEfforts.ts";
 import * as ProviderModels from "./lib/ProviderModels.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as FilesMcp from "./lib/FilesMcp.ts";
+import * as FolderMcp from "./lib/FolderMcp.ts";
 import * as ChangeTools from "./lib/ChangeTools.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Feedback from "./lib/Feedback.ts";
@@ -339,6 +341,26 @@ const defaultEnvironment = (name: string): Environment => ({
 
 const requestText = (request: Request) =>
   Effect.tryPromise(() => request.text()).pipe(Effect.orElseSucceed(() => ""));
+
+/** A folder is on one person's Mac, so only their own chats and projects can have it. */
+const checkFolder = (folder: ThreadFolder, key: string) =>
+  Effect.gen(function* () {
+    if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+      return yield* new Invalid({
+        message: "A shared project cannot work in a folder on your Mac.",
+      });
+
+    const texts = [folder.id, folder.name, folder.path, folder.mac];
+
+    // The path and the names go into the agent's instructions.
+    if (
+      key.length < 32 ||
+      key.length > 200 ||
+      !folder.path.startsWith("/") ||
+      texts.some((item) => item === "" || item.length > 1024 || /\p{Cc}/u.test(item))
+    )
+      return yield* new Invalid({ message: "This folder cannot be used." });
+  });
 
 /** What a call to one of Farstep's own MCP servers asks. Null: it is not JSON-RPC. */
 const mcpBody = (request: Request) =>
@@ -2938,6 +2960,37 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* mcpAnswer(reply);
       });
 
+    /** The folder tools of a thread that has a folder on the person's Mac. Null for any other. */
+    const folderServer = (props: Extract<InterceptProps, { _tag: "Mcp" }>, request: Request) =>
+      Effect.gen(function* () {
+        const threadId = ThreadId.make(props.clientId ?? "");
+
+        if (threadId === "") return null;
+
+        const stub = threads.getByName(threadId);
+        const summary = yield* stub.summary();
+
+        if (summary === null || summary.projectId !== props.projectId)
+          return denied("MCP needs a thread of this project");
+
+        if (summary.folder === undefined) return null;
+
+        if (request.method !== "POST")
+          return HttpServerResponse.text("", { status: 405, headers: { allow: "POST" } });
+
+        const body = yield* mcpBody(request);
+
+        if (body === null) return yield* HttpServerResponse.json(McpServer.invalidRequest);
+
+        // The Mac looks in this list for calls. Shared by now, the project has no folder there.
+        const listed = yield* owner().callFolder(threadId);
+
+        if (!listed || (yield* Spaces.space) === Spaces.TEAM_SPACE)
+          return denied("the folder was taken away");
+
+        return yield* mcpAnswer(yield* stub.folderMcp(body));
+      });
+
     /* ---------- MCP gateway ---------- */
 
     const mcpGateway = (props: Extract<InterceptProps, { _tag: "Mcp" }>) =>
@@ -3001,6 +3054,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
             decodeURIComponent(name),
             request,
           );
+
+        // The thread itself calls, after its own gate. A thread with no folder can have a
+        // connection of this name, from before the built-in server.
+        if (name === FolderMcp.FOLDER_SERVER) {
+          const reply = yield* folderServer(props, request);
+
+          if (reply !== null) return reply;
+        }
 
         const target = yield* projects
           .getByName(props.projectId)
@@ -4861,6 +4922,52 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return judged ?? true;
       });
 
+    /** The attachments of a message that a person sends, or why it cannot be sent. */
+    const checkedFiles = (
+      projectId: ProjectId,
+      text: string,
+      sent: ReadonlyArray<Attachment> = [],
+    ) =>
+      Effect.gen(function* () {
+        if (text.trim() === "" && sent.length === 0)
+          return yield* new Invalid({ message: "Message is empty." });
+
+        if (sent.length > MAX_ATTACHMENTS)
+          return yield* new Invalid({ message: `Attach at most ${MAX_ATTACHMENTS} files.` });
+
+        // Size and type come from storage, not from the client.
+        return yield* Effect.forEach(sent, (item) =>
+          Effect.gen(function* () {
+            const path = yield* validPath(item.path);
+
+            if (!path.startsWith(`${ATTACHMENTS_FOLDER}/`))
+              return yield* new Invalid({ message: `${item.name} is not an attachment.` });
+
+            const file = yield* projects.getByName(projectId).file(path);
+
+            if (file === null) return yield* notFound("file", path);
+
+            if (file.size > MAX_ATTACHMENT_BYTES)
+              return yield* new Invalid({ message: `${item.name} is too large.` });
+
+            return {
+              path,
+              name: safeFileName(item.name),
+              contentType: file.contentType,
+              size: file.size,
+            };
+          }),
+        );
+      });
+
+    /** Take the folder away: at once in the thread, and then from the list that the Mac reads. */
+    const closeFolder = (threadId: ThreadId, folderId: string) =>
+      Effect.gen(function* () {
+        const { stub } = yield* threadOf(threadId);
+
+        if (yield* stub.closeFolder(folderId)) yield* owner().closeFolder(threadId);
+      });
+
     /** Give a thread a message that a person sent. In a shared project it carries their name. */
     const deliver = (
       { stub, summary }: Effect.Success<ReturnType<typeof threadOf>>,
@@ -5490,38 +5597,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           SendMessage: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
-              const sent = payload.attachments ?? [];
-
-              if (payload.text.trim() === "" && sent.length === 0)
-                return yield* new Invalid({ message: "Message is empty." });
-
-              if (sent.length > MAX_ATTACHMENTS)
-                return yield* new Invalid({ message: `Attach at most ${MAX_ATTACHMENTS} files.` });
-
               const project = projects.getByName(summary.projectId);
 
-              // Size and type come from storage, not from the client.
-              const attachments = yield* Effect.forEach(sent, (item) =>
-                Effect.gen(function* () {
-                  const path = yield* validPath(item.path);
-
-                  if (!path.startsWith(`${ATTACHMENTS_FOLDER}/`))
-                    return yield* new Invalid({ message: `${item.name} is not an attachment.` });
-
-                  const file = yield* project.file(path);
-
-                  if (file === null) return yield* notFound("file", path);
-
-                  if (file.size > MAX_ATTACHMENT_BYTES)
-                    return yield* new Invalid({ message: `${item.name} is too large.` });
-
-                  return {
-                    path,
-                    name: safeFileName(item.name),
-                    contentType: file.contentType,
-                    size: file.size,
-                  };
-                }),
+              const attachments = yield* checkedFiles(
+                summary.projectId,
+                payload.text,
+                payload.attachments,
               );
 
               // Agents may read the pages that a person names.
@@ -5689,6 +5770,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* dropCopies(summary.projectId, project.repositories, summary.id);
 
               yield* owner().removeShare(summary.id);
+              yield* owner().closeFolder(summary.id);
               yield* (yield* projectOf(summary.projectId)).forgetThread(summary.id);
             }),
 
@@ -6403,6 +6485,85 @@ export default class Api extends Cloudflare.Worker<Api>()(
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.setAutoFix(payload.on)),
             ),
+
+          ConnectFolder: (payload) =>
+            Effect.gen(function* () {
+              yield* checkFolder(payload.folder, payload.key);
+
+              const { stub, summary } = yield* threadOf(payload.threadId);
+              const project = yield* (yield* projectOf(summary.projectId)).get();
+
+              if (project.kind !== "conversation" || project.orchestratorId !== summary.id)
+                return yield* new Invalid({
+                  message: "In a project, a new thread works in the folder.",
+                });
+
+              if (summary.folder !== undefined && summary.folder.id !== payload.folder.id)
+                return yield* new Invalid({
+                  message: "Disconnect the current folder before opening another one.",
+                });
+
+              const changed = yield* stub.openFolder(payload.folder, payload.key);
+
+              yield* owner().openFolder(summary.id, summary.projectId, payload.folder.id);
+
+              return changed;
+            }).pipe(asApiError),
+
+          StartFolderThread: (payload) =>
+            Effect.gen(function* () {
+              yield* checkFolder(payload.folder, payload.key);
+
+              const stub = yield* projectOf(payload.projectId);
+
+              if ((yield* stub.get()).kind === "conversation")
+                return yield* new Invalid({ message: "This chat belongs to no project." });
+
+              const attachments = yield* checkedFiles(
+                payload.projectId,
+                payload.text,
+                payload.attachments,
+              );
+
+              const pages = Pages.linkedIn(payload.text);
+
+              if (pages.length > 0) yield* stub.notePages(pages);
+
+              return yield* stub.startInFolder(
+                payload.text,
+                payload.requestId,
+                attachments,
+                payload.folder,
+                payload.key,
+              );
+            }).pipe(asApiError),
+
+          DisconnectFolder: ({ folderId, threadId }) => closeFolder(threadId, folderId),
+
+          ListFolders: () => owner().folders(),
+
+          TakeFolderCall: ({ folderId, key, threadId }) =>
+            Effect.gen(function* () {
+              if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+                return yield* notFound("folder", folderId);
+
+              const { stub } = yield* threadOf(threadId);
+
+              return (
+                (yield* stub.takeFolderCall(folderId, key)) ?? (yield* notFound("folder", folderId))
+              );
+            }),
+
+          AnswerFolderCall: ({ answer, callId, folderId, key, threadId }) =>
+            Effect.gen(function* () {
+              if ((yield* Spaces.space) === Spaces.TEAM_SPACE)
+                return yield* notFound("folder", folderId);
+
+              const { stub } = yield* threadOf(threadId);
+
+              if (!(yield* stub.answerFolderCall(folderId, key, callId, answer)))
+                return yield* notFound("folder", folderId);
+            }),
 
           ResumeThread: (payload) =>
             threadOf(payload.threadId).pipe(
@@ -7510,6 +7671,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.name === Artifacts.ARTIFACTS_SERVER) {
                 return yield* new Invalid({
                   message: `"${Artifacts.ARTIFACTS_SERVER}" is the built-in artifacts server. Pick another name.`,
+                });
+              }
+
+              if (payload.name === FolderMcp.FOLDER_SERVER) {
+                return yield* new Invalid({
+                  message: `"${FolderMcp.FOLDER_SERVER}" is the built-in server for folders on a Mac. Pick another name.`,
                 });
               }
 

@@ -1,0 +1,178 @@
+(version 1)
+
+; What a command of a chat may do on this Mac (src/folder_sandbox.rs). The macOS kernel applies it to
+; the command and to every process that comes from it. All that is not named here is refused: other
+; files, the network, other apps, the keychain, the clipboard, jobs of launchd.
+(deny default)
+
+; ---------- Processes ----------
+
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow process-info* (target same-sandbox))
+
+; ---------- The system's own files: only to read and run ----------
+
+(allow file-read* file-map-executable process-exec
+  (literal "/")
+  (subpath "/bin")
+  (subpath "/sbin")
+  (subpath "/usr")
+  (subpath "/opt/homebrew")
+  (subpath "/System/Library")
+  (subpath "/System/Cryptexes")
+  (subpath "/System/Volumes/Preboot/Cryptexes")
+  (subpath "/Library/Apple")
+  (subpath "/Library/Developer")
+  (regex #"^/Applications/Xcode[^/]*\.app(/|$)")
+  (subpath "/private/var/select")
+  (literal "/private/var/db/xcode_select_link")
+  (subpath "/private/var/db/timezone")
+  (subpath "/private/var/db/dyld")
+  (subpath "/private/etc/ssl")
+  (literal "/private/etc/hosts")
+  (literal "/private/etc/localtime")
+  (literal "/private/etc/passwd")
+  (literal "/private/etc/group")
+  (literal "/private/etc/shells")
+  (literal "/private/etc/protocols")
+  (literal "/private/etc/services")
+  (literal (param "SELF")))
+
+; The names on the way to those files.
+(allow file-read-metadata
+  (literal "/Applications")
+  (literal "/Library")
+  (literal "/System")
+  (literal "/System/Volumes")
+  (literal "/System/Volumes/Preboot")
+  (literal "/etc")
+  (literal "/opt")
+  (literal "/private")
+  (literal "/private/etc")
+  (literal "/private/var")
+  (literal "/private/var/db")
+  (literal "/tmp")
+  (literal "/var"))
+
+; Homebrew keeps the data and the settings of servers beside its programs.
+(deny file-read* file-map-executable process-exec
+  (subpath "/opt/homebrew/var")
+  (subpath "/opt/homebrew/etc")
+  (subpath "/usr/local/var")
+  (subpath "/usr/local/etc"))
+(allow file-read*
+  (regex #"^/(opt/homebrew|usr/local)/etc/(openssl|ca-certificates)[^/]*(/|$)"))
+
+(allow file-read* file-write-data
+  (literal "/dev/null")
+  (literal "/dev/zero"))
+(allow file-read*
+  (literal "/dev/random")
+  (literal "/dev/urandom")
+  (literal "/dev/autofs_nowait"))
+(allow file-read* file-write-data (subpath "/dev/fd"))
+(allow file-ioctl (literal "/dev/null"))
+
+; ---------- The folder ----------
+
+(allow file-read* file-write* file-map-executable process-exec
+  (subpath (param "FOLDER"))
+  (subpath (param "SCRATCH")))
+
+(allow file-read-metadata
+  (literal (param "UP0")) (literal (param "UP1")) (literal (param "UP2")) (literal (param "UP3"))
+  (literal (param "UP4")) (literal (param "UP5")) (literal (param "UP6")) (literal (param "UP7"))
+  (literal (param "UP8")) (literal (param "UP9")) (literal (param "UP10")) (literal (param "UP11"))
+  (literal (param "UP12")) (literal (param "UP13")) (literal (param "UP14")) (literal (param "UP15"))
+  (literal (param "UP16")) (literal (param "UP17")) (literal (param "UP18")) (literal (param "UP19"))
+  (literal (param "UP20")) (literal (param "UP21")) (literal (param "UP22")) (literal (param "UP23"))
+  (literal (param "UP24")) (literal (param "UP25")) (literal (param "UP26")) (literal (param "UP27"))
+  (literal (param "UP28")) (literal (param "UP29")) (literal (param "UP30")) (literal (param "UP31"))
+  (literal (param "UP32")) (literal (param "UP33")) (literal (param "UP34")) (literal (param "UP35"))
+  (literal (param "UP36")) (literal (param "UP37")) (literal (param "UP38")) (literal (param "UP39"))
+  (literal (param "UP40")) (literal (param "UP41")) (literal (param "UP42")) (literal (param "UP43"))
+  (literal (param "UP44")) (literal (param "UP45")) (literal (param "UP46")) (literal (param "UP47")))
+
+; The two folders themselves stay where they are: a link in their place would lead the app elsewhere.
+(deny file-write-create file-write-unlink
+  (literal (param "FOLDER"))
+  (literal (param "SCRATCH")))
+
+; Git runs the programs that a repository's settings and hooks name, also when the person's own shell
+; or editor only asks for the state of the folder. That would be a command with no wall. So a chat can
+; commit and make branches, but not change those files, lead git to others, or make a repository.
+; These rules hold for the scratch too: a directory made there can be moved into the folder with all
+; that is in it. A name in capitals is the same file on most Macs.
+;
+; Git takes each directory with a HEAD for a repository, whatever its name. So no HEAD can be made or
+; changed outside a repository that is there (`folder_sandbox::REPOSITORIES` looks for old ones).
+(deny file-write*
+  (regex #"/[hH][eE][aA][dD]$"))
+(allow file-write*
+  (require-all
+    (subpath (param "FOLDER"))
+    (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?HEAD$")))
+; The repository itself, or the file that says where it is.
+(deny file-write*
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])$"))
+; Its hooks and settings, and what names another place for them.
+(deny file-write*
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/(.*/)?([hH][oO][oO][kK][sS](/|$)|([cC][oO][nN][fF][iI][gG]|[cC][oO][mM][mM][oO][nN][dD][iI][rR]|[gG][iI][tT][dD][iI][rR])(\.[^/]*)?$)"))
+; Submodules and worktrees have settings of their own, and a whole directory could take their place.
+(deny file-write*
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([mM][oO][dD][uU][lL][eE][sS]|[wW][oO][rR][kK][tT][rR][eE][eE][sS])(/|$)"))
+; Directories with a HEAD in them stay where they are. Git makes some of them at the first commit.
+(deny file-write-unlink
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([rR][eE][fF][sS]|[lL][oO][gG][sS]|[lL][oO][gG][sS]/[rR][eE][fF][sS])$")
+  (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?[rR][eE][fF][sS]/[rR][eE][mM][oO][tT][eE][sS](/|$)"))
+; Some letters that are not ASCII are the same name to the disk, such as one letter for "fi".
+; Branch and tag names can have letters from any language.
+(deny file-write-create file-write-unlink
+  (require-all
+    (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/(.*/)?[^/]*[^ -~][^/]*$")
+    (require-not
+      (regex #"/([^/]*\.[gG][iI][tT]|\.[bB][aA][rR][eE])/([lL][oO][gG][sS]/)?[rR][eE][fF][sS]/([hH][eE][aA][dD][sS]|[tT][aA][gG][sS])/"))))
+
+; A clone can copy a whole directory in one step, and the kernel asks only for its own name, not for the
+; repository in it. A clone of one file is how many programs copy, and stays.
+(deny file-clone (vnode-type DIRECTORY))
+
+; Sockets of its own. A socket in the folder can belong to a server with no wall.
+(allow network-bind (local unix-socket (subpath (param "SCRATCH"))))
+(allow network-inbound (local unix-socket (subpath (param "SCRATCH"))))
+(allow network-outbound (remote unix-socket (subpath (param "SCRATCH"))))
+
+; ---------- What programs ask the system at their start ----------
+
+(allow ipc-posix-sem)
+(allow mach-lookup
+  (global-name "com.apple.logd")
+  (global-name "com.apple.system.logger")
+  (global-name "com.apple.system.notification_center")
+  (global-name "com.apple.system.opendirectoryd.libinfo")
+  (global-name "com.apple.system.opendirectoryd.membership"))
+(allow sysctl-read
+  (sysctl-name-prefix "hw.")
+  (sysctl-name-prefix "machdep.cpu.")
+  (sysctl-name "kern.argmax")
+  (sysctl-name "kern.boottime")
+  (sysctl-name "kern.clockrate")
+  (sysctl-name "kern.hostname")
+  (sysctl-name "kern.iossupportversion")
+  (sysctl-name "kern.maxfilesperproc")
+  (sysctl-name "kern.maxproc")
+  (sysctl-name "kern.ngroups")
+  (sysctl-name "kern.osproductversion")
+  (sysctl-name "kern.osproductversioncompat")
+  (sysctl-name "kern.osrelease")
+  (sysctl-name "kern.ostype")
+  (sysctl-name "kern.osvariant_status")
+  (sysctl-name "kern.osversion")
+  (sysctl-name "kern.secure_kernel")
+  (sysctl-name "kern.usrstack64")
+  (sysctl-name "kern.version")
+  (sysctl-name "sysctl.proc_cputype")
+  (sysctl-name "sysctl.proc_native")
+  (sysctl-name "vm.loadavg")
+  (sysctl-name "vm.pagesize"))

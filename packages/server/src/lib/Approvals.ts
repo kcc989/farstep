@@ -28,6 +28,7 @@ import { CARDS_SERVER } from "@farstep/contract/Card";
 import * as ArtifactsMcp from "./ArtifactsMcp.ts";
 import { sha256Hex } from "./Crypto.ts";
 import * as FilesMcp from "./FilesMcp.ts";
+import * as FolderMcp from "./FolderMcp.ts";
 import * as ProjectMcp from "./ProjectMcp.ts";
 import { CODE_KEY } from "./CodeMode.ts";
 import { MEMORY_SERVER } from "./Memory.ts";
@@ -186,6 +187,16 @@ export const claudeArgs = (
     denied.add("WebSearch");
     denied.add(WEB_FETCH);
   }
+
+  // The files and commands are on the person's Mac. `Read` stays, for what comes with a message.
+  if (servers.includes(FolderMcp.FOLDER_SERVER))
+    for (const name of [
+      ...(CLAUDE_TOOLS.get("bash") ?? []),
+      ...(CLAUDE_TOOLS.get("edit") ?? []),
+      "Grep",
+      "Glob",
+    ])
+      denied.add(name);
 
   if (!controls.skills) denied.add("Skill");
 
@@ -445,7 +456,7 @@ export const make = (deps: Deps) => {
 
       if (ruled !== null) return ruled;
 
-      if (isSafe(tool, input)) return ALLOW;
+      if (isSafe(FolderMcp.keyOf(tool), input)) return ALLOW;
 
       // Outside the lock: calls that run side by side are judged side by side.
       const { alike = [], denied = [] } = yield* deps.grants;
@@ -494,11 +505,12 @@ export const make = (deps: Deps) => {
         return off === null ? ALLOW : refuse(off);
       }
 
-      const verdict = decide(controls, tool);
+      const ruled = FolderMcp.keyOf(tool);
+      const verdict = decide(controls, ruled);
 
       if (verdict === "deny") return refuse(denyText(tool));
 
-      const rule = ruleFor(controls, tool);
+      const rule = ruleFor(controls, ruled);
 
       if (rule === "allow") return (yield* deps.unattended) ? null : ALLOW;
 
@@ -821,7 +833,7 @@ export const make = (deps: Deps) => {
 
       const allowed =
         !ALWAYS_ASKED.includes(tool) &&
-        (ruleFor(controls, tool) === "allow" || grants.always.includes(tool));
+        (ruleFor(controls, FolderMcp.keyOf(tool)) === "allow" || grants.always.includes(tool));
 
       return allowed
         ? [
@@ -910,7 +922,7 @@ const workflowAnswer = (decision: Decision, reason: string) =>
 
 /** Why the controls turn a tool off, or null. Asking is not turning off. */
 export const refusal = (controls: EffectiveControls, tool: string) =>
-  decide(controls, tool) === "deny" ? denyText(tool) : null;
+  decide(controls, FolderMcp.keyOf(tool)) === "deny" ? denyText(tool) : null;
 
 const denyText = (tool: string) =>
   `${tool} is turned off for this chat by the owner's controls. Do not try to get around it; go on without it, or ask the owner.`;

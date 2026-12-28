@@ -68,3 +68,14 @@ export const sha256Hex = (text: string) =>
 
 export const newId = (prefix: string) =>
   `${prefix}_${Hex.encode(crypto.getRandomValues(new Uint8Array(10)))}`;
+
+/** Whether two non-empty keys match, without stopping at the first byte that differs. */
+export const sameSecret = (a: string, b: string) => {
+  const left = new TextEncoder().encode(a);
+  const right = new TextEncoder().encode(b);
+  let diff = left.byteLength ^ right.byteLength;
+
+  for (let i = 0; i < left.byteLength; i += 1) diff |= (left[i] ?? 0) ^ (right[i] ?? 0);
+
+  return left.byteLength > 0 && diff === 0;
+};

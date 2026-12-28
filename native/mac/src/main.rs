@@ -30,6 +30,9 @@ mod explain;
 mod export;
 mod files;
 mod first;
+mod folder_sandbox;
+mod folder_tools;
+mod folders;
 mod generated;
 mod in_force;
 mod inbox;
@@ -357,6 +360,20 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_mcp".into()));
         mcp_app::ask_now(s, "Plan the week for WEB-12, WEB-13 and WEB-14.");
     }),
+    // A chat that asks for a folder on this Mac, one that has it in its message box, and a thread in it.
+    ("folder-ask", |s| {
+        open(s, Route::Home);
+        s.layer = Some(layer::Layer::Folder(Box::new(folders::sample())));
+    }),
+    ("folder-home", |s| {
+        open(s, Route::Home);
+        s.set_draft("Put these photos in a folder for each year".into());
+        s.folder = Some((Route::Home, folders::sample()));
+    }),
+    ("folder-thread", |s| {
+        folders::start_sample();
+        open(s, Route::Thread("proj_farstep".into(), "thr_folder".into()));
+    }),
     // The thread with its steps block open, and one row of each kind open in it.
     ("steps", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
@@ -412,8 +429,16 @@ fn main() -> std::process::ExitCode {
     if args.get(1).is_some_and(|flag| flag == "--try-install") {
         return if update::try_install() { std::process::ExitCode::SUCCESS } else { std::process::ExitCode::FAILURE };
     }
+    // The app itself starts this, behind the wall of a folder.
+    if args.get(1).is_some_and(|flag| flag == "--in-folder") {
+        folder_tools::main();
+        return std::process::ExitCode::SUCCESS;
+    }
     #[cfg(target_os = "macos")]
     if args.get(1).is_some_and(|flag| flag == "--try-app") {
+        if !folder_sandbox::try_out() {
+            return std::process::ExitCode::FAILURE;
+        }
         mcp_app::try_app();
         return std::process::ExitCode::FAILURE;
     }
@@ -447,6 +472,7 @@ fn main() -> std::process::ExitCode {
         drafts::save(s);
         cache::save();
         transcripts::keep_all(s);
+        folders::end_processes();
         update::on_quit(s);
     });
     // While its windows are closed the app stays in the Dock, so that it can still notify.

@@ -143,5 +143,6 @@ pub fn view(s: &State, p: &Palette) -> El {
         )],
     );
     let updates = super::version::view(s, p);
-    page("general-page", connect_card(s, p).into_iter().chain([updates, appearance, chats, notifications(p)]))
+    let all = [updates, appearance, chats, notifications(p)];
+    page("general-page", connect_card(s, p).into_iter().chain(all).chain(super::folders::section(p)))
 }

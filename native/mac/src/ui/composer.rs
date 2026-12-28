@@ -101,25 +101,31 @@ fn send_button(p: &Palette, enabled: bool) -> El {
 
 /// Whether the open thread has a workspace, where `!` runs a command.
 fn has_workspace(s: &State) -> bool {
-    s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Worker)
+    s.data.thread.as_ref().is_some_and(|thread| thread.kind == ThreadKind::Worker && thread.folder.is_none())
 }
 
 /// Everything a message can take with it: files, skills, resources, and which tools are on.
 fn plus_menu(s: &mut State, tx: &mut Tx) {
     let worker = has_workspace(s);
-    let menu = PopupMenu::new()
-        .items([
-            PopupItem::new("files", "Files or images"),
+    let folder = crate::folders::offers(s).then(|| PopupItem::new("folder", "Work in a folder on this Mac"));
+    let menu = PopupMenu::new().item(PopupItem::new("files", "Files or images"));
+    let menu = if s.route == Route::Home {
+        menu.items(folder)
+    } else {
+        menu.items([
             PopupItem::new("skills", "Skills and commands").badge("/"),
             PopupItem::new("resources", "Files and resources").badge("@"),
         ])
         .items(worker.then(|| PopupItem::new("shell", "Run a command").badge("!")))
+        .items(folder)
         .separator()
-        .item(PopupItem::new("tools", "Tools and connections"));
+        .item(PopupItem::new("tools", "Tools and connections"))
+    };
     let right = s.right;
     tx.popup_menu(menu, s.at("composer-attach"), move |s: &mut State, picked, tx| {
         on_side(s, right, |s| match picked {
             Some("files") => pick_files(s, tx),
+            Some("folder") => crate::folders::pick(tx),
             Some("skills") => start(s, tx, "/"),
             Some("resources") => start(s, tx, "@"),
             Some("shell") => start(s, tx, "!"),
@@ -143,15 +149,13 @@ fn start(s: &mut State, tx: &mut Tx, sign: &str) {
 }
 
 fn plus(s: &State, p: &Palette) -> El {
-    let button = el()
-        .size(32.0, 32.0)
+    el().size(32.0, 32.0)
         .center()
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(icon(&icons::PLUS, 17.0, p.ink2.c()))
-        .key(s.at("composer-attach"));
-    // With one thing to add, the button is that thing.
-    if s.route == Route::Home { button.on_press(pick_files) } else { button.on_press(plus_menu) }
+        .key(s.at("composer-attach"))
+        .on_press(plus_menu)
 }
 
 /// `.foot-button`: a word below the message box that opens its choices.
@@ -459,6 +463,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
             .role(TEXT_BOX)
             .children(super::slash::view(s, p))
             .children(s.answering.as_ref().map(|answering| answering_card(p, answering)))
+            .children(super::folders::chip(s, p))
             .children((!s.staged.is_empty()).then(|| staged_files(s, p)))
             // Its key keeps the focus in the text while the list over it comes and goes.
             .child(line.key("composer-line").role(TEXT_BOX)),

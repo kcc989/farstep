@@ -81,6 +81,7 @@ import {
 } from "@farstep/contract/Credential";
 import { type Environment, parseEnv } from "@farstep/contract/Environment";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
+import type { ThreadFolder } from "@farstep/contract/Folder";
 import {
   AuthSessionId,
   CredentialId,
@@ -3232,6 +3233,57 @@ const threadOf = (threadId: string) => {
   return thread === undefined ? missing("thread", threadId) : Effect.succeed(thread);
 };
 
+/** A thread that works in a folder on a Mac. It is there once a person starts one. */
+const startFolderThread = (folder: ThreadFolder) =>
+  Effect.gen(function* () {
+    addThread(
+      summary("thr_folder", "Sort the photos by year", "Idle", 5, {
+        branch: null,
+        folder,
+      }),
+      [
+        Entry.cases.User.make({
+          id: "f1",
+          at: now - 9 * MINUTE,
+          text: "Put these photos in a folder for each year. Delete nothing.",
+        }),
+        Entry.cases.ToolCall.make({
+          id: "f2",
+          at: now - 8 * MINUTE,
+          callId: "cf1",
+          name: "mcp__folder__bash",
+          input: '{"command":"ls | wc -l"}',
+        }),
+        Entry.cases.ToolResult.make({
+          id: "f3",
+          at: now - 8 * MINUTE,
+          callId: "cf1",
+          output: "     214",
+          isError: false,
+        }),
+        Entry.cases.Assistant.make({
+          id: "f4",
+          at: now - 5 * MINUTE,
+          text: "The 214 photos are in the folders `2023`, `2024` and `2025` now. I deleted nothing.",
+        }),
+      ],
+    );
+
+    return (yield* threadOf("thr_folder")).summary;
+  });
+
+/** A thread works in this folder on a Mac from now on, or in none. */
+const showFolder = (threadId: ThreadId, folder: ThreadFolder | null) =>
+  Effect.gen(function* () {
+    const thread = yield* threadOf(threadId);
+    const { folder: _, ...rest } = thread.summary;
+
+    thread.summary = folder === null ? rest : { ...rest, folder };
+    yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
+
+    return thread.summary;
+  });
+
 /** Answers the open merge card of the project chat, from the card or from a Merge button. */
 const answerMergeCard = (decision: "once" | "always" | "deny", reason?: string) =>
   Effect.gen(function* () {
@@ -5529,6 +5581,19 @@ const handlers = Api.toLayer({
 
       return thread.summary;
     }),
+  ConnectFolder: ({ folder, threadId }) => showFolder(threadId, folder),
+  StartFolderThread: ({ folder }) => startFolderThread(folder),
+  DisconnectFolder: ({ threadId }) => Effect.asVoid(showFolder(threadId, null)),
+  ListFolders: () =>
+    Effect.sync(() =>
+      [...threads].flatMap(([key, { summary: thread }]) =>
+        thread.folder === undefined
+          ? []
+          : [{ threadId: ThreadId.make(key), folderId: thread.folder.id, waiting: false }],
+      ),
+    ),
+  TakeFolderCall: () => Effect.succeed({ call: null, working: false }),
+  AnswerFolderCall: () => Effect.void,
   SetThreadModel: ({ threadId, model }) =>
     Effect.map(threadOf(threadId), (thread) => {
       thread.summary = { ...thread.summary, model };

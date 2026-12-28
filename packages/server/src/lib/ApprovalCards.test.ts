@@ -17,6 +17,10 @@ it("shows a command word for word, with all else that the call sets", () => {
   });
 
   expect(asked).toMatchObject({ code: "rm -rf dist", covered: true });
+  expect(card("mcp__folder__bash", { command: "rm -rf dist" })).toMatchObject({
+    code: "rm -rf dist",
+    covered: true,
+  });
   expect(asked.facts).toMatchObject([
     { label: "The agent says", text: "Clean the build" },
     { label: "Run in background", text: "true" },

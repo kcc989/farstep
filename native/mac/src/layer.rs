@@ -34,6 +34,8 @@ pub enum Layer {
     },
     /// The icon and color of a project, by id.
     Look(String),
+    /// A folder on this Mac that waits for the person's yes.
+    Folder(Box<crate::folders::Chosen>),
     /// A file of a message.
     File(Box<crate::preview::Preview>),
 }

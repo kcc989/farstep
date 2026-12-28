@@ -189,6 +189,7 @@ import {
   LandThread,
   QueueMerge,
   GetChangeDiff,
+  DisconnectFolder,
   SetAutoFix,
   ListCustomizations,
   ListFiles,
@@ -335,6 +336,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedResolve: { resolved: Schema.Boolean },
   MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
+  DisconnectedFolder: { threadId: ThreadId, folderId: Schema.String },
   PickedModel: { value: Schema.String },
   /** Go on with the failed turn on this model. */
   PickedOtherModel: { value: Schema.String },
@@ -1567,6 +1569,7 @@ const header = (
           h.span.class("thread-mobile-sub").children("Chat"),
         ),
       sharedMark(h, project),
+      folderMark(h, summary, edit.folderOpen),
       h.span.class("spacer"),
       threadTools(h, true),
     );
@@ -1645,6 +1648,7 @@ const header = (
           .attr("title", reviewer)
           .children(reviewer),
     sharedMark(h, project),
+    own ? folderMark(h, summary, edit.folderOpen) : null,
     worker || project === null ? null : projectMenu(h, project, edit.menuOpen),
     h.span.class("spacer"),
     tabs,
@@ -1840,6 +1844,8 @@ const threadTabs = (h: H, { pane, reviews, shown, thread }: TabsOf) => {
 /** What the header needs to rename, pin or delete the thread. */
 type ThreadEdit = {
   readonly menuOpen: boolean;
+  /** The menu of the folder on a Mac that the chat works in. */
+  readonly folderOpen: boolean;
   readonly renaming: string | null;
   readonly confirmDelete: boolean;
   /** The thread's own panel is open, which the menu says beside the chat. */
@@ -1955,6 +1961,41 @@ const threadMenu = (
 };
 
 const THREAD_MENU = "thread";
+
+const FOLDER_MENU = "folder";
+
+/** The folder on a Mac that a chat works in. Only the Mac app opens one; this takes it away. */
+const folderMark = (h: H, { folder, id }: ThreadSummary, open: boolean) =>
+  folder === undefined
+    ? null
+    : h.div.class("thread-menu-anchor").children(
+        h.button
+          .class("button-quiet folder-mark")
+          .attr("type", "button")
+          .attr("aria-label", `Works in ${folder.name} on ${folder.mac}`)
+          .attr("title", `Works in ${folder.path} on ${folder.mac}`)
+          .attr("aria-haspopup", "menu")
+          .attr("aria-expanded", open ? "true" : "false")
+          .on("click", ThreadPageMessage.ToggledMenu({ id: FOLDER_MENU }))
+          .children(icon(h, "laptop", 15), h.span.children(folder.name)),
+        open
+          ? h.div
+              .class("msg-menu thread-menu project-menu")
+              .attr("role", "menu")
+              .children(
+                h.p.class("thread-menu-warn").children(`${folder.path} on ${folder.mac}`),
+                h.button
+                  .class("msg-menu-item danger")
+                  .attr("type", "button")
+                  .attr("role", "menuitem")
+                  .on(
+                    "click",
+                    ThreadPageMessage.DisconnectedFolder({ threadId: id, folderId: folder.id }),
+                  )
+                  .children("Disconnect"),
+              )
+          : null,
+      );
 
 /** The menu beside the name of a project: what is not needed often enough for its own button. */
 const projectMenu = (h: H, project: Project, open: boolean) => {
@@ -3335,16 +3376,20 @@ const workerRail = (
         "Credential",
         credential === undefined ? "Not chosen yet" : providerName[credential.provider],
       ),
-      summary.kind === "reviewer" ? null : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
-      factRow(
-        h,
-        "Container",
-        summary.state === "Working"
-          ? "Running"
-          : takesMessages(summary.kind)
-            ? "Asleep, resumes on reply"
-            : "Asleep",
-      ),
+      summary.kind === "reviewer" || summary.folder !== undefined
+        ? null
+        : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+      summary.folder === undefined
+        ? factRow(
+            h,
+            "Container",
+            summary.state === "Working"
+              ? "Running"
+              : takesMessages(summary.kind)
+                ? "Asleep, resumes on reply"
+                : "Asleep",
+          )
+        : factRow(h, "Folder", `${summary.folder.name} on ${summary.folder.mac}`),
       summary.kind === "reviewer"
         ? null
         : factRow(
@@ -5457,6 +5502,16 @@ export const ThreadPageNoDeps = Html.component({
       ),
     // The chat and the change's card say how the merge goes, so the pane gives the room back.
     MergedFromReview: ($, { now }) => $.evolve({ review: false }).run(land($.props.threadId, now)),
+    DisconnectedFolder: ($, { folderId, threadId }) =>
+      $.evolve({ menu: null }).run(
+        DisconnectFolder.make({ threadId, folderId }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () =>
+              ThreadPageMessage.FailedSend({ reason: "Could not disconnect the folder" }),
+          }),
+        ),
+      ),
     ToggledAutoFix: ($, { threadId, on }) =>
       $.run(
         SetAutoFix.make({ threadId, on }).pipe(
@@ -5724,7 +5779,13 @@ export const ThreadPageNoDeps = Html.component({
                   project?.name ?? "Project",
                   false,
                   detailsToggles(h),
-                  { menuOpen: false, renaming: null, confirmDelete: false, details: false },
+                  {
+                    menuOpen: false,
+                    folderOpen: false,
+                    renaming: null,
+                    confirmDelete: false,
+                    details: false,
+                  },
                   beside,
                   false,
                   beside ? tabs(original) : null,
@@ -5953,6 +6014,7 @@ export const ThreadPageNoDeps = Html.component({
                       : detailsToggles(h),
                   {
                     menuOpen: model.menu === THREAD_MENU,
+                    folderOpen: model.menu === FOLDER_MENU,
                     renaming: model.renaming,
                     confirmDelete: model.confirmDelete,
                     details: details === true,
@@ -6185,7 +6247,9 @@ export const ThreadPageNoDeps = Html.component({
                                       props: {
                                         projectId: h.props.projectId,
                                         threadId: h.props.threadId,
-                                        shell: summary?.kind === "worker",
+                                        shell:
+                                          summary?.kind === "worker" &&
+                                          summary.folder === undefined,
                                       },
                                       onEmit: {
                                         Files: ({ files }) =>
@@ -6574,6 +6638,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     StarThread.layer,
     DeleteThread.layer,
     LandThread.layer,
+    DisconnectFolder.layer,
     SetAutoFix.layer,
     ResumeThread.layer,
     SetThreadModel.layer,

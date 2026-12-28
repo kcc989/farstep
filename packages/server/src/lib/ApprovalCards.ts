@@ -15,6 +15,7 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { CiState } from "./GitHubCi.ts";
+import { FOLDER_SERVER } from "./FolderMcp.ts";
 import { type Look, placeOf } from "./Extensions.ts";
 import { ownerOf } from "./HostOwner.ts";
 import type { ScreenSpec } from "./Screens.ts";
@@ -167,6 +168,7 @@ const BUILTIN = new Map<
 
 const CODE: ReadonlyMap<string, { readonly field: string; readonly what: string }> = new Map([
   ["bash", { field: "command", what: "command" }],
+  [`mcp__${FOLDER_SERVER}__bash`, { field: "command", what: "command" }],
   ["code_mode", { field: "code", what: "program" }],
 ]);
 

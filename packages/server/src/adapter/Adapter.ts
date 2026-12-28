@@ -129,6 +129,8 @@ export interface SessionContext {
   readonly kind: "orchestrator" | "worker" | "reviewer";
   /** A reviewer that runs the change: it has a shell. */
   readonly runs: boolean;
+  /** Its files and commands are on the person's Mac (lib/FolderMcp.ts), so it has no tools of its own for them. */
+  readonly folder?: boolean;
   readonly model: string;
   readonly credentialId: string;
   /** The system prompt the conversation starts with (lib/Prompt.ts). Later changes come with the messages. */

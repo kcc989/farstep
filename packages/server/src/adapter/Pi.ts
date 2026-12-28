@@ -75,7 +75,7 @@ import { toolName } from "../lib/Mcp.ts";
 import { type SamplingRequest, textOfSamplingContent } from "../lib/McpClient.ts";
 import type { Verdict } from "../lib/Approvals.ts";
 import { WORK_RULES } from "../lib/Prompt.ts";
-import { type McpThreadError, type McpTool } from "../lib/McpThread.ts";
+import type { McpThreadError, McpTool, ResultSink } from "../lib/McpThread.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
@@ -83,6 +83,7 @@ import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
 import { endsTurn, lastCallsIn } from "../lib/EndTurn.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
+import * as FolderMcp from "../lib/FolderMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
 import * as WorkspaceTools from "../lib/WorkspaceTools.ts";
 import {
@@ -193,6 +194,7 @@ export interface PiHost {
       args: Mcp.ToolArguments,
       /** A program makes the call (code mode): the whole result, and no app page. */
       program: boolean,
+      whole?: ResultSink,
     ) => Effect.Effect<string, never, RuntimeContext>;
     /** Every server's resources and templates, as text for the model. */
     readonly resources: Effect.Effect<string, never, RuntimeContext>;
@@ -991,6 +993,8 @@ const mcpTools = (
   programs: boolean,
   lastCalls: LastCalls,
   commands: PiCommands.Commands,
+  /** The model takes pictures as input. */
+  sees: boolean,
 ) =>
   defineExtension({
     name: "farstep.mcp",
@@ -1032,13 +1036,20 @@ const mcpTools = (
                 JSON.stringify(args),
                 async (): Promise<ToolText> => {
                   const program = fromProgram(api);
-                  const result = await host.runPromise(host.mcp.call(server, tool, args, program));
+                  let pictures: Array<ImageContent> = [];
+
+                  const result = await host.runPromise(
+                    host.mcp.call(server, tool, args, program, (whole) => {
+                      if (sees && server === FolderMcp.FOLDER_SERVER)
+                        pictures = FolderMcp.picturesOf(whole);
+                    }),
+                  );
 
                   if (result.startsWith("error: ") && program)
                     return { ...text(result), isError: true };
 
                   return {
-                    ...text(result),
+                    output: [...text(result).output, ...pictures],
                     structuredOutput: CodeMode.valueOf(result),
                     control: {
                       terminate:
@@ -1475,7 +1486,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const groups = yield* mcpGroups(host, context.controls);
       const deferred = ToolSearch.deferredTools(groups, window, context.kind);
       const code = codeMode(host, context.controls, groups, context.kind);
-      const mcp = mcpTools(host, groups, deferred, code !== null, new Set(), commands);
+      const mcp = mcpTools(host, groups, deferred, code !== null, new Set(), commands, sees);
       const search = deferred.length === 0 ? null : createToolSearchExtension();
       const web = webTools(host, context.controls);
 
@@ -1490,7 +1501,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
               host,
               providerId,
               [
-                { extension: workspace, mcp: false },
+                ...(context.folder === true ? [] : [{ extension: workspace, mcp: false }]),
                 { extension: mcp, mcp: true },
                 { extension: web, mcp: false },
                 ...(search === null ? [] : [{ extension: search, mcp: false }]),
@@ -1502,7 +1513,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       const extensions = [
         // Before the Stop hooks: the work is not over while a command runs.
-        ...(worker ? [workspace, planTools, commands.extension] : []),
+        ...(worker && context.folder !== true ? [workspace] : []),
+        ...(worker ? [planTools, commands.extension] : []),
         ...(context.kind === "reviewer" ? [workspace, searchTools(host), commands.extension] : []),
         ...(context.kind === "orchestrator" && host.readsCode && offered(context.controls, "read")
           ? [codingTools(host, context.controls, sees, commands, ["read"]), searchTools(host)]

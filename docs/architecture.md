@@ -9,6 +9,8 @@ file is silent, the Claude Code Projects design applies.
 - **environment**: a template. Image, setup script, allowed hosts, secrets.
 - **workspace**: stored data. The git checkout and files a thread works on.
 - **container**: a temporary machine. It runs one workspace and can die at any time.
+- **folder**: a folder on a person's Mac that a chat works in, in place of a workspace
+  ([Folders on a Mac](mac-folders.md)).
 
 ## Components
 

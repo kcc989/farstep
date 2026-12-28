@@ -1,6 +1,7 @@
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import { ARTIFACTS_SERVER } from "./Artifacts.ts";
 import { FILES_SERVER } from "./FilesMcp.ts";
+import { FOLDER_SERVER } from "./FolderMcp.ts";
 import { PROJECT_SERVER } from "./ProjectMcp.ts";
 import type { McpTool } from "./McpThread.ts";
 import { hasRare, isRare, type Kind } from "./RareTools.ts";
@@ -19,6 +20,7 @@ const CORE: ReadonlySet<string> = new Set([
   FILES_SERVER,
   PROJECT_SERVER,
   ARTIFACTS_SERVER,
+  FOLDER_SERVER,
 ]);
 
 /** Whether a server is Farstep's own, and not a connected one. */

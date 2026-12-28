@@ -9401,6 +9401,19 @@ button.msg-answered:hover {
   left: 0;
 }
 
+.folder-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 180px;
+}
+
+.folder-mark span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .thread-menu-warn {
   max-width: 220px;
   margin: 4px 10px 6px;

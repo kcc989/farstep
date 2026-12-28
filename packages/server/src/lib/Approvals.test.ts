@@ -13,10 +13,11 @@ const run = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
   Effect.runPromise(effect as Effect.Effect<A, E>);
 
 const setup = (
-  controls: Partial<EffectiveControls>,
+  initial: Partial<EffectiveControls>,
   opinion: Opinion = { kind: "run" },
   unattended = false,
 ) => {
+  let current = initial;
   const judged: Array<Parameters<Approvals.Deps["judge"]>> = [];
   const rows = new Map<string, string>();
   const asked: Array<typeof Entry.cases.Approval.Type> = [];
@@ -59,7 +60,7 @@ const setup = (
 
   const approvals = Approvals.make({
     kv,
-    controls: Effect.succeed({ ...DEFAULT_CONTROLS, ...controls }),
+    controls: Effect.sync(() => ({ ...DEFAULT_CONTROLS, ...current })),
     grants: Effect.sync(() => grants),
     saveGrants: (next) =>
       Effect.sync(() => {
@@ -92,7 +93,11 @@ const setup = (
   const answer = (decision: Approvals.Decision, reason?: string) =>
     run(approvals.answer(asked.at(-1)?.approvalId ?? "", decision, reason));
 
-  return { answer, approvals, asked, done, judged, page, turns };
+  const setControls = (next: Partial<EffectiveControls>) => {
+    current = next;
+  };
+
+  return { answer, approvals, asked, done, judged, page, setControls, turns };
 };
 
 const KEY = "mcp__linear__create_issue";
@@ -274,7 +279,7 @@ it("lets a call that had a yes reach its server one time, and for a minute", () 
 
 describe("a question that something else answered", () => {
   it("closes once, and gives no permission", async () => {
-    const { approvals, asked, done, turns } = setup({ rules: { bash: "ask" } });
+    const { approvals, asked, done, setControls, turns } = setup({ rules: { bash: "ask" } });
 
     await run(approvals.gate("bash", "{}"));
 
@@ -287,5 +292,10 @@ describe("a question that something else answered", () => {
     expect(done).toMatchObject([{ approvalId: id, over: "It is done." }]);
     expect(turns).toEqual(["Go on."]);
     expect((await run(approvals.gate("bash", "{}"))).ok).toBe(false);
+
+    await run(approvals.gate("mcp__folder__bash", '{"command":"rm -rf build"}'));
+    setControls({ rules: { bash: "deny" } });
+    await run(approvals.closeRuled);
+    expect(await run(approvals.open)).toEqual([]);
   });
 });

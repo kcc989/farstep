@@ -582,6 +582,11 @@ export class AnswerBrokenMerge extends UiRpc.CommandService<AnswerBrokenMerge>()
   },
 ) {}
 
+export class DisconnectFolder extends UiRpc.CommandService<DisconnectFolder>()(
+  "farstep/DisconnectFolder",
+  { group: Api, client: ApiClient, tag: "DisconnectFolder", invalidates: () => [ThreadsTag] },
+) {}
+
 export class SetAutoFix extends UiRpc.CommandService<SetAutoFix>()("farstep/SetAutoFix", {
   group: Api,
   client: ApiClient,

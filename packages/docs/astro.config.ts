@@ -71,6 +71,7 @@ export default defineConfig({
             "use/automations",
             "use/extensions",
             "use/browser",
+            "use/mac-folders",
             "use/sharing",
             "use/shortcuts",
           ],

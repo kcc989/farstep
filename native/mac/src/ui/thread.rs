@@ -411,6 +411,7 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .items_center()
         .border_sides([0.0, 0.0, 1.0, 0.0], p.bar_line.c())
         .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
+        .children(s.data.thread.as_ref().and_then(|thread| super::folders::badge(s, p, thread, false)))
         .child(el().grow(1.0))
         .child(
             icon_button(p, &icons::GLOBE)
@@ -547,6 +548,7 @@ fn header(
         })
         // Beside another chat the width goes to the title.
         .children((!right).then(|| row().pl(10.0).child(pill)))
+        .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
     let head = head.children(tabs.map(|tabs| row().pl(12.0).min_w(0.0).child(tabs)));
@@ -1465,15 +1467,21 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         })
         .child(fact("Model", model))
         .child(fact("Credential", credential))
-        .children(own.then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))))
-        .child(fact(
-            "Container",
-            match thread.state {
-                ThreadState::Working => "Running".into(),
-                _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
-                _ => "Asleep".into(),
-            },
-        ))
+        .children(
+            (own && thread.folder.is_none())
+                .then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))),
+        )
+        .child(match &thread.folder {
+            Some(folder) => fact("Folder", format!("{} on {}", folder.name, folder.mac)),
+            None => fact(
+                "Container",
+                match thread.state {
+                    ThreadState::Working => "Running".into(),
+                    _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
+                    _ => "Asleep".into(),
+                },
+            ),
+        })
         .children(own.then(|| {
             let sent = match thread.report {
                 None => "Not sent yet".into(),

@@ -19,6 +19,7 @@ import {
   type EventDraft,
   OUTSIDE,
 } from "@farstep/contract/Automation";
+import type { ThreadFolder } from "@farstep/contract/Folder";
 import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   CONTEXT_HOST,
@@ -1781,6 +1782,8 @@ This project is shared, so it has no general memory: use only the project scope,
         /** The automations that led to it. */
         chain: ReadonlyArray<string> = [],
         replyTo?: ReplyTo,
+        /** The folder on the person's Mac that it works in, and what the app shows to get its calls. */
+        place?: { readonly folder: ThreadFolder; readonly key: string },
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1797,6 +1800,12 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* kv.put(ThreadSummary, `thread:${id}`, summary);
           yield* automations.setChain(id, chain);
           yield* notePerson(id, author);
+
+          // Before the first message: its turn must not get a workspace with the repositories.
+          if (place !== undefined) {
+            yield* worker.openFolder(place.folder, place.key);
+            yield* owner.openFolder(id, project.id, place.folder.id);
+          }
 
           // Before the first message, so its turn runs on them.
           if (setup !== undefined && setup.model !== null)
@@ -4519,6 +4528,51 @@ This project is shared, so it has no general memory: use only the project scope,
               title: summary.title,
               ...(noWait === null ? undefined : { noWait }),
             };
+          }),
+
+        /** The person starts a thread that works in a folder on their Mac, from the project chat. */
+        startInFolder: (
+          text: string,
+          requestId: string,
+          attachments: ReadonlyArray<Attachment>,
+          folder: ThreadFolder,
+          key: string,
+        ) =>
+          Effect.gen(function* () {
+            const { orchestratorId } = yield* info;
+            const first = text.trim().split("\n")[0] ?? "";
+            const title = first === "" ? `Work in ${folder.name}` : first.slice(0, 80);
+            const id = `folder:${requestId}`;
+
+            const summary = yield* startWorker(
+              title,
+              text,
+              id,
+              "person",
+              attachments,
+              undefined,
+              undefined,
+              undefined,
+              [],
+              undefined,
+              { folder, key },
+            );
+
+            yield* threads.getByName(orchestratorId).note(
+              Entry.cases.Routed.make({
+                id: "",
+                at: 0,
+                threadId: summary.id,
+                title: summary.title,
+                action: "started",
+              }),
+              id,
+            );
+
+            return Option.getOrElse(
+              yield* kv.get(ThreadSummary, `thread:${summary.id}`),
+              () => summary,
+            );
           }),
 
         /**

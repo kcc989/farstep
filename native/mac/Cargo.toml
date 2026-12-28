@@ -42,7 +42,8 @@ rune-text.opt-level = 1
 rune-text-raster.opt-level = 1
 
 [lints.rust]
-unsafe_code = "forbid"
+# One module has an exception: `wall` in src/folder_sandbox.rs, for calls that only the system has.
+unsafe_code = "deny"
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

@@ -139,7 +139,8 @@ frames, and it keeps nothing on disk. A link opens only after a click in the App
 
 Linux has no such web view, so headless runs draw the card with an empty page. On a Mac,
 `cargo run -- --try-app` opens a page that looks for ways out and fails if it finds one. The macOS
-job runs it on each build.
+job runs it on each build. It first looks for ways out of a folder that a chat works in
+(`src/folder_sandbox.rs`, [docs/mac-folders.md](../../docs/mac-folders.md)).
 
 ## Run it
 

@@ -200,6 +200,7 @@ fn change(s: &mut State, act: impl FnOnce(&mut Config)) -> bool {
     if moves {
         show(s, &before, &saved);
     } else if leaves {
+        config::on(before, crate::folders::end_deployment);
         crate::cache::forget();
         put_on_show(s, Box::default());
         navigate(s, s.route.clone());
@@ -273,6 +274,7 @@ pub fn sign_out(s: &mut State, id: Option<String>) {
     let all = list();
     let Some(gone) = all.iter().find(|one| one.id == id).cloned() else { return };
     let mine = config::here().id == id;
+    config::on(gone.clone(), crate::folders::end_deployment);
     match all.into_iter().find(|one| one.id != id) {
         Some(next) => {
             let done = change(s, |saved| {

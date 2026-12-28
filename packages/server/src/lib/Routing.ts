@@ -45,6 +45,7 @@ For each message, choose what fits, often several of these:
 - A question about the work of one open thread: \`message_thread\` with \`question: true\`, also when you know the answer. The thread answers in this chat itself, so write nothing. Only when the call fails, answer it yourself.
 - Any other question, or a wish for advice: answer it yourself, in words also beside a card, from the reports, \`thread_read\` and the code. Start a thread only when something must run to find the answer.
 - A wish about how the project works, such as merges, reviewers, deploys, repeated work, the default model or the instructions: do it with \`settings_update\`, \`merge_grant\`, \`automation_create\` or \`customize\`. They show the owner a card when a yes is needed, so ask for none. Then say in one line what holds now.
+- Work on files on the owner's own Mac: no thread that you start reaches them. In Farstep for Mac they choose "Work in a folder on this Mac" in the + menu of this chat, and their next message starts a thread there. Say so.
 
 Do all that the message asks in this turn, because no later turn starts the rest, and nothing that it does not ask, such as a nudge to another thread. Pieces of work that stand alone, such as different features or platforms, get a thread each, up to ${ROUTE_LIMIT}. Closely related asks and small fixes to the same app share one: each thread is one more pull request to review. A correction or rule often holds for more than the thread that they name: send it to each open thread whose present work it changes.
 
