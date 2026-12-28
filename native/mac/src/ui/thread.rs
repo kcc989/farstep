@@ -1466,15 +1466,21 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         })
         .child(fact("Model", model))
         .child(fact("Credential", credential))
-        .children(own.then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))))
-        .child(fact(
-            "Container",
-            match thread.state {
-                ThreadState::Working => "Running".into(),
-                _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
-                _ => "Asleep".into(),
-            },
-        ))
+        .children(
+            (own && thread.folder.is_none())
+                .then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))),
+        )
+        .child(match &thread.folder {
+            Some(folder) => fact("Folder", format!("{} on {}", folder.name, folder.mac)),
+            None => fact(
+                "Container",
+                match thread.state {
+                    ThreadState::Working => "Running".into(),
+                    _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
+                    _ => "Asleep".into(),
+                },
+            ),
+        })
         .children(own.then(|| {
             let sent = match thread.report {
                 None => "Not sent yet".into(),

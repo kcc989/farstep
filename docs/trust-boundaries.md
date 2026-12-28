@@ -47,6 +47,9 @@ flowchart LR
   T -- "Mode A MCP call" --> S
 ```
 
+A chat can also work in a folder on a person's Mac. Its commands run there, behind the sandbox of
+macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
+
 ## Rules
 
 1. A network secret never enters the container. `Egress` adds it after the request leaves

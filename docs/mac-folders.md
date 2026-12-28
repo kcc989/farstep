@@ -1,0 +1,59 @@
+# Folders on a Mac
+
+A chat can work in one folder on the person's Mac in place of a workspace. Only the Mac app opens a
+folder. The web app shows it and can take it away.
+
+## Who does what
+
+The agent stays where it always runs. Only its file and shell tools are on the Mac: the built-in MCP
+server `folder` (`lib/FolderMcp.ts`) with `bash`, `wait`, `stop`, `read`, `write`, `edit`, `glob` and
+`grep`. So the sign-in of the model never reaches the Mac, and each agent works the same way.
+
+1. The person picks a folder and says yes in the app. The app makes an id and a key for this yes, and
+   tells the server (`ConnectFolder`, or `StartFolderThread` in a project). The grant is saved on the
+   Mac: `folders.json` beside the app's config.
+2. A call of a tool passes the same gate as any other (`FolderMcp.keyOf` gives the rule for it) and
+   waits in the memory of the Thread object.
+3. The app asks `ListFolders` every few seconds while it holds a folder. When a chat has a call, it
+   takes the calls with `TakeFolderCall` until the turn ends, and answers each with `AnswerFolderCall`.
+4. A call that nobody takes in 20 seconds fails and is never run later. A command that takes longer
+   than 22 seconds goes on: the agent gets its id and calls `wait`.
+
+The server names a chat and a call, never a path. The app looks up the folder in its own grants, so a
+server that is wrong or taken over reaches the granted folders and nothing else.
+
+A thread with a folder has no repositories, branch or change, and no tools of a workspace. A CLI agent
+still runs in its container, but its own file and shell tools are off.
+
+## The wall
+
+Each command starts through `sandbox-exec` with `assets/folder.sb` (`folder_sandbox.rs`). The kernel
+applies it to the command and to all that comes from it, and no process can take it off. All is refused
+that is not named: the folder and a scratch folder to read and write, the system and Homebrew to read
+and run. There is no network, also not to this Mac.
+
+- **The app reads nothing that a command can write.** The file tools are the app itself, started again
+  with `--in-folder` behind the wall. A link that leads out is then the kernel's to refuse. The output of a
+  command goes to a file that only the app can open.
+- **Git's hooks and settings cannot change**, and no `.git` can be made or moved. The person's own git
+  runs what they name, with no wall.
+- **Which folders**: one inside the home folder or on another disk. Not the home folder itself, the
+  Library, or a hidden folder at its top (`allowed`). It is checked again before each command, so a link
+  that takes the place of the folder opens nothing.
+- `sandbox-exec` is marked as deprecated by Apple. We know no other way to put
+  a wall around a command that is not an app.
+
+## The end of access
+
+Disconnect marks the grant as ended first, under the same lock that a command needs to start. Then
+`end_all` ends every process behind the wall of this folder, also one that left its process group. It
+asks the kernel about each process: those that may read this grant's scratch and may not read the home
+folder are the ones. The server hears it last, and again later if it could not be reached.
+
+The app does the same when the folder is not in `ListFolders` any more, when it quits, when it starts,
+and when the person signs out.
+
+## Check it
+
+`farstep-mac --try-app` on a Mac tries the ways out and the end of access. The macOS job runs it on
+each build.
