@@ -313,6 +313,11 @@ export const NewProjectDialog = Html.component({
           .on("submit", Message.Submitted({ choice: current }), {
             preventDefault: true,
           })
+          // Files dropped anywhere on the dialog go to its Files box, which lights up.
+          .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
+          .on("dragenter", Message.DraggedOver({ over: true }))
+          .on("dragleave", Message.DraggedOver({ over: false }))
+          .on("drop", ({ files }) => Message.AddedFiles({ files }))
           .children(
             h.span.class("sheet-grip").attr("aria-hidden", "true"),
             h.div.class("np-head").children(
@@ -390,33 +395,27 @@ export const NewProjectDialog = Html.component({
                       })
                     : null,
                 ),
-              h.div
-                .class("np-context", model.dragging && "ctx-over")
-                .dropTarget({ accepts: ["Files"], dropEffect: "copy" })
-                .on("dragenter", Message.DraggedOver({ over: true }))
-                .on("dragleave", Message.DraggedOver({ over: false }))
-                .on("drop", ({ files }) => Message.AddedFiles({ files }))
-                .children(
-                  h.span.class("field-label").children(...optional(h, "Files")),
-                  model.files.length === 0
-                    ? h.span
-                        .class("field-hint")
-                        .children("Files every thread can use. Drop them here.")
-                    : h.ul.class("np-items").children(model.files.map((file) => fileRow(h, file))),
-                  h.div.class("np-add").children(
-                    h.label.class("button button-small ctx-upload").children(
-                      icon(h, "plus", 13, 2),
-                      "Add files",
-                      h.input
-                        .ref(FilePicker)
-                        .attr("type", "file")
-                        .attr("multiple", "multiple")
-                        .class("ctx-file-input")
-                        .value("")
-                        .on("change", ({ files }) => Message.AddedFiles({ files })),
-                    ),
+              h.div.class("np-context", model.dragging && "ctx-over").children(
+                h.span.class("field-label").children(...optional(h, "Files")),
+                model.files.length === 0
+                  ? h.span
+                      .class("field-hint")
+                      .children("Files every thread can use. Drop them here.")
+                  : h.ul.class("np-items").children(model.files.map((file) => fileRow(h, file))),
+                h.div.class("np-add").children(
+                  h.label.class("button button-small ctx-upload").children(
+                    icon(h, "plus", 13, 2),
+                    "Add files",
+                    h.input
+                      .ref(FilePicker)
+                      .attr("type", "file")
+                      .attr("multiple", "multiple")
+                      .class("ctx-file-input")
+                      .value("")
+                      .on("change", ({ files }) => Message.AddedFiles({ files })),
                   ),
                 ),
+              ),
               // Alone on this Farstep there is nobody to share with.
               others.length === 0
                 ? null

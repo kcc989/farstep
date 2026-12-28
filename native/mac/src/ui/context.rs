@@ -8,7 +8,7 @@ use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 use super::parts::{button, icon, label, link, quiet_button, spinner};
 use super::prose::prose_sized;
 use crate::app::{Route, State, ago};
-use crate::context::{self, Entry, Kind, Panel, Sort};
+use crate::context::{self, Entry, Kind, Panel, Sort, Zone};
 use crate::files::MAX_FILE_BYTES;
 use crate::generated::contract::{ArtifactFormat, ArtifactSummary, ProjectFile, ProjectStorage, Repository};
 use crate::generated::icons;
@@ -79,6 +79,45 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
         out = out.child(storage_box(p, now, storage));
     }
     out
+}
+
+/// Files dropped anywhere on `panel`, the side panel while Context is on show, go to the project and
+/// not to the message of the chat around it.
+pub fn takes_files(s: &State, p: &Palette, panel: El) -> El {
+    panel
+        .on_drop_files(|s: &mut State, paths: &[PathBuf], _: &mut Tx| context::upload(s, paths, false))
+        .on_drop_hover(|s: &mut State, over, _| context::dragged(s, Zone::All, over))
+        .children(drop_hint(s, p))
+}
+
+/// `.ctx-drop-hint`: the line around the panel. The panel stays clear, because Pinned takes files too.
+fn drop_hint(s: &State, p: &Palette) -> Option<El> {
+    let over = s.context.over == Some(Zone::All);
+    if !over && !s.files_near {
+        return None;
+    }
+    let hint = row()
+        .pin(Some(6.0), Some(6.0), Some(6.0), Some(6.0))
+        .pb(16.0)
+        .items_end()
+        .justify_center()
+        .radius(tokens::RADIUS_CARD)
+        .inert();
+    Some(if over {
+        hint.border(2.0, p.ink.c()).child(
+            row()
+                .h(36.0)
+                .px(14.0)
+                .gap(8.0)
+                .center()
+                .radius(tokens::RADIUS_PILL)
+                .fill(p.ink.c())
+                .child(icon(&icons::PLUS_W2, 16.0, p.on_ink.c()))
+                .child(label("Drop to add to the project", sans(14.0, 16.0, 500.0), p.on_ink.c())),
+        )
+    } else {
+        hint.border(2.0, p.ink3.c()).border_dash(6.0, 5.0)
+    })
 }
 
 /// `.icon-button.ctx-small`: a 28px square around a small icon.
@@ -343,7 +382,7 @@ fn repos_card(s: &State, p: &Palette) -> El {
 struct DraggedFile(String);
 
 /// The Pinned drop zone: dashed, with the pinned files listed in it.
-fn pinned(p: &Palette, files: &[ProjectFile]) -> El {
+fn pinned(p: &Palette, files: &[ProjectFile], over: bool) -> El {
     let pins: Vec<&ProjectFile> = files.iter().filter(|file| file.pinned).collect();
     let zone = col()
         .key("ctx-pinned-zone")
@@ -354,9 +393,11 @@ fn pinned(p: &Palette, files: &[ProjectFile]) -> El {
         .border_layout()
         .border_dash(3.0, 3.0)
         .on_drop_files(|s: &mut State, paths: &[PathBuf], _: &mut Tx| context::upload(s, paths, true))
+        .on_drop_hover(|s: &mut State, over, _| context::dragged(s, Zone::Pinned, over))
         .on_payload_drop_as(|s: &mut State, path: &DraggedFile, _, _: &mut Tx| {
             context::pin(s, path.0.clone(), true);
         });
+    let zone = if over { zone.fill(p.sunken.c()).border(1.0, p.ink2.c()) } else { zone };
     let zone = if pins.is_empty() {
         zone.min_h(72.0).center().child(note(p, "Drag a file here to pin it"))
     } else {
@@ -449,7 +490,7 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
         out.push(note_form(p, now, name, body));
     }
     if now.folder.is_empty() && !searching {
-        out.extend([instructions_card(s, p), repos_card(s, p), pinned(p, files)]);
+        out.extend([instructions_card(s, p), repos_card(s, p), pinned(p, files, now.over == Some(Zone::Pinned))]);
         out.extend((!now.pages.is_empty()).then(|| pages(p, &now.pages, s.now)));
     }
     let mut entries = if searching {
@@ -480,16 +521,7 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
     } else {
         col().w_full().children(entries.iter().map(|entry| entry_row(s, p, entry, searching)))
     };
-    out.push(
-        col()
-            .key("ctx-files")
-            .w_full()
-            .grow(1.0)
-            .min_h(140.0)
-            .child(columns)
-            .child(list)
-            .on_drop_files(|s: &mut State, paths: &[PathBuf], _: &mut Tx| context::upload(s, paths, false)),
-    );
+    out.push(col().key("ctx-files").w_full().grow(1.0).min_h(140.0).child(columns).child(list));
     out
 }
 

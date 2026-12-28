@@ -40,6 +40,7 @@ const FLOWS = {
     shows: "The agent has your comments.",
     data: { FARSTEP_DEV_BROWSER: "sample" },
   },
+  // A file dropped on the panel goes to the project, not to the message of the chat around it.
   context: { scene: "chat", shows: "Context", size: "1280x1100" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },

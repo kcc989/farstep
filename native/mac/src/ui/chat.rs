@@ -206,16 +206,24 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         } else {
             super::threads::panel(s, p, width)
         };
-        col()
+        let panel = col()
             .w(width)
             .h_full()
             // In full screen the button that shows the sidebar can stand before the tabs.
             .child(panel_head(s, p, width, if full && s.sidebar_hidden { title_at } else { 12.0 }, None))
-            .child(row().w_full().grow(1.0).min_h(0.0).child(body))
+            .child(row().w_full().grow(1.0).min_h(0.0).child(body));
+        if context_width(s, split, window).is_some() { super::context::takes_files(s, p, panel) } else { panel }
     });
     let handle = (shown && !full)
         .then(|| sizes::handle(p, Part::Panel, width, space).pin(None, Some(0.0), Some(width - 4.0), Some(0.0)));
     row().w_full().h_full().children((!full).then_some(chat)).children(panel).children(handle)
+}
+
+/// How wide the side panel is, while it shows Context: that part of the page takes files for itself.
+pub fn context_width(s: &State, split: bool, window: f32) -> Option<f32> {
+    let shown = has_panel(s) && !split && !s.panel_hidden;
+    let covered = page::on_show(s).is_some() || crate::screen::on_show(s).is_some() || s.issues.open;
+    (shown && s.context.open && !covered).then(|| sizes::panel(s, window - sizes::sidebar(s)))
 }
 
 fn project_name(s: &State) -> &str {
