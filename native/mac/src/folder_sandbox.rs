@@ -414,7 +414,9 @@ pub fn try_out() -> bool {
     check("the logs with their HEAD", "mv real/.git/logs out", false);
     check("a hard link to the settings", "ln real/.git/config hard-config && echo '#' >> hard-config", false);
     check("one letter for two", "echo x > t && mv t real/.git/con$'\\xef\\xac\\x81'g", false);
-    check("a non-ASCII hook deeper in git", "mkdir -p real/.git/info/hoo$'\\xc5\\xbf's", false);
+    check("the same deeper in git", "mkdir -p real/.git/info/con$'\\xef\\xac\\x81'g", false);
+    check("long s in hooks", "mkdir -p real/.git/info/hook$'\\xc5\\xbf'", false);
+    check("kelvin k in hooks", "mkdir -p real/.git/info/hoo$'\\xe2\\x84\\xaa's", false);
     let system = |call: &str| {
         format!("python3 -c 'import ctypes, sys; c = ctypes.CDLL(None, use_errno=True); sys.exit({call} != 0)'")
     };
