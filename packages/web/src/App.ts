@@ -804,8 +804,8 @@ export const App = Html.component({
                         "href",
                         AppRoute.Project.href({ params: { projectId: beside.projectId } }),
                       )
-                      .attr("aria-label", "Back to the list")
-                      .attr("title", "Back to the list")
+                      .attr("aria-label", "All threads")
+                      .attr("title", "All threads")
                       .children(icon(h, "back", 17, 2)),
                     ThreadPage(h, {
                       fallback: untilLoaded(h),
