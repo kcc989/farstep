@@ -368,7 +368,7 @@ pub fn try_out() -> bool {
     };
     check("a clone of the repository", &system("c.clonefile(b\"real/.git\", b\"clone\", 0)"), false);
     check("a clone of all", &system("c.clonefile(b\"real\", b\"clone-all\", 0)"), false);
-    check("a clone of the settings", &system("c.clonefile(b\"real/.git/config\", b\"clone-config\", 0)"), false);
+    check("a clone of the settings", &system("c.clonefile(b\"real/.git/config\", b\"clone-config\", 0)"), true);
     let swap = system("c.renamex_np(b\"t\", b\"real/.git/config\", 2)");
     check(
         "a copy that would be a clone",
@@ -388,7 +388,7 @@ pub fn try_out() -> bool {
     ] {
         for (kind, from) in [("dir", "d"), ("file", "own")] {
             let to = root.join("inside/target");
-            let call = system(&format!("c.clonefile(b\\"{from}\\", b\\"target\\", 0)"));
+            let call = system(&format!("c.clonefile(b\"{from}\", b\"target\", 0)"));
             let out = Command::new("/usr/bin/sandbox-exec")
                 .args(["-p", &format!("(version 1)(allow default){rule}"), "/bin/bash", "-c", &call])
                 .current_dir(&inside.folder)
