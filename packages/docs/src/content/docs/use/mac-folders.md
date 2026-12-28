@@ -30,6 +30,15 @@ You cannot open your whole home folder, your Library, or a hidden folder in your
 
 Your rules for tools and [auto mode](/agents/controls/) hold here too.
 
+## What stays yours to watch
+
+macOS guards what the agent itself runs. It cannot guard what **you** run later. The agent can change any file in the folder, so after it works, treat these as you would any change before you run it:
+
+- Build and task files that your own tools run, such as `Makefile`, `package.json` scripts, a `.vscode` task, or an editor's run settings. The agent can change these; they run with your full rights when you start them, not the folder's.
+- The files themselves. The agent can change or delete anything in the folder, and there is no copy.
+
+What the agent reads in the folder goes to your model, as in any chat. So use a folder that you have in Git or a backup, keep secrets out of it, and read the agent's changes before you run or commit them, as you would a colleague's.
+
 ## What does not work there
 
 - Commands that need the network, such as `git push`, `git clone` and `npm install`. Run these yourself.
