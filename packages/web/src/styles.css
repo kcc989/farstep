@@ -7145,7 +7145,7 @@ input.search-input:focus {
 
 .doc-bubble .bold,
 .doc-tool-group .bold {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .doc-edit {
@@ -11568,6 +11568,12 @@ a.game:hover .game-logo-image img {
   text-decoration: none;
 }
 
+.ask-threads {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .ask-thread:hover span {
   text-decoration-color: currentcolor;
 }
@@ -11586,7 +11592,8 @@ a.game:hover .game-logo-image img {
   color: var(--ink-3);
 }
 
-.ask.answered .ask-thread {
+.ask.answered > .ask-thread,
+.ask.answered > .ask-threads {
   margin: 6px 10px 0;
 }
 

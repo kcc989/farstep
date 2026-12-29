@@ -20,6 +20,8 @@ import {
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { quote } from "./Box.ts";
+import * as DeployRisks from "./DeployRisks.ts";
+import { REFUSAL_MARK } from "./PreviewGate.ts";
 
 /**
  * The plain logic of pipelines, shared by the Api Worker (the Pipeline Durable
@@ -148,6 +150,8 @@ export const Report = Schema.TaggedUnion({
   ActionPassed: { action: Schema.String, tree: Schema.String },
   /** An action did not run, because it passed on the same code. */
   ActionReused: { action: Schema.String, tree: Schema.String },
+  /** What the Wrangler files of a change want from production. */
+  Planned: { plans: Schema.Array(DeployRisks.Plan) },
   /** `error`: why the pipeline's own code failed; null when only a step did, or nothing. */
   Ended: { error: Schema.NullOr(Schema.String) },
 });
@@ -535,6 +539,26 @@ export const closeSteps = (
 
     return item;
   });
+
+/**
+ * The step that says why a pipeline failed; -1: none. The deploy of the preview goes last: when it
+ * failed for a permission of the token, the check of the deploy's risks says more than its log.
+ */
+export const failedAt = (steps: ReadonlyArray<PipelineStep>) => {
+  const check = steps.findIndex((step) => step.state === "failure" && step.kind !== "preview");
+
+  return check === -1 ? steps.findIndex((step) => step.state === "failure") : check;
+};
+
+/** How far from its end a log can name what ended the step. */
+const LAST_WORDS = 4000;
+
+/**
+ * Whether a preview's deploy step ended because of what a preview cannot do, which is no fault of
+ * the change. The command can also live with a refusal and fail later, for a reason of its own.
+ */
+export const endedByRefusal = (log: string) =>
+  keepLog(log).text.slice(-LAST_WORDS).includes(REFUSAL_MARK);
 
 /** Whether a pipeline deployed to production: null when it did not have to, or still runs. */
 export const deployed = (pipeline: Pipeline): boolean | null => {

@@ -79,6 +79,7 @@ describe("the gate of a preview", () => {
       worker: `${PREFIX}-shop`,
       address: `https://${PREFIX}-shop.acme.workers.dev`,
       left: ["PG (hyperdrive)"],
+      objects: null,
     });
     expect(account.sent).toContain(`PUT /workers/scripts/${PREFIX}-shop`);
     expect(account.metadata()).toContain("kv-of-preview");

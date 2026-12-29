@@ -14,6 +14,8 @@ export interface Source {
   readonly text: (sha: string, path: string) => Promise<string | null>;
   /** The hash of all files of a commit; null: not known. Two commits with the same one have the same code. */
   readonly tree: (sha: string) => Promise<string | null>;
+  /** The paths of all files of a commit; null: they cannot be listed. */
+  readonly paths: (sha: string) => Promise<ReadonlyArray<string> | null>;
   /** The remote a step's sandbox clones, through the egress proxy. */
   readonly remote: string;
 }
@@ -24,6 +26,8 @@ interface Bindings {
 }
 
 const GITHUB = "https://api.github.com";
+
+const TREE_PAGES = 50;
 
 const runHeader = Schema.encodeSync(Schema.fromJsonString(Checks.RunRef));
 
@@ -79,6 +83,7 @@ export const sourceOf = (env: Bindings, request: Checks.RunRequest): Source => {
         github(env, request, `/contents/${pathOf(path)}?ref=${sha}`, "application/vnd.github.raw"),
       // GitHub's own checks run on GitHub, so there is no result to use again.
       tree: () => Promise.resolve(null),
+      paths: async (sha) => (await githubFiles(env, request, sha))?.map(({ path }) => path) ?? null,
       remote: `https://github.com/${request.repository}.git`,
     };
 
@@ -94,6 +99,25 @@ export const sourceOf = (env: Bindings, request: Checks.RunRequest): Source => {
     text: async (ref, path) =>
       (await (await (await open()).readFile({ ref, path }))?.text()) ?? null,
     tree: async (sha) => (await (await open()).readCommit(sha))?.treeHash ?? null,
+    paths: async (sha) => {
+      const repo = await open();
+      const lookup: ArtifactsTreeLookup = { ref: sha, recursive: true };
+      const paths: Array<string> = [];
+
+      for (let page = 0; page < TREE_PAGES; page++) {
+        const found = await repo.readTree(lookup);
+
+        if (found === null) return null;
+
+        paths.push(...found.entries.map(({ path }) => path));
+
+        if (found.cursor === undefined) return found.truncated ? null : paths;
+
+        lookup.cursor = found.cursor;
+      }
+
+      return null;
+    },
     remote:
       fork === null ? codeRemote(request.repository) : codeForkRemote(request.repository, fork),
   };

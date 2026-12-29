@@ -47,7 +47,7 @@ use the caller's own change. The same tools work on both hosts.
   "allow in this chat". For a merge the yes lasts through repairs, until the change is
   substantially different (see [merging](merging.md)). `change_merge` does not ask when the
   owner's own words in the chat, the project's merge rule or a grant allow the change (see
-  [merging](merging.md)). The card says how the checks and reviews ended. The owner's words are
+  [merging](merging.md)). A card comes only when the checks and reviews ended, and says how. The owner's words are
   also enough for `merge_grant`, and for all of `settings_update` but two things. Deploys and
   the environment always need a card: they cost money or open the network.
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the

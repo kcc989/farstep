@@ -32,7 +32,17 @@ const WATCH_MS = 3 * 60 * MINUTE_MS;
 /** A commit with no checks this long after the wait began has none. */
 const NO_CHECKS_MS = 5 * MINUTE_MS;
 
+/** The same before a question to merge: the merge queue waits as long. */
+const NO_CHECKS_ASK_MS = 2 * MINUTE_MS;
+
+const askedKey = (change: string) => `ask-merge:${change}`;
+
 const Reminder = Schema.Struct({ id: Schema.String, note: Schema.String });
+
+/** A change that the agent wants the owner to merge, at this commit. */
+export const Asking = Schema.Struct({ change: Schema.String, commit: Schema.String });
+
+export type Asking = typeof Asking.Type;
 
 const Watch = Schema.Struct({
   change: Schema.String,
@@ -45,6 +55,10 @@ const Watch = Schema.Struct({
   startedAt: Schema.optionalKey(Schema.Number),
   usualMs: Schema.optionalKey(Schema.Number),
   waits: Schema.optionalKey(Schema.Boolean),
+  /** The agent wants to ask the owner to merge these, which waits for the end of all their checks. */
+  asking: Schema.optionalKey(Schema.Array(Asking)),
+  /** They all ended at the last look. The next look must say so too: a review can still start. */
+  ready: Schema.optionalKey(Schema.Boolean),
 });
 
 type Watch = typeof Watch.Type;
@@ -67,6 +81,14 @@ export interface CiNow {
   /** When it began, and how long it took before. */
   readonly startedAt?: number | null;
   readonly usualMs?: number | null;
+}
+
+/** The same, for a question to merge it. */
+export interface MergeNow extends CiNow {
+  /** Its thread, a check or a review still works. */
+  readonly running?: boolean | undefined;
+  /** It is merged or closed: there is nothing to ask. */
+  readonly over?: boolean | undefined;
 }
 
 export interface Deps {
@@ -93,6 +115,7 @@ export interface Deps {
   ) => Effect.Effect<CiNow | null, never, RuntimeContext>;
   /** The change is this thread's own and not merged, so its deploy cannot begin. */
   readonly unmerged: (change: string) => Effect.Effect<boolean, never, RuntimeContext>;
+  readonly mergeNow: (change: string) => Effect.Effect<MergeNow | null, never, RuntimeContext>;
   /** Auto-fix looks at this change too, and wakes the thread itself when CI fails. */
   readonly autoFixes: (change: string) => Effect.Effect<boolean, never, RuntimeContext>;
 }
@@ -197,6 +220,39 @@ export const make = (deps: Deps) => {
       return null;
     }).pipe(Effect.orDie);
 
+  /**
+   * Wake the agent when the checks and reviews of these changes ended, to ask the owner about their
+   * merge then. A string is why it asks now: it waited for these commits already, or cannot wait.
+   */
+  const askLater = (changes: ReadonlyArray<Asking>) =>
+    Effect.gen(function* () {
+      let waited = true;
+
+      for (const { change, commit } of changes)
+        if (Option.getOrNull(yield* kv.get(Schema.String, askedKey(change))) !== commit)
+          waited = false;
+
+      if (waited) return "The agent waited for these commits already.";
+
+      const change = changes.map((item) => item.change).join(", ");
+      const key = `ci:merge:${change}`;
+      const known = Option.getOrNull(yield* kv.get(Watch, key));
+
+      if (known === null) {
+        if ((yield* kv.list(Watch, "ci:")).length >= WATCH_LIMIT)
+          return `This thread waits for ${WATCH_LIMIT} changes already.`;
+
+        const full = yield* count;
+
+        if (full !== null) return full;
+      }
+
+      yield* kv.put(Watch, key, { change, since: known?.since ?? deps.now(), asking: changes });
+      yield* deps.startCi;
+
+      return null;
+    }).pipe(Effect.orDie);
+
   /** The agent waits for checks that it asked for: their end wakes it, whatever it is. */
   const watching = live.pipe(
     Effect.map((rows) => rows.length > 0),
@@ -261,11 +317,62 @@ export const make = (deps: Deps) => {
 
   const forget = (threadId: string) => kv.remove(`${AWAITED}${threadId}`).pipe(Effect.orDie);
 
+  /** Wake the agent to ask about a merge, when nothing about these changes runs any more. */
+  const lookToAsk = (key: string, item: typeof Watch.Type, asking: ReadonlyArray<Asking>) =>
+    Effect.gen(function* () {
+      const waited = deps.now() - item.since;
+      const found: Array<MergeNow | null> = [];
+
+      for (const { change } of asking) found.push(yield* deps.mergeNow(change));
+
+      if (found.every((now) => now?.over === true)) return yield* kv.remove(key);
+
+      const ended = found.every(
+        (now) =>
+          now !== null &&
+          (now.over === true ||
+            (now.running !== true && (now.state !== "none" || waited > NO_CHECKS_ASK_MS))),
+      );
+
+      if (waited <= WATCH_MS && !(ended && item.ready === true)) {
+        if (ended !== (item.ready === true)) yield* kv.put(Watch, key, { ...item, ready: ended });
+
+        return;
+      }
+
+      // Its own thread repairs a failure first, and that is a new commit.
+      for (const [index, { change }] of asking.entries())
+        if (found[index]?.state === "failure" && (yield* deps.autoFixes(change)))
+          return yield* kv.remove(key);
+
+      for (const { change, commit } of asking)
+        yield* kv.put(Schema.String, askedKey(change), commit);
+
+      yield* deps.enqueue(
+        "checks",
+        `${key}:${item.since}`,
+        [
+          ended
+            ? `The checks and reviews of ${item.change} ended.`
+            : `The checks and reviews of ${item.change} have not ended after three hours.`,
+          ...found.flatMap((now) => (now === null ? [] : [now.text])),
+          "You wanted to merge this, and the owner has no question about it yet. If the merge is still right, call change_merge again now, with the same changes.",
+        ].join("\n\n"),
+        null,
+      );
+      yield* kv.remove(key);
+    });
+
   /** Look at each change this thread waits for; the ones that ended wake it. */
   const lookAtCi = Effect.gen(function* () {
     for (const [key, item] of yield* kv.list(Watch, "ci:")) {
       if (item.quiet === true) {
         yield* kv.remove(key);
+        continue;
+      }
+
+      if (item.asking !== undefined) {
+        yield* lookToAsk(key, item, item.asking);
         continue;
       }
 
@@ -451,6 +558,7 @@ export const make = (deps: Deps) => {
     reminding,
     ring,
     watch,
+    askLater,
     watching,
     waitsFor,
     merged,

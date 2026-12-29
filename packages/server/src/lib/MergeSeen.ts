@@ -133,6 +133,34 @@ export const differences = (
   ];
 };
 
+/**
+ * These files without the lines that other changes brought. A change that is built on another one
+ * shows the lines of that one too, until that one merged.
+ */
+export const leaving = (
+  files: ReadonlyArray<SeenFile>,
+  others: ReadonlyArray<SeenFile>,
+): ReadonlyArray<SeenFile> => {
+  const theirs = new Map<string, Array<string>>();
+
+  for (const { lines, path } of others)
+    if (lines !== null) theirs.set(path, [...(theirs.get(path) ?? []), lines]);
+
+  return files.map((file) => {
+    const gone = theirs.get(file.path);
+
+    if (gone === undefined || file.lines === null) return file;
+
+    const lines = without(file.lines, gone.join("\n"));
+
+    return { path: file.path, hash: `left:${lines}`, lines };
+  });
+};
+
+/** Nothing is different in it, after `leaving`. */
+export const isSame = ({ lines }: Difference) =>
+  lines !== null && lines.now === "" && lines.before === "";
+
 const SYSTEM = `The owner of a repository said yes to the merge of one change. After that the change got new commits, most often because newer work of others went in first and the change had to be fitted to it. You decide if the owner must look at it again before it merges. The owner does not want a question about minor things or about a repair of conflicts, and wants one when the change now does something else than what they approved.
 
 The input is JSON:

@@ -58,6 +58,12 @@ export const uploadedOf = (header: string | null): Uploaded | null =>
 /** On the answer to a preview's request: why it may not do that. */
 export const REFUSED = "x-farstep-refused";
 
+/** On the answer to a preview's request: the permission that the token lacks for it. */
+export const MISSING = "x-farstep-missing";
+
+/** Which Workers of production to read. */
+export const ReadProduction = Schema.Struct({ workers: Schema.Array(Schema.String) });
+
 export const RemovePreview = Schema.Struct({ prefix: Schema.String });
 
 export const Connect = Schema.Struct({

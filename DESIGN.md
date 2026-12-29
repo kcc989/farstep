@@ -220,7 +220,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 - **Project colors** (gray, violet, blue, teal, green, orange, pink): each project has one. It colors the project's icon, and at 15% over the sheet it fills the owner's messages in that project.
 - **Comment yellow** (card #FFF7DB, dark #332C14; line #E8CB72, dark #80681F; ink #7A5600, dark #EBC55C; mark #FFE38F, dark #5C4B17): a comment on a document, a diff or a page, as a marker pen on paper. The mark goes over the words that the comment is about. Its ink also colors the icon of a thread that waits on the person. A resolved comment is gray again. In the chat, comments that were sent have no yellow: they stand on a card as a page has, and the owner's words in it have the color of their messages.
 - **Alert red** (#C93A27, dark #F0705E): a failure, a lost sign-in or a removal. It colors a small icon or a word, not a whole box.
-- **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff.
+- **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff. In a diff, the count of added lines is #27774A (dark #5DB681), and the removed one is #9E2F20 (dark #F0907F).
 
 ### Neutral
 
@@ -230,6 +230,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 - **Sheet** (#FFFFFF, dark #181918): the chat and the pages. **Side** (#F3F5F3, dark #232524) is the sidebar, which in dark is lighter than the chat.
 - **Raised** (#FFFFFF, dark #222423): cards, menus and the message box. **Sunken** (#F7FAF8, dark #121312): fields, code and notices.
 - **Hairline** (#E6E8E7, dark #292B2A): borders and dividers. **Bar line** (#DADDDB, dark #363837): the line under a bar at the top and beside the side panel, a little clearer. **Track** (#E1E4E2, dark #323432): what is off.
+- **On the sidebar**, which is not white, the grays are a step stronger: hover (#EBEDEC, dark #2D2F2D), the chosen row (#E0E3E1, dark #393B3A), second ink (#4F4F4A, dark #C4C2BB), third ink (#6E6E69, dark #A09D96) and track (#D6D9D7, dark #323432). A letter in place of a picture stands on #DEE0DE (dark #444644).
 
 ### Named Rules
 
@@ -369,6 +370,20 @@ empty field, "none yet" or a question that has an answer already is wrong, also 
 - Nothing that a key opens moves, and closing is always at once.
 - Another place (a page, a thread, a tab, the way back) shows at once: nothing slides or fades in (`beside::arrive` in the Mac app).
 - With reduced motion nothing moves or loops. Signs of work pulse in place.
+
+## What the check finds
+
+`bun run stack:check` fails on the faults that the owner corrected before, and CI runs it. The rules are in `scripts/design-rules.ts`:
+
+- **Parts:** a menu, select, popover or dialog of the browser or the system (`stack-check.ts`).
+- **Motion:** in the web app, a slide, a fade in, a new size or a loop on something that is not in the list `moves`, and motion over 300ms. In the Mac app, each call of Rune that adds motion, and an app that does not call `beside::arrive`.
+- **Color:** a color that is not a token, a token that this file does not name, and a colored line on one side.
+- **Text and shape:** a serif, a weight over 600, a size or a corner that is no token, and a sparkle or a wrench icon.
+- **Words:** an artifact that is called a page, and a count of "repairs" or "rounds".
+
+When it fails, change the design, not the rule. An exception goes in the list in that file with its reason, and only when the owner asked for it or when it is a drawing. The check does not see what depends on the running app: two back arrows, a field that is empty before its data is there, or text that leaves its box. Look at a picture for those.
+
+When the owner corrects a part of the design for the second time, add a rule there if the source can show the fault.
 
 ## Do's and Don'ts
 

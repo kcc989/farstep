@@ -243,7 +243,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute, changesHash, changesIn, type ChangesPlace, runIn } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
-import { projectLink } from "../ui/AskCard.ts";
+import { projectLink, threadsOf } from "../ui/AskCard.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
   type ApprovalDone,
@@ -2978,7 +2978,11 @@ const mergedLine = (
 ) => {
   const record = recordOf(records, summary, change);
 
-  if (record === undefined) return null;
+  // An older merge, or one on the Git host, has no record in the project.
+  if (record === undefined)
+    return change.mergedBy === undefined
+      ? null
+      : h.div.class("change-base").children(change.mergedBy);
 
   const when = ago(record.at, now);
 
@@ -3965,10 +3969,9 @@ const approvalCard = (
       input: entry.input,
       reason: entry.reason ?? null,
       card: entry.card ?? null,
-      threadHref:
-        entry.card?.thread === undefined
-          ? null
-          : AppRoute.Thread.href({ params: { projectId, threadId: entry.card.thread.id } }),
+      threadHrefs: threadsOf(entry.card ?? {}).map(({ id }) =>
+        AppRoute.Thread.href({ params: { projectId, threadId: id } }),
+      ),
       projectHref: entry.card?.project === undefined ? null : projectHref(entry.card.project),
       done: done === null ? null : endOf(done),
       over: done?.over ?? null,

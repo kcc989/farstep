@@ -265,7 +265,7 @@ describe("a merge that the person allowed", () => {
   const ask = async (chat: ReturnType<typeof setup>, repository: string, threadId = change) => {
     const merge = { threadId, repository, head: "abc", patch: null };
 
-    await run(chat.approvals.approve(MERGE, repository, true, undefined, merge));
+    await run(chat.approvals.approve(MERGE, repository, true, undefined, [merge]));
 
     return chat.asked.at(-1)?.approvalId ?? "";
   };
@@ -278,9 +278,13 @@ describe("a merge that the person allowed", () => {
     await ask(chat, "acme/other", ThreadId.make("thr_b"));
 
     // The first answer counts, and it can come again when it was cut off.
-    expect(await run(chat.approvals.take(card, "once"))).toMatchObject({ merge: { head: "abc" } });
+    expect(await run(chat.approvals.take(card, "once"))).toMatchObject({
+      merges: [{ head: "abc" }],
+    });
     expect(await run(chat.approvals.take(card, "deny"))).toBe("taken");
-    expect(await run(chat.approvals.take(card, "once"))).toMatchObject({ merge: { head: "abc" } });
+    expect(await run(chat.approvals.take(card, "once"))).toMatchObject({
+      merges: [{ head: "abc" }],
+    });
 
     await run(chat.approvals.merging(change, "acme/app", true));
 
@@ -294,6 +298,46 @@ describe("a merge that the person allowed", () => {
 
     expect(chat.turns).toHaveLength(1);
     expect(await run(chat.approvals.take(card, "once"))).toBe("gone");
+  });
+});
+
+const mergeOf = (threadId: ThreadId) => ({
+  threadId,
+  repository: "acme/app",
+  head: "h",
+  patch: null,
+});
+
+describe("one card for several merges", () => {
+  const MERGE = "mcp__project__change_merge";
+  const [a, b] = [ThreadId.make("thr_a"), ThreadId.make("thr_b")];
+
+  it("still asks when a person merged only one of them, and is answered when both have a yes", async () => {
+    const { approvals, done } = setup({});
+
+    await run(approvals.approve(MERGE, "both", true, undefined, [mergeOf(a), mergeOf(b)]));
+    await run(approvals.merging(a, "acme/app", true));
+
+    expect(await run(approvals.open)).toHaveLength(1);
+
+    await run(approvals.merging(b, "acme/app", true, [mergeOf(a), mergeOf(b)]));
+
+    expect(await run(approvals.open)).toEqual([]);
+    expect(done).toMatchObject([{ decision: "once" }]);
+  });
+
+  it("gives no permission when the yes does not count, and says so", async () => {
+    const { approvals, asked, done, turns } = setup({});
+
+    await run(approvals.approve(MERGE, "both", true, undefined, [mergeOf(a), mergeOf(b)]));
+    await run(
+      approvals.answer(asked[0]?.approvalId ?? "", "once", "", "“Search” has a new commit."),
+    );
+
+    expect(done).toHaveLength(1);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toContain("does not count: “Search” has a new commit.");
+    expect((await run(approvals.approve(MERGE, "both", false))).ok).toBe(false);
   });
 });
 
