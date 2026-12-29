@@ -128,14 +128,14 @@ fn head(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
         .items_center()
         .gap(12.0)
         .child(state)
-        .child(label(from, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).min_w(0.0).wrap_anywhere())
+        .child(label(from, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).min_w(0.0).max_w_full().wrap_anywhere())
         .children(alone.then(|| label(&change.repository, small, p.ink3.c())))
         .children(reviews::stats(p, change));
     let top = row()
         .w_full()
         .gap(16.0)
         .items_start()
-        .child(el().grow(1.0).flex_basis(0.0).min_w(0.0).child(name))
+        .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).child(name.max_w_full()))
         .children(change.url.as_ref().map(|url| host_button(s, p, url)));
     col().w_full().gap(10.0).child(top).child(facts)
 }
