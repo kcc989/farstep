@@ -2831,8 +2831,9 @@ This project is shared, so it has no general memory: use only the project scope,
           ),
         );
 
-      const relatedMemory = (goal: string) =>
+      const relatedMemory = (goal: string, timeZone: string | null) =>
         Effect.gen(function* () {
+          const now = new Date();
           const own = yield* MemoryRepo.open(memoryRepos, (yield* info).id, memory);
 
           const general = inTeam()
@@ -2845,10 +2846,15 @@ This project is shared, so it has no general memory: use only the project scope,
 
           return Memory.relatedTo(
             [
-              { scope: "project", files: yield* own.files },
+              { scope: "project", files: Memory.blankEnded(yield* own.files, now, timeZone) },
               ...(general === null
                 ? []
-                : [{ scope: "general" as const, files: yield* general.files }]),
+                : [
+                    {
+                      scope: "general" as const,
+                      files: Memory.blankEnded(yield* general.files, now, timeZone),
+                    },
+                  ]),
             ],
             goal,
           );
@@ -5419,7 +5425,11 @@ This project is shared, so it has no general memory: use only the project scope,
             ),
 
         keepDecisions,
-        relatedMemory,
+        relatedMemory: (goal: string, threadId?: string) =>
+          (threadId === undefined ? Effect.succeed(undefined) : authorOf(threadId)).pipe(
+            Effect.flatMap(personOf),
+            Effect.flatMap((person) => relatedMemory(goal, person?.timeZone ?? null)),
+          ),
 
         remember,
 
@@ -5908,14 +5918,17 @@ This project is shared, so it has no general memory: use only the project scope,
             return target === null ? null : { ...target, tools: found.tools };
           }),
 
-        mcpRejected: (name: string) =>
+        mcpRejected: (
+          name: string,
+          sent: { readonly url: string; readonly token: string | null },
+        ) =>
           Effect.gen(function* () {
             const found = yield* reachByName(name);
 
             if (found !== null)
               yield* tellTrouble(
                 found.space,
-                yield* owners.getByName(found.space).mcpRejected(found.connection.id),
+                yield* owners.getByName(found.space).mcpRejected(found.connection.id, sent),
               );
           }),
 

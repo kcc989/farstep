@@ -94,7 +94,7 @@ who pass Access.
   their threads. A request goes to the person with the Linear user's email address,
   else to the first space.
   An address that a person wrote themselves counts only after a sign-in with it.
-- Removing a person deletes their sign-ins and devices. It also turns off the automations of
-  their own projects and stops the threads there, and what still runs reaches nothing
+- Removing a person deletes their sign-ins and devices. Before that, it turns off the automations of
+  their own projects and stops the threads there (when this fails, the person is still in the list, to try again), and what still runs reaches nothing
   (`close` in `Project.ts`). Shared projects go on. Their space's data
   stays in storage; inviting the same address again makes a new, empty space.

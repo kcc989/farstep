@@ -145,7 +145,7 @@ export const UpcallBody = Schema.TaggedUnion({
   /** Save the decisions of these turns to project memory. The answer is `KEPT` when they are there. */
   Keep: { threadId: Schema.String, turns: Schema.String },
   /** The notes in memory that a thread's goal is about. The answer is their text, or empty. */
-  Related: { goal: Schema.String },
+  Related: { goal: Schema.String, threadId: Schema.optionalKey(Schema.String) },
   /** A model call or CLI turn reported tokens and cost. */
   Usage: {
     threadId: Schema.String,

@@ -3812,7 +3812,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const { summary } = yield* meta;
 
           return (
-            (yield* upcallAsk(summary.projectId, UpcallBody.cases.Related.make({ goal }))) ?? ""
+            (yield* upcallAsk(
+              summary.projectId,
+              UpcallBody.cases.Related.make({ goal, threadId: summary.id }),
+            )) ?? ""
           );
         });
 

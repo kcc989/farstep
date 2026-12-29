@@ -2286,6 +2286,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             worker: summary.kind === "worker",
           },
           author: MemoryRepo.threadAuthor(summary.title, threadId),
+          timeZone: projects.getByName(props.projectId).timeZoneOf(threadId),
           open: (scope) =>
             Effect.gen(function* () {
               const cached = repos.get(scope);
@@ -3169,7 +3170,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // The token failed: pause the connection, and keep the server's OAuth
         // challenge from the client so it never starts a sign-in of its own.
-        yield* projects.getByName(props.projectId).mcpRejected(decodeURIComponent(name));
+        yield* projects.getByName(props.projectId).mcpRejected(decodeURIComponent(name), {
+          url: target.url,
+          token: target.token,
+        });
 
         return HttpServerResponse.text(`${decodeURIComponent(name)} needs sign-in\n`, {
           status: 401,
@@ -3729,7 +3733,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
 
         if (UpcallBody.guards.Related(body))
-          return HttpServerResponse.text(yield* project.relatedMemory(body.goal));
+          return HttpServerResponse.text(yield* project.relatedMemory(body.goal, body.threadId));
 
         yield* UpcallBody.match(body, {
           Keep: () => Effect.void,
@@ -8380,21 +8384,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.memberId === who.userId)
                 return yield* new Invalid({ message: "You can't remove yourself." });
 
+              const refused = yield* people().removalProblem(payload.memberId);
+
+              if (refused !== null) return yield* new Invalid({ message: refused });
+
               const left = yield* people().spaceOf(payload.memberId);
+
+              // Their automations, hooks and agents would go on with what the deployment shares.
+              const closeAll =
+                left === null
+                  ? Effect.void
+                  : Effect.flatMap(owners.getByName(left).projects(), (all) =>
+                      Effect.forEach(all, ({ id }) => projects.getByName(id).close(), {
+                        concurrency: 8,
+                        discard: true,
+                      }),
+                    );
+
+              // Before the person goes: when this fails, they are still in the list to try again.
+              yield* closeAll;
+
+              if (left !== null) yield* owners.getByName(left).forgetPush(null);
+
               const problem = yield* people().remove(payload.memberId);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
-              if (left === null) return;
-
-              yield* owners.getByName(left).forgetPush(null);
-
-              // Their automations, hooks and agents would go on with what the deployment shares.
-              yield* Effect.forEach(
-                yield* owners.getByName(left).projects(),
-                ({ id }) => projects.getByName(id).close(),
-                { concurrency: 8, discard: true },
-              );
+              // They could still start a project until now.
+              yield* closeAll;
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),

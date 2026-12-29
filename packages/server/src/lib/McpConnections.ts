@@ -1,5 +1,6 @@
 import { McpConnectionId } from "@farstep/contract/Ids";
 import { McpConnection } from "@farstep/contract/Project";
+import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
@@ -26,6 +27,8 @@ const OAuthSecret = Schema.Struct({
   tokens: McpAuth.OAuthTokens,
   /** The client signs in as itself: a new token needs no owner and no refresh token. */
   app: Schema.optionalKey(Schema.Boolean),
+  /** The address that the tokens are for. Missing in a sign-in from before this field. */
+  url: Schema.optionalKey(Schema.String),
 });
 
 /** Scopes that a server said were missing, for the next sign-in. */
@@ -49,6 +52,9 @@ export class McpConnectionError extends Schema.TaggedError<McpConnectionError>()
 
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
+
+const isFresh = ({ expires }: McpAuth.OAuthTokens) =>
+  expires === null || expires - Date.now() > REFRESH_MARGIN;
 
 const authOf = (connection: McpConnection) => connection.auth ?? "token";
 
@@ -163,11 +169,10 @@ export const make = (host: Host) =>
             );
       });
 
-    const saveOwn = (id: string, own: McpAuth.OwnClient) =>
+    const sealOwn = (own: McpAuth.OwnClient) =>
       Schema.encodeEffect(Schema.fromJsonString(McpAuth.OwnClient))(own).pipe(
         Effect.orDie,
         Effect.flatMap(seal),
-        Effect.flatMap((sealed) => kv.put(SealedToken, `mcpclient:${id}`, { sealed })),
       );
 
     const wantedScopes = (id: string) =>
@@ -178,13 +183,6 @@ export const make = (host: Host) =>
             onSome: (value) => value.scopes,
           }),
         ),
-      );
-
-    const saveOAuth = (id: string, secret: OAuthSecret) =>
-      Schema.encodeEffect(Schema.fromJsonString(OAuthSecret))(secret).pipe(
-        Effect.orDie,
-        Effect.flatMap(seal),
-        Effect.flatMap((sealed) => kv.put(SealedToken, `mcpoauth:${id}`, { sealed })),
       );
 
     const list = kv
@@ -199,6 +197,51 @@ export const make = (host: Host) =>
         save(all.map((item) => (item.id === id ? { ...item, ...patch } : item))),
       );
 
+    /**
+     * Whether the connection is still there with the same address. A sign-in, a refresh and a check
+     * wait for other servers, and the person can replace or remove the connection in that time: what
+     * belongs to one address must never go to another.
+     */
+    const isSame = (connection: McpConnection) =>
+      Effect.map(list, (all) =>
+        all.some((item) => item.id === connection.id && item.url === connection.url),
+      );
+
+    const updateSame = (connection: McpConnection, patch: Partial<McpConnection>) =>
+      Effect.flatMap(isSame(connection), (same) => (same ? update(connection.id, patch) : list));
+
+    /** `replaces`: the sealed secret that must still be there. False: nothing was saved. */
+    const saveOAuth = (
+      connection: McpConnection,
+      secret: OAuthSecret,
+      own: McpAuth.OwnClient | null,
+      replaces?: string,
+    ) =>
+      Effect.gen(function* () {
+        const key = `mcpoauth:${connection.id}`;
+
+        const sealed = yield* Schema.encodeEffect(Schema.fromJsonString(OAuthSecret))({
+          ...secret,
+          url: connection.url,
+        }).pipe(Effect.orDie, Effect.flatMap(seal));
+
+        const sealedOwn = own === null ? null : yield* sealOwn(own);
+
+        // From here on nothing comes between.
+        if (!(yield* isSame(connection))) return false;
+
+        const stored = Option.getOrNull(yield* kv.get(SealedToken, key));
+
+        if (replaces !== undefined && stored?.sealed !== replaces) return false;
+
+        yield* kv.put(SealedToken, key, { sealed });
+
+        if (sealedOwn !== null)
+          yield* kv.put(SealedToken, `mcpclient:${connection.id}`, { sealed: sealedOwn });
+
+        return true;
+      });
+
     const byId = (id: string) =>
       list.pipe(
         Effect.flatMap((all) => {
@@ -211,9 +254,11 @@ export const make = (host: Host) =>
       );
 
     /** The token to send now, refreshed when it is close to expiry. null: send none. */
-    const accessToken = (connection: McpConnection) =>
+    const accessToken = (
+      connection: McpConnection,
+    ): Effect.Effect<string | null, never, RuntimeContext> =>
       Effect.gen(function* () {
-        if (authOf(connection) === "none") return null;
+        if (authOf(connection) === "none" || !(yield* isSame(connection))) return null;
 
         if (authOf(connection) === "token") {
           const stored = yield* kv.get(SealedToken, `mcptoken:${connection.id}`);
@@ -225,14 +270,19 @@ export const make = (host: Host) =>
 
         return yield* lock.withPermits(1)(
           Effect.gen(function* () {
+            const stored = yield* kv.get(SealedToken, `mcpoauth:${connection.id}`);
             const secret = yield* loadOAuth(connection.id);
 
-            if (secret === null) return null;
+            if (Option.isNone(stored) || secret === null) return null;
+
+            // The wait for the lock can be long: this can be the sign-in of another address.
+            if ((secret.url ?? connection.url) !== connection.url) return null;
+
+            if (!(yield* isSame(connection))) return null;
 
             const { tokens } = secret;
 
-            if (tokens.expires === null || tokens.expires - Date.now() > REFRESH_MARGIN)
-              return tokens.access;
+            if (isFresh(tokens)) return tokens.access;
 
             const renew =
               secret.app === true
@@ -247,17 +297,48 @@ export const make = (host: Host) =>
 
             if (Option.isNone(next)) return null;
 
-            yield* saveOAuth(connection.id, { ...secret, tokens: next.value });
+            const isKept = yield* saveOAuth(
+              connection,
+              { ...secret, tokens: next.value },
+              null,
+              stored.value.sealed,
+            );
 
-            return next.value.access;
+            if (isKept) return next.value.access;
+
+            // The person signed in again meanwhile: that sign-in counts, when it is for this address.
+            const newer = yield* loadOAuth(connection.id);
+
+            return newer !== null && newer.url === connection.url && (yield* isSame(connection))
+              ? newer.tokens.access
+              : null;
           }),
         );
       });
 
-    /** The server rejected the token: pause the connection. What to tell, or null when it was paused already. */
-    const markExpired = (connection: McpConnection, reason: string) =>
+    /** The token that a request would get now with no refresh. Null: none. */
+    const storedToken = (connection: McpConnection) =>
       Effect.gen(function* () {
-        if (connection.status === "expired") return null;
+        if (authOf(connection) === "oauth")
+          return yield* Effect.map(loadOAuth(connection.id), (secret) =>
+            secret !== null && isFresh(secret.tokens) ? secret.tokens.access : null,
+          );
+
+        const stored = yield* kv.get(SealedToken, `mcptoken:${connection.id}`);
+
+        return Option.isNone(stored) ? null : yield* unseal(stored.value.sealed);
+      });
+
+    /**
+     * The server rejected `token`: pause the connection. What to tell, or null when it was paused
+     * already, or when the person signed in again after that request.
+     */
+    const markExpired = (asked: McpConnection, token: string | null, reason: string) =>
+      Effect.gen(function* () {
+        const isOld = (yield* storedToken(asked)) !== token;
+        const connection = (yield* list).find((item) => item.id === asked.id);
+
+        if (isOld || connection?.url !== asked.url || connection.status === "expired") return null;
 
         yield* update(connection.id, { status: "expired", error: reason, checkedAt: Date.now() });
 
@@ -278,8 +359,11 @@ export const make = (host: Host) =>
           yield* wantedScopes(connection.id),
         );
 
-        yield* saveOwn(connection.id, { ...own, issuer: client.issuer ?? null });
-        yield* saveOAuth(connection.id, { client, tokens, app: true });
+        yield* saveOAuth(
+          connection,
+          { client, tokens, app: true },
+          { ...own, issuer: client.issuer ?? null },
+        );
       });
 
     /** Probe the server, then list its tools. Leaves status, tools and error up to date. */
@@ -293,7 +377,10 @@ export const make = (host: Host) =>
           const signedIn = yield* appSignIn(connection, own).pipe(Effect.result);
 
           if (Result.isFailure(signedIn))
-            return yield* update(id, { error: signedIn.failure.message, checkedAt: Date.now() });
+            return yield* updateSame(connection, {
+              error: signedIn.failure.message,
+              checkedAt: Date.now(),
+            });
         }
 
         const token = yield* accessToken(connection);
@@ -304,13 +391,13 @@ export const make = (host: Host) =>
         );
 
         if (Result.isFailure(probed)) {
-          return yield* update(id, { error: probed.failure, checkedAt: Date.now() });
+          return yield* updateSame(connection, { error: probed.failure, checkedAt: Date.now() });
         }
 
         if (probed.success.status === 401 || probed.success.status === 403) {
           // No token yet on a server that wants one: it needs a sign-in, not a warning.
           if (token === null) {
-            return yield* update(id, {
+            return yield* updateSame(connection, {
               status: "pending",
               auth: authOf(connection) === "none" ? "oauth" : authOf(connection),
               error: null,
@@ -318,7 +405,7 @@ export const make = (host: Host) =>
             });
           }
 
-          yield* markExpired(connection, `rejected the token (${probed.success.status})`);
+          yield* markExpired(connection, token, `rejected the token (${probed.success.status})`);
 
           return yield* list;
         }
@@ -329,8 +416,13 @@ export const make = (host: Host) =>
         );
 
         if (Result.isFailure(about)) {
-          return yield* update(id, { error: about.failure.slice(0, 300), checkedAt: Date.now() });
+          return yield* updateSame(connection, {
+            error: about.failure.slice(0, 300),
+            checkedAt: Date.now(),
+          });
         }
+
+        if (!(yield* isSame(connection))) return yield* list;
 
         yield* kv.put(About, `mcpabout:${id}`, {
           instructions: about.success.instructions?.slice(0, INSTRUCTIONS_LIMIT) ?? null,
@@ -380,6 +472,10 @@ export const make = (host: Host) =>
           const previous = (yield* list).find((item) => item.name === name);
           const id = previous?.id ?? McpConnectionId.make(newId("mcp"));
 
+          // First, because a seal takes a moment: the address and its secrets change in one step.
+          const sealedOwn = own === null ? null : yield* sealOwn(own);
+          const sealedToken = token === "" ? null : yield* seal(token);
+
           const connection: McpConnection = {
             id,
             name,
@@ -393,10 +489,11 @@ export const make = (host: Host) =>
 
           yield* forget(id);
 
-          if (own !== null) yield* saveOwn(id, own);
+          if (sealedOwn !== null)
+            yield* kv.put(SealedToken, `mcpclient:${id}`, { sealed: sealedOwn });
 
-          if (token === "") yield* kv.remove(`mcptoken:${id}`);
-          else yield* kv.put(SealedToken, `mcptoken:${id}`, { sealed: yield* seal(token) });
+          if (sealedToken === null) yield* kv.remove(`mcptoken:${id}`);
+          else yield* kv.put(SealedToken, `mcptoken:${id}`, { sealed: sealedToken });
 
           yield* save([...(yield* list).filter((item) => item.id !== id), connection]);
 
@@ -439,6 +536,7 @@ export const make = (host: Host) =>
             verifier: begun.verifier,
             redirectUri,
             issRequired: begun.issRequired,
+            url: connection.url,
             at: Date.now(),
           });
 
@@ -473,18 +571,30 @@ export const make = (host: Host) =>
             });
           }
 
+          const id = pending.value.connectionId;
+
+          const replaced = new McpConnectionError({
+            message: "The connection changed after this sign-in began. Sign in again.",
+          });
+
+          const connection = (yield* list).find((item) => item.id === id);
+
+          if (connection === undefined || (pending.value.url ?? connection.url) !== connection.url)
+            return yield* replaced;
+
           const tokens = yield* McpAuth.exchange(pending.value, answer.code).pipe(
             Effect.mapError((cause) => new McpConnectionError({ message: cause.message })),
           );
 
-          const id = pending.value.connectionId;
-
-          yield* saveOAuth(id, { client: pending.value.client, tokens });
-
           const own = yield* loadOwn(id);
 
-          if (own !== null)
-            yield* saveOwn(id, { ...own, issuer: pending.value.client.issuer ?? null });
+          const isKept = yield* saveOAuth(
+            connection,
+            { client: pending.value.client, tokens },
+            own === null ? null : { ...own, issuer: pending.value.client.issuer ?? null },
+          );
+
+          if (!isKept) return yield* replaced;
 
           yield* kv.remove(`mcpscope:${id}`);
           yield* kv.remove(`mcptoken:${id}`);
@@ -500,7 +610,9 @@ export const make = (host: Host) =>
 
           if (connection === undefined || connection.status !== "active") return null;
 
-          return { url: connection.url, token: yield* accessToken(connection) };
+          const token = yield* accessToken(connection);
+
+          return (yield* isSame(connection)) ? { url: connection.url, token } : null;
         }),
 
       /** What these servers say about how to use them, for the prompt. */
@@ -549,14 +661,17 @@ export const make = (host: Host) =>
           return trouble;
         }),
 
-      /** The server answered 401 to a signed request. */
-      rejected: (id: string) =>
+      /** The server at `url` answered 401 to a request with this token. */
+      rejected: (
+        id: string,
+        { url, token }: { readonly url: string; readonly token: string | null },
+      ) =>
         Effect.gen(function* () {
           const connection = (yield* list).find((item) => item.id === id);
 
-          return connection === undefined
-            ? null
-            : yield* markExpired(connection, "rejected the token (401)");
+          return connection?.url === url
+            ? yield* markExpired(connection, token, "rejected the token (401)")
+            : null;
         }),
     };
   });

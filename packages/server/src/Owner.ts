@@ -246,7 +246,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         mcpAbout: (connectionIds: ReadonlyArray<string>) => mcp.about(connectionIds),
 
-        mcpRejected: (id: string) => mcp.rejected(id),
+        mcpRejected: (id: string, sent: Parameters<typeof mcp.rejected>[1]) =>
+          mcp.rejected(id, sent),
 
         mcpWantsMore: (id: string, scopes: ReadonlyArray<string>) => mcp.wantsMore(id, scopes),
 
