@@ -53,8 +53,8 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
 ## Rules
 
 1. A network secret never enters the container. `Egress` adds it after the request leaves
-   the container, only for hosts in the environment's list, and checks protocol and host
-   before it adds anything. Redirects return to the container without the secret.
+   the container, only for the hosts and paths of that secret (`goesTo` in `contract/src/Secrets.ts`), and
+   checks protocol and host before it adds anything. A path with a coded slash counts as no match. Redirects return to the container without the secret.
 2. Exception, Mode B only: the container that runs `claude` or `agy` gets that CLI's
    subscription credential, in the CLI process environment (Claude) or the CLI's own
    credential cache file (Antigravity). No other code in Farstep sends that credential
@@ -147,7 +147,9 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
     runs the code of a change, so its container reaches only the few servers in `REVIEWER_SERVERS`.
 23. A guard refuses a request that it cannot read as the host will read it: an address with codes
     in place of letters, a packed body, or settings with a key given twice.
-24. A stored secret goes only to the host that it was written for. Another host needs the value again.
+24. A stored secret goes only to the hosts that it was written for. A new host needs the value again.
+    A key that a person pastes in the chat goes to the environment with `GiveSecret`. It is in no message,
+    log or answer, and `bun scripts/local-server.ts check` looks for it in all of them.
 25. An agent outside Farstep has tokens of its own kind, which open only `/mcp`. It reaches the projects that
     a person picked, never as an admin, and none of its words count as the owner's yes
     ([outside-agents.md](outside-agents.md)).

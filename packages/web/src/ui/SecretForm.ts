@@ -24,6 +24,8 @@ const HeaderDraft = Schema.Struct({
   header: Schema.String,
   prefix: Schema.String,
   value: Schema.String,
+  /** The row came with a secret that is there, so its key can have a value already. */
+  stored: Schema.Boolean,
 });
 
 type HeaderDraft = typeof HeaderDraft.Type;
@@ -59,7 +61,7 @@ export const newSecret: SecretDraft = {
   websites: "",
   paths: "",
   user: "",
-  headers: [{ id: "", ...BEARER, value: "" }],
+  headers: [{ id: "", ...BEARER, value: "", stored: false }],
   example: false,
 };
 
@@ -85,6 +87,7 @@ export const secretDraft = (secret: NetworkSecret): SecretDraft => {
       header,
       prefix: prefixOf(template),
       value: "",
+      stored: true,
     })),
   };
 };
@@ -140,11 +143,13 @@ export const secretOf = (
     const value = row?.value.trim() ?? "";
     // The first row was taken away: the stored value of the first key is not for this header.
     const moved = index === 0 && row?.id !== "";
+    const isStored = row?.stored === true;
 
-    if (value === "" && !needed.includes(key) && !moved) continue;
+    // A new row can have the key of one that was taken away, and must not get its value.
+    if (value === "" && isStored && !needed.includes(key) && !moved) continue;
 
     const wrong =
-      value === "" && before !== null
+      value === "" && isStored && before !== null
         ? `Paste the value of ${header} again, because this secret goes to another place now.`
         : valueProblem(value);
 
@@ -189,7 +194,7 @@ const STORED = "••••••••";
 
 /** What a value field says while it is empty. */
 const valueHint = (row: HeaderDraft | undefined, stored: boolean) =>
-  stored && row !== undefined ? STORED : "Paste the key";
+  stored && row?.stored === true ? STORED : "Paste the key";
 
 const withRow = (draft: SecretDraft, index: number, part: Partial<HeaderDraft>): SecretDraft => ({
   ...draft,
@@ -207,7 +212,10 @@ const withKind = (draft: SecretDraft, kind: Kind): SecretDraft => {
   return {
     ...draft,
     kind,
-    headers: [{ id: first?.id ?? "", ...start, value }, ...(kind === "basic" ? [] : more)],
+    headers: [
+      { id: first?.id ?? "", ...start, value, stored: first?.stored ?? false },
+      ...(kind === "basic" ? [] : more),
+    ],
   };
 };
 
@@ -264,7 +272,7 @@ const headerRows = <M>(
           ...draft,
           headers: [
             ...draft.headers,
-            { id: nextId(draft.headers), header: "", prefix: "", value: "" },
+            { id: nextId(draft.headers), header: "", prefix: "", value: "", stored: false },
           ],
         }),
       )

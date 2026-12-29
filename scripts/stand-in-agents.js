@@ -6,7 +6,8 @@
 //
 // "HOLD <seconds>" waits for a command. "SAY <word>" gets the answer ANSWER-<word>, and the
 // output of the command gets GOT-RESULT. "ASK-KEY <name> <host>" makes it call secret_request, and
-// KEY-IS-THERE is its answer to the news that the key is there. The message of the check `smoke` gets the text it asks for.
+// KEY-IS-THERE is its answer to the news that the key is there. The message of the check `smoke`
+// gets the text it asks for.
 
 const PORT = 8787;
 
@@ -34,15 +35,45 @@ const heardIn = (messages, role) =>
 
 const lines = (events) => events.map((event) => `data: ${JSON.stringify(event)}\n\n`).join("");
 
+const SECRET = "secret_request";
+
+/** The call for "ASK-KEY", once for each message: first the search, when the tool is not loaded yet. */
+const askingFor = ({ messages, tools = [] }) => {
+  const from = messages.findLastIndex((message) => message.role === "user");
+
+  // The project chat reads its earlier turns ahead of the new message.
+  const said = JSON.stringify(messages[from] ?? "")
+    .split("</recent-turns>")
+    .at(-1);
+
+  const wanted = /ASK-KEY (\w+) ([\w.-]+)/.exec(said);
+
+  const called = messages
+    .slice(from + 1)
+    .flatMap((message) => message.tool_calls ?? [])
+    .map((call) => call.function.name);
+
+  if (wanted === null || called.some((name) => name.endsWith(SECRET))) return null;
+
+  const loaded = tools.map((tool) => tool.function?.name).find((name) => name?.endsWith(SECRET));
+
+  if (loaded !== undefined)
+    return {
+      name: loaded,
+      arguments: JSON.stringify({ name: wanted[1], host: wanted[2], reason: "For the check." }),
+    };
+
+  return called.includes("tool_search")
+    ? null
+    : { name: "tool_search", arguments: JSON.stringify({ query: SECRET }) };
+};
+
 const openrouter = (asked) => {
   const hasShell = asked.tools?.some((tool) => tool.function?.name === "bash");
   const heard = heardIn(asked.messages, "assistant");
   const exact = /Reply with this exact text and nothing else: ([\w-]+)/.exec(heard)?.[1];
   const does = hasShell ? answer(heard) : { text: exact ?? "Stand-in" };
-  const wanted = /ASK-KEY (\w+) ([\w.-]+)/.exec(heard);
-
-  const asks = asked.tools?.find((tool) => tool.function?.name.endsWith("secret_request"))?.function
-    .name;
+  const asks = askingFor(asked);
 
   if (/The owner added the secret/.test(heard)) does.text = "KEY-IS-THERE";
 
@@ -68,22 +99,15 @@ const openrouter = (asked) => {
       ],
     });
 
-  const isAsking = wanted !== null && asks !== undefined && does.text !== "KEY-IS-THERE";
-
   const call = {
     index: 0,
     id: `call_${crypto.randomUUID()}`,
     type: "function",
-    function: isAsking
-      ? {
-          name: asks,
-          arguments: JSON.stringify({ name: wanted[1], host: wanted[2], reason: "For the check." }),
-        }
-      : { name: "bash", arguments: JSON.stringify({ command: does.command }) },
+    function: asks ?? { name: "bash", arguments: JSON.stringify({ command: does.command }) },
   };
 
   const events =
-    does.command === undefined && !isAsking
+    does.command === undefined && asks === null
       ? [chunk({ role: "assistant", content: does.text }, null), chunk({}, "stop")]
       : [chunk({ role: "assistant", tool_calls: [call] }, null), chunk({}, "tool_calls")];
 

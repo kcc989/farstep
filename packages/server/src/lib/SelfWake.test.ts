@@ -1,4 +1,4 @@
-import type { Entry } from "@farstep/contract/Thread";
+import { Entry } from "@farstep/contract/Thread";
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -20,6 +20,7 @@ const setup = () => {
   const stored = new Map<string, string>();
   const heard: Array<string> = [];
   const shown: Array<Entry | null> = [];
+  const appended: Array<Entry> = [];
   let now = 0;
   let ci: SelfWake.CiNow | null = null;
   let open = false;
@@ -48,7 +49,7 @@ const setup = () => {
   const wake = SelfWake.make({
     kv,
     now: () => now,
-    append: () => Effect.void,
+    append: (entry) => Effect.sync(() => void appended.push(entry)),
     enqueue: (_source, _id, text, entry) =>
       Effect.sync(() => {
         heard.push(text);
@@ -81,7 +82,7 @@ const setup = () => {
     meanwhile = effect;
   };
 
-  return { at, during, heard, setOpen, shown, stored, wake };
+  return { appended, at, during, heard, setOpen, shown, stored, wake };
 };
 
 it("stops a thread that wakes itself again and again, until the owner writes", async () => {
@@ -214,4 +215,32 @@ it("does not wake a thread that a person stopped while the host was asked", asyn
   await run(wake.lookAtCi);
 
   expect(heard).toHaveLength(0);
+});
+
+it("drops a key that an older app sends as an answer, and still hears a choice", async () => {
+  const { appended, heard, shown, stored, wake } = setup();
+  const choice = "Go on without it";
+
+  const secret = {
+    name: "ACME_KEY",
+    host: "api.example.com",
+    header: "authorization",
+    template: "Bearer {secret}",
+  };
+
+  const reply = async (words: string) => {
+    await run(wake.ask("Add the key ACME_KEY", [{ label: choice, says: "" }], secret));
+
+    const entry = appended.at(-1);
+    const inputId = entry !== undefined && Entry.guards.McpInput(entry) ? entry.inputId : "";
+
+    await run(wake.answer(inputId, { answer: { action: "accept", content: { answer: words } } }));
+  };
+
+  await reply("sk-pasted-by-hand");
+  expect(heard).toHaveLength(1);
+  expect(JSON.stringify([heard, shown, appended, ...stored])).not.toContain("sk-pasted-by-hand");
+
+  await reply(choice);
+  expect(heard.at(-1)).toContain(choice);
 });

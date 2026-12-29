@@ -4196,6 +4196,11 @@ textarea:focus,
   display: none;
 }
 
+/* No column for the button that is not there: its gap would make the row shorter than the fields above. */
+.secret-header:has(.icon-button:disabled) {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
 .secret-add {
   align-self: flex-start;
 }
@@ -7894,6 +7899,10 @@ input.search-input:focus {
 
   .secret-header {
     grid-template-columns: 1fr 1fr auto;
+  }
+
+  .secret-header:has(.icon-button:disabled) {
+    grid-template-columns: 1fr 1fr;
   }
 
   .secret-header .field:nth-of-type(3) {

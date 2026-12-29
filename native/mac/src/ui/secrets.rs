@@ -46,7 +46,15 @@ fn id_of(row: &Header) -> &str {
 
 type Cell = fn(&mut Header) -> &mut TextEdit;
 
-fn cell(p: &Palette, at: &Place, index: usize, id: &str, title: &str, now: &TextEdit, hint: &str, part: Cell) -> El {
+fn cell(
+    p: &Palette,
+    at: &Place,
+    (index, id): (usize, &str),
+    title: &str,
+    now: &TextEdit,
+    hint: &str,
+    part: Cell,
+) -> El {
     let (form, submit) = (at.form.clone(), at.submit.clone());
     let name = title.split(' ').next().unwrap_or_default().to_lowercase();
     input(p, "", title, now, true, hint)
@@ -89,8 +97,8 @@ fn header_rows(p: &Palette, at: &Place, now: &SecretForm) -> El {
     let rows = now.headers.iter().enumerate().map(|(index, one)| {
         let id = id_of(one);
         let form = at.form.clone();
-        let name = cell(p, at, index, id, "Header name", &one.header, "X-API-Key", |row| &mut row.header);
-        let prefix = cell(p, at, index, id, "Prefix", &one.prefix, "", |row| &mut row.prefix);
+        let name = cell(p, at, (index, id), "Header name", &one.header, "X-API-Key", |row| &mut row.header);
+        let prefix = cell(p, at, (index, id), "Prefix", &one.prefix, "", |row| &mut row.prefix);
         let remove = (now.headers.len() > 1).then(|| {
             icon_button(p, &icons::CLOSE)
                 .key(format!("{}-remove-{id}", at.key))
@@ -104,7 +112,7 @@ fn header_rows(p: &Palette, at: &Place, now: &SecretForm) -> El {
             .items_end()
             .child(share(field(p, "Header name", name)))
             .child(share(field(p, "Prefix", prefix)))
-            .child(share(value(p, at, index, one, "Value", stored && !one.id.is_empty() || stored && index == 0)))
+            .child(share(value(p, at, index, one, "Value", stored && one.stored)))
             .children(remove)
     });
     let form = at.form.clone();

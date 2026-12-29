@@ -25,12 +25,20 @@ pub struct Header {
     pub header: TextEdit,
     pub prefix: TextEdit,
     pub value: TextEdit,
+    /// The row came with a secret that is there, so its key can have a value already.
+    pub stored: bool,
 }
 
 impl Header {
     fn new(id: &str, header: &str, prefix: &str) -> Self {
         let text = |text: &str| TextEdit::new(text.to_owned());
-        Self { id: id.to_owned(), header: text(header), prefix: text(prefix), value: TextEdit::default() }
+        Self {
+            id: id.to_owned(),
+            header: text(header),
+            prefix: text(prefix),
+            value: TextEdit::default(),
+            stored: false,
+        }
     }
 }
 
@@ -198,7 +206,7 @@ impl SecretForm {
         };
         let row = |one: &SecretHeader| {
             let id = one.key.get(secret.name.len() + 1..).unwrap_or_default();
-            Header::new(id, &one.header, &prefix_of(&one.template))
+            Header { stored: true, ..Header::new(id, &one.header, &prefix_of(&one.template)) }
         };
         Self {
             editing: Some(secret.name.clone()),
@@ -288,10 +296,11 @@ impl SecretForm {
             let value = row.value.text.trim();
             // The first row was taken away: the stored value of the first key is not for this header.
             let other = index == 0 && !row.id.is_empty();
-            if value.is_empty() && !moved && !other && stored.contains(&one.key) {
+            // A new row can have the key of one that was taken away, and must not get its value.
+            if value.is_empty() && row.stored && !moved && !other && stored.contains(&one.key) {
                 continue;
             }
-            if value.is_empty() && before.is_some() {
+            if value.is_empty() && row.stored && before.is_some() {
                 return Err(format!(
                     "Paste the value of {} again, because this secret goes to another place now.",
                     one.header
@@ -337,7 +346,9 @@ pub struct Prompt {
 
 impl Prompt {
     pub fn of(secret: &NetworkSecret) -> Self {
-        Self { form: SecretForm::of(secret), place: false, saving: false, given: false }
+        // The agent filled it in. Nothing is stored for it yet.
+        let form = SecretForm { editing: None, ..SecretForm::of(secret) };
+        Self { form, place: false, saving: false, given: false }
     }
 }
 
@@ -429,14 +440,21 @@ mod tests {
         let mut form = SecretForm::of(&stored);
         assert_eq!(form.made(Some(&stored)), Ok((stored.clone(), BTreeMap::new())));
 
-        form.websites = TextEdit::new("api.search.example, evil.example".into());
+        form.websites = TextEdit::new("api.search.example, evil.example".to_owned());
         assert!(form.made(Some(&stored)).is_err());
+
+        // A new header after one that was taken away has its key, and needs a value of its own.
+        let mut form = SecretForm::of(&stored);
+        form.remove_header(1);
+        form.add_header();
+        form.headers[1].header = TextEdit::new("X-Other".to_owned());
+        assert_eq!(form.made(Some(&stored)), Err("Paste the key.".to_owned()));
 
         // The second header takes the first place, whose key has another value.
         let mut form = SecretForm::of(&stored);
         form.remove_header(0);
         assert!(form.made(Some(&stored)).is_err());
-        form.headers[0].value = TextEdit::new("new".into());
+        form.headers[0].value = TextEdit::new("new".to_owned());
         let (_, values) = form.made(Some(&stored)).expect("it has its value");
         assert_eq!(values, BTreeMap::from([("SEARCH_KEY".to_owned(), "new".to_owned())]));
     }
