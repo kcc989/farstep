@@ -28,5 +28,14 @@ it("says what failed before what runs, and does not count a skipped check as pas
     label: "1 passed",
   });
 
+  // Nor is a deploy that a person has to approve first.
+  const approve = { state: "pending", waits: true } as const;
+
+  expect(checksResult([{ state: "success" }, approve])).toEqual({
+    state: "pending",
+    label: "1 passed, 1 waits for approval",
+  });
+
+  expect(checksResult([{ state: "pending" }, approve]).label).toBe("1 of 2 running");
   expect(checksResult([ship])).toEqual({ state: "pending", label: "Deploying preview" });
 });

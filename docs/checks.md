@@ -267,7 +267,10 @@ Checks belong to a commit. `GetChecks` and `ListChecks` give a `CheckSummary`
 for a repository name and a sha (`none`, `pending`, `success`, `failure`, and
 one row for each step). A row with `preview` deploys the change's preview. It tests nothing, so the
 apps do not count it as a running check, and the change is ready for review while it is the only step
-left (`onlyPreviewLeft`). A merge still waits for its end. `ListPipelines`, `GetPipeline` and `GetPipelineLog`
+left (`onlyPreviewLeft`). A merge still waits for its end. For a pull request, a check run with GitHub's
+status `waiting` has `waits`: the job's environment has a protection rule, so nothing runs until it is
+approved there. The apps say "Waits for approval" (`onlyWaits`), and a failed check beside it counts at
+once. `ListPipelines`, `GetPipeline` and `GetPipelineLog`
 give the pipelines and logs.
 
 ## Limits

@@ -1,7 +1,14 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import { chipStatus, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
-import { type Check, type CheckSummary, checksResult, isDeploying } from "@farstep/contract/Checks";
+import {
+  type Check,
+  type CheckSummary,
+  checksResult,
+  isDeploying,
+  isWaiting,
+  WAITS_FOR_APPROVAL,
+} from "@farstep/contract/Checks";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import {
   briefOf,
@@ -2610,6 +2617,8 @@ const checkGlyph: Record<PullRequestCheck["state"], IconName> = {
 
 const checkNote = (check: ShownCheck) => {
   if (isDeploying(check)) return "Deploying preview";
+
+  if (isWaiting(check)) return WAITS_FOR_APPROVAL;
 
   if (check.state === "pending") return "Running";
 

@@ -1,5 +1,10 @@
 import type { AskCard } from "@farstep/contract/Ask";
-import type { CheckSummary, Pipeline, PipelineLog } from "@farstep/contract/Checks";
+import {
+  type CheckSummary,
+  isWaiting,
+  type Pipeline,
+  type PipelineLog,
+} from "@farstep/contract/Checks";
 import {
   changesOf,
   type ChangeDiff,
@@ -441,6 +446,8 @@ type CheckRow = Check;
 
 export interface Ci {
   readonly state: CiState;
+  /** For "pending": nothing runs, and the rest waits for a person. */
+  readonly waits?: boolean;
   readonly sha: string;
   readonly checks: ReadonlyArray<CheckRow>;
   readonly pipelineId: string | null;
@@ -490,10 +497,14 @@ const STATE_WORDS: Readonly<Record<CiState, string>> = {
   failure: "failed",
 };
 
+const APPROVAL = "nothing runs, and a deploy waits for an approval that a person gives there";
+
 export const describeCi = (target: Target, ci: Ci) =>
   [
-    `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${STATE_WORDS[ci.state]}.`,
-    ...ci.checks.map((check) => `- ${check.name}: ${check.state}`),
+    `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${ci.state === "pending" && ci.waits === true ? APPROVAL : STATE_WORDS[ci.state]}.`,
+    ...ci.checks.map(
+      (check) => `- ${check.name}: ${isWaiting(check) ? "waits for an approval" : check.state}`,
+    ),
     ...(ci.problem === null ? [] : [ci.problem]),
   ].join("\n");
 
@@ -881,6 +892,7 @@ const merge = (deps: Deps, target: Target) =>
           base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
           commit: ci.sha,
           checks: ci.state,
+          waits: ci.waits === true,
           reviews,
           reviewable: on.length > 0,
           queued: thread !== undefined,

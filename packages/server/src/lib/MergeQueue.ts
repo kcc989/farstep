@@ -95,6 +95,8 @@ export type MergeResult = typeof MergeResult.Type;
 /** The checks of a commit on the default branch. Null: they come by themselves (`mainEnded`). */
 export interface After {
   readonly state: "none" | "pending" | "success" | "failure";
+  /** For "pending": nothing runs, and the rest waits for a person. */
+  readonly waits?: boolean;
   readonly text: string;
 }
 
@@ -848,7 +850,12 @@ export const make = (deps: Deps) => {
         return yield* Effect.asVoid(broke(now.value, after.text, "checks"));
 
       if (waited > WATCH_MS || (after?.state === "none" && waited > NO_CHECKS_MS))
-        yield* saveRecord({ ...now.value, after: "unknown" });
+        return yield* saveRecord({ ...now.value, after: "unknown" });
+
+      const waits = after?.waits === true;
+
+      if (after !== null && waits !== (now.value.waits === true))
+        yield* saveRecord({ ...now.value, waits });
     });
 
   const repair = (item: Item, head: string, kind: "conflict" | "checks", text: string) =>

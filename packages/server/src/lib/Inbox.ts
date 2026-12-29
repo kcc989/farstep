@@ -1,6 +1,6 @@
 import type { AgentEdit } from "@farstep/contract/AgentEdit";
 import { isPreviewDeploying, openChangeOf } from "@farstep/contract/ChangeStatus";
-import type { CheckSummary } from "@farstep/contract/Checks";
+import { type CheckSummary, WAITS_FOR_APPROVAL } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
 import type { InboxChange, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
 import { InboxItem, isForReview, isUnread, LATER_MS } from "@farstep/contract/Inbox";
@@ -133,6 +133,8 @@ const changeAsks = (
       return `The checks failed. Tell the agent to correct ${them}, or what to do instead.`;
     case "Checks running":
       return "The checks have run for more than an hour. See what holds them up.";
+    case WAITS_FOR_APPROVAL:
+      return `A deploy of ${them} waits for an approval on the Git host. Approve or reject it there. No other check runs.`;
     case "In review":
       return "A review has run for more than an hour. See what holds it up.";
     default:

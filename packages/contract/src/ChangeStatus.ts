@@ -1,4 +1,9 @@
-import { type CheckSummary, type CommitRef, onlyPreviewLeft } from "./Checks.ts";
+import {
+  type CheckSummary,
+  type CommitRef,
+  onlyPreviewLeft,
+  WAITS_FOR_APPROVAL,
+} from "./Checks.ts";
 import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
 import type { InboxChange } from "./Inbox.ts";
 import type { QueuedMerge } from "./Merge.ts";
@@ -15,9 +20,15 @@ const reviewsOf = (thread: ThreadSummary, reviews: ReadonlyArray<Review>) => {
   );
 };
 
-/** How the checks of a change stand. "deploying": only its preview is left, which tests nothing. */
+/**
+ * How the checks of a change stand. "deploying": only its preview is left, which tests nothing.
+ * "waiting": nothing runs, and a person has to approve the rest on the Git host.
+ */
 const stateOf = (change: ThreadChange, checks: ReadonlyArray<CheckSummary>) => {
-  if (change.checks !== undefined && change.checks.sha === change.head) return change.checks.state;
+  if (change.checks !== undefined && change.checks.sha === change.head)
+    return change.checks.state === "pending" && change.checks.waits === true
+      ? "waiting"
+      : change.checks.state;
 
   const found = checks.find(
     (item) => item.repository === change.repository && item.sha === change.head,
@@ -70,6 +81,8 @@ export const changeStatus = (
 
   if (isInReview(thread, reviews, now)) return { text: "In review", tone: null };
 
+  if (states.includes("waiting")) return { text: WAITS_FOR_APPROVAL, tone: "signal" };
+
   return {
     text: states.every((state) => state === "success") ? "Ready to merge" : "Ready for review",
     tone: "signal",
@@ -104,7 +117,7 @@ export const chipStatus = (
   // A problem counts also while the thread works on it or waits for a person.
   const status = changeStatus({ ...thread, state: "ReadyForReview" }, checks, reviews, now);
 
-  return status === null || status.tone === "signal"
+  return status === null || (status.tone === "signal" && status.text !== WAITS_FOR_APPROVAL)
     ? null
     : { text: status.text, danger: status.tone === "danger", note: null };
 };
@@ -142,6 +155,7 @@ export const openChangeOf = (
     deletions: sum("deletions"),
     status: status?.text ?? "",
     tone: status?.tone ?? null,
-    ready: status?.tone === "signal",
+    // The merge would wait for that approval too, so it comes first.
+    ready: status?.tone === "signal" && status.text !== WAITS_FOR_APPROVAL,
   };
 };

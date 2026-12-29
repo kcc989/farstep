@@ -162,6 +162,8 @@ export const ThreadChange = Schema.Struct({
     Schema.Struct({
       sha: Schema.String,
       state: Schema.Literals(["none", "pending", "success", "failure"]),
+      /** For "pending": nothing runs, and a person has to approve the rest on the Git host. */
+      waits: Schema.optionalKey(Schema.Boolean),
       /** When this state was first seen for this commit. */
       at: Schema.Number,
     }),

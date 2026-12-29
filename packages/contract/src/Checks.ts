@@ -183,7 +183,18 @@ export const PIPELINES_KEPT = 50;
 interface CheckResult {
   readonly state: "pending" | "success" | "failure" | "neutral";
   readonly preview?: boolean | undefined;
+  readonly waits?: boolean | undefined;
 }
+
+/** What a check, a list and the inbox say while a person has to approve a deploy on the Git host. */
+export const WAITS_FOR_APPROVAL = "Waits for approval";
+
+/** The check does not run: a person has to approve it on the Git host first. */
+export const isWaiting = (check: CheckResult) => check.waits === true && check.state === "pending";
+
+/** Nothing runs: all checks that did not end wait for a person. */
+export const onlyWaits = (checks: ReadonlyArray<CheckResult>) =>
+  checks.some(isWaiting) && checks.every((check) => check.state !== "pending" || isWaiting(check));
 
 /** The preview of a change deploys now. A person can look at the change and merge it meanwhile. */
 export const isDeploying = (check: CheckResult) =>
@@ -200,7 +211,10 @@ export const onlyPreviewLeft = ({ checks, state }: Pick<CheckSummary, "checks" |
 /** The checks of one change in a few words: what failed, then what runs, then what passed. */
 export const checksResult = (checks: ReadonlyArray<CheckResult>) => {
   const count = (state: CheckResult["state"]) =>
-    checks.filter((check) => check.state === state && !isDeploying(check)).length;
+    checks.filter((check) => check.state === state && !isDeploying(check) && !isWaiting(check))
+      .length;
+
+  const waiting = checks.filter(isWaiting).length;
 
   if (count("failure") > 0)
     return { state: "failure" as const, label: `${count("failure")} of ${checks.length} failed` };
@@ -214,7 +228,10 @@ export const checksResult = (checks: ReadonlyArray<CheckResult>) => {
   const parts = [
     ...(count("success") > 0 ? [`${count("success")} passed`] : []),
     ...(count("neutral") > 0 ? [`${count("neutral")} skipped`] : []),
+    ...(waiting > 0 ? [`${waiting} ${waiting === 1 ? "waits" : "wait"} for approval`] : []),
   ];
+
+  if (waiting > 0) return { state: "pending" as const, label: parts.join(", ") };
 
   return {
     state: count("success") > 0 ? ("success" as const) : ("neutral" as const),

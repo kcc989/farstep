@@ -726,6 +726,8 @@ export interface Merge {
   readonly base: string;
   readonly commit: string;
   readonly checks: CiState;
+  /** The checks that did not end wait for an approval on the Git host. */
+  readonly waits?: boolean;
   readonly reviews: ReadonlyArray<Review>;
   /** A review agent is on. With none, a missing review is nothing to tell. */
   readonly reviewable: boolean;
@@ -809,7 +811,9 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
       : { thread: { id: merge.thread.id, title: short(merge.thread.title) } }),
     facts: [
       ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
-      CHECKS[checks],
+      checks === "pending" && merge.waits === true
+        ? fact(null, "A deploy waits for an approval on the Git host")
+        : CHECKS[checks],
       ...(reviews.length === 0 && merge.reviewable
         ? [fact(null, "No review ran")]
         : reviews.slice(0, FACTS_LIMIT)),

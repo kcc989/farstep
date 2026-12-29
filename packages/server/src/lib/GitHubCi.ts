@@ -1,4 +1,4 @@
-import type { CheckSummary } from "@farstep/contract/Checks";
+import { type CheckSummary, onlyWaits } from "@farstep/contract/Checks";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -15,6 +15,8 @@ export type CiState = CheckSummary["state"];
 export interface Check {
   readonly name: string;
   readonly state: "pending" | "success" | "failure" | "neutral";
+  /** It does not run: a person has to approve its deploy on GitHub first. */
+  readonly waits?: boolean;
   /** GitHub's own word for the result, such as timed_out. */
   readonly result: string;
   /** What the service says about the result; "" when it says nothing. */
@@ -30,6 +32,8 @@ export interface Check {
 
 export interface CommitCi {
   readonly state: CiState;
+  /** For "pending": nothing runs, and the rest waits for a person. */
+  readonly waits?: boolean;
   readonly checks: ReadonlyArray<Check>;
   /** Why a part of the checks could not be read, or null when these are all of them. */
   readonly problem: string | null;
@@ -85,6 +89,8 @@ const ofRun = (run: typeof CheckRun.Type): Check => {
   return {
     name: run.name,
     state: finished ? stateOf(run.conclusion ?? "") : "pending",
+    // GitHub Actions sets it for a job whose environment has a protection rule.
+    ...(run.status === "waiting" ? { waits: true } : undefined),
     result: finished ? (run.conclusion ?? "") : run.status,
     title: run.output?.title ?? "",
     summary: run.output?.summary ?? "",
@@ -107,13 +113,19 @@ const ofStatus = (status: typeof Status.Type): Check => ({
   job: null,
 });
 
-/** One word for all checks of a commit. Something that runs still outranks a failure. */
-export const sumUp = (checks: ReadonlyArray<Pick<Check, "state">>): CiState => {
+/**
+ * One word for all checks of a commit. Something that runs still outranks a failure. What waits for
+ * a person does not: that can take days, and the failure is there to fix now.
+ */
+export const sumUp = (checks: ReadonlyArray<Pick<Check, "state" | "waits">>): CiState => {
   if (checks.length === 0) return "none";
 
-  if (checks.some((check) => check.state === "pending")) return "pending";
+  const failed = checks.some((check) => check.state === "failure");
 
-  return checks.some((check) => check.state === "failure") ? "failure" : "success";
+  if (checks.some((check) => check.state === "pending") && !(failed && onlyWaits(checks)))
+    return "pending";
+
+  return failed ? "failure" : "success";
 };
 
 const PAGE = 100;
@@ -183,7 +195,7 @@ export const read = (call: GitHubWork.Call, slug: string, sha: string) =>
         ? `Commit statuses could not be read. ${statuses.failure.message}`
         : null;
 
-    const ci: CommitCi = { state: sumUp(checks), checks, problem };
+    const ci: CommitCi = { state: sumUp(checks), waits: onlyWaits(checks), checks, problem };
 
     return ci;
   });

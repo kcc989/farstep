@@ -9,7 +9,7 @@ use super::merging::{Actions, allowed, card_actions};
 use super::parts::{elevate, icon, label};
 use super::reviews;
 use crate::app::{State, ago};
-use crate::changes;
+use crate::changes::{self, Aside};
 use crate::generated::contract::{CheckState, MergeRecordAfter, ThreadChange, ThreadSummary};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -110,6 +110,7 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
 fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Option<El> {
     let record = changes::record_of(s.data.merges.as_ref(), thread, change)?;
     let after = match record.after {
+        MergeRecordAfter::Pending if record.waits == Some(true) => ", waits for approval",
         MergeRecordAfter::Pending => ", checks run",
         MergeRecordAfter::Passed => ", checks passed",
         MergeRecordAfter::Failed => ", checks failed",
@@ -129,14 +130,20 @@ fn card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
     let checks: Vec<CheckLine> = match change.url {
         Some(_) => {
             let found = s.data.checks.iter().filter(|check| own(&check.repository));
-            found.map(|check| (check.name.as_str(), check.state, check.seconds.map(|n| n.0), false)).collect()
+            found
+                .map(|check| {
+                    let aside = (check.waits == Some(true)).then_some(Aside::Approval);
+                    (check.name.as_str(), check.state, check.seconds.map(|n| n.0), aside)
+                })
+                .collect()
         }
         None => {
             let found = changes::checks_of(&s.data.change_checks, change);
             let found = found.into_iter().flat_map(|found| &found.checks);
             found
                 .map(|check| {
-                    (check.name.as_str(), check.state, check.seconds.map(|n| n.0), check.preview == Some(true))
+                    let aside = (check.preview == Some(true)).then_some(Aside::Preview);
+                    (check.name.as_str(), check.state, check.seconds.map(|n| n.0), aside)
                 })
                 .collect()
         }
@@ -169,10 +176,13 @@ fn earlier_card(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     elevate(card, p.e1)
 }
 
-fn check_note(state: CheckState, seconds: Option<f64>, preview: bool) -> String {
+fn check_note(state: CheckState, seconds: Option<f64>, aside: Option<Aside>) -> String {
     match state {
-        _ if changes::is_deploying(state, preview) => "Deploying preview".into(),
-        CheckState::Pending => "Running".into(),
+        CheckState::Pending => match aside {
+            Some(Aside::Preview) => "Deploying preview".into(),
+            Some(Aside::Approval) => changes::WAITS_FOR_APPROVAL.into(),
+            None => "Running".into(),
+        },
         CheckState::Failure => "Failed".into(),
         CheckState::Neutral => "Skipped".into(),
         _ => match seconds {
@@ -183,18 +193,18 @@ fn check_note(state: CheckState, seconds: Option<f64>, preview: bool) -> String 
     }
 }
 
-/// One check of a change: its name, how it stands, the seconds that it ran, and if it deploys the preview.
-type CheckLine<'a> = (&'a str, CheckState, Option<f64>, bool);
+/// One check of a change: its name, how it stands, the seconds that it ran, and what it is beside a test.
+type CheckLine<'a> = (&'a str, CheckState, Option<f64>, Option<Aside>);
 
 /// `.pr-checks`: the checks by name, and how each one stands.
 fn check_rows<'a>(p: &Palette, checks: impl Iterator<Item = &'a CheckLine<'a>>) -> El {
-    col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds, preview)| {
+    col().w_full().mt(2.0).gap(6.0).children(checks.map(|(name, state, seconds, aside)| {
         row()
             .gap(8.0)
             .items_center()
             .child(check_glyph(p, *state, &icons::CLOSE_W2))
             .child(label(*name, sans(13.0, 19.5, 400.0), p.ink.c()).grow(1.0).truncate())
-            .child(label(check_note(*state, *seconds, *preview), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+            .child(label(check_note(*state, *seconds, *aside), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
     }))
 }
 
@@ -213,7 +223,7 @@ fn check_list(s: &State, p: &Palette, change: &ThreadChange, checks: &[CheckLine
     if checks.is_empty() {
         return None;
     }
-    let states: Vec<_> = checks.iter().map(|(_, state, _, preview)| (*state, *preview)).collect();
+    let states: Vec<_> = checks.iter().map(|(_, state, _, aside)| (*state, *aside)).collect();
     let (state, says) = changes::checks_result(&states);
     let failed = |check: &&CheckLine| check.1 == CheckState::Failure;
     let others = checks.iter().any(|check| !failed(&check));

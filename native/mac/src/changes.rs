@@ -106,10 +106,16 @@ pub fn checks_of<'a>(checks: &'a [CheckSummary], change: &ThreadChange) -> Optio
     checks.iter().find(|item| item.repository == change.repository && Some(&item.sha) == change.head.as_ref())
 }
 
-/// The preview of a change deploys now. A person can look at the change and merge it meanwhile
-/// (`isDeploying`).
-pub fn is_deploying(state: CheckState, preview: bool) -> bool {
-    preview && state == CheckState::Pending
+/// What a check, a list and the inbox say while a person has to approve a deploy on the Git host.
+pub const WAITS_FOR_APPROVAL: &str = "Waits for approval";
+
+/// What a pending check does when it is no running test.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Aside {
+    /// It deploys the preview. A person can look at the change and merge it meanwhile (`isDeploying`).
+    Preview,
+    /// It does not run: a person has to approve it on the Git host first (`isWaiting`).
+    Approval,
 }
 
 /// Nothing of a commit's checks runs or failed but the deploy of its preview (`onlyPreviewLeft`).
@@ -123,13 +129,15 @@ fn only_preview_left(found: &CheckSummary) -> bool {
     found.state == Checks::Pending && found.checks.iter().any(is_preview) && found.checks.iter().all(is_fine)
 }
 
-/// How the checks of one change ended, each with whether it deploys the preview, and in a few words (`checksResult`).
-pub fn checks_result(checks: &[(CheckState, bool)]) -> (CheckState, String) {
-    let states: Vec<_> = checks.iter().filter(|(state, preview)| !is_deploying(*state, *preview)).collect();
-    if states.is_empty() && !checks.is_empty() {
+/// How the checks of one change ended, each with what it is beside a test, and in a few words (`checksResult`).
+pub fn checks_result(checks: &[(CheckState, Option<Aside>)]) -> (CheckState, String) {
+    let pending = |aside| checks.iter().filter(|check| **check == (CheckState::Pending, Some(aside))).count();
+    let waiting = pending(Aside::Approval);
+    if !checks.is_empty() && pending(Aside::Preview) == checks.len() {
         return (CheckState::Pending, "Deploying preview".into());
     }
-    let count = |state: CheckState| states.iter().filter(|item| item.0 == state).count();
+    let is_aside = |check: &(CheckState, Option<Aside>)| check.0 == CheckState::Pending && check.1.is_some();
+    let count = |state: CheckState| checks.iter().filter(|check| check.0 == state && !is_aside(check)).count();
     let (failed, runs, passed) = (count(CheckState::Failure), count(CheckState::Pending), count(CheckState::Success));
     if failed > 0 {
         return (CheckState::Failure, format!("{failed} of {} failed", checks.len()));
@@ -137,7 +145,15 @@ pub fn checks_result(checks: &[(CheckState, bool)]) -> (CheckState, String) {
     if runs > 0 {
         return (CheckState::Pending, format!("{runs} of {} running", checks.len()));
     }
-    match (passed, states.len() - passed) {
+    let skipped = count(CheckState::Neutral);
+    if waiting > 0 {
+        let parts = [(passed, "passed"), (skipped, "skipped")].into_iter().filter(|(count, _)| *count > 0);
+        let parts = parts.map(|(count, word)| format!("{count} {word}"));
+        let verb = if waiting == 1 { "waits" } else { "wait" };
+        let parts: Vec<_> = parts.chain([format!("{waiting} {verb} for approval")]).collect();
+        return (CheckState::Pending, parts.join(", "));
+    }
+    match (passed, skipped) {
         (_, 0) => (CheckState::Success, format!("{passed} passed")),
         (0, skipped) => (CheckState::Neutral, format!("{skipped} skipped")),
         (_, skipped) => (CheckState::Success, format!("{passed} passed, {skipped} skipped")),
@@ -213,7 +229,13 @@ fn status_of(
     if states.contains(&Some(Checks::Failure)) {
         return Some(("Checks failed".into(), Some(InboxChangeTone::Danger)));
     }
-    if states.contains(&Some(Checks::Pending)) {
+    // Nothing runs, and a person has to approve the rest on the Git host.
+    let waits = |change: &&&ThreadChange| {
+        let own = change.checks.as_ref().filter(|own| Some(&own.sha) == change.head.as_ref());
+        own.is_some_and(|own| own.state == Checks::Pending && own.waits == Some(true))
+    };
+    let waiting = open.iter().filter(waits).count();
+    if states.iter().filter(|state| **state == Some(Checks::Pending)).count() > waiting {
         return Some(("Checks running".into(), None));
     }
     match thread.state {
@@ -228,6 +250,9 @@ fn status_of(
     }
     if in_review(thread, reviews, now) {
         return Some(("In review".into(), None));
+    }
+    if waiting > 0 {
+        return Some((WAITS_FOR_APPROVAL.into(), Some(InboxChangeTone::Signal)));
     }
     let passed = states.iter().all(|state| *state == Some(Checks::Success));
     Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Some(InboxChangeTone::Signal)))
@@ -265,7 +290,11 @@ pub fn chip_status(
     let at_rest = ThreadSummary { state: ThreadState::ReadyForReview, ..thread.clone() };
     let (text, tone) = status_of(&at_rest, checks, reviews, now)?;
     let danger = tone == Some(InboxChangeTone::Danger);
-    (tone != Some(InboxChangeTone::Signal)).then_some(ChipStatus { text, danger, note: None })
+    (tone != Some(InboxChangeTone::Signal) || text == WAITS_FOR_APPROVAL).then_some(ChipStatus {
+        text,
+        danger,
+        note: None,
+    })
 }
 
 /// The open changes of a thread in one line (`openChangeOf`).
@@ -285,9 +314,10 @@ pub fn open_change(
         count: Num(open.len() as f64),
         insertions: Num(open.iter().map(|change| change.insertions.0).sum()),
         deletions: Num(open.iter().map(|change| change.deletions.0).sum()),
+        // The merge would wait for that approval too, so it comes first.
+        ready: tone == Some(InboxChangeTone::Signal) && status != WAITS_FOR_APPROVAL,
         status,
         tone,
-        ready: tone == Some(InboxChangeTone::Signal),
     })
 }
 
@@ -305,7 +335,7 @@ mod tests {
     fn a_skipped_check_does_not_count_as_passed() {
         use CheckState::{Failure, Neutral, Pending, Success};
         let is = |states: &[CheckState], state, says: &str| {
-            let checks: Vec<_> = states.iter().map(|state| (*state, false)).collect();
+            let checks: Vec<_> = states.iter().map(|state| (*state, None)).collect();
             assert!(checks_result(&checks) == (state, says.to_owned()), "{says}");
         };
         is(&[Success, Pending, Failure], Failure, "1 of 3 failed");
@@ -313,8 +343,12 @@ mod tests {
         is(&[Neutral, Neutral, Success, Success], Success, "2 passed, 2 skipped");
         is(&[Neutral], Neutral, "1 skipped");
         // The deploy of a preview is no check that somebody waits for.
-        assert!(checks_result(&[(Success, false), (Pending, true)]) == (Success, "1 passed".into()));
-        assert!(checks_result(&[(Pending, true)]) == (Pending, "Deploying preview".into()));
+        assert!(checks_result(&[(Success, None), (Pending, Some(Aside::Preview))]) == (Success, "1 passed".into()));
+        assert!(checks_result(&[(Pending, Some(Aside::Preview))]) == (Pending, "Deploying preview".into()));
+        // Nor is a deploy that a person has to approve first.
+        let approve = (Pending, Some(Aside::Approval));
+        assert!(checks_result(&[(Success, None), approve]) == (Pending, "1 passed, 1 waits for approval".into()));
+        assert!(checks_result(&[(Pending, None), approve]) == (Pending, "1 of 2 running".into()));
     }
 
     fn thread(more: serde_json::Value) -> ThreadSummary {
@@ -404,6 +438,18 @@ mod tests {
         };
         assert_eq!(says(pull("abc"), None, "medium"), "Ready to merge");
         assert_eq!(says(pull("old"), None, "medium"), "Ready for review");
+    }
+
+    /// The same case as in `ChangeStatus.test.ts`.
+    #[test]
+    fn a_deploy_that_waits_for_an_approval_offers_no_merge() {
+        let checks = serde_json::json!({ "sha": "abc", "state": "pending", "at": 1, "waits": true });
+        let url = "https://github.com/acme/notes/pull/3";
+        let pull = change("notes", serde_json::json!({ "url": url, "checks": checks }));
+        let ready = thread(serde_json::json!({ "state": "ReadyForReview", "changes": [pull] }));
+        let line = open_change(&ready, &[], &[], 2.0).unwrap();
+        assert_eq!((line.status.as_str(), line.ready), (WAITS_FOR_APPROVAL, false));
+        assert_eq!(chip_status(&ready, &[], &[], &[], 2.0).unwrap().text, WAITS_FOR_APPROVAL);
     }
 
     /// The same cases as in `ChangeStatus.test.ts`.
