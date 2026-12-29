@@ -1,12 +1,13 @@
 name: Test deployment
 
 # A whole new Farstep for one test, removed at the end, pass or fail (docs/test-deployments.md).
-# Runs on a pull request labelled "diag", or by hand with settings. It runs again on a push only
-# when the push touches the server, the contract, the test scripts or the deploy; adding another
-# label does not run it. Every run has its own deployment, so runs do not wait for each other.
+# Each pull request that touches the server, the contract, the test scripts or the deploy gets the
+# check `journey`: ask for work, answer a question, merge and deploy. The label "diag" makes it all
+# checks, and by hand it takes settings. Every run has its own deployment, so runs do not wait for
+# each other.
 on:
   pull_request:
-    types: [labeled, synchronize]
+    types: [opened, reopened, labeled, synchronize]
     paths:
       - packages/server/**
       - packages/contract/**
@@ -16,6 +17,8 @@ on:
       - scripts/first-run.ts
       - scripts/play.ts
       - scripts/play/**
+      - scripts/stand-in-model.cjs
+      - scripts/test-guard/**
       - scripts/vault-tokens.ts
       - scripts/cloud-build.ts
       - scripts/cloud-build/**
@@ -44,18 +47,23 @@ permissions:
   contents: read
   issues: read
 
-# A new push to a pull request stops its older run, which still removes its deployment.
+# A new push to a pull request stops its older run, which still removes its deployment. Another
+# label starts nothing, so it must stop nothing.
 concurrency:
-  group: test-deployment-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  group: test-deployment-${{ github.event_name == 'pull_request' && (github.event.action != 'labeled' || github.event.label.name == 'diag') && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
   test:
+    # A pull request gets a run by itself only through the guard, and not from a fork: GitHub does
+    # not sign its jobs, so the guard would refuse it.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'schedule' && vars.FARSTEP_NAME != '') ||
       (github.event.action == 'labeled' && github.event.label.name == 'diag') ||
-      (github.event.action == 'synchronize' && contains(github.event.pull_request.labels.*.name, 'diag'))
+      (github.event_name == 'pull_request' && github.event.action != 'labeled' &&
+        (contains(github.event.pull_request.labels.*.name, 'diag') ||
+          (vars.FARSTEP_TEST_GUARD != '' && github.event.pull_request.head.repo.full_name == github.repository)))
     # Main uses the secrets of prod. A branch can use only those of test, because its own code
     # gets them. With FARSTEP_TEST_GUARD, a branch has no Cloudflare token (docs/test-deployments.md).
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'test' }}
@@ -73,13 +81,40 @@ jobs:
       FARSTEP_NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
       # The deploys of the day, with nothing to play: they only remove what is over.
       SWEEP_ONLY: ${{ github.event_name == 'schedule' && github.event.schedule != '17 7 * * *' }}
+      # The run that a pull request gets by itself.
+      JOURNEY_ONLY: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'diag') }}
     steps:
+      # Of a pull request, this is its merge with the base, and the commit before it is the base.
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      # The merge queue brings newer work of main into a pull request before each merge. The same
+      # change is not played again for that: CI starts the server with it, and a deploy is checked.
+      - name: Name the change
+        id: change
+        if: env.JOURNEY_ONLY == 'true'
+        run: |
+          id=$(git diff HEAD^1 HEAD -- packages/server packages/contract scripts alchemy.run.ts bun.lock .github/workflows/diag.yml | git patch-id --stable | cut -d' ' -f1)
+          echo "key=journey-passed-$id" >> "$GITHUB_OUTPUT"
+      - name: Look for a pass of the same change
+        id: passed
+        if: env.JOURNEY_ONLY == 'true'
+        uses: actions/cache/restore@v4
+        with:
+          path: .journey-passed
+          key: ${{ steps.change.outputs.key }}
+      - name: Say that it passed before
+        if: steps.passed.outputs.cache-hit == 'true'
+        run: |
+          echo "::notice::Not run again. The same change passed in $(cat .journey-passed)"
+          echo "PASSED_BEFORE=true" >> "$GITHUB_ENV"
       - uses: oven-sh/setup-bun@v2
+        if: env.PASSED_BEFORE != 'true'
         with:
           bun-version: 1.4.4
       # No cache of the packages: to restore it takes longer than to download them again.
       - run: bun install --frozen-lockfile
+        if: env.PASSED_BEFORE != 'true'
       - name: Find the Cloudflare account
         if: env.FARSTEP_TEST_GUARD == ''
         env:
@@ -93,22 +128,31 @@ jobs:
       # As `npx farstep` does it: the images are built in the Cloudflare account, and the
       # deploy has no Docker. The deploy after a merge (ci.yml) is the one that uses Docker.
       - name: Take Docker away
-        if: env.SWEEP_ONLY != 'true'
+        if: env.SWEEP_ONLY != 'true' && env.PASSED_BEFORE != 'true'
         run: |
           sudo systemctl stop docker.socket docker.service
           ! docker info
       - name: Deploy, check, remove
-        if: env.SWEEP_ONLY != 'true'
+        if: env.SWEEP_ONLY != 'true' && env.PASSED_BEFORE != 'true'
         env:
-          CONFIG: ${{ github.event_name == 'schedule' && '{"checks":[{"name":"scenarios"},{"name":"search"}]}' || inputs.config }}
-          # With this secret, the deploy check gets a real reply from a model.
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CONFIG: ${{ github.event_name == 'schedule' && '{"checks":[{"name":"scenarios"},{"name":"search"}]}' || env.JOURNEY_ONLY == 'true' && '{"hours":1,"checks":[{"name":"journey"}]}' || inputs.config }}
+          # With this secret, the deploy check gets a real reply from a model. The journey needs none.
+          OPENROUTER_API_KEY: ${{ env.JOURNEY_ONLY != 'true' && secrets.OPENROUTER_API_KEY || '' }}
+          ANTHROPIC_API_KEY: ${{ env.JOURNEY_ONLY != 'true' && secrets.ANTHROPIC_API_KEY || '' }}
           # The owner token of a deployment that is kept: the log is public, so none is printed.
           FARSTEP_TEST_TOKEN: ${{ secrets.FARSTEP_TEST_TOKEN }}
           # To read the issues that hold scenarios.
           GITHUB_TOKEN: ${{ github.token }}
         run: bun scripts/test-deploy.ts run --config "$CONFIG"
+      - name: Note the pass
+        if: env.JOURNEY_ONLY == 'true' && env.PASSED_BEFORE != 'true'
+        run: echo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" > .journey-passed
+      - name: Keep the pass
+        if: env.JOURNEY_ONLY == 'true' && env.PASSED_BEFORE != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .journey-passed
+          key: ${{ steps.change.outputs.key }}
       # GitHub gives a stopped run no time for its own removal, and lets its deploy go on. So the
       # deploy is ended first: else it makes new things while the old ones are removed.
       - name: Remove after a stop
