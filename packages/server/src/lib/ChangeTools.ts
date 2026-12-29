@@ -502,14 +502,21 @@ const STATE_WORDS: Readonly<Record<CiState, string>> = {
 
 const APPROVAL = "nothing runs, and a deploy waits for an approval that a person gives there";
 
-export const describeCi = (target: Target, ci: Ci) =>
-  [
-    `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${ci.state === "pending" && ci.waits === true ? APPROVAL : STATE_WORDS[ci.state]}.`,
+/** The deploy of the preview stopped at something that a preview cannot do. */
+const isCutShort = (check: CheckRow) => check.preview === true && check.state === "neutral";
+
+export const describeCi = (target: Target, ci: Ci) => {
+  const cutShort = ci.state === "success" && ci.checks.some(isCutShort);
+
+  return [
+    `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${ci.state === "pending" && ci.waits === true ? APPROVAL : STATE_WORDS[ci.state]}${cutShort ? ", but the preview did not deploy. So nothing shows that the deploy after the merge works, and what comes after the deploy in that step did not run. Say so when you report. preview_read says why" : ""}.`,
     ...ci.checks.map(
-      (check) => `- ${check.name}: ${isWaiting(check) ? "waits for an approval" : check.state}`,
+      (check) =>
+        `- ${check.name}: ${isWaiting(check) ? "waits for an approval" : isCutShort(check) ? "did not finish" : check.state}`,
     ),
     ...(ci.problem === null ? [] : [ci.problem]),
   ].join("\n");
+};
 
 const list = (deps: Deps) =>
   Effect.gen(function* () {

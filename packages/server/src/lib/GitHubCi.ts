@@ -17,6 +17,8 @@ export interface Check {
   readonly state: "pending" | "success" | "failure" | "neutral";
   /** It does not run: a person has to approve its deploy on GitHub first. */
   readonly waits?: boolean;
+  /** Only of Farstep's own pipelines: it serves the preview of the change and tests nothing. */
+  readonly preview?: boolean;
   /** GitHub's own word for the result, such as timed_out. */
   readonly result: string;
   /** What the service says about the result; "" when it says nothing. */

@@ -261,6 +261,30 @@ of the deploy command to Cloudflare's API goes through it:
 - Everybody who has the address can open it. The prefix cannot be guessed, and that is all.
 - Not in a preview: containers, and static assets on Workers for Platforms.
 
+A step counts as not run only when the end of its log names the refusal. A command that goes on after a
+refusal and fails later, such as at a test of its own, is a failure. `ci_status` tells an agent that
+the preview did not deploy, also when the other checks passed.
+
+### Deploy risks
+
+A preview starts empty, so it cannot show what a deploy does to production. At the end of a change's
+pipeline, `lib/DeployRisks.ts` compares the two and adds the check **Deploy risks**, when there is
+something to compare. It fails the change, so the thread gets a turn and the merge queue waits. A person
+can still merge.
+
+| It fails when                                                     | How it knows                                                                                                                                                   |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The deploy would fail on the Durable Objects of a Worker          | It does the migrations of each `wrangler*.jsonc`, `.json` and `.toml` in the repository to the classes and the migration tag that production has               |
+| The deploy would delete a Durable Object class that has storage   | The same. For Alchemy, the upload of the preview names the classes, and Alchemy's tags on the Worker in production name the old ones                           |
+| The Cloudflare token lacks a permission that the deploy asked for | Cloudflare answered the call of the preview with an authentication error. For a call that a preview may not make, the gate asks for a list of the same product |
+
+- Only Workers that this repository deployed to production are read, from the list that `noteDeployed` keeps.
+- When Cloudflare does not answer, there is no check.
+- It does not see: a Wrangler file that a build makes, `--name` on the command line, `exports` in a Wrangler file,
+  a token that may read a product and not change it, permissions for zones, and what comes after the call at
+  which the preview stopped. With Alchemy it does not see `renamedFrom` and `transferredFrom`, so a change that
+  uses them can fail with no reason. The log says so.
+
 `app_errors` reads the errors of a preview or of production from Workers Logs, by commit. The
 Vault asks Cloudflare, only for Workers that the project's own pipelines deployed. It needs the
 permission **Workers Observability: Edit**, which Cloudflare wants for a query. A token from

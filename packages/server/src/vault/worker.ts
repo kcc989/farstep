@@ -12,6 +12,7 @@ import BUILDER from "../builder/worker.ts?raw";
 import UPDATE from "../builder/update.sh?raw";
 import { type CloudflareError, wantsToken } from "../lib/CloudflareAccount.ts";
 import { AppError, ErrorQuery } from "../lib/AppErrors.ts";
+import * as DeployRisks from "../lib/DeployRisks.ts";
 import * as PreviewGate from "../lib/PreviewGate.ts";
 import type { Send } from "../lib/PreviewGate.ts";
 import * as Updates from "../lib/Updates.ts";
@@ -250,6 +251,8 @@ const previewSend =
 
 const grantOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.PreviewGrant));
 
+const liveOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.ReadLive));
+
 const removalOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.RemovePreview));
 
 interface Access {
@@ -264,7 +267,7 @@ const forwardPreview = async (
   env: Env,
   access: Access,
 ) => {
-  const { response, uploaded, refused } = await PreviewGate.pass(
+  const { response, uploaded, refused, missing } = await PreviewGate.pass(
     asked,
     { ...grant, accountId: access.accountId },
     previewSend(env, access.token),
@@ -275,6 +278,8 @@ const forwardPreview = async (
   if (uploaded !== null) answer.headers.set(Vault.UPLOADED, Vault.uploadedText(uploaded));
 
   if (refused !== null) answer.headers.set(Vault.REFUSED, encodeURIComponent(refused));
+
+  if (missing !== null) answer.headers.set(Vault.MISSING, encodeURIComponent(missing));
 
   return answer;
 };
@@ -331,6 +336,17 @@ export default {
         return Response.json(
           found === null ||
             (await PreviewGate.remove(found.accountId, prefix, previewSend(env, found.token))),
+        );
+      }
+
+      case "/live": {
+        const { workers } = liveOf(await request.text());
+        const found = await access();
+
+        return Response.json(
+          found === null
+            ? null
+            : await DeployRisks.liveOf(found.accountId, workers, previewSend(env, found.token)),
         );
       }
 

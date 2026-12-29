@@ -1979,17 +1979,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const uploaded = Vault.uploadedOf(answer.headers.get(Vault.UPLOADED));
         const refused = answer.headers.get(Vault.REFUSED);
+        const missing = answer.headers.get(Vault.MISSING);
 
-        if (uploaded !== null || refused !== null)
+        if (uploaded !== null || refused !== null || missing !== null)
           yield* pipeline.notePreview(run.id, run.key, {
             uploaded,
             refused: refused === null ? null : decodeURIComponent(refused),
+            missing: missing === null ? null : decodeURIComponent(missing),
           });
 
         const response = new Response(answer.body, answer);
 
         response.headers.delete(Vault.UPLOADED);
         response.headers.delete(Vault.REFUSED);
+        response.headers.delete(Vault.MISSING);
 
         return response;
       });

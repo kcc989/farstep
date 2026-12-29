@@ -10,6 +10,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { CloudflareError } from "./CloudflareAccount.ts";
 import { AppError, ErrorQuery } from "./AppErrors.ts";
+import { Live } from "./DeployRisks.ts";
 import * as Vault from "./Vault.ts";
 
 /** The Api's way to the Vault Worker, which has the Cloudflare tokens and never gives one out. */
@@ -54,6 +55,7 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
   const readCost = Schema.encodeSync(Schema.fromJsonString(Vault.ReadCost));
   const adopt = Schema.encodeSync(Schema.fromJsonString(Vault.Adopt));
   const removal = Schema.encodeSync(Schema.fromJsonString(Vault.RemovePreview));
+  const live = Schema.encodeSync(Schema.fromJsonString(Vault.ReadLive));
   const query = Schema.encodeSync(Schema.fromJsonString(ErrorQuery));
   const grant = Schema.encodeSync(Schema.fromJsonString(Vault.PreviewGrant));
 
@@ -77,6 +79,9 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
     adopt: (input: Vault.Adopt) => call("/adopt", Schema.Null, adopt(input)).pipe(Effect.orDie),
     /** Delete all that a preview made. False: something is left. */
     removePreview: (prefix: string) => call("/preview/remove", Schema.Boolean, removal({ prefix })),
+    /** Workers as they are in production; null: Cloudflare did not say. */
+    live: (workers: ReadonlyArray<string>) =>
+      call("/live", Schema.NullOr(Schema.Array(Live)), live({ workers })),
     errors: (asked: ErrorQuery) => call("/errors", Schema.Array(AppError), query(asked)),
     /**
      * Sends a deploy step's request to Cloudflare with the token, if the Vault allows it.

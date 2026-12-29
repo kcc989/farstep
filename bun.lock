@@ -21,6 +21,7 @@
         "@farstep/web": "workspace:*",
         "better-auth": "1.7.31",
         "effect": "4.2.1",
+        "jsonc-parser": "3.3.1",
         "markdown-it": "15.2.1",
         "prosemirror-commands": "1.7.3",
         "prosemirror-history": "1.5.3",
@@ -32,6 +33,7 @@
         "prosemirror-state": "1.4.4",
         "prosemirror-view": "1.45.0",
         "re2js": "2.13.0",
+        "smol-toml": "1.9.1",
         "sucrase": "3.35.1",
       },
       "devDependencies": {

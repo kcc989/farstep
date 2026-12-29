@@ -1,6 +1,8 @@
 import { CI_FILE, isPreviewStep, type Pipeline, stepName } from "@farstep/contract/Checks";
 import type { ThreadChange } from "@farstep/contract/Thread";
 import { afterChecks, Decision, type Seen } from "./AutoFix.ts";
+import { failedAt } from "./Checks.ts";
+import * as DeployRisks from "./DeployRisks.ts";
 
 /**
  * What agents hear when a pipeline ends. A thread hears about its own change and
@@ -80,7 +82,7 @@ export const OUTPUT_LIMIT = 4000;
 /** Lets one pipeline be told more than once, and heard once. */
 export const requestIdOf = (ended: Ended) => `ci:pipeline:${ended.pipeline.id}`;
 
-const failedStep = (pipeline: Pipeline) => pipeline.steps.find((step) => step.state === "failure");
+const failedStep = (pipeline: Pipeline) => pipeline.steps[failedAt(pipeline.steps)];
 
 export const nameOf = (pipeline: Pipeline) => {
   const step = failedStep(pipeline);
@@ -147,6 +149,18 @@ export const forThread = (
   if (step === "wait") return Decision.Wait({ seen });
 
   if (step === "giveUp") return Decision.GiveUp({ seen });
+
+  if (failedStep(pipeline)?.name === DeployRisks.STEP.name)
+    return Decision.Fix({
+      seen,
+      requestId: requestIdOf(ended),
+      prompt: [
+        "Farstep compared your change with production, and the deploy after the merge would fail or delete data.",
+        failureText(ended),
+        "Correct what the code can correct. For a class whose data would be deleted, keep the data, unless the owner asked to delete it. When only a person can correct it, such as a permission of the token, or when the owner wants the data deleted, change nothing: tell the owner exactly what to do. They can still merge the change in the app. Do not merge.",
+      ].join("\n\n"),
+      notice: "The deploy after the merge would fail or delete data. Looking at it.",
+    });
 
   const preview = isPreviewFailure(pipeline);
 

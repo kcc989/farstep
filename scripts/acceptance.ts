@@ -2749,62 +2749,72 @@ git push -q origin HEAD:main`,
         askCloudflare(other, {}, "farstep-egress"),
       );
 
-      // A change of the same repository: its deploy step is a preview, and the gate in the Vault
-      // refuses what is not the preview's own. The step is then not run, and not a failure.
-      const change = yield* client.ProbeWork({
-        projectId: project.id,
-        threadId: null,
-        title: "Preview",
-        files: {
-          ".farstep/ci.ts": `export default {
+      // Changes of the same repository. Their deploy step is a preview.
+      const change = (title: string, path: string, method: string) =>
+        Effect.gen(function* () {
+          const work = yield* client.ProbeWork({
+            projectId: project.id,
+            threadId: null,
+            title,
+            files: {
+              ".farstep/ci.ts": `export default {
   deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "node preview.mjs", deploy: true }); } },
 };
 `,
-          "preview.mjs": `const base = "https://api.cloudflare.com/client/v4/accounts/" + process.env.CLOUDFLARE_ACCOUNT_ID;
-const response = await fetch(base + "/tokens", { method: "POST", body: "{}", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } });
+              "wrangler.jsonc": JSON.stringify({ name: "shop", migrations: [{ tag: "v1" }] }),
+              "preview.mjs": `const base = "https://api.cloudflare.com/client/v4/accounts/" + process.env.CLOUDFLARE_ACCOUNT_ID;
+const response = await fetch(base + "${path}", { method: "${method}", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } });
 console.log("preview", process.env.FARSTEP_PREVIEW, response.status, await response.text());
 process.exit(1);
 `,
-        },
-      });
+            },
+          });
 
-      console.log(JSON.stringify(change));
+          const pipeline = yield* askUntil(
+            client
+              .ListPipelines(at)
+              .pipe(Effect.map((list) => list.find((item) => item.branch === work.change?.branch))),
+            (item) => item !== undefined && item.endedAt !== null,
+            4 * MINUTE,
+          );
 
-      const previewed = () =>
-        client
-          .ListPipelines(at)
-          .pipe(Effect.map((list) => list.find((item) => item.branch === change.change?.branch)));
+          const logs =
+            pipeline === undefined
+              ? []
+              : yield* Effect.forEach(pipeline.steps, (_, step) =>
+                  client
+                    .GetPipelineLog({ ...at, pipelineId: pipeline.id, step })
+                    .pipe(Effect.map(({ text }) => text)),
+                );
 
-      let preview = yield* previewed();
+          const card = yield* client.GetPreview({ threadId: work.threadId });
 
-      const since = Date.now();
+          console.log(logs.join("\n---\n").replaceAll(fake, "***"));
+          console.log(JSON.stringify({ title, work, pipeline, card }));
 
-      while (
-        (preview === undefined || preview.endedAt === null) &&
-        Date.now() - since < 4 * MINUTE
-      ) {
-        yield* Effect.sleep("3 seconds");
-        preview = yield* previewed();
-      }
+          return { pipeline, logs, card };
+        });
 
-      const previewLog =
-        preview === undefined
-          ? ""
-          : (yield* client.GetPipelineLog({ ...at, pipelineId: preview.id, step: 0 })).text;
-
-      const card = yield* client.GetPreview({ threadId: change.threadId });
-
-      console.log(previewLog.replaceAll(fake, "***"));
-      console.log(JSON.stringify({ preview, card }));
+      // The gate in the Vault refuses what is not the preview's own: the step is then not run, and
+      // not a failure. A permission that the token lacks fails the change before its merge.
+      const [barred, lacking] = yield* Effect.all(
+        [change("Preview", "/tokens", "POST"), change("Permission", "/hyperdrive/configs", "GET")],
+        { concurrency: 2 },
+      );
 
       const checks = {
         previewRan:
-          previewLog.includes("preview true 403 ") && previewLog.includes("farstep preview:"),
+          barred.logs[0]?.includes("preview true 403 ") === true &&
+          barred.logs[0].includes("farstep preview:"),
         previewNotAFailure:
-          preview?.state === "success" &&
-          preview.steps[0]?.kind === "preview" &&
-          preview.steps[0].state === "skipped" &&
-          card?.note?.startsWith("No preview: ") === true,
+          barred.pipeline?.state === "success" &&
+          barred.pipeline.steps[0]?.kind === "preview" &&
+          barred.pipeline.steps[0].state === "skipped" &&
+          barred.card?.note?.startsWith("No preview: ") === true,
+        permissionFound:
+          lacking.pipeline?.state === "failure" &&
+          lacking.pipeline.steps[1]?.name === "Deploy risks" &&
+          lacking.logs[1]?.includes("Hyperdrive: Edit") === true,
         placed: placed.includes("deploys"),
         deployed: deploy.exitCode === 0,
         secretStays: vaultSecrets.includes(SECRETS.deploys),
