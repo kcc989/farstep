@@ -700,7 +700,9 @@ export const make = (deps: Deps) => {
           once: [...grants.once, pending.grant ?? `${pending.tool}|${pending.input}`],
         });
 
-      const { stopped } = pending;
+      // After a no to changed workflow files, each later push of such files in this chat asks.
+      const stopped =
+        pending.stopped ?? (pending.tool === WORKFLOW_PUSH ? pending.input : undefined);
 
       if (decision === "deny" && stopped !== undefined)
         yield* deps.saveGrants({ ...grants, denied: noted(grants.denied, pending.tool, stopped) });

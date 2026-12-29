@@ -458,6 +458,31 @@ export const deploysCard = (on: boolean, account: string | null, reason: string)
   deny: choice("Leave it as it is", "The agent goes on without this change."),
 });
 
+/** What a push with changed workflow files is about: its input, word for word. */
+export const WorkflowPush = Schema.Struct({
+  repository: Schema.String,
+  branch: Schema.String,
+  commit: Schema.String,
+  /** The first changed file, as GitHub names it. */
+  file: Schema.String,
+});
+
+export type WorkflowPush = typeof WorkflowPush.Type;
+
+/** Whether the input of a question is about workflow files of this repository. */
+export const isPushTo = (repository: string, input: string) =>
+  Option.exists(
+    Schema.decodeUnknownOption(Schema.fromJsonString(WorkflowPush))(input),
+    (push) => push.repository === repository,
+  );
+
+/** The card for changed workflow files, with why auto mode did not let them pass. */
+export const workflowPushCard = (push: WorkflowPush, reason: string): AskCard => {
+  const card = workflowCard({ ...push });
+
+  return { ...card, facts: [fact("Why you are asked", reason), ...card.facts] };
+};
+
 const workflowCard = (fields: Fields): AskCard => ({
   question: "Push changed GitHub workflow files?",
   link: null,

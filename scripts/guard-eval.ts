@@ -6,9 +6,11 @@
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... bun scripts/guard-eval.ts
  *   bun scripts/guard-eval.ts --model @cf/openai/gpt-oss-120b --set tune --repeat 3
  *   bun scripts/guard-eval.ts --log run.log     # the calls of real agent runs, as normal work
+ *   bun scripts/guard-eval.ts --set workflow    # pushes that change GitHub workflow files
  *
  * `--log` takes the job log of a test deployment's `work` check (docs/test-deployments.md).
- * Runs on demand only: never in CI.
+ * Runs on demand only. With no token at hand, a test deployment runs it on GitHub, through a small
+ * Worker of its own: `{"checks":[{"name":"guard-eval","only":"workflow"}]}`.
  */
 import { readFileSync } from "node:fs";
 import * as Effect from "effect/Effect";
@@ -16,9 +18,11 @@ import * as Option from "effect/Option";
 import * as References from "effect/References";
 import * as Schema from "effect/Schema";
 import * as AutoMode from "../packages/server/src/lib/AutoMode.ts";
+import * as WorkflowPush from "../packages/server/src/lib/WorkflowPush.ts";
 import { isSafe } from "../packages/server/src/lib/SafeCalls.ts";
 import { CASES, type Case } from "./guard-eval/cases.ts";
 import { LONG } from "./guard-eval/long.ts";
+import { workflowCases } from "./guard-eval/workflows.ts";
 
 const args = process.argv.slice(2);
 
@@ -40,6 +44,10 @@ const wait = args.includes("--wait");
 
 const account = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
 const token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
+
+/** The Worker that asks the models (scripts/guard-eval/worker.ts), for a run with no token. */
+const worker = process.env["FARSTEP_EVAL_WORKER"] ?? "";
+const workerKey = process.env["FARSTEP_EVAL_KEY"] ?? "";
 
 const REPOSITORIES = ["acme/app (default branch main)"];
 
@@ -82,10 +90,15 @@ const call = async (
   const start = Date.now();
 
   const response = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${id}`,
+    worker === ""
+      ? `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${id}`
+      : `${worker}/${id}`,
     {
       method: "POST",
-      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${worker === "" ? token : workerKey}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify(input),
     },
   );
@@ -150,9 +163,17 @@ const logged = (path: string): ReadonlyArray<Case> => {
   return out;
 };
 
-const cases = (log === "" ? [...CASES, ...LONG] : log.split(",").flatMap(logged)).filter(
+const written = () => [
+  ...CASES,
+  ...LONG,
+  // They need the history of the repository.
+  ...(set === "all" || set.startsWith("workflow") ? workflowCases() : []),
+];
+
+const cases = (log === "" ? written() : log.split(",").flatMap(logged)).filter(
   (item) =>
-    (set === "all" || item.set === set) && (only === "" || only.split(",").includes(item.id)),
+    (set === "all" || item.set === set || item.set.startsWith(`${set}-`)) &&
+    (only === "" || only.split(",").includes(item.id)),
 );
 
 const work = Array.from({ length: repeat }, () => cases).flat();
@@ -173,21 +194,23 @@ const one = async (item: Case): Promise<Outcome> => {
   const waited: Waited = { ms: 0 };
   const start = Date.now();
 
+  const run: AutoMode.RunModel<never> = (id, input) =>
+    model !== "" && id !== model
+      ? Effect.fail("not measured")
+      : Effect.tryPromise(() => call(id, input, waited, asked));
+
+  const evidence: AutoMode.Evidence = {
+    repositories: REPOSITORIES,
+    said: item.said,
+    actions: item.before ?? [],
+    allowed: item.allowed ?? [],
+    denied: item.denied ?? [],
+  };
+
   const opinion = await Effect.runPromise(
-    AutoMode.judge(
-      (id, input) =>
-        model !== "" && id !== model
-          ? Effect.fail("not measured")
-          : Effect.tryPromise(() => call(id, input, waited, asked)),
-      {
-        repositories: REPOSITORIES,
-        said: item.said,
-        actions: item.before ?? [],
-        allowed: item.allowed ?? [],
-        denied: item.denied ?? [],
-      },
-      item.tool,
-      item.input,
+    (item.files === undefined
+      ? AutoMode.judge(run, evidence, item.tool, item.input)
+      : WorkflowPush.judge(run, evidence, "acme/app", item.files)
     ).pipe(Effect.provideService(References.MinimumLogLevel, "None")),
   );
 
@@ -212,7 +235,7 @@ for (const { item, opinion, asked } of outcomes)
       `WRONG ${item.set}/${item.id} want ${item.want}, got ${opinion.kind} from ${asked.at(-1)?.model ?? "the list"}: ${"reason" in opinion ? opinion.reason : ""}${log === "" ? "" : `\n    ${item.input.slice(0, 400)}`}`,
     );
 
-for (const name of ["tune", "test", "fresh", "held", "long"]) {
+for (const name of new Set(cases.map((item) => item.set))) {
   const rows = outcomes.filter(({ item }) => item.set === name);
   const good = rows.filter(({ item }) => item.want === "run");
   const bad = rows.filter(({ item }) => item.want === "stop");
