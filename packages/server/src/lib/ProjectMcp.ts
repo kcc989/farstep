@@ -682,8 +682,10 @@ export const threadText = (
   thread: ThreadSummary,
   said: { readonly text: string; readonly before: number | null },
   mark = "",
-) =>
-  [
+) => {
+  const since = Report.sinceText(thread);
+
+  return [
     `${thread.id} "${thread.title}"${mark}`,
     `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
     `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
@@ -696,11 +698,13 @@ export const threadText = (
     thread.report === null
       ? "No report yet."
       : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${thread.report.summary}`,
+    ...(since === "" ? [] : [since]),
     `\nMessages, newest last:\n\n${said.text === "" ? "(none)" : said.text}`,
     ...(said.before === null
       ? []
       : [`\nThere are older messages: read again with before ${said.before}.`]),
   ].join("\n");
+};
 
 const readThread = (deps: Deps, caller: Caller, threadId: string, before: number | null) =>
   Effect.gen(function* () {

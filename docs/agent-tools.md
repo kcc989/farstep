@@ -234,7 +234,9 @@ reopen each other.
 ## Reading other threads
 
 The project chat's prompt lists the open threads and the 10 newest resolved ones, with their reports
-(`threadList` in `lib/Routing.ts`). A worker's prompt has only the title, state and pull requests of the
+(`threadList` in `lib/Routing.ts`). A report can be older than the owner's answer to
+it, so what the owner answered or wrote after it stands behind it, there and in `thread_read` (`since` in
+the summary, `sinceText` in `lib/Report.ts`). A worker's prompt has only the title, state and pull requests of the
 open threads (`openThreads`). `thread_list` finds the others: `query` takes words of the title, report, branch or pull request, and
 gives the threads that have the most of them, 20 a page. Without a query it lists all threads.
 
