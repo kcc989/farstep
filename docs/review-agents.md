@@ -150,9 +150,17 @@ that run goes to `runs` in short: the commit, how it ended, when it started and 
 it read (`runOf`, `isAbout`). Runs from before `endedAt` was kept show no duration.
 The newest 30 stay. The scenarios of one change do not go over to the next change.
 
-The tab Pull requests shows a card for each change that the thread works on, then the earlier ones, each
-with its own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`). A press on a run shows it in the
-reviewer's chat.
+The tab Pull requests shows each change that the thread works on, then a card for each earlier one, all
+with their own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`). A press on a run shows it in the
+reviewer's chat. A change has, from top to bottom: its title, state, branch and size; the card with what
+stops the merge, Merge, the checks and the reviews; its description, commits and files (`ChangeDetails.ts`).
+A press on a file opens its diff. With several repositories, one card at the top merges all of them.
+
+`GetThreadDiff` with `about` gives the files without their lines, the description and the commits. The last
+two come from the Git host, or for a stored change from what the thread kept with its diff. The apps read
+them only while the tab is on show (`GetChangeAbout` in `Rpc.ts`, `pulls.rs` on the Mac). A server from
+before this gives no description and no commits, and the apps then leave those parts out. A check that runs
+has `startedAt`, and its time counts up in the app.
 
 The tab Changes shows the diff of one change, and a list picks which (`changesToRead` in `ThreadPage.ts`,
 `choices` in `review.rs`). For an earlier one, `GetThreadDiff` takes its `change`. The Git host still has

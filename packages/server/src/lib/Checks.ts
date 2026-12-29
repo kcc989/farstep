@@ -3,6 +3,8 @@ import {
   Action,
   CI_FILE,
   DEPLOY_ACTION,
+  isPreviewStep,
+  stepName,
   LOG_LIMIT,
   type Check,
   type CheckSummary,
@@ -449,8 +451,8 @@ export const endState = (
 ): "success" | "failure" =>
   error !== null || steps.some((item) => item.state === "failure") ? "failure" : "success";
 
-const checkOf = (item: PipelineStep, live: boolean): Check => ({
-  name: item.name,
+const checkOf = (pipeline: Pipeline, item: PipelineStep, live: boolean): Check => ({
+  name: stepName(pipeline, item),
   state:
     item.state === "success"
       ? "success"
@@ -466,7 +468,7 @@ const checkOf = (item: PipelineStep, live: boolean): Check => ({
   ...(live && item.state === "running" && item.startedAt !== null
     ? { startedAt: item.startedAt }
     : undefined),
-  ...(item.kind === "preview" ? { preview: true } : undefined),
+  ...(isPreviewStep(pipeline, item) ? { preview: true } : undefined),
 });
 
 /** No pipeline ran on the commit. */
@@ -498,7 +500,7 @@ export const summaryOf = (pipeline: Pipeline): CheckSummary => {
       pipeline.state === "success" && pipeline.steps.length === 0
         ? "none"
         : SUMMARY_STATE[pipeline.state],
-    checks: pipeline.steps.map((item) => checkOf(item, live)),
+    checks: pipeline.steps.map((item) => checkOf(pipeline, item, live)),
     pipelineId: pipeline.id,
     updatedAt: pipeline.endedAt ?? pipeline.startedAt ?? pipeline.createdAt,
   };

@@ -1899,6 +1899,8 @@ pub struct Pipeline {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<String>,
     pub state: PipelineState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
     pub steps: Vec<PipelineStep>,
     #[serde(default)]
     pub note: Option<String>,

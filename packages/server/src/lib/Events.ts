@@ -6,7 +6,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { isTeam } from "./GitHubWork.ts";
 import type { Ended } from "./Lifecycle.ts";
-import { failureText, nameOf } from "./Lifecycle.ts";
+import { failureText, isPreviewFailure, nameOf } from "./Lifecycle.ts";
 
 /**
  * What happened, read from what Farstep and GitHub know: the steps of a thread, the end of
@@ -227,7 +227,7 @@ export const ofPipeline = (
   if (pipeline.state === "failure") {
     const step = nameOf(pipeline);
 
-    if (preview?.state === "failure")
+    if (isPreviewFailure(pipeline))
       return [event("preview.failed", `Preview of ${short} failed (${step})`, failureText(ended))];
 
     return deploy?.state === "failure"
