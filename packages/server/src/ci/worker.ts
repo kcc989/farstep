@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { EGRESS_CA, quote } from "../lib/Box.ts";
 import * as ActionCalls from "../lib/ActionCalls.ts";
 import * as Checks from "../lib/Checks.ts";
+import * as Globs from "../lib/Globs.ts";
 import { workerName, workerOf } from "./CiFile.ts";
 import * as Files from "./Files.ts";
 import { githubFiles, isGithub, type Source, sourceOf, storeOf } from "./Source.ts";
@@ -292,8 +293,10 @@ CiSandbox.outboundHandlers = {
 /** The sandbox that the step under way opened. The SDK gives a step no way to name it. */
 const underWay = new AsyncLocalStorage<{
   sandbox: DurableObjectStub<CiSandbox> | null;
-  /** The step has a cache. */
-  readonly kept: boolean;
+  /** The step has a cache: all but the files that decides what it leaves. */
+  readonly kept: string | null;
+  /** Where the cache has it, when the files are known. */
+  key: string | null;
   /** Why the last try of the step ended, when this is another one. */
   readonly before: string | null;
 }>();
@@ -348,7 +351,10 @@ const assigned = (
 
         // Calls on one stub arrive in order. If this one fails, the sandbox has no network.
         stub
-          .assign({ run, step: kinds.get(id.toString()) ?? "check" }, step?.kept === true)
+          .assign(
+            { run, step: kinds.get(id.toString()) ?? "check" },
+            step !== undefined && step.kept !== null,
+          )
           .catch(() => undefined);
 
         opened.push(stub);
@@ -367,10 +373,36 @@ const assigned = (
 const CACHE = "cache/";
 
 const scoped = (scope: string, key: string) =>
-  `${CACHE}${encodeURIComponent(scope)}/${key.slice(CACHE.length)}`;
+  `${CACHE}${encodeURIComponent(scope)}/${underWay.getStore()?.key ?? key.slice(CACHE.length)}`;
 
 /**
- * The bucket as one pipeline sees it. The SDK's cache keys name no branch here (see `start`), and
+ * The name of a cached step's workspace: what the step does and the files it reads. The SDK's own key
+ * also has the step's name, so `deploy / install` would not find what `checks / install` left.
+ */
+const noteKey = async (
+  files: ReadonlyArray<{ readonly path: string; readonly sha: string }>,
+  inputs: ReadonlyArray<string>,
+) => {
+  const step = underWay.getStore();
+
+  if (step === undefined || step.kept === null) return;
+
+  const fits = inputs.map(Globs.matches);
+
+  const read = files
+    .flatMap(({ path, sha }) => (fits.some((fit) => fit(path)) ? [`${path}:${sha}`] : []))
+    .toSorted();
+
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify([step.kept, read])),
+  );
+
+  step.key = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+};
+
+/**
+ * The bucket as one pipeline sees it. The cache's names say no branch (see `noteKey`), and
  * this puts one in: a pipeline writes only the cache of its own branch, and reads also the one of
  * the default branch, so a new change starts with the packages that are installed there. The
  * default branch reads only its own: the code of a change could hide something in a workspace, and
@@ -459,16 +491,20 @@ const farstepSource: SourceControlAdapter<Env> = {
           token: Checks.TOKEN_PLACEHOLDER,
           sha: source.sha,
         }),
-      listTreeBlobs: (source, paths) => {
+      listTreeBlobs: async (source, paths) => {
         const request = requestOf(source.providerData);
 
         // The SDK picks the files that match `paths` from the list itself.
-        return isGithub(request)
-          ? githubFiles(env, request, source.sha)
-          : artifacts.listTreeBlobs(
+        const files = isGithub(request)
+          ? await githubFiles(env, request, source.sha)
+          : await artifacts.listTreeBlobs(
               { ...source, repo: storeOf(request), providerData: { namespace: OWNER } },
               paths,
             );
+
+        if (files !== null) await noteKey(files, paths);
+
+        return files;
       },
       getStepCredentialEnv: () => Promise.resolve({}),
       startStepNotification: async (input) => {
@@ -634,8 +670,8 @@ interface StartOptions {
 /** The steps one pipeline started. `again` shows a step that is the same as an earlier one. */
 const makeSteps = (
   job: Job,
-  /** Gets the label of each step with a cache. */
-  kept: Set<string>,
+  /** Gets each step with a cache: its label, and all but the files that decides what it leaves. */
+  kept: Map<string, string>,
   again: (label: string, command: string, like: string) => Promise<void>,
 ) => {
   const names = new Set<string>();
@@ -686,15 +722,18 @@ const makeSteps = (
 
     const label = Checks.stepLabel(kind, name);
 
-    if (options.cache !== undefined) kept.add(label);
-
     const command = Checks.stepCommand(options, job);
 
-    // Two actions often have the same install: the second one takes what the first one left.
-    const same =
-      clean && options.cache !== undefined && options.deploy !== true
-        ? JSON.stringify([command, options.cwd ?? "", options.cache.inputs])
-        : null;
+    const leaves =
+      options.cache === undefined
+        ? null
+        : JSON.stringify([command, options.cwd ?? "", options.cache.inputs]);
+
+    // Two actions often have the same install: the second one takes what the first one left, in this
+    // pipeline and in a later one. From the workspace of another step, the same command can leave more.
+    const same = clean && options.deploy !== true ? leaves : null;
+
+    if (leaves !== null) kept.set(label, same ?? `${label}\n${leaves}`);
 
     const before = same === null ? undefined : cached.get(same);
 
@@ -780,8 +819,8 @@ const remoteRunner = (
   });
 
 export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
-  /** The labels of the steps with a cache. */
-  readonly #kept = new Set<string>();
+  /** The steps with a cache, by label, with all but the files that decides what they leave. */
+  readonly #kept = new Map<string, string>();
 
   /** Why the last try of a step ended, when its command is not the reason. */
   readonly #ended = new Map<string, string>();
@@ -818,7 +857,8 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
               return await underWay.run(
                 {
                   sandbox: null,
-                  kept: this.#kept.has(name),
+                  kept: this.#kept.get(name) ?? null,
+                  key: null,
                   before: this.#ended.get(name) ?? null,
                 },
                 () => callback(context),
@@ -1034,7 +1074,9 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
     }
 
     const installed =
-      plan.install === null ? null : await steps.start(runner, plan.install, { setup: true });
+      plan.install === null
+        ? null
+        : await steps.start(runner, plan.install, { setup: true, clean: true });
 
     const ready: Runner = installed === null ? runner : (next) => installed.runner(next);
 
@@ -1082,7 +1124,7 @@ const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Start
     providerData: request,
     event: { type: "push" },
     owner: OWNER,
-    // These two only go into the SDK's cache keys. `withCacheOf` keeps the branches apart.
+    // These two only go into the SDK's cache keys, which `withCacheOf` replaces.
     repo: request.run.store,
     ref: "refs/heads/any",
     sha,

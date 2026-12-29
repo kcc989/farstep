@@ -2261,8 +2261,8 @@ const program = Effect.gen(function* () {
 
     case "pipeline-speed": {
       // Where the time of a pipeline goes, with about 1.3 GB of packages. The first run installs them,
-      // and the next ones take them from the cache: once on the same branch, once on a new one. Each
-      // step's log ends with its times.
+      // and the next ones take them from the cache: once on the same branch, once on a new one where the
+      // step has another name. Each step's log ends with its times.
       const project = yield* newProject(`acceptance-pipeline-speed-${Date.now()}`);
       const name = `speed-${Date.now().toString(36)}`;
 
@@ -2351,6 +2351,7 @@ git add -A
 git commit -q -m "Add checks"
 git push -q origin HEAD:main
 echo change > change.txt
+sed -i 's/name: "install"/name: "packages"/' .farstep/ci.ts
 git add -A
 git commit -q -m "Change"
 git push -q origin HEAD:change`,

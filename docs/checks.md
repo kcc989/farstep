@@ -96,7 +96,8 @@ starts at once.
 The `Pipeline` object keeps which action passed on which tree (`ActionPassed`), gives the list to the
 pipeline of a merge, and copies the checks into it (`ActionReused`).
 
-**A step with `cache`** takes the workspace that the same command left, when its `inputs` did not change. A
+**A step with `cache`** takes the workspace that the same command left, in any action and under any step name,
+when its `inputs` did not change. A
 branch writes only its own cache and also reads the one of the default branch, so a new change does
 not install the packages again. The default branch never reads the cache of a change: its code could hide
 something in the packages, and production deploys from there (`withCacheOf` in `ci/worker.ts`).
