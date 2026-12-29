@@ -1,6 +1,6 @@
 import { type Environment, parseEnv } from "@farstep/contract/Environment";
 import { GRANT_TOOL, GrantRequest, type MergeGrant } from "@farstep/contract/Merge";
-import { MESSAGE_PROJECT } from "@farstep/contract/Controls";
+import { MESSAGE_PROJECT, RUN_DEPLOY } from "@farstep/contract/Controls";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
@@ -63,6 +63,8 @@ export interface Now {
     /** The projects where the owner just turned messages off. */
     readonly off: ReadonlyArray<string>;
   };
+  /** The repository whose deploy to production just ended, and whether it is live now. */
+  readonly deploy?: { readonly repository: string; readonly live: boolean } | undefined;
   readonly at: number;
 }
 
@@ -217,6 +219,27 @@ const ofMessage = (input: string, { messages }: Now): End | null => {
     : null;
 };
 
+const Rerun = Schema.fromJsonString(Schema.Struct({ repository: Schema.String }));
+
+/** The card names a run that failed. After a newer one, a yes would be about nothing. */
+const ofDeploy = (input: string, { deploy }: Now): End | null => {
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(Rerun)(input));
+
+  if (deploy === undefined || asked?.repository !== deploy.repository) return null;
+
+  return deploy.live
+    ? {
+        done: true,
+        how: "A newer deploy worked.",
+        tell: `A newer deploy of ${deploy.repository} to production worked, so your question about the failed one is closed. Go on with the task.`,
+      }
+    : {
+        done: false,
+        how: "A newer deploy ran and failed too.",
+        tell: `A newer deploy of ${deploy.repository} to production ran and failed too, so your question about the older one is closed. Read the new log with deploy_read.`,
+      };
+};
+
 const PROJECT = "mcp__project__";
 
 const endOf = (open: Open, now: Now): End | null => {
@@ -249,6 +272,8 @@ const endOf = (open: Open, now: Now): End | null => {
       return ofSettings(input, now);
     case `${PROJECT}${GRANT_TOOL}`:
       return ofGrant(input, now.grant, now.at);
+    case RUN_DEPLOY:
+      return ofDeploy(input, now);
     case MESSAGE_PROJECT:
       return ofMessage(input, now);
     default:

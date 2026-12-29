@@ -1,4 +1,10 @@
-import { Entry, type ThreadSummary, type WorkerReport } from "@farstep/contract/Thread";
+import {
+  Entry,
+  type OwnerWord,
+  type ThreadAsk,
+  type ThreadSummary,
+  type WorkerReport,
+} from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 
 /**
@@ -226,3 +232,66 @@ export const waitsWithReport = ({
   waitingReason,
 }: Pick<ThreadSummary, "report" | "state" | "waitingReason">) =>
   state === "WaitingOnYou" && report !== null && waitingReasonOf(report) === waitingReason;
+
+/** Each project chat turn reads these for every open thread, so they stay short. */
+const WORDS_KEPT = 3;
+const WORDS_LIMIT = 300;
+
+const short = (text: string) => text.replaceAll(/\s+/g, " ").trim().slice(0, WORDS_LIMIT);
+
+/** What the owner says with this entry, or null. `ask` is the question that the thread shows. */
+const wordOf = (entry: Entry, ask: ThreadAsk | undefined): OwnerWord | null => {
+  if (Entry.guards.User(entry))
+    // A question from the project chat gets its answer there and changes no work.
+    return entry.relayed !== undefined ||
+      entry.unanswered === true ||
+      entry.forwarded?.question === true
+      ? null
+      : {
+          id: entry.requestId ?? entry.id,
+          question: null,
+          text: short(entry.text) || "(only files or comments)",
+        };
+
+  const answered = Entry.guards.McpInputDone(entry)
+    ? { card: entry.inputId, id: entry.inputId }
+    : Entry.guards.ApprovalDone(entry)
+      ? { card: entry.approvalId, id: `appr-${entry.approvalId}` }
+      : null;
+
+  if (answered === null || !("said" in entry) || entry.said === undefined) return null;
+
+  return {
+    id: answered.id,
+    question: ask?.id === answered.card ? short(ask.text) : null,
+    text: short(entry.said),
+  };
+};
+
+/** The owner's words since the last report with those of this entry, or null when it has none. */
+export const withWord = (
+  { ask, since = [] }: Pick<ThreadSummary, "ask" | "since">,
+  entry: Entry,
+): ReadonlyArray<OwnerWord> | null => {
+  const word = wordOf(entry, ask);
+
+  return word === null ? null : [...since, word].slice(-WORDS_KEPT);
+};
+
+/** The words that a new report does not know of: the agent has not read them yet. */
+export const unreadWords = (
+  { since = [] }: Pick<ThreadSummary, "since">,
+  queue: ReadonlyArray<{ readonly requestId: string }>,
+) => since.filter(({ id }) => queue.some(({ requestId }) => requestId === id));
+
+/** What the owner said after the report, for an agent that reads the report. Empty: nothing. */
+export const sinceText = ({ report, since = [] }: Pick<ThreadSummary, "report" | "since">) =>
+  report === null || since.length === 0
+    ? ""
+    : `After this report, the owner ${since
+        .map(({ question, text }) =>
+          question === null
+            ? `said "${text}"`
+            : `answered the question "${question}" with "${text}"`,
+        )
+        .join(", then ")}.`;

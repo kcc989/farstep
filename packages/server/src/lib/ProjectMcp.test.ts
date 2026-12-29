@@ -310,6 +310,18 @@ const setup = (
       place: Effect.succeed(place),
       deployed: unused,
       errors: () => Effect.succeed([]),
+      usage: () => Effect.succeed([]),
+    },
+    deploy: {
+      repositories: [],
+      remotes: [],
+      pipelines: () => unused,
+      log: () => unused,
+      live: () => unused,
+      place: unused,
+      said: () => unused,
+      approve: () => unused,
+      again: () => unused,
     },
     owner: {
       feedbackAddress: Effect.succeed(null),

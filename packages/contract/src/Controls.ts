@@ -122,10 +122,14 @@ export const WORKFLOW_PUSH = "mcp__project__workflow_push";
 /** A message to the chat of another project. */
 export const MESSAGE_PROJECT = "mcp__project__message_project";
 
+/** Running a failed deploy to production again. */
+export const RUN_DEPLOY = "mcp__project__deploy_start";
+
 /**
  * Tools the owner is asked about each time, whatever the controls say: a merge, a time to
  * merge without a question, a change of the project's settings, an address for its network access,
- * an extension, and a message to another project. There is no "allow in this chat" for them.
+ * an extension, a deploy to production, and a message to another project. There is no "allow in
+ * this chat" for them.
  */
 export const ALWAYS_ASKED_LABELS = new Map([
   [WORKFLOW_PUSH, "Push a change to GitHub workflow files"],
@@ -135,6 +139,7 @@ export const ALWAYS_ASKED_LABELS = new Map([
   ["mcp__project__network_request", "Allow a blocked address"],
   ["mcp__project__extension_install", "Install an extension"],
   ["mcp__project__extension_remove", "Remove an extension"],
+  [RUN_DEPLOY, "Run a failed deploy again"],
   [MESSAGE_PROJECT, "Message another project"],
 ]);
 

@@ -201,7 +201,7 @@ export const chainProblem = (id: string, event: Pick<ProjectEvent, "name" | "cha
 const afterMerge = [{ fact: "trigger", like: "merge" }];
 
 const FAILED_PROMPT =
-  "Tell the owner what failed in a sentence or two. If the cause is in the code and the fix is clear, start a thread to fix it. If it needs the owner (a token, a permission, an account setting), say what they must do.";
+  "Tell the owner what failed in a sentence or two. If the cause is in the code and the fix is clear, start a thread to fix it. If it needs the owner (a token, a permission, an account setting), say what they must do. When the message does not show the cause, read the whole log with deploy_read. When the cause is gone and was not in the code, deploy_start runs the same deploy again.";
 
 const PRESETS: ReadonlyArray<AutomationDraft & { readonly id: string }> = [
   {

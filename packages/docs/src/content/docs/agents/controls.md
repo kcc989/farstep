@@ -35,6 +35,7 @@ These actions need your yes, whatever the rules below say. Clear words of yours 
 - **Merge finished changes without asking** until a time, such as "you are free to merge for the next 6 hours".
 - **Change the project's settings**, such as "turn on the security review". A change of the environment and turning on deploys always show a card.
 - **Allow a blocked address.** This always shows a card. See [When a host is blocked](/agents/environments/#when-a-host-is-blocked).
+- **Run a failed deploy again.** See [Production deploys](/connect/cloudflare/#production-deploys).
 - **Push a change to GitHub workflow files.** This always shows a card. See [GitHub](/connect/github/#what-agents-can-do).
 
 ## After a usage limit

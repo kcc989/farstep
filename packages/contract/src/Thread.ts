@@ -327,6 +327,17 @@ export const ThreadAsk = Schema.Struct({
 
 export type ThreadAsk = typeof ThreadAsk.Type;
 
+/** What the owner said to a thread, cut to a few lines. */
+export const OwnerWord = Schema.Struct({
+  /** The `requestId` of the message that brings it to the agent. */
+  id: Schema.String,
+  /** The question on the card that it answers. Null: a message, or the question is not known. */
+  question: Schema.NullOr(Schema.String),
+  text: Schema.String,
+});
+
+export type OwnerWord = typeof OwnerWord.Type;
+
 /** A person set the thread aside until `at`. Then it is `due`, until they are done with it. */
 export const ThreadReminder = Schema.Struct({ at: Schema.Number, due: Schema.Boolean });
 
@@ -373,6 +384,8 @@ export const ThreadSummary = Schema.Struct({
   earlier: Schema.optionalKey(Schema.Array(ThreadChange)),
   model: Schema.NullOr(ModelChoice),
   report: Schema.NullOr(WorkerReport),
+  /** The newest answers and messages of the owner that `report` does not know of, oldest first. */
+  since: Schema.optionalKey(Schema.Array(OwnerWord)),
   /** Context window use after the last model call; missing before the first one. */
   context: Schema.optionalKey(ContextUsage),
   /** Tokens, cost and runs since the thread started; missing before the first usage report. */
