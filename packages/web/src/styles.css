@@ -6716,8 +6716,7 @@ input.search-input:focus {
 .doc-card:not(.resolved),
 .doc-cards > .doc-composer,
 .review-compose,
-.review-comment,
-.sent-comment {
+.review-comment {
   --ink-3: var(--comment-ink);
   --line: var(--comment-line);
   --sunken: var(--comment-mark);
@@ -8283,35 +8282,40 @@ button.msg-answered:hover {
   color: var(--ink-2);
 }
 
-/* Comments that a person sent from a document, a diff or the running app. */
+/* Comments that a person sent from a document, a diff or the running app: one message. */
 .sent-comments {
   display: flex;
-  width: min(480px, 85%);
+  max-width: min(560px, 85%);
   flex-direction: column;
-  align-items: stretch;
+  align-items: flex-end;
   gap: 6px;
 }
 
-.msg-user-body:has(> .sent-comments) {
-  width: 100%;
+.msg-user .sent-comments > .bubble {
+  max-width: 100%;
 }
 
-.sent-comments > .bubble {
-  max-width: 100%;
-  align-self: flex-end;
+.sent-comments-box {
+  padding: 0 16px;
+  font-size: var(--text-ui);
+  white-space: normal;
+}
+
+.sent-comments-box p {
+  margin: 0;
 }
 
 .sent-comments-head {
   display: flex;
   min-width: 0;
   align-items: center;
-  justify-content: flex-end;
-  color: var(--ink-3);
+  padding: 10px 0 0;
+  color: var(--ink-2);
   font-size: var(--text-meta);
   gap: 6px;
 }
 
-.sent-comments-head .icon {
+.sent-comments-head svg {
   flex: none;
 }
 
@@ -8327,7 +8331,7 @@ button.msg-answered:hover {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--ink-2);
+  color: var(--ink);
   cursor: pointer;
   font: inherit;
   font-weight: 500;
@@ -8338,18 +8342,16 @@ button.msg-answered:hover {
 }
 
 .sent-comment {
-  padding: 10px 12px;
-  border-radius: var(--radius-card);
-  font-size: var(--text-ui);
+  padding: 10px 0 12px;
 }
 
-.sent-comment p {
-  margin: 0;
+.sent-comment + .sent-comment {
+  border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
 }
 
 /* The whole path, because the line number is at its end. */
 .sent-comment-place {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: var(--text-meta);
   overflow-wrap: anywhere;
 }
@@ -8359,9 +8361,9 @@ button.msg-answered:hover {
   display: -webkit-box;
   overflow: hidden;
   padding-left: 10px;
-  border-left: 2px solid var(--comment-line);
+  border-left: 2px solid color-mix(in srgb, var(--hue, var(--ink-3)) 60%, transparent);
   -webkit-box-orient: vertical;
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-size: var(--text-meta);
   -webkit-line-clamp: 3;
   overflow-wrap: anywhere;
@@ -8377,6 +8379,7 @@ button.msg-answered:hover {
 }
 
 .sent-comment-text {
+  font-size: var(--text-prose);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -8384,6 +8387,10 @@ button.msg-answered:hover {
 .sent-comment-place + .sent-comment-text,
 .sent-comment-quote + .sent-comment-text {
   margin-top: 6px;
+}
+
+.sent-comment .doc-by {
+  color: var(--ink-2);
 }
 
 .composer-answering {

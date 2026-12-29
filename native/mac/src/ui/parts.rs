@@ -585,7 +585,7 @@ pub fn user_message(
         })));
     }
     if let Some(comments) = comments {
-        return row().w_full().justify_end().child(body.w_full().child(sent_comments(s, p, comments)));
+        return row().w_full().justify_end().child(body.child(sent_comments(s, p, comments)));
     }
     if !text.is_empty() {
         body = body.child(bubble(s, p, text));
@@ -605,8 +605,8 @@ fn bubble(s: &State, p: &Palette, text: &str) -> El {
     el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(words)
 }
 
-/// The comments that a person sent from a document, a diff or the running app: a yellow card for
-/// each, as where they wrote it (`SentComments.ts`).
+/// The comments that a person sent from a document, a diff or the running app, one under the
+/// other in one message (`SentComments.ts`).
 fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
     const META: TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
     let count = match comments.items.len() {
@@ -620,7 +620,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
     };
     let document = comments.document.as_ref().map(|document| {
         let id = document.id.clone();
-        label(&document.title, sans(tokens::TYPE_META, 18.75, 500.0), p.ink2.c())
+        label(&document.title, sans(tokens::TYPE_META, 18.75, 500.0), p.ink.c())
             .shrink()
             .truncate()
             .help("Open the document")
@@ -628,40 +628,50 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
             .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()))
     });
     let head = row()
-        .w_full()
         .min_w(0.0)
-        .justify_end()
         .items_center()
         .gap(6.0)
-        .child(icon(&icons::CHAT, 14.0, p.ink3.c()))
-        .child(row().shrink().min_w(0.0).gap(4.0).child(label(words, META, p.ink3.c())).children(document));
-    let cards = comments.items.iter().map(|item| {
+        .child(icon(&icons::CHAT, 14.0, p.ink2.c()))
+        .child(row().shrink().min_w(0.0).gap(4.0).child(label(words, META, p.ink2.c())).children(document));
+    let items = comments.items.iter().enumerate().map(|(index, item)| {
         let whole = item.place.is_empty() && item.quote.is_empty();
         let place = if whole { "The whole document" } else { &item.place };
-        let place = (!place.is_empty()).then(|| label(place, META, p.comment_ink.c()).wrap_anywhere().w_full());
+        let place = (!place.is_empty()).then(|| label(place, META, p.ink2.c()).wrap_anywhere().w_full());
         let quote = (!item.quote.is_empty()).then(|| {
             let style =
                 if comments.on == SentCommentsOn::Change { mono(tokens::TYPE_CODE, 18.75, 400.0) } else { META };
             el().w_full()
                 .pl(10.0)
-                .border_sides([0.0, 0.0, 0.0, 2.0], p.comment_line.c())
-                .child(label(&item.quote, style, p.comment_ink.c()).wrap_anywhere().max_lines(3).w_full())
+                .border_sides([0.0, 0.0, 0.0, 2.0], look::quote_line(s, p))
+                .child(label(&item.quote, style, p.ink2.c()).wrap_anywhere().max_lines(3).w_full())
         });
-        let said =
-            |text: &str| label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap_anywhere().selectable(true).w_full();
+        let said = |text: &str| {
+            label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().selectable(true).w_full()
+        };
         let replies = item.replies.iter().flatten().map(|reply| {
             let by = if reply.from_agent { "Agent" } else { "Reply" };
-            col().w_full().mt(4.0).child(label(by, META, p.comment_ink.c())).child(said(&reply.text))
+            col().w_full().mt(4.0).child(label(by, META, p.ink2.c())).child(said(&reply.text))
         });
-        comment_card(p).gap(6.0).children(place).children(quote).child(said(&item.text)).children(replies)
+        let line = if index == 0 { 0.0 } else { 1.0 };
+        col()
+            .w_full()
+            .pt(10.0)
+            .pb(12.0)
+            .gap(6.0)
+            .border_sides([line, 0.0, 0.0, 0.0], p.ink.c().alpha(0.1))
+            .children(place)
+            .children(quote)
+            .child(said(&item.text))
+            .children(replies)
     });
+    let list =
+        col().px(16.0).pt(10.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(head).children(items);
     col()
-        .w_full()
-        .max_w(480.0)
+        .shrink()
+        .items_end()
         .gap(6.0)
-        .children((!comments.note.is_empty()).then(|| row().w_full().justify_end().child(bubble(s, p, &comments.note))))
-        .child(head)
-        .children(cards)
+        .children((!comments.note.is_empty()).then(|| bubble(s, p, &comments.note)))
+        .child(list)
 }
 
 /// The files an agent shows (`share_files`): pictures whole and large enough to read, other files

@@ -106,6 +106,14 @@ pub fn bubble(s: &State, p: &Palette) -> rune::Color {
     }
 }
 
+/// The line beside a quote in such a message.
+pub fn quote_line(s: &State, p: &Palette) -> rune::Color {
+    match s.data.project.as_ref().filter(|project| !is_chat(project)) {
+        Some(project) => theme::mix(color(p, hue_of(project)), p.sheet, 0.6),
+        None => p.ink3.c(),
+    }
+}
+
 /// The dialog behind "Icon and color".
 pub fn picker(p: &Palette, project: &Project) -> El {
     let (now, shape) = (hue_of(project), icon_of(project));
