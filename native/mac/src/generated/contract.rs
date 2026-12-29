@@ -1819,6 +1819,8 @@ pub enum PreviewState {
 pub struct Preview {
     pub state: PreviewState,
     pub sha: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head: Option<String>,
     pub addresses: Vec<String>,
     pub left: Vec<String>,
     #[serde(default)]

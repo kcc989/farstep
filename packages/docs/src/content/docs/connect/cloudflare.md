@@ -18,7 +18,7 @@ You can do this in the welcome flow, at **Choose where projects deploy**, or lat
 3. Pick the account and create the token. Your role in the account must let you create account tokens.
 4. Copy the token to Farstep and press **Connect**.
 
-The token can change Workers, KV, R2, D1, Queues and Workers routes, and it can read usage and logs. If it is for the account that runs Farstep, the [cost on the Usage page](/deploy/usage/#see-the-cost-in-farstep) uses it too. If a project needs more, such as Containers, add the permission to the token on Cloudflare.
+The token can change Workers, KV, R2, D1, Queues, Vectorize, the Secrets Store and Workers routes, and it can read usage and logs. If it is for the account that runs Farstep, the [cost on the Usage page](/deploy/usage/#see-the-cost-in-farstep) uses it too. If a project needs more, such as Containers, add the permission to the token on Cloudflare.
 
 ## Turn on deploys for a project
 
@@ -43,10 +43,13 @@ With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy do
 When deploys are on, each open change also runs at an address of its own before you merge it. Press **Open** next to **Preview** on the change's card. Agents open it too, to prove that the change works. This works for changes in Farstep, and for GitHub pull requests from the same repository.
 
 - A preview uses the same deploy as production, so there is nothing to set up. A repository with no `.farstep/ci.ts` needs a Wrangler file or `cloudflare.config.ts`.
-- It has its own empty storage. It never gets the data, the secrets or the domain of production.
+- It has its own empty storage, Durable Objects and Vectorize indexes. It never gets the data, the secrets or the domain of production.
+- The card shows which commit the preview runs. When the change has a newer commit, the card says that the preview is out of date.
+- Alchemy can keep its state in Cloudflare with `Cloudflare.state()`. Add `--yes` to the deploy command, so that it can make the state store. Each preview gets a state store of its own.
+- Vectorize and the Secrets Store need the permissions **Vectorize: Edit** and **Secrets Store: Edit**. If you made your token before December 29, 2026, add them to the token on Cloudflare.
 - It goes away when you merge or close the change.
 - Everyone who has the address can open it. The address is hard to guess, but it has no sign-in.
-- Containers do not work in a preview. A binding that cannot be kept apart, such as Hyperdrive, is left out.
+- Containers do not work in a preview. A binding that cannot be kept apart, such as Hyperdrive, is left out. An address that your build writes into the files of a web app is still the one of production.
 
 If your app needs a key, add a test key in **Project settings > Environment** in the browser. It is there while deploys are on. Choose **One test key** to give all previews the same key. Choose **OpenRouter, with a limit** to give each preview a key of its own that can spend only a few dollars. For that, paste a management key from OpenRouter.
 

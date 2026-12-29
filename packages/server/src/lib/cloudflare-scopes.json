@@ -33,6 +33,8 @@
     "d1.write",
     "queues.read",
     "queues.write",
+    "vectorize.read",
+    "vectorize.write",
     "workers-observability.read",
     "workers-observability.write",
     "workers-observability-telemetry.write"

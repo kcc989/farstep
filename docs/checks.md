@@ -240,11 +240,26 @@ of the deploy command to Cloudflare's API goes through it:
 | A Worker, Workflow or queue              | The same with the prefix `fsp-<12 hex digits>-`                    |
 | The list of Workers                      | Only its own, with the names that the tool gave them               |
 | A KV namespace, D1 database or R2 bucket | One of its own, which starts empty                                 |
+| A Durable Object class                   | The class in the preview's own Worker, so its objects start empty  |
+| A Vectorize index                        | An empty one of its own, with the size and the metadata indexes    |
+| A secret in the Secrets Store            | One of its own: `fsp_<12 hex digits>_` before the name             |
+| Alchemy's state in Cloudflare            | A state store of its own, which stays from push to push            |
 | A route, a custom domain, a schedule     | Nothing. The tool is told that all is well                         |
-| Hyperdrive, Vectorize and the like       | The binding is left out, and the preview says which                |
+| Hyperdrive and the like                  | The binding is left out, and the preview says which                |
 | A secret of production                   | Nothing. It has the project's test keys, and what the change sets  |
 | Any other call                           | A refusal. The step then counts as not run, with the reason on top |
 
+Answers carry the names that the tool gave, because Alchemy compares them with its own. A tool also
+calls its Workers directly, as Alchemy does with its state store. It knows only the name that it
+gave, and that address is production's, so the Api sends a deploy step's request for
+`<name>.<account>.workers.dev` to the preview's Worker of that name (`ownAddress`).
+
+- Alchemy makes its state store in CI only with `--yes` on the deploy command.
+- Vectorize and the Secrets Store need the permissions **Vectorize: Edit** and **Secrets Store: Edit**.
+  A pasted token from before 2026-12-29 does not have them.
+- The card says which commit the preview runs, and that it is out of date when the change has a newer
+  one. A thread can hear late of a push to its pull request, so a pipeline of a later commit counts
+  too (`newestCommit`).
 - `FARSTEP_PREVIEW` is `true` in the deploy command and in the Worker. Use it to add test data:
   `wrangler d1 migrations apply DB --remote && [ -z "$FARSTEP_PREVIEW" ] || bun run seed`.
 - **Test keys** are in Project settings > Environment, while deploys are on. One kind is a value that all
@@ -261,7 +276,8 @@ of the deploy command to Cloudflare's API goes through it:
   commits that comes later starts none, until the pull request opens again.
 - An environment with Limited network lets the project's threads reach the project's previews.
 - Everybody who has the address can open it. The prefix cannot be guessed, and that is all.
-- Not in a preview: containers, and static assets on Workers for Platforms.
+- Not in a preview: containers, Hyperdrive, and static assets on Workers for Platforms. An address that
+  a build writes into the files of a web app is still production's.
 
 `app_errors` reads the errors of a preview or of production from Workers Logs, by commit. The
 Vault asks Cloudflare, only for Workers that the project's own pipelines deployed. It needs the

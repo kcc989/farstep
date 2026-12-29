@@ -10,8 +10,8 @@ use rune::Tx;
 use crate::app::{State, Update, now_ms, run_job};
 use crate::changes;
 use crate::generated::contract::{
-    CheckState, GetThreadDiff, GetThreadDiffPayload, ListPullRequestChecks, ListPullRequestChecksPayload,
-    PullRequestCheck, ThreadDiff, ThreadState, ThreadSummary,
+    CheckState, GetPreview, GetPreviewPayload, GetThreadDiff, GetThreadDiffPayload, ListPullRequestChecks,
+    ListPullRequestChecksPayload, Preview, PullRequestCheck, ThreadChange, ThreadDiff, ThreadState, ThreadSummary,
 };
 use crate::rpc::Client;
 
@@ -25,6 +25,8 @@ pub struct News {
     abouts: Vec<(String, Result<ThreadDiff, ()>)>,
     /// None: the thread has none, or they could not be read.
     checks: Option<Vec<PullRequestCheck>>,
+    /// The previews of the open changes, by repository. A change that is not in it could not be read.
+    previews: Vec<(String, Option<Preview>)>,
 }
 
 /// Which changes these are, and how they stand: other marks need a new answer.
@@ -39,6 +41,7 @@ pub struct Page {
     /// The thread that `abouts` is about: beside a reviewer's chat it is the one that it checks.
     thread_id: String,
     abouts: HashMap<String, Result<ThreadDiff, ()>>,
+    previews: HashMap<String, Option<Preview>>,
     /// The long lists that a person opened.
     pub whole: HashSet<String>,
 }
@@ -47,6 +50,11 @@ impl Page {
     /// What is known of the change to `repository`. `None`: it was not read yet.
     pub fn about(&self, thread: &ThreadSummary, repository: &str) -> Option<&Result<ThreadDiff, ()>> {
         self.abouts.get(repository).filter(|_| self.thread_id == thread.id)
+    }
+
+    /// Where the change to `repository` runs. `None`: nowhere, or it was not read yet.
+    pub fn preview(&self, thread: &ThreadSummary, repository: &str) -> Option<&Preview> {
+        self.previews.get(repository).filter(|_| self.thread_id == thread.id)?.as_ref()
     }
 }
 
@@ -73,7 +81,14 @@ fn ask(client: &Client, thread: &ThreadSummary) -> News {
     let payload = ListPullRequestChecksPayload { thread_id: thread.id.clone() };
     let on_host = thread.pr_url.is_some();
     let checks = on_host.then(|| client.call::<ListPullRequestChecks>(&payload).ok()).flatten();
-    News { thread_id: thread.id.clone(), abouts, checks }
+    let preview = |change: &ThreadChange| {
+        let payload =
+            GetPreviewPayload { thread_id: thread.id.clone(), repository: Some(Some(change.repository.clone())) };
+        Some((change.repository.clone(), client.call::<GetPreview>(&payload).ok()?))
+    };
+    let runs = |change: &&ThreadChange| changes::is_open(change) && thread.state != ThreadState::Resolved;
+    let previews = all.iter().filter(runs).filter_map(preview).collect();
+    News { thread_id: thread.id.clone(), abouts, checks, previews }
 }
 
 /// Each poll: reads the changes on show when they are new, and again after a while.
@@ -111,6 +126,7 @@ pub fn take(s: &mut State, news: News) {
     s.change_page.read_at = now_ms();
     if s.change_page.thread_id != news.thread_id {
         s.change_page.abouts.clear();
+        s.change_page.previews.clear();
         s.change_page.thread_id = news.thread_id;
     }
     for (repository, about) in news.abouts {
@@ -119,6 +135,7 @@ pub fn take(s: &mut State, news: News) {
             s.change_page.abouts.insert(repository, about);
         }
     }
+    s.change_page.previews.extend(news.previews);
     if let Some(checks) = news.checks {
         s.data.checks = checks;
     }

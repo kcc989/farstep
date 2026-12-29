@@ -628,16 +628,29 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             .get(Deployed, "deployed")
             .pipe(Effect.map(Option.getOrElse((): typeof Deployed.Type => []))),
 
-        /** The preview of a change; null: it has none. */
-        previewOf: (line: string) =>
+        /** The preview of a change; null: it has none. `known`: the newest commit that its thread knows. */
+        previewOf: (line: string, known?: Checks.KnownHead) =>
           Effect.gen(function* () {
             const preview = yield* previewAt(line);
 
             if (preview === null || preview.removeAt !== null) return null;
 
-            const newest = (yield* all).find((item) => item.previewOf === line)?.pipeline;
+            const own = (yield* all)
+              .filter((item) => item.previewOf === line)
+              .map(({ pipeline }) => pipeline);
 
-            return Checks.previewOf(newest, preview);
+            const head =
+              known === undefined
+                ? null
+                : Checks.newestCommit(
+                    known,
+                    own.map(({ sha }) => sha),
+                  );
+
+            return {
+              ...Checks.previewOf(own[0], preview),
+              ...(head === null ? undefined : { head }),
+            };
           }),
 
         /** The hosts of all previews of a project. */

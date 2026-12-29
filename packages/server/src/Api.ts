@@ -6262,7 +6262,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 }),
               );
 
-              return found === null ? null : yield* found.stub.previewOf(line);
+              return found === null
+                ? null
+                : yield* found.stub.previewOf(line, {
+                    sha: change.head ?? null,
+                    // Others can push to a pull request, and its thread hears of it later.
+                    sure: change.url === null,
+                  });
             }).pipe(asApiError),
 
           ListPreviewKeys: (payload) =>

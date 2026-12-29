@@ -163,6 +163,20 @@ describe("what a deploy step may ask Cloudflare for", () => {
     ).not.toBeNull();
   });
 
+  it("lets a deploy change one secret of the project, never the store with Farstep's own", async () => {
+    const store = `${ACCOUNT}/secrets_store/stores/s1`;
+    const add = (name: string) => ask("POST", `${store}/secrets`, JSON.stringify([{ name }]));
+
+    expect(await add("shop_token")).toBeNull();
+    expect(await add("AlchemyStateStoreToken")).not.toBeNull();
+    expect(await ask("DELETE", `${store}/secrets/1`, null, named("shop_token"))).toBeNull();
+    expect(
+      await ask("DELETE", `${store}/secrets/1`, null, named("AlchemyStateStoreToken")),
+    ).not.toBeNull();
+    expect(await ask("DELETE", `${store}/secrets`, JSON.stringify([{ id: "1" }]))).not.toBeNull();
+    expect(await ask("DELETE", store)).not.toBeNull();
+  });
+
   it("asks Cloudflare for the name behind an id before a change", async () => {
     expect(await ask("PATCH", `${ACCOUNT}/workers/workers/123`, "{}", named("shop"))).toBeNull();
 

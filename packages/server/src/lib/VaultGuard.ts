@@ -46,6 +46,12 @@ const decodeVariables = Schema.decodeUnknownOption(
 const BY_ID =
   /^\/client\/v4\/accounts\/[^/]+\/(?:workers\/workers|workers\/domains|containers\/applications|secrets_store\/stores\/[^/]+\/secrets)\/[^/]+/;
 
+/**
+ * The changes of the Secrets Store that say which secret they are about: a new one by its name,
+ * another by its id. Without that, a request can delete all of them, or several by ids in its body.
+ */
+const ONE_SECRET = /^POST [^ ]*\/stores(?:\/[^/]+\/secrets)?\/?$|\/stores\/[^/]+\/secrets\/[^/]+/;
+
 /** Questions that reach what every Worker of the account stored or logged. */
 const ACCOUNT_WIDE =
   /^\/client\/v4\/accounts\/[^/]+\/workers\/(?:durable_objects|observability\/telemetry)\//;
@@ -319,6 +325,9 @@ export const refusal = async (
       return "a deploy cannot change the account's workers.dev subdomain";
 
     if (ACCOUNT_WIDE.test(path)) return OWN;
+
+    // The account has one store, with the keys of Farstep's own state in it.
+    if (segments[5] === "secrets_store" && !ONE_SECRET.test(`${asked.method} ${path}`)) return OWN;
 
     const settings = await settingsOf(
       asked,
