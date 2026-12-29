@@ -1,5 +1,6 @@
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as DeployRisks from "./DeployRisks.ts";
 import type { Asked } from "./VaultGuard.ts";
 
 /**
@@ -32,6 +33,8 @@ export const Uploaded = Schema.Struct({
   address: Schema.NullOr(Schema.String),
   /** Bindings the preview does not have, such as "PG (hyperdrive)". */
   left: Schema.Array(Schema.String),
+  /** What it says of Durable Objects, to compare with production. */
+  objects: Schema.NullOr(DeployRisks.Upload),
 });
 
 export type Uploaded = typeof Uploaded.Type;
@@ -41,6 +44,8 @@ export interface Passed {
   readonly uploaded: Uploaded | null;
   /** Why the request may not go on, when that is not Cloudflare's own word. */
   readonly refused: string | null;
+  /** The permission that the token lacks for the request, which production will make too. */
+  readonly missing: string | null;
 }
 
 /** Sends a request with the token on it. The path starts after `/client/v4`. */
@@ -109,6 +114,9 @@ const askedName = (prefix: string, name: string, tags: Schema.Json | undefined) 
 
 /* ---------- Cloudflare's answers ---------- */
 
+/** How each refusal starts, so that the log of a step shows it. */
+export const REFUSAL_MARK = "farstep preview:";
+
 const reply = <A>(result: A) =>
   Response.json({ success: true, errors: [], messages: [], result, result_info: null });
 
@@ -116,7 +124,7 @@ const refused = (message: string) =>
   Response.json(
     {
       success: false,
-      errors: [{ code: 10_000, message: `farstep preview: ${message}` }],
+      errors: [{ code: 10_000, message: `${REFUSAL_MARK} ${message}` }],
       messages: [],
       result: null,
     },
@@ -538,15 +546,16 @@ const bodyOf = (body: ArrayBuffer | null): JsonObject | null =>
     ? null
     : Option.getOrNull(Schema.decodeUnknownOption(JsonText)(new TextDecoder().decode(body)));
 
-const answer = (response: Response): Passed => ({ response, uploaded: null, refused: null });
+type Answer = Omit<Passed, "missing">;
 
-const refusal = (message: string): Passed => ({ ...answer(refused(message)), refused: message });
+const answer = (response: Response): Answer => ({ response, uploaded: null, refused: null });
+
+const refusal = (message: string): Answer => ({ ...answer(refused(message)), refused: message });
 
 const tail = (parts: ReadonlyArray<string>) =>
   parts.map((part) => `/${encodeURIComponent(part)}`).join("");
 
-/** Send a preview's request to Cloudflare as far as it may go. */
-export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<Passed> => {
+const passOn = async (asked: Asked, preview: Preview, send: Send): Promise<Answer> => {
   const url = new URL(asked.url);
   const resources = resourcesOf(preview, send);
   const own = (name: string) => ownName(preview.prefix, name);
@@ -612,7 +621,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
   const goJson = (path: string, body: JsonObject) => go(path, JSON.stringify(body));
 
-  const upload = async (asName: string, path: string): Promise<Passed> => {
+  const upload = async (asName: string, path: string): Promise<Answer> => {
     const worker = own(asName);
 
     const form = await new Response(asked.body, {
@@ -660,13 +669,18 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
     return {
       response,
-      uploaded: { worker, address: await resources.address(worker), left: next.left },
+      uploaded: {
+        worker,
+        address: await resources.address(worker),
+        left: next.left,
+        objects: DeployRisks.uploadOf(asName, metadata),
+      },
       refused: null,
     };
   };
 
   /** Only the preview's Workers, by the names the tool has for them: it looks for those. */
-  const workerList = async (): Promise<Passed> => {
+  const workerList = async (): Promise<Answer> => {
     const response = await go(`/workers/scripts${url.search}`);
 
     if (!response.ok) return answer(response);
@@ -684,7 +698,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     return answer(reply(mine));
   };
 
-  const worker = async (): Promise<Passed> => {
+  const worker = async (): Promise<Answer> => {
     const [kind = "", asName = "", ...more] = rest;
 
     if (kind === "subdomain" && asName === "" && reads)
@@ -735,7 +749,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     return refuse("this call");
   };
 
-  const kv = async (): Promise<Passed> => {
+  const kv = async (): Promise<Answer> => {
     const [group, kind, id = "", ...more] = rest;
 
     if (group !== "kv" || kind !== "namespaces") return refuse("this call");
@@ -764,7 +778,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     );
   };
 
-  const d1 = async (): Promise<Passed> => {
+  const d1 = async (): Promise<Answer> => {
     const [kind, id = "", ...more] = rest;
 
     if (kind !== "database") return refuse("this call");
@@ -787,7 +801,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     return answer(await goJson("/d1/database", { name: own(text(bodyOf(asked.body)?.["name"])) }));
   };
 
-  const r2 = async (): Promise<Passed> => {
+  const r2 = async (): Promise<Answer> => {
     const [kind, name = "", ...more] = rest;
 
     if (kind !== "buckets") return refuse("this call");
@@ -807,7 +821,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     );
   };
 
-  const queues = async (): Promise<Passed> => {
+  const queues = async (): Promise<Answer> => {
     const [id = "", ...more] = rest;
 
     if (id === "") {
@@ -870,7 +884,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     );
   };
 
-  const workflows = async (): Promise<Passed> => {
+  const workflows = async (): Promise<Answer> => {
     const [name = "", ...more] = rest;
 
     if (name === "") return reads ? answer(reply([])) : refuse("this call");
@@ -916,6 +930,15 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
     throw cause;
   }
+};
+
+/** Send a preview's request to Cloudflare as far as it may go. */
+export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<Passed> => {
+  const path = new URL(asked.url).pathname.slice(BASE.length);
+  const token = DeployRisks.watchToken(preview.accountId, path, send);
+  const passed = await passOn(asked, preview, token.send);
+
+  return { ...passed, missing: await token.missing(passed.refused !== null) };
 };
 
 /* ---------- the end of a preview ---------- */

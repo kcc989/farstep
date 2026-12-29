@@ -10,6 +10,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import { CloudflareError } from "./CloudflareAccount.ts";
 import { AppError, ErrorQuery } from "./AppErrors.ts";
+import { Live } from "./DeployRisks.ts";
 import { AppUsage } from "./AppUsage.ts";
 import { LiveQuery } from "./LiveSites.ts";
 import * as Vault from "./Vault.ts";
@@ -56,6 +57,7 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
   const readCost = Schema.encodeSync(Schema.fromJsonString(Vault.ReadCost));
   const adopt = Schema.encodeSync(Schema.fromJsonString(Vault.Adopt));
   const removal = Schema.encodeSync(Schema.fromJsonString(Vault.RemovePreview));
+  const production = Schema.encodeSync(Schema.fromJsonString(Vault.ReadProduction));
   const query = Schema.encodeSync(Schema.fromJsonString(ErrorQuery));
   const liveQuery = Schema.encodeSync(Schema.fromJsonString(LiveQuery));
   const grant = Schema.encodeSync(Schema.fromJsonString(Vault.PreviewGrant));
@@ -80,6 +82,9 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
     adopt: (input: Vault.Adopt) => call("/adopt", Schema.Null, adopt(input)).pipe(Effect.orDie),
     /** Delete all that a preview made. False: something is left. */
     removePreview: (prefix: string) => call("/preview/remove", Schema.Boolean, removal({ prefix })),
+    /** Workers as they are in production; null: Cloudflare did not say. */
+    production: (workers: ReadonlyArray<string>) =>
+      call("/production", Schema.NullOr(Schema.Array(Live)), production({ workers })),
     errors: (asked: ErrorQuery) => call("/errors", Schema.Array(AppError), query(asked)),
     usage: (asked: ErrorQuery) => call("/usage", Schema.Array(AppUsage), query(asked)),
     /** Where these Workers answer. */
