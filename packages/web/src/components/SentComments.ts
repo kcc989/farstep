@@ -1,52 +1,49 @@
 import type { SentComments } from "@farstep/contract/Thread";
 import type { Html } from "effect/ui/html";
-import { icon } from "../ui/Icons.ts";
+import { icon, type IconName } from "../ui/Icons.ts";
 import { bubble } from "./Bubble.ts";
 
 type Document = NonNullable<SentComments["document"]>;
 
-/** What the comments are on. A document has its title after this. */
 const PLACES = {
-  document: "",
-  change: "the code changes",
-  app: "the running app",
-} satisfies Record<SentComments["on"], string>;
+  document: { glyph: "file", name: "Document" },
+  change: { glyph: "codeBlock", name: "Code changes" },
+  app: { glyph: "globe", name: "Running app" },
+} as const satisfies Record<SentComments["on"], { glyph: IconName; name: string }>;
 
-const headOf = ({ items, on }: SentComments) =>
-  `${items.length === 1 ? "1 comment" : `${items.length} comments`} on ${PLACES[on]}`;
-
-/** The comments that a person sent, one under the other in one message. */
-const list = <Msg>(
+/** The comments that a person sent, on a card as the one of a page. Their own words have the color of a message. */
+const card = <Msg>(
   h: Html.H<Msg>,
   id: string,
-  comments: SentComments,
+  { document, items, note, on }: SentComments,
   /** Opens the document that they are on; null where it cannot open. */
   open: ((document: Document) => Msg) | null,
-) =>
-  h.div.class("sent-comments").children(
-    comments.note === "" ? null : bubble(h, `${id}-note`, comments.note),
-    h.div.class("bubble sent-comments-box").children(
-      h.div
-        .class("sent-comments-head")
-        .children(
-          icon(h, "chat", 14),
-          h.span
-            .class("sent-comments-title")
-            .children(
-              headOf(comments),
-              comments.document === undefined
-                ? null
-                : open === null
-                  ? comments.document.title
-                  : h.button
-                      .class("sent-comments-open")
-                      .attr("type", "button")
-                      .attr("title", "Open the document")
-                      .on("click", open(comments.document))
-                      .children(comments.document.title),
-            ),
-        ),
-      comments.items.map((item, index) =>
+) => {
+  const { glyph, name } = PLACES[on];
+
+  const head = [
+    h.span.class("artifact-card-tile").children(icon(h, glyph, 18)),
+    h.span
+      .class("artifact-card-text")
+      .children(
+        h.span.class("artifact-card-title").children(document?.title ?? name),
+        h.span
+          .class("artifact-card-sub")
+          .children(items.length === 1 ? "1 comment" : `${items.length} comments`),
+      ),
+  ];
+
+  return h.div.class("sent-comments").children(
+    note === "" ? null : bubble(h, `${id}-note`, note),
+    h.div.class("sent-comments-card").children(
+      document === undefined || open === null
+        ? h.div.class("sent-comments-head").children(head)
+        : h.button
+            .class("sent-comments-head")
+            .attr("type", "button")
+            .on("click", open(document))
+            .children(...head, h.span.class("artifact-card-open").children("Open")),
+      items.map((item, index) =>
         h.article
           .key(String(index))
           .class("sent-comment")
@@ -55,26 +52,26 @@ const list = <Msg>(
             item.quote === ""
               ? null
               : h.p
-                  .class("sent-comment-quote", comments.on === "change" && "sent-comment-code")
+                  .class("sent-comment-quote", on === "change" && "sent-comment-code")
                   .attr("title", item.quote)
                   .children(item.quote),
             item.place === "" && item.quote === ""
               ? h.p.class("sent-comment-place").children("The whole document")
               : null,
-            h.p.class("sent-comment-text").children(item.text),
+            h.p.class("bubble").children(item.text),
             (item.replies ?? []).map((reply, at) =>
-              h.div
-                .key(`reply-${at}`)
-                .class("doc-reply")
-                .children(
-                  h.span.class("doc-by").children(reply.fromAgent ? "Agent" : "Reply"),
-                  h.p.class("sent-comment-text").children(reply.text),
-                ),
+              reply.fromAgent
+                ? h.div
+                    .key(`reply-${at}`)
+                    .class("sent-comment-answer")
+                    .children(h.span.class("doc-by").children("Agent"), h.p.children(reply.text))
+                : h.p.key(`reply-${at}`).class("bubble").children(reply.text),
             ),
           ),
       ),
     ),
   );
+};
 
 /** What a person sent: their words in a bubble, or the comments that the message is made of. */
 export const said = <Msg>(
@@ -84,7 +81,7 @@ export const said = <Msg>(
   open: ((document: Document) => Msg) | null,
 ) =>
   comments !== undefined
-    ? list(h, id, comments, open)
+    ? card(h, id, comments, open)
     : text.trim() === ""
       ? null
       : bubble(h, id, text);

@@ -8282,76 +8282,64 @@ button.msg-answered:hover {
   color: var(--ink-2);
 }
 
-/* Comments that a person sent from a document, a diff or the running app: one message. */
+/* Comments that a person sent from a document, a diff or the running app: a card as a page has. */
 .sent-comments {
   display: flex;
-  max-width: min(560px, 85%);
+  width: min(460px, 100%);
   flex-direction: column;
   align-items: flex-end;
   gap: 6px;
 }
 
-.msg-user .sent-comments > .bubble {
-  max-width: 100%;
+.msg-user-body:has(> .sent-comments) {
+  width: 100%;
 }
 
-.sent-comments-box {
-  padding: 0 16px;
-  font-size: var(--text-ui);
-  white-space: normal;
-}
-
-.sent-comments-box p {
-  margin: 0;
+.sent-comments-card {
+  overflow: hidden;
+  width: 100%;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-group);
 }
 
 .sent-comments-head {
   display: flex;
-  min-width: 0;
+  width: 100%;
   align-items: center;
-  padding: 10px 0 0;
-  color: var(--ink-2);
-  font-size: var(--text-meta);
-  gap: 6px;
-}
-
-.sent-comments-head svg {
-  flex: none;
-}
-
-.sent-comments-title {
-  overflow: hidden;
-  min-width: 0;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.sent-comments-open {
-  display: inline;
-  padding: 0;
+  padding: 10px 14px 10px 10px;
   border: 0;
   background: none;
-  color: var(--ink);
-  cursor: pointer;
+  color: inherit;
   font: inherit;
-  font-weight: 500;
+  gap: 12px;
+  text-align: left;
 }
 
-.sent-comments-open:hover {
-  text-decoration: underline;
+button.sent-comments-head {
+  cursor: pointer;
+}
+
+button.sent-comments-head:hover {
+  background: var(--sunken);
 }
 
 .sent-comment {
-  padding: 10px 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--line);
+  gap: 6px;
 }
 
-.sent-comment + .sent-comment {
-  border-top: 1px solid color-mix(in srgb, var(--ink) 10%, transparent);
+.sent-comment p {
+  margin: 0;
 }
 
 /* The whole path, because the line number is at its end. */
 .sent-comment-place {
-  color: var(--ink-2);
+  color: var(--ink-3);
   font-size: var(--text-meta);
   overflow-wrap: anywhere;
 }
@@ -8361,7 +8349,7 @@ button.msg-answered:hover {
   display: -webkit-box;
   overflow: hidden;
   padding-left: 10px;
-  border-left: 2px solid color-mix(in srgb, var(--hue, var(--ink-3)) 60%, transparent);
+  border-left: 2px solid var(--track);
   -webkit-box-orient: vertical;
   color: var(--ink-2);
   font-size: var(--text-meta);
@@ -8374,23 +8362,18 @@ button.msg-answered:hover {
   font-size: var(--text-code);
 }
 
-.sent-comment-place + .sent-comment-quote {
-  margin-top: 4px;
+/* The person's own words, as in a message of theirs. */
+.sent-comment > .bubble {
+  max-width: 100%;
+  padding: 7px 12px;
+  border-radius: var(--radius-card);
+  font-size: var(--text-ui);
 }
 
-.sent-comment-text {
-  font-size: var(--text-prose);
+.sent-comment-answer {
+  font-size: var(--text-ui);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-.sent-comment-place + .sent-comment-text,
-.sent-comment-quote + .sent-comment-text {
-  margin-top: 6px;
-}
-
-.sent-comment .doc-by {
-  color: var(--ink-2);
 }
 
 .composer-answering {
