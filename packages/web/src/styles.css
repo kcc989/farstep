@@ -1282,7 +1282,8 @@ button.side-row {
 /* An owner message stands off the turn before it, and has its tools in the space below it. */
 .transcript > .block:not(.block-agent) + .block-user,
 .transcript > .block-middle + .block-user,
-.transcript > .block-user + .block {
+.transcript > .block-user + .block,
+.transcript > .block-user + .banner {
   margin-top: 12px;
 }
 

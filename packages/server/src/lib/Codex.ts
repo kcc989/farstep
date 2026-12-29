@@ -27,9 +27,23 @@ const TokenResponse = Schema.Struct({
   id_token: Schema.optional(Schema.String),
 });
 
+/** With no limit, a server that never answers holds every turn that waits for the sign-in. */
+const ANSWER_MS = 10_000;
+
+/** ChatGPT refused the refresh token: only a new sign-in helps. After other failures, try again. */
+export class RefreshRefused extends Schema.TaggedError<RefreshRefused>()("RefreshRefused", {
+  status: Schema.Number,
+}) {}
+
 const postJson = (url: string, body: string, contentType: string) =>
   Effect.tryPromise(() =>
-    fetch(url, { method: "POST", headers: { "content-type": contentType }, body }),
+    fetch(url, {
+      method: "POST",
+      headers: { "content-type": contentType },
+      body,
+      // Also for reading the body.
+      signal: AbortSignal.timeout(ANSWER_MS),
+    }),
   );
 
 export const startDeviceAuth = Effect.gen(function* () {
@@ -100,6 +114,10 @@ export const refresh = (refreshToken: string) =>
       }).toString(),
       "application/x-www-form-urlencoded",
     );
+
+    // OAuth answers 400 or 401 for a token that ended. A busy server or a proxy answers the rest.
+    if (response.status === 400 || response.status === 401)
+      return yield* new RefreshRefused({ status: response.status });
 
     if (!response.ok) {
       return yield* Effect.fail(new Error(`refresh failed: ${response.status}`));

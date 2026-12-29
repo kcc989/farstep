@@ -119,7 +119,7 @@ import {
   sample,
 } from "./adapter/Pi.ts";
 import type { MovedCommand } from "./adapter/PiCommands.ts";
-import Credential from "./Credential.ts";
+import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
 import Owner from "./Owner.ts";
@@ -380,6 +380,8 @@ const LAST_STEPS = 60;
 
 /** How often a waiting message is offered to an agent in the middle of a step. */
 const OFFER_EVERY = "3 seconds";
+
+const ACCOUNT_GONE = "This model account is not in Settings any more. Choose another model.";
 
 /** How long the owner's message then waits for a command, before that goes on in the background. */
 const COMMAND_PATIENCE = 5000;
@@ -1273,18 +1275,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         .getByName(credentialId)
         .access()
         .pipe(
-          Effect.mapError(
-            (error) =>
-              new AdapterError({
-                message: Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }))(
-                  error,
-                ).pipe(
-                  Option.map((value) => value.reason),
-                  Option.getOrElse(() => "The credential is not available."),
-                ),
-                retryable: false,
+          Effect.mapError((error) => {
+            const said = Schema.decodeUnknownOption(
+              Schema.Struct({
+                reason: Schema.String,
+                temporary: Schema.optional(Schema.Boolean),
               }),
-          ),
+            )(error).pipe(Option.getOrUndefined);
+
+            return new AdapterError({
+              message: said?.reason ?? "The credential is not available.",
+              retryable: said?.temporary === true,
+            });
+          }),
         );
 
     return Effect.gen(function* () {
@@ -4522,11 +4525,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (choice !== null) {
             if (!(yield* mayUse(current, choice.credentialId)))
               return yield* new CredentialRejected({
-                reason: "This model account is not in Settings any more. Choose another model.",
+                reason: ACCOUNT_GONE,
               });
 
             yield* grantOf(choice.credentialId).pipe(
-              Effect.mapError((error) => new CredentialRejected({ reason: error.message })),
+              // The provider did not answer: the turn tries again, and the sign-in stands.
+              Effect.mapError((error) =>
+                error.retryable ? error : new CredentialRejected({ reason: error.message }),
+              ),
             );
           }
 
@@ -5612,17 +5618,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 return false;
               }
 
-              if (choice !== null)
-                yield* credentials
-                  .getByName(choice.credentialId)
-                  .reject(error.reason, failed.turn?.grantedAt ?? began);
+              // Nothing to sign in to: the account may even work, but not for this person.
+              if (choice === null || error.reason === ACCOUNT_GONE) {
+                if (yield* stands(turn)) yield* setState("WaitingOnYou", error.reason);
+
+                return false;
+              }
+
+              const credential = credentials.getByName(choice.credentialId);
+
+              yield* credential.reject(error.reason, failed.turn?.grantedAt ?? began);
+
+              const account = yield* credential.info();
 
               if (!(yield* stands(turn))) return true;
 
               yield* setState(
                 "WaitingOnYou",
-                `The credential failed: ${error.reason}`,
-                choice === null ? null : `/settings#credential-${choice.credentialId}`,
+                account === null
+                  ? ACCOUNT_GONE
+                  : Fault.signedOut(
+                      PROVIDER_CLI[account.provider],
+                      account.provider.endsWith("-key"),
+                      error.byProvider === true ? error.reason : null,
+                    ),
+                `/settings#credential-${choice.credentialId}`,
               );
 
               return false;

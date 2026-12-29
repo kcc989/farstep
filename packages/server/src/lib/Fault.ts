@@ -95,6 +95,18 @@ export const HUNG: Fault = {
 
 export const LIMIT_TITLE = "The usage limit of the plan is reached";
 
+/** Why a thread waits when its model account is refused. `error`: the provider's own words, if any. */
+export const signedOut = (name: string, key: boolean, error: string | null) => {
+  const said = (error ?? "").replace(/^The model call failed: /, "").trim();
+
+  return [
+    key
+      ? `The ${name} API key no longer works. Add a new key, or choose another model.`
+      : `Your ${name} sign-in no longer works. Sign in again, or choose another model.`,
+    ...(said !== "" && isSentence(said) ? [`${name} says: ${sentence(said)}`] : []),
+  ].join(" ");
+};
+
 /** The plan is used up. `goesOn`: Farstep runs the turn again when the limit resets. */
 export const limited = (error: string, resetsAt: number | null, goesOn: boolean): Fault => ({
   title: LIMIT_TITLE,
