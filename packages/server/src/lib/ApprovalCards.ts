@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import type { CiState } from "./GitHubCi.ts";
 import { FOLDER_SERVER } from "./FolderMcp.ts";
 import { type Look, placeOf } from "./Extensions.ts";
+import { CANCELED } from "./MergeQueue.ts";
 import { ownerOf } from "./HostOwner.ts";
 import type { ScreenSpec } from "./Screens.ts";
 
@@ -848,6 +849,70 @@ const reviewFact = (review: Review, commit: string, now: number): AskFact => {
     : fact(null, `${agentName}: ${reviewLabel(review, now)}`);
 };
 
+const quoted = (title: string) => `“${short(title)}”`;
+
+/** What a review or a check says against a change, before what speaks for it. */
+const RANK = { bad: 0, plain: 1, good: 2 } as const;
+
+/** Why a yes from before does not count any more. The inbox and the project chat say the same. */
+const canceledFact = (reason: string) => fact(null, `${CANCELED} ${reason}`, "bad");
+
+/** The checks and the reviews of one change. */
+const resultsOf = ({ checks, commit, reviewable, reviews, waits }: Merge, now: number) => [
+  checks === "pending" && waits === true
+    ? fact(null, "A deploy waits for an approval on GitHub")
+    : CHECKS[checks],
+  ...(reviews.length === 0 && reviewable
+    ? [fact(null, "No review ran")]
+    : reviews.slice(0, FACTS_LIMIT).map((review) => reviewFact(review, commit, now))),
+];
+
+/** The card for one yes to several changes, which merge in this order. */
+export const mergesCard = (
+  merges: ReadonlyArray<Merge & { readonly ref: string }>,
+  now: number,
+) => {
+  const names = merges.map(({ title }) => quoted(title));
+  const bases = [...new Set(merges.map(({ base }) => base))];
+
+  const facts = merges.map((merge, index) => {
+    const results = resultsOf(merge, now).toSorted((a, b) => RANK[a.tone] - RANK[b.tone]);
+    const canceled = merge.changed === null ? [] : [`${CANCELED} ${merge.changed}`];
+
+    return fact(
+      null,
+      `${index + 1}. ${quoted(merge.title)} (${merge.ref}). ${[...canceled, ...results.map(({ text }) => text)].join(". ")}`,
+      canceled.length > 0 ? "bad" : (results[0]?.tone ?? "plain"),
+    );
+  });
+
+  const card: AskCard = {
+    question: `Merge these ${merges.length} changes${bases.length === 1 ? ` into ${bases[0]}` : ""}, in this order?`,
+    link: null,
+    threads: merges.flatMap(({ thread }) =>
+      thread === null ? [] : [{ id: thread.id, title: short(thread.title) }],
+    ),
+    facts,
+    code: null,
+    covered: true,
+    once: {
+      ...choice(
+        `Merge all ${merges.length}`,
+        "Each one merges when its checks pass and the one before it is in. If one cannot merge, those after it wait.",
+      ),
+      said: `Merge ${names.join(", then ")}`,
+      ...(facts.every(({ tone }) => tone === "good") ? { recommended: true } : undefined),
+    },
+    always: null,
+    deny: {
+      ...choice("Don't merge them", "The changes stay open."),
+      said: `Don't merge ${names.join(", ")}`,
+    },
+  };
+
+  return card;
+};
+
 /** The card for a merge, with what the checks and reviews say now. */
 export const mergeCard = (merge: Merge, now: number): AskCard => {
   const { base, checks, commit, queued } = merge;
@@ -878,18 +943,20 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
       ? undefined
       : { thread: { id: merge.thread.id, title: short(merge.thread.title) } }),
     facts: [
-      ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
-      checks === "pending" && merge.waits === true
-        ? fact(null, "A deploy waits for an approval on GitHub")
-        : CHECKS[checks],
-      ...(reviews.length === 0 && merge.reviewable
-        ? [fact(null, "No review ran")]
-        : reviews.slice(0, FACTS_LIMIT)),
+      ...(merge.changed === null ? [] : [canceledFact(merge.changed)]),
+      ...resultsOf(merge, now),
     ],
     code: null,
     covered: true,
-    once: recommended ? { ...once, recommended } : once,
+    once: {
+      ...once,
+      said: `Merge ${quoted(merge.title)} into ${base}`,
+      ...(recommended ? { recommended } : undefined),
+    },
     always: null,
-    deny: choice("Don't merge it", "The change stays open."),
+    deny: {
+      ...choice("Don't merge it", "The change stays open."),
+      said: `Don't merge ${quoted(merge.title)}`,
+    },
   };
 };

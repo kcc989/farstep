@@ -27,6 +27,10 @@ export const Open = Schema.Struct({
   merge: Schema.NullOr(
     Schema.Struct({ threadId: Schema.String, repository: Schema.String, head: Schema.String }),
   ),
+  /** The changes that the same yes merges after that one. */
+  rest: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ threadId: Schema.String, repository: Schema.String })),
+  ),
   /** The secret that the question asks for. */
   secret: Schema.NullOr(OwnerTools.SecretAsked),
 });
@@ -239,9 +243,16 @@ const ofDeploy = (input: string, { deploy }: Now): End | null => {
 const PROJECT = "mcp__project__";
 
 const endOf = (open: Open, now: Now): End | null => {
-  const { input, merge, secret, tool } = open;
+  const { input, merge, rest = [], secret, tool } = open;
 
-  if (merge !== null) return ofMerge(merge, now);
+  if (merge !== null) {
+    const ends = [merge, ...rest].map((one) => ofMerge(one, now));
+
+    // One that is in leaves the others to ask about. One that cannot merge ends the order.
+    return (
+      ends.find((end) => end?.done === false) ?? (ends.includes(null) ? null : ends[0]) ?? null
+    );
+  }
 
   if (secret !== null)
     return now.environment?.secrets.some(

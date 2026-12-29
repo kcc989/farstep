@@ -36,7 +36,8 @@ import {
   inOneRow,
   pickedBy,
   projectQuestion,
-  threadLink,
+  threadLinks,
+  threadsOf,
 } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { readable } from "../ui/Readable.ts";
@@ -768,8 +769,8 @@ export const ApprovalCard = Html.component({
     /** Why auto mode stopped the call; null when a rule asks. */
     reason: Schema.NullOr(Schema.String),
     card: Schema.NullOr(AskCard),
-    /** The page of the thread that the card is about. */
-    threadHref: Schema.NullOr(Schema.String),
+    /** The pages of the threads that the card is about (`threadsOf`). */
+    threadHrefs: Schema.Array(Schema.String),
     /** The page of the project that the card is about. */
     projectHref: Schema.NullOr(Schema.String),
     done: Schema.NullOr(Ended),
@@ -827,7 +828,7 @@ export const ApprovalCard = Html.component({
       const card = cardFor(props);
       const answers = answersOf(card);
       const head = h.p.class("ask-question").children(card.question);
-      const thread = threadLink(h, card.thread, props.threadHref);
+      const thread = threadLinks(h, threadsOf(card), props.threadHrefs);
 
       const said = props.said ?? (props.done === null ? model.picked : null);
 

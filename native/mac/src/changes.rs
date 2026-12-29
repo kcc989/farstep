@@ -30,6 +30,7 @@ pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
             number: change.number,
             url: None,
             closed: None,
+            merged_by: None,
             checks: None,
         }]);
     }
@@ -48,6 +49,7 @@ pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
         number: None,
         url: Some(url.clone()),
         closed: None,
+        merged_by: None,
         checks: None,
     });
     Cow::Owned(pull.into_iter().collect())

@@ -32,6 +32,7 @@ const PullAnswer = Schema.Struct({
   merged: Schema.Boolean,
   /** Before the merge it is a commit that GitHub made to try it. */
   merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+  merged_by: Schema.optional(Person),
   draft: Schema.optional(Schema.Boolean),
   html_url: Schema.String,
   user: Person,
@@ -227,6 +228,7 @@ export const make = (
           head: pull.head.sha,
           base: pull.base.ref,
           mergeCommit: pull.merged ? (pull.merge_commit_sha ?? null) : null,
+          mergedBy: pull.merged_by?.login ?? null,
         })),
       ),
 

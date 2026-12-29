@@ -423,7 +423,11 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
 
 /// Who or what allowed the merge of a change, and how the default branch is after it (`mergedLine`).
 fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Option<El> {
-    let record = changes::record_of(s.data.merges.as_ref(), thread, change)?;
+    let line = |text: String| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap();
+    // An older merge, or one on the Git host, has no record in the project.
+    let Some(record) = changes::record_of(s.data.merges.as_ref(), thread, change) else {
+        return change.merged_by.clone().map(line);
+    };
     let after = match record.after {
         MergeRecordAfter::Pending if record.waits == Some(true) => ", waits for approval",
         MergeRecordAfter::Pending => ", checks run",
@@ -433,8 +437,7 @@ fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadCh
     };
     let when = ago(record.at.0, s.now);
     let past = if when == "now" { "" } else { " ago" };
-    let text = format!("{}{after} · {when}{past}", allowed(&record.allowed));
-    Some(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap())
+    Some(line(format!("{}{after} · {when}{past}", allowed(&record.allowed))))
 }
 
 /// The checks of one change of a thread. `alone`: the thread changed one repository.

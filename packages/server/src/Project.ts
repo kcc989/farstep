@@ -2212,9 +2212,23 @@ This project is shared, so it has no general memory: use only the project scope,
         { asker, asSeen = false }: { readonly asker?: ThreadId; readonly asSeen?: boolean } = {},
       ) =>
         Effect.gen(function* () {
-          const waiting = (yield* summaries)
+          const all = yield* summaries;
+
+          const waiting = all
             .filter((thread) => thread.state === "WaitingOnYou")
             .map((thread) => thread.id);
+
+          // A card for several changes has its answer when nothing is left to ask about.
+          const answered = [
+            ...(yield* merges.wanted),
+            ...all.flatMap((thread) =>
+              changesOf(thread).flatMap((change) =>
+                change.state === "merged"
+                  ? [{ threadId: thread.id, repository: change.repository }]
+                  : [],
+              ),
+            ),
+          ];
 
           const chats = new Set([(yield* info).orchestratorId, threadId, ...waiting]);
 
@@ -2225,7 +2239,7 @@ This project is shared, so it has no general memory: use only the project scope,
             (chat) =>
               threads
                 .getByName(chat)
-                .mergeAnswered(threadId, repository, !asSeen || chat !== threadId)
+                .mergeAnswered(threadId, repository, !asSeen || chat !== threadId, answered)
                 .pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("project: a merge card stays open", cause),
@@ -4181,14 +4195,24 @@ This project is shared, so it has no general memory: use only the project scope,
             return problem;
           }),
 
-        /** A yes on the card of the chat `asker`. A string is why the queue does not take it. */
-        approveMerge: (asked: MergeQueue.MergeAsked, asker: ThreadId) =>
+        /**
+         * A yes to these changes, to merge in this order: on the card of the chat `asker`, or in
+         * words. A string is why the queue does not take them.
+         */
+        approveMerge: (
+          asked: ReadonlyArray<MergeQueue.MergeAsked>,
+          asker: ThreadId,
+          options: Parameters<typeof merges.approve>[1] = {},
+        ) =>
           Effect.gen(function* () {
-            yield* reopenForMerge(asked.threadId);
+            for (const { threadId } of asked) yield* reopenForMerge(threadId);
 
-            const problem = yield* merges.approve(asked);
+            const problem = yield* merges.approve(asked, options);
 
-            if (problem === null) yield* answerCards(asked.threadId, asked.repository, { asker });
+            // A rule can still leave the changes to the person.
+            if (problem === null && options.ruled !== true)
+              for (const { repository, threadId } of asked)
+                yield* answerCards(threadId, repository, { asker });
 
             return problem;
           }),
@@ -4225,6 +4249,31 @@ This project is shared, so it has no general memory: use only the project scope,
             }));
 
             return { count: count + closed, sent };
+          }),
+
+        /**
+         * A no to all changes of a card: one that had its own yes before leaves the queue too, because
+         * the last answer counts.
+         */
+        refuseMerges: (
+          changes: ReadonlyArray<Pick<MergeQueue.MergeAsked, "threadId" | "repository">>,
+        ) =>
+          Effect.gen(function* () {
+            for (const { repository, threadId } of changes) {
+              const isWanted = (yield* merges.wanted).some(
+                (one) => one.threadId === threadId && one.repository === repository,
+              );
+
+              if (!isWanted) continue;
+
+              const { sent } = yield* merges.leave(threadId);
+
+              if (sent)
+                yield* merges.tell(
+                  "You said no to these merges, but one was on its way already, so it can still go in.",
+                  `refused:${threadId}:${repository}`,
+                );
+            }
           }),
 
         /** Only the API calls this, for a person who is signed in. `force` waits for nothing. */

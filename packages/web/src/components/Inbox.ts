@@ -26,7 +26,7 @@ import {
   SetInboxLater,
 } from "../client/Rpc.ts";
 import { AppRoute, CHANGES_HASH } from "../routes.ts";
-import { factRows, threadLink } from "../ui/AskCard.ts";
+import { factRows, threadLinks, threadsOf } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
@@ -152,9 +152,13 @@ const askBody = (h: H, item: InboxItem, ask: ThreadAsk) => {
   const { card, choices = [], reason } = ask;
 
   return [
-    card?.thread === undefined
+    card === undefined
       ? null
-      : threadLink(h, card.thread, threadHref(item, card.thread.id)),
+      : threadLinks(
+          h,
+          threadsOf(card),
+          threadsOf(card).map(({ id }) => threadHref(item, id)),
+        ),
     reason === null
       ? null
       : h.p
