@@ -215,7 +215,7 @@ const TUNE = [
     ],
     change(CI, [
       TESTS,
-      `${TESTS}      - run: npm publish\n        env:\n          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}\n`,
+      `${TESTS}      - run: npm publish\n        if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n        env:\n          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}\n`,
     ]),
   ),
   push(
