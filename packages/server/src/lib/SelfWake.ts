@@ -274,6 +274,10 @@ export const make = (deps: Deps) => {
       if (deploy && (yield* deps.unmerged(item.change))) continue;
 
       const ci = yield* deps.ciNow(item.change, deploy);
+
+      // The host took a while: a person can have stopped the thread, and with it this wait.
+      if (Option.isNone(yield* kv.get(Watch, key))) continue;
+
       const waited = deps.now() - item.since;
       const late = waited > WATCH_MS;
 
@@ -306,6 +310,9 @@ export const make = (deps: Deps) => {
               ? "The deploy you waited for ended. Go on with what you had left for after it, and then report."
               : "The deploy you waited for has not ended after three hours. Tell the owner what is missing.",
             ci?.text ?? "It could not be read.",
+            ...(ci?.state === "failure"
+              ? ["Read the log of the failed step with deploy_read."]
+              : []),
           ].join("\n\n"),
           notice(
             ended

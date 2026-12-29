@@ -529,6 +529,9 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
   else a list of connections and of tools for each (`lib/McpGateway.ts`). The Api asks the
   project for every request to a server, and refuses a `tools/call` that the list leaves out.
   A shared project has only what its people turned on, each with their own sign-in.
+- **One address, one sign-in.** A sign-in and its tokens belong to the address that they began with. A
+  person can replace or remove a connection while a server still answers, so the `Owner` DO looks again
+  before it saves or gives out a token. A refused token pauses the connection only while it is the newest.
 - **Projects from before that** have connections of their own and no `gateway`. The first
   read hands them to the person with their sealed sign-ins, and gives the project a gateway
   with only those, under the names it knows. Its own copy stays for a rollback, until the
@@ -730,7 +733,8 @@ and thread. The owner's rules (corrections, decisions, preferences) go in `MEMOR
 "Rules from the owner" at its top, because the prompt of every agent carries the index and an agent
 seldom opens another file for a rule. A rule with an end starts with it ("Until 2026-12-29: ..."), and
 `withoutEnded` in `lib/Memory.ts` leaves it out of the prompts after that, by the owner's clock: a
-model that still saw such a rule followed it in 1 of 8 runs. The thread shows a notice with
+model that still saw such a rule followed it in 1 of 8 runs. `memory_recall`, `memory_search` and the notes
+that a thread gets with its goal leave it out too, and `memory_view` names the lines that ended. The thread shows a notice with
 what was saved, and Activity can restore the version before. The model runs on the owner's own
 Codex, OpenRouter or Anthropic key credential, as chat titles do, else on Workers AI in the deployment's
 account. Each memory has a switch, "Learn from threads".

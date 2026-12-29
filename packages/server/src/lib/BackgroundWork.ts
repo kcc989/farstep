@@ -24,6 +24,10 @@ export const Work = Schema.Struct({
 
 export type Work = typeof Work.Type;
 
+/** Ends the CLI that waits for such work, and all that it left running. */
+export const STOP =
+  "if [ -x /opt/farstep/bin/stop-turn ]; then /opt/farstep/bin/stop-turn --open; fi";
+
 export const isWork = (requestId: string) => requestId.startsWith(PREFIX);
 
 /** The agent gets this only when the workspace stopped before the thread could follow the work. */
@@ -145,11 +149,20 @@ export const staysFor = (use: {
 /** Whether a cut-off may start a turn. */
 export const mayTell = ({ times }: Left) => times < CUTS_LIMIT;
 
-/** What the chat shows when work was cut off. `why`: what is known of a stop that Farstep did not make. */
-export const cutNotice = (tells: boolean, why: string | null = null) =>
-  tells
-    ? `The workspace stopped and cut off a command in the background. ${why === null ? "" : `${why} `}The agent goes on from there.`
-    : `The workspace stopped and cut off a command in the background, again. ${why === null ? "" : `${why} `}The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
+/**
+ * What the chat shows when work was cut off. `why`: what is known of a stop that Farstep did not
+ * make. `unknown`: nothing says what the agent waited for.
+ */
+export const cutNotice = (tells: boolean, why: string | null = null, unknown = false) => {
+  const reason = why === null ? "" : `${why} `;
+
+  if (tells)
+    return `The workspace stopped and cut off a command in the background. ${reason}The agent goes on from there.`;
+
+  return unknown
+    ? `The workspace stopped, and with it what the agent waited for. ${reason}Send a message to go on.`
+    : `The workspace stopped and cut off a command in the background, again. ${reason}The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
+};
 
 /** Why a thread waits for its owner when a command ended and nothing came of it. */
 export const ENDED =

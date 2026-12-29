@@ -257,6 +257,8 @@ of the deploy command to Cloudflare's API goes through it:
 - The preview goes away when the change is merged or closed, the thread is deleted, deploys are
   turned off, or the repository leaves the project. The alarm of the `Pipeline` object deletes
   all with its prefix, and looks a second time three minutes later for what a last request made.
+  When a pull request closes, its pipelines that wait or run end too (`closePreview`). News of older
+  commits that comes later starts none, until the pull request opens again.
 - An environment with Limited network lets the project's threads reach the project's previews.
 - Everybody who has the address can open it. The prefix cannot be guessed, and that is all.
 - Not in a preview: containers, and static assets on Workers for Platforms.
@@ -266,7 +268,27 @@ Vault asks Cloudflare, only for Workers that the project's own pipelines deploye
 permission **Workers Observability: Edit**, which Cloudflare wants for a query. A token from
 before previews does not have it: the tool then says so, and the rest works. A deploy replaces
 the installer's token by itself ([self-host.md](self-host.md)). Previews always
-keep logs. Production does when its Wrangler file has `observability`.
+keep logs. Production does when its Wrangler file has `observability`. `app_usage` reads the number of
+runs and the CPU time of the same Workers from the same logs, with the same permission (`lib/AppUsage.ts`).
+
+## Production for agents
+
+No change has the run after a merge, so `ci_log` cannot name it. `lib/DeployTools.ts` has the tools for it:
+
+- `deploy_read` lists the newest runs of the default branch of each repository, gives the end of a step's log,
+  and says where the project is live. For a repository on a Git host it also reads the host's own checks.
+- `deploy_start` runs the newest failed deploy again: the same commit, trigger and action, so checks that
+  passed on these files do not run again. It is refused when a newer run worked or still runs, because an
+  older commit must not go live over a newer one. The owner's words after the failure are enough, else a card
+  asks. The card closes when a newer deploy ends (`ofDeploy` in `lib/Settled.ts`). It cannot run a deploy of
+  GitHub Actions again: that is `gh run rerun`.
+
+**The live site.** With Limited network, the chats of a project can look at what it has live, in the browser,
+with a command or with `web_fetch`. Only GET, HEAD and OPTIONS pass, because people use that site. The
+addresses come from Cloudflare (`lib/LiveSites.ts`): the custom domains and the workers.dev address of the Workers
+that the project's pipelines uploaded. They never come from the deploy's output, because a script can
+print the address of anybody. The `Pipeline` object keeps them for 10 minutes, or until the next deploy. A site
+on a plain Workers route or on Pages is not found this way, and needs `network_request`.
 
 ## How it runs
 

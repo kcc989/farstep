@@ -559,6 +559,14 @@ pub struct WorkerReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct OwnerWord {
+    pub id: String,
+    #[serde(default)]
+    pub question: Option<String>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ContextUsage {
     #[serde(rename = "usedTokens")]
     pub used_tokens: Num,
@@ -854,6 +862,8 @@ pub struct ThreadSummary {
     pub model: Option<ModelChoice>,
     #[serde(default)]
     pub report: Option<WorkerReport>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<Vec<OwnerWord>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<ContextUsage>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

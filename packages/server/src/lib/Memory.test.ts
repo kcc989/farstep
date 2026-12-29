@@ -84,6 +84,7 @@ const setup = (worker: boolean) => {
     scopes: ["general", "project"],
     caller: { projectId: "prj_1", threadId: "thr_1", threadTitle: "Fix login", worker },
     author: { name: "Fix login", email: "thr_1@farstep.internal" },
+    timeZone: Effect.succeed("America/New_York"),
     open: (scope) => Effect.succeed(scope === "general" ? general.repo : project.repo),
     propose: (change) => Effect.sync(() => proposed.push(change)),
   };
@@ -115,6 +116,26 @@ describe("memory rules", () => {
 });
 
 describe("memory tools", () => {
+  it("gives no permission that ended, and says so in the file", async () => {
+    const { project, run } = setup(false);
+
+    project.files.set(
+      "MEMORY.md",
+      "- Until 2026-01-02 10:00: merge what passes.\n- Until 2999-01-01: merge no docs.\n",
+    );
+
+    for (const tool of ["memory_recall", "memory_search"]) {
+      const { text } = await run(tool, { query: "merge", scope: "project" });
+
+      expect(text).not.toContain("what passes");
+      expect(text).toContain("MEMORY.md:2: - Until 2999-01-01");
+    }
+
+    const { text } = await run("memory_view", { scope: "project", path: "MEMORY.md" });
+
+    expect(text).toContain("take no permission from them: 1.");
+  });
+
   it("queues a worker's change to general memory for the owner", async () => {
     const { general, proposed, run } = setup(true);
 

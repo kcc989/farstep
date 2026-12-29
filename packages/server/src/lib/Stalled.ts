@@ -24,6 +24,14 @@ const PREFIX = "stalled:";
 export const goOnAfter = (requestId: string) =>
   requestId.startsWith(PREFIX) ? null : `${PREFIX}${crypto.randomUUID()}`;
 
+/**
+ * Whether a message that waits is Farstep's own, to make the agent go on: after a turn that was
+ * stopped here, for a missing report, in a new session, or for work in the background. A person who
+ * presses Stop ends these too. What people and other threads sent goes on.
+ */
+export const isGoOn = (requestId: string) =>
+  /^(?:stalled|report|full:next|bg|cut):/.test(requestId);
+
 export const NOTICE =
   "Farstep ended what still ran in the workspace. The agent goes on from there.";
 

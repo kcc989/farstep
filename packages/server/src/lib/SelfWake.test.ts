@@ -23,6 +23,8 @@ const setup = () => {
   let now = 0;
   let ci: SelfWake.CiNow | null = null;
   let open = false;
+  /** What happens while the host answers, once. */
+  let meanwhile: Effect.Effect<void, never, RuntimeContext> = Effect.void;
 
   const kv: SelfWake.Deps["kv"] = {
     get: (schema, key) =>
@@ -57,7 +59,11 @@ const setup = () => {
     stopCi: Effect.void,
     unmerged: () => Effect.sync(() => open),
     autoFixes: () => Effect.succeed(false),
-    ciNow: () => Effect.sync(() => ci),
+    ciNow: () =>
+      Effect.andThen(
+        Effect.suspend(() => meanwhile),
+        Effect.sync(() => ci),
+      ),
   });
 
   const at = (minutes: number, state: SelfWake.CiNow["state"]) => {
@@ -69,7 +75,11 @@ const setup = () => {
     open = next;
   };
 
-  return { at, heard, setOpen, shown, stored, wake };
+  const during = (effect: typeof meanwhile) => {
+    meanwhile = effect;
+  };
+
+  return { at, during, heard, setOpen, shown, stored, wake };
 };
 
 it("stops a thread that wakes itself again and again, until the owner writes", async () => {
@@ -159,4 +169,15 @@ it("waits for the deploy only after the merge, and then wakes the thread once", 
   await run(wake.lookAtCi);
   expect(heard).toHaveLength(1);
   expect(await run(wake.watching)).toBe(false);
+});
+
+it("does not wake a thread that a person stopped while the host was asked", async () => {
+  const { at, during, heard, wake } = setup();
+
+  await run(wake.watch("acme/app#1"));
+  at(5, "success");
+  during(wake.unwatch);
+  await run(wake.lookAtCi);
+
+  expect(heard).toHaveLength(0);
 });

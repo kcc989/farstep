@@ -20,6 +20,7 @@ import { AddPasskey } from "../client/SignIn.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { settingsRow, settingsSection } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
+import { AccessLoginSection } from "./AccessLogin.ts";
 import { OutsideAgentsSection } from "./OutsideAgents.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -432,6 +433,8 @@ export const AccountPage = Html.component({
                 .attr("role", "status")
                 .children(model.passkeyNotice),
         ),
+
+        AccessLoginSection(h, { key: "access-login" }),
       );
     },
   })
