@@ -130,6 +130,10 @@ const checked = (token: string) => {
     : Effect.fail(new CloudflareError({ message: "That is not a Cloudflare API token." }));
 };
 
+const CHANGED = new CloudflareError({
+  message: "The connection changed at the same moment. Look at it, then try again.",
+});
+
 export const make = (store: Store, settings: Settings) => {
   const key = Redacted.make(settings.key);
 
@@ -208,8 +212,15 @@ export const make = (store: Store, settings: Settings) => {
       Date.now(),
     );
 
+  /** Whether an admin changed the token of a record since it was read. A new report is no change. */
+  const isSame = <S extends typeof DeployRecord | typeof CostRecord>(
+    schema: S,
+    name: string,
+    before: { readonly token: string } | null,
+  ) => Effect.map(load(schema, name), (now) => (now?.token ?? null) === (before?.token ?? null));
+
   /** The last report, read again when it is old. Cloudflare's own numbers lag by some minutes. */
-  const cost = (refresh: boolean) =>
+  const cost = (refresh: boolean): Effect.Effect<CloudflareCost> =>
     Effect.gen(function* () {
       const record = yield* load(CostRecord, COST);
       const pasted = record !== null && record.token !== "" ? record.token : null;
@@ -231,10 +242,16 @@ export const make = (store: Store, settings: Settings) => {
 
       return yield* (pasted === null ? Effect.succeed(settings.usageToken) : unseal(pasted)).pipe(
         Effect.flatMap((plain) => (plain === null ? Effect.fail(Costs.unreadable) : read(plain))),
-        Effect.tap((fresh) =>
-          save(CostRecord, COST, { ...record, token: pasted ?? "", report: fresh }),
+        Effect.flatMap((fresh) =>
+          Effect.gen(function* () {
+            // The read took a while: the numbers of an account that is not connected now are over.
+            if (!(yield* isSame(CostRecord, COST, record))) return yield* cost(false);
+
+            yield* save(CostRecord, COST, { ...record, token: pasted ?? "", report: fresh });
+
+            return { ...last, report: fresh };
+          }),
         ),
-        Effect.map((fresh): CloudflareCost => ({ ...last, report: fresh })),
         Effect.catchTag("CloudflareError", (error) =>
           Effect.succeed<CloudflareCost>({ ...last, problem: error.message }),
         ),
@@ -243,6 +260,7 @@ export const make = (store: Store, settings: Settings) => {
 
   const connect = (input: typeof Connect.Type) =>
     Effect.gen(function* () {
+      const before = yield* load(DeployRecord, DEPLOYS);
       const token = yield* checked(input.token);
       const accounts = yield* accountsOf(token);
 
@@ -257,19 +275,28 @@ export const make = (store: Store, settings: Settings) => {
 
       yield* checkWorkers(token, account);
 
-      yield* save(DeployRecord, DEPLOYS, {
-        account,
-        token: yield* seal(token),
-        connectedAt: Date.now(),
-      });
+      const deploys = { account, token: yield* seal(token), connectedAt: Date.now() };
+
+      if (!(yield* isSame(DeployRecord, DEPLOYS, before))) return yield* CHANGED;
+
+      yield* save(DeployRecord, DEPLOYS, deploys);
+
+      const usage = yield* load(CostRecord, COST);
 
       // The same token often reads usage too. One for another account, or without that
       // permission, does not, and the cost stays as it was.
       yield* read(token).pipe(
         Effect.flatMap((report) =>
-          Effect.flatMap(seal(token), (sealed) =>
-            save(CostRecord, COST, { token: sealed, report, shared: true }),
-          ),
+          Effect.gen(function* () {
+            const sealed = yield* seal(token);
+
+            // Only while both are as they were before the read.
+            if (
+              (yield* isSame(DeployRecord, DEPLOYS, deploys)) &&
+              (yield* isSame(CostRecord, COST, usage))
+            )
+              yield* save(CostRecord, COST, { token: sealed, report, shared: true });
+          }),
         ),
         Effect.catchTag("CloudflareError", () => Effect.void),
       );
@@ -289,10 +316,14 @@ export const make = (store: Store, settings: Settings) => {
 
   const connectCost = (input: typeof Connect.Type) =>
     Effect.gen(function* () {
+      const before = yield* load(CostRecord, COST);
       const token = yield* checked(input.token);
       const report = yield* read(token);
+      const sealed = yield* seal(token);
 
-      yield* save(CostRecord, COST, { token: yield* seal(token), report });
+      if (!(yield* isSame(CostRecord, COST, before))) return yield* CHANGED;
+
+      yield* save(CostRecord, COST, { token: sealed, report });
 
       return { connected: true, installed: false, report, problem: null } satisfies CloudflareCost;
     });

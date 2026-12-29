@@ -164,9 +164,12 @@ export interface Deps {
   readonly setLearning: (on: boolean) => Effect.Effect<unknown, never, RuntimeContext>;
   /** Null: the project uses no environment of its own. */
   readonly environment: Effect.Effect<Environment | null, never, RuntimeContext>;
-  /** The defaults, for a project that has none. `saveEnvironment` gives it to the project. */
+  /** The defaults, for a project that has none. `editEnvironment` gives it to the project. */
   readonly newEnvironment: () => Environment;
-  readonly saveEnvironment: (next: Environment) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** Change what is stored now. A string is why not, and nothing is saved then. */
+  readonly editEnvironment: (
+    change: (newest: Environment) => Environment | string,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** Add hosts to the project's environment. A project with none gets one. */
   readonly allowHosts: (
     hosts: ReadonlyArray<string>,
@@ -1148,7 +1151,10 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     if (!verdict.ok) return fail(verdict.message);
 
-    yield* deps.saveEnvironment(next);
+    // The question to the owner took a call: the change goes on top of what is stored by now.
+    const problem = yield* deps.editEnvironment((newest) => changed(newest, args));
+
+    if (problem !== null) return fail(problem);
 
     return ok("Saved. A workspace that runs already keeps its setup; new ones get the change.");
   });

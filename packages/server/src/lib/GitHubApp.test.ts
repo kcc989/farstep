@@ -121,6 +121,7 @@ const pullBody = (action: string, from: string | null) =>
   JSON.stringify({
     action,
     pull_request: {
+      updated_at: "2026-12-29T12:00:00Z",
       head: { ref: "x", sha: "abc", repo: from === null ? null : { full_name: from } },
     },
     repository: { full_name: "acme/shop" },
@@ -128,7 +129,7 @@ const pullBody = (action: string, from: string | null) =>
 
 describe("pullEventOf", () => {
   it("tells of commits and the end of the repository's own pull requests, never a fork's", () => {
-    const pull = { slug: "acme/shop", branch: "x", sha: "abc", open: true };
+    const pull = { slug: "acme/shop", branch: "x", sha: "abc", open: true, at: 1_798_545_600_000 };
 
     expect(pullEventOf("pull_request", pullBody("synchronize", "acme/shop"))).toEqual(pull);
     expect(pullEventOf("pull_request", pullBody("closed", "acme/shop"))?.open).toBe(false);

@@ -94,7 +94,12 @@ export interface Deps {
     input: string,
     /** Only words after this time count. */
     since: number,
-  ) => Effect.Effect<Words | null, never, RuntimeContext>;
+  ) => Effect.Effect<
+    /** `heardAt`: when the chats were read. What the owner does after that is newer. */
+    (Words & { readonly heardAt: number }) | null,
+    never,
+    RuntimeContext
+  >;
   /**
    * What is substantially different since the owner's last yes to this merge, and when that work
    * came. Null: there was no yes, or it still holds.
@@ -135,6 +140,8 @@ export interface Deps {
     allowed: MergeAllowed,
     /** It waits for its reviews too, not only for its checks. */
     afterReviews: boolean,
+    /** When the words that allow it were read. */
+    heardAt?: number,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /**
    * Put several changes in the merge queue, to merge in this order. All or none go in: a string is
@@ -142,7 +149,12 @@ export interface Deps {
    */
   readonly queueMerges: (
     merges: ReadonlyArray<MergeAsked>,
-    options: { readonly afterReviews: boolean; readonly ruled: boolean },
+    options: {
+      readonly afterReviews: boolean;
+      readonly ruled: boolean;
+      /** When the words that allow them were read. */
+      readonly heardAt?: number;
+    },
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /**
    * Wake the caller when the owner can be asked about these merges. A string is why it asks now.
@@ -964,7 +976,7 @@ const mergeAll = (deps: Deps, names: ReadonlyArray<string>) =>
         ruled: true,
       });
 
-    const heard: Array<Words> = [];
+    const heard: Array<Words & { readonly heardAt: number }> = [];
     // One that the owner did not ask for makes it a card for all.
     let inWords = true;
     const changed: Array<string | null> = [];
@@ -989,6 +1001,9 @@ const mergeAll = (deps: Deps, names: ReadonlyArray<string>) =>
         {
           afterReviews: heard.some((words) => words.afterReviews),
           ruled: false,
+          ...(heard.length === 0
+            ? undefined
+            : { heardAt: Math.min(...heard.map((words) => words.heardAt)) }),
         },
       );
 
@@ -1053,6 +1068,7 @@ const merge = (deps: Deps, target: Target) =>
           repository,
           MergeAllowed.cases.Approval.make({ head: ci.sha, patch: patchOf(target) }),
           false,
+          newer.heardAt,
         );
 
         if (problem !== null) return fail(`Not merged: ${problem}`);
@@ -1169,6 +1185,7 @@ const merge = (deps: Deps, target: Target) =>
           patch: patchOf(target),
         }),
         afterReviews,
+        words?.heardAt,
       );
 
       if (problem !== null) return fail(`Not merged: ${problem}`);

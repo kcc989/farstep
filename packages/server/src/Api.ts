@@ -1358,24 +1358,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const store = CloudflareAccounts.githubStore(projectId, repository.slug);
             const pipeline = pipelines.getByName(store);
 
-            if (!pull.open) return yield* pipeline.endPreview(pull.branch);
+            if (!pull.open) return yield* pipeline.closePreview(pull.branch, pull.at);
 
             const place = yield* placeFor(project, repository, pull.branch, null);
 
             if (place.previewOf === null) return;
 
-            yield* pipeline.start({
-              projectId,
-              store,
-              repository: repository.slug,
-              defaultBranch: repository.defaultBranch,
-              branch: pull.branch,
-              sha: pull.sha,
-              trigger: "push",
-              host: "github",
-              action: PREVIEW_ONLY,
-              ...place,
-            });
+            yield* pipeline.startPreview(
+              {
+                projectId,
+                store,
+                repository: repository.slug,
+                defaultBranch: repository.defaultBranch,
+                branch: pull.branch,
+                sha: pull.sha,
+                trigger: "push",
+                host: "github",
+                action: PREVIEW_ONLY,
+                ...place,
+              },
+              place.previewOf,
+              pull.at,
+            );
           }).pipe(Effect.catchCause((cause) => Effect.logWarning("GitHub: no preview", cause)));
         }
       });
@@ -2291,6 +2295,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             worker: summary.kind === "worker",
           },
           author: MemoryRepo.threadAuthor(summary.title, threadId),
+          timeZone: projects.getByName(props.projectId).timeZoneOf(threadId),
           open: (scope) =>
             Effect.gen(function* () {
               const cached = repos.get(scope);
@@ -2563,11 +2568,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 [thread.id, "change"],
               ]);
 
+              const heardAt = Date.now();
               const lines = yield* saidIn(chats, tool, input, since);
 
               if (lines === null) return null;
 
-              return yield* stub.mergeWords(
+              const words = yield* stub.mergeWords(
                 tool,
                 input,
                 thread.title,
@@ -2575,6 +2581,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 lines,
                 (yield* reviewAgents).map((agent) => agent.name),
               );
+
+              // The model took a while: the owner can have written "wait" or taken it out.
+              return words === null ||
+                MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since)) ||
+                (yield* project.mergeNeedsCard(thread.id, repository))
+                ? null
+                : { ...words, heardAt };
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
@@ -2582,8 +2595,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
           mergeAfterReviews: (id, repository) =>
             project.mergeAfterReviews(ThreadId.make(id), repository),
-          queueMerge: (id, repository, allowed, afterReviews) =>
-            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
+          queueMerge: (id, repository, allowed, afterReviews, heardAt) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews, heardAt),
           queueMerges: (merges, options) =>
             project.approveMerge(merges, ThreadId.make(threadId), options),
           askLater: (changes) => stub.askLater(changes),
@@ -2729,12 +2742,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           newEnvironment: () => defaultEnvironment(info.name),
-          saveEnvironment: (next) =>
-            Effect.gen(function* () {
-              yield* owner().saveEnvironment(next, {});
-
-              if (info.environmentId === null) yield* project.update({ environmentId: next.id });
-            }),
+          editEnvironment: (edit) => editEnvironment(info.id, edit),
           allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
           said: (name, input, wanted) =>
@@ -2746,13 +2754,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 [info.orchestratorId, "project"],
               ]);
 
-              const lines = yield* saidIn(chats, tool, input, yield* project.steeredAt(input));
+              const since = yield* project.steeredAt(input);
+              const lines = yield* saidIn(chats, tool, input, since);
 
               if (lines === null) return null;
 
               const timeZone = yield* project.timeZoneOf(threadId);
+              const words = yield* stub.settingWords(tool, input, wanted, lines, timeZone);
 
-              return yield* stub.settingWords(tool, input, wanted, lines, timeZone);
+              // The model took a while: the owner can have changed the setting or their mind.
+              return words === null ||
+                (yield* project.steeredAt(input)) !== since ||
+                MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since))
+                ? null
+                : words;
             }),
           // The person said so a moment ago, in words or on a card, which does not say who.
           grantMerges: (until, allPaths) =>
@@ -2833,6 +2848,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                         { ...given, result: "failed" },
                         shots.files,
                       ),
+                      wanted.head,
                     );
               }),
             submitProof: (given) =>
@@ -2854,20 +2870,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 const summary = Acceptance.summaryOf(wanted.scenarios, given);
 
                 if (Acceptance.isNotRun(given))
-                  return yield* project.submitReview(threadId, {
+                  return yield* project.submitReview(
+                    threadId,
+                    {
+                      summary,
+                      findings: [],
+                      proof,
+                      notRun: true,
+                      nothingNew: wanted.nothingNew,
+                    },
+                    wanted.head,
+                  );
+
+                const refused = yield* project.submitReview(
+                  threadId,
+                  {
                     summary,
                     findings: [],
                     proof,
-                    notRun: true,
-                    nothingNew: wanted.nothingNew,
-                  });
-
-                const refused = yield* project.submitReview(threadId, {
-                  summary,
-                  findings: [],
-                  proof,
-                  howToRun: given.how_to_run ?? "",
-                });
+                    howToRun: given.how_to_run ?? "",
+                  },
+                  wanted.head,
+                );
 
                 if (refused === null && wanted.newSkill && info.kind !== "conversation")
                   yield* offerSkill(info, self, wanted.repository, given.how_to_run ?? "");
@@ -2915,8 +2939,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                     projects
                       .getByName(target.id)
                       .peerReceive(refOf(info), info.orchestratorId, words, isAnswer),
-                  sent: (target, words, isAnswer) =>
-                    project.peerSent(refOf(target), target.orchestratorId, words, isAnswer),
+                  claim: (id, words, isAnswer) => project.claimPeer(id, words, isAnswer),
+                  giveBack: (id, words, claim) => project.unclaimPeer(id, words, claim),
+                  sent: (target, words) =>
+                    project.peerSent(refOf(target), target.orchestratorId, words),
                 },
                 to,
                 text,
@@ -3160,7 +3186,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // The token failed: pause the connection, and keep the server's OAuth
         // challenge from the client so it never starts a sign-in of its own.
-        yield* projects.getByName(props.projectId).mcpRejected(decodeURIComponent(name));
+        yield* projects.getByName(props.projectId).mcpRejected(decodeURIComponent(name), {
+          url: target.url,
+          token: target.token,
+        });
 
         return HttpServerResponse.text(`${decodeURIComponent(name)} needs sign-in\n`, {
           status: 401,
@@ -3720,7 +3749,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           );
 
         if (UpcallBody.guards.Related(body))
-          return HttpServerResponse.text(yield* project.relatedMemory(body.goal));
+          return HttpServerResponse.text(yield* project.relatedMemory(body.goal, body.threadId));
 
         yield* UpcallBody.match(body, {
           Keep: () => Effect.void,
@@ -3731,7 +3760,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           CommitChecks: () => Effect.void,
           ActionChecks: () => Effect.void,
           ChangeNumber: () => Effect.void,
-          Changed: (value) => project.threadChanged(value.summary),
+          Changed: (value) => project.threadChanged(value.summary, value.round),
           MergeEnded: (value) =>
             project.mergeEnded(
               value.threadId,
@@ -3974,28 +4003,43 @@ export default class Api extends Cloudflare.Worker<Api>()(
             space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
           );
 
-    /** The environment's hosts with these or without them. A project with none gets one. */
-    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
+    /**
+     * Change the environment of a project, on top of what is stored now: two changes at the same
+     * moment both stay. A string from `edit` is why not.
+     */
+    const editEnvironment = (
+      scope: string,
+      edit: (environment: Environment, isNew: boolean) => Environment | string,
+      tries = 5,
+    ): Effect.Effect<string | null, never, RuntimeContext> =>
       Effect.gen(function* () {
         const project = projects.getByName(scope);
         const { environmentId, name } = yield* project.get();
         const before = environmentId === null ? null : yield* owner().environment(environmentId);
+        const next = edit(before ?? defaultEnvironment(name), before === null);
 
-        if (before === null && !on) return null;
+        if (Schema.is(Schema.String)(next)) return next;
 
-        const environment = before ?? defaultEnvironment(name);
+        // Someone else saved it after the read: do the same on theirs.
+        if (!(yield* owner().replaceEnvironment(before, next)))
+          return tries === 0
+            ? "The environment changes all the time. Try again."
+            : yield* editEnvironment(scope, edit, tries - 1);
 
-        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
-
-        yield* owner().saveEnvironment(
-          { ...environment, allowedHosts: on ? [...others, ...hosts] : others },
-          {},
-        );
-
-        if (before === null) yield* project.update({ environmentId: environment.id });
+        if (before === null) yield* project.update({ environmentId: next.id });
 
         return null;
       });
+
+    /** The environment's hosts with these or without them. A project with none gets one. */
+    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
+      editEnvironment(scope, (environment, isNew) => {
+        if (isNew && !on) return "The project has no environment.";
+
+        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
+
+        return { ...environment, allowedHosts: on ? [...others, ...hosts] : others };
+      }).pipe(Effect.as(null));
 
     /**
      * Read a web page for an agent and answer its question. A small model reads it, with no
@@ -6844,7 +6888,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
-              const asked = decision === "deny" ? [] : yield* stub.mergeAsked(approvalId);
+              const taken = yield* stub.takeApproval(approvalId, decision);
+
+              // Another answer came first, and Farstep still does what that one allows.
+              if (taken === "taken") return;
+
+              const { merges: asked, peer } = taken === "gone" ? { merges: [], peer: null } : taken;
 
               // The queue takes the changes now, so every list shows them. That can answer the
               // card too. Else a string says why the yes does not count.
@@ -6854,8 +6903,6 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   : yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
                       by: (yield* teamAuthor) ?? null,
                     });
-
-              const peer = decision === "always" ? yield* stub.messageAsked(approvalId) : null;
 
               // Both sides save it, so that either of them can take it back.
               if (peer !== null && peer !== summary.projectId) {
@@ -8358,21 +8405,34 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.memberId === who.userId)
                 return yield* new Invalid({ message: "You can't remove yourself." });
 
+              const refused = yield* people().removalProblem(payload.memberId);
+
+              if (refused !== null) return yield* new Invalid({ message: refused });
+
               const left = yield* people().spaceOf(payload.memberId);
+
+              // Their automations, hooks and agents would go on with what the deployment shares.
+              const closeAll =
+                left === null
+                  ? Effect.void
+                  : Effect.flatMap(owners.getByName(left).projects(), (all) =>
+                      Effect.forEach(all, ({ id }) => projects.getByName(id).close(), {
+                        concurrency: 8,
+                        discard: true,
+                      }),
+                    );
+
+              // Before the person goes: when this fails, they are still in the list to try again.
+              yield* closeAll;
+
+              if (left !== null) yield* owners.getByName(left).forgetPush(null);
+
               const problem = yield* people().remove(payload.memberId);
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 
-              if (left === null) return;
-
-              yield* owners.getByName(left).forgetPush(null);
-
-              // Their automations, hooks and agents would go on with what the deployment shares.
-              yield* Effect.forEach(
-                yield* owners.getByName(left).projects(),
-                ({ id }) => projects.getByName(id).close(),
-                { concurrency: 8, discard: true },
-              );
+              // They could still start a project until now.
+              yield* closeAll;
             }),
 
           GetAuthSettings: (_payload, { headers }) => authSettingsFor(headers),

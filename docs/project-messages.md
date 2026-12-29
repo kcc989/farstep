@@ -16,6 +16,8 @@ it knows, pass on a decision or hand over work. The answer comes back to the cha
 The first message between two projects waits on a card that shows all of it.
 
 - **Allow once** sends this message. The other project can send one answer within 24 hours with no card.
+  A message takes that answer, and its place in the hour, before it goes (`claimPeer`), so two calls at the
+  same moment never use the same one. A message that does not go gives both back.
 - **Always allow** lets the two message each other from then on, in both directions. Both projects save
   this, and both must have it.
 - **Deny** sends nothing.

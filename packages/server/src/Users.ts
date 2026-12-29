@@ -274,6 +274,8 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
 
         remove: (userId: string) => Effect.sync(() => Auth.removeMember(sql, userId)),
 
+        removalProblem: (userId: string) => Effect.sync(() => Auth.removalProblem(sql, userId)),
+
         updateProfile: (userId: string, name: string, email: string) =>
           Effect.sync(() => Auth.updateProfile(sql, userId, { name, email })),
 

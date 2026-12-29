@@ -227,6 +227,13 @@ export type Step = "wait" | "keep" | "start" | "ask" | "giveUp";
  */
 export const RETRY_MS: ReadonlyArray<number> = [30_000, 2 * 60_000, 5 * 60_000, 10 * 60_000];
 
+/** The round that a message to a reviewer starts, or null for any other message. */
+export const roundOf = (requestId: string) => {
+  const found = /^review:.+:(\d+)$/.exec(requestId)?.[1];
+
+  return found === undefined ? null : Number(found);
+};
+
 /** The next start of a reviewer that could not start, or null. */
 export const retryOf = (stored: Stored | null) =>
   stored?.state === "running" && !stored.submitted ? (stored.retry ?? null) : null;

@@ -95,7 +95,7 @@ const project = () => {
   /** What else happens while the queue waits for another object, once. */
   const meanwhile = new Map<string, () => Promise<void>>();
 
-  const wait = (call: "files" | "diff" | "start" | "look", id: string) =>
+  const wait = (call: "files" | "diff" | "start" | "look" | "reviews" | "checks", id: string) =>
     Effect.promise(async () => {
       const happens = meanwhile.get(`${call}:${id}`);
 
@@ -121,8 +121,8 @@ const project = () => {
             },
           ],
     filesOf: (id) => Effect.map(wait("files", id), () => files.get(id) ?? ["src/app.ts"]),
-    reviews: () =>
-      Effect.sync(() => ({
+    reviews: (id) =>
+      Effect.map(wait("reviews", id), () => ({
         running: reviewing,
         problem: reviewing ? null : problem,
         finding: problem,
@@ -158,7 +158,7 @@ const project = () => {
     look: (id) => wait("look", id),
     ask: (id, _request, text) => Effect.sync(() => void asked.push(`${id}: ${text}`)),
     waitForOwner: (id) => Effect.sync(() => void waits.push(id)),
-    checks: () => Effect.sync(() => own),
+    checks: (id) => Effect.map(wait("checks", id), () => own),
     checksAfter: () => Effect.sync(() => after),
     tipPasses: () => Effect.sync(() => tip),
     startThread: (title) =>
@@ -770,6 +770,105 @@ it("keeps out what a person took out while the queue waited for another object",
   await run(look.queue.giveGrant(null));
   expect(look.meanwhile.size).toBe(0);
   expect(await waiting(look)).toEqual(["a"]);
+});
+
+it("does not merge what a person took out while its reviews and checks were read", async () => {
+  // The queue is about to start the merge.
+  const start = project();
+
+  await start.ready("a", "h1");
+  await start.press("a");
+  start.meanwhile.set("reviews:a", async () => void (await start.leave("a")));
+  await run(start.queue.advance);
+  expect(start.meanwhile.size).toBe(0);
+  expect(await waiting(start)).toEqual([]);
+  expect(start.tickets).toEqual([]);
+
+  // The thread asks for the last time before it merges.
+  const last = project();
+
+  await last.finish("a", "h1");
+  await last.press("a");
+  await run(last.queue.advance);
+  last.meanwhile.set("reviews:a", async () => {
+    await last.leave("a");
+    last.find("It deletes all notes.");
+  });
+  expect(await last.may(true)).not.toBeNull();
+  expect(await waiting(last)).toEqual([]);
+
+  // The person pressed Merge, and then took it out before that was in the queue.
+  const press = project();
+
+  await press.finish("a", "h1");
+  press.meanwhile.set("checks:a", async () => void (await press.leave("a")));
+  expect(await press.press("a")).not.toBeNull();
+  await run(press.queue.advance);
+  expect(press.tickets).toEqual([]);
+
+  // Neither a rule nor words that were read before put it back.
+  const back = project();
+  const id = ThreadId.make("a");
+
+  await back.finish("a", "h1");
+  await back.press("a");
+
+  const heardAt = back.now();
+
+  back.pass(1);
+  await back.leave("a");
+
+  for (const allowed of [
+    MergeAllowed.cases.Rule.make({}),
+    MergeAllowed.cases.Approval.make({ head: "h1", patch: null }),
+  ])
+    expect(await run(back.queue.queue(id, "notes", allowed, false, heardAt))).not.toBeNull();
+
+  expect(await waiting(back)).toEqual([]);
+});
+
+it("keeps a forced merge forced, whatever comes at the same moment", async () => {
+  // Merge, then force: the ticket of the first still waits for its checks.
+  const twice = project();
+
+  await twice.finish("a", "h1");
+  await twice.press("a");
+  await run(twice.queue.advance);
+  twice.ownChecks({ state: "failure", text: "- test failed" });
+  await twice.press("a");
+  await twice.press("a", true);
+  await run(twice.queue.advance);
+  expect(twice.tickets.map(({ ticket }) => ticket.asIs)).toEqual([false, true]);
+
+  // The old try ends while the queue keeps what the person said yes to.
+  const ends = project();
+
+  await ends.finish("a", "h1");
+  await ends.press("a");
+  await run(ends.queue.advance);
+  ends.meanwhile.set(
+    "diff:a",
+    async () =>
+      void (await ends.end(MergeResult.cases.ChecksFailed.make({ text: "- test failed" }))),
+  );
+  await ends.press("a", true);
+  await run(ends.queue.advance);
+  expect(ends.asked).toEqual([]);
+  expect(ends.tickets.at(-1)?.ticket.asIs).toBe(true);
+
+  // An agent repeats the plain yes to the same commit.
+  const again = project();
+
+  await again.finish("a", "h1");
+  await again.press("a", true);
+  await again.approve("a", "h1");
+  expect(again.tickets.at(-1)?.ticket.asIs).toBe(true);
+
+  // Its force counts, and not a finding that was on its way.
+  again.meanwhile.set("reviews:a", async () => {
+    again.find("It deletes all notes.");
+  });
+  expect(await again.may(true)).toBeNull();
 });
 
 it("keeps a yes that comes while the thread refuses the ticket", async () => {

@@ -257,6 +257,8 @@ of the deploy command to Cloudflare's API goes through it:
 - The preview goes away when the change is merged or closed, the thread is deleted, deploys are
   turned off, or the repository leaves the project. The alarm of the `Pipeline` object deletes
   all with its prefix, and looks a second time three minutes later for what a last request made.
+  When a pull request closes, its pipelines that wait or run end too (`closePreview`). News of older
+  commits that comes later starts none, until the pull request opens again.
 - An environment with Limited network lets the project's threads reach the project's previews.
 - Everybody who has the address can open it. The prefix cannot be guessed, and that is all.
 - Not in a preview: containers, and static assets on Workers for Platforms.

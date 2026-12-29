@@ -1,0 +1,165 @@
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
+import type { RuntimeContext } from "alchemy";
+import { afterEach, expect, it, vi } from "vitest";
+import * as McpConnections from "./McpConnections.ts";
+
+const run = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) =>
+  // SAFETY: the runtime context is only for the Durable Object's own calls.
+  Effect.runPromise(effect as Effect.Effect<A, E>);
+
+const A = "https://a.example/mcp";
+const B = "https://b.example/mcp";
+
+/** Two servers that want a sign-in, and what they got. Each token is named after its code. */
+const web = () => {
+  /** Requests with a token, as host and token. */
+  const sent: Array<string> = [];
+  /** What else happens while the provider works out a token, once. */
+  const during: Array<() => Promise<void>> = [];
+  let seconds = 3600;
+
+  vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+    const url = new URL(input instanceof Request ? input.url : input);
+    const token = new Headers(init?.headers).get("authorization");
+
+    if (token !== null) sent.push(`${url.host} ${token}`);
+
+    if (url.pathname.startsWith("/.well-known/oauth-authorization-server"))
+      return Response.json({
+        issuer: url.origin,
+        authorization_endpoint: `${url.origin}/authorize`,
+        token_endpoint: `${url.origin}/token`,
+        registration_endpoint: `${url.origin}/register`,
+        code_challenge_methods_supported: ["S256"],
+      });
+
+    if (url.pathname === "/register") return Response.json({ client_id: "c" }, { status: 201 });
+
+    if (url.pathname === "/token") {
+      const form = new URLSearchParams(String(init?.body));
+      const from = form.get("code") ?? form.get("refresh_token");
+      const lasts = seconds;
+
+      await during.pop()?.();
+
+      return Response.json({
+        access_token: `access-${from}`,
+        refresh_token: `again-${from}`,
+        expires_in: lasts,
+      });
+    }
+
+    if (url.pathname === "/mcp") return new Response(null, { status: token === null ? 401 : 500 });
+
+    return new Response(null, { status: 404 });
+  });
+
+  return { sent, during, last: (next: number) => void (seconds = next) };
+};
+
+const open = async () => {
+  const data = new Map<string, string>();
+
+  const kv: McpConnections.Host["kv"] = {
+    get: <S extends Schema.Codec<unknown, unknown>>(schema: S, key: string) =>
+      Effect.sync(() =>
+        Option.flatMap(Option.fromUndefinedOr(data.get(key)), (raw) =>
+          Schema.decodeUnknownOption(Schema.fromJsonString(schema))(raw),
+        ),
+      ),
+    put: <S extends Schema.Codec<unknown, unknown>>(schema: S, key: string, value: S["Type"]) =>
+      Schema.encodeEffect(Schema.fromJsonString(schema))(value).pipe(
+        Effect.map((raw) => void data.set(key, raw)),
+        Effect.orDie,
+      ),
+    remove: (key: string) => Effect.sync(() => void data.delete(key)),
+    list: () => Effect.succeed([]),
+    // SAFETY: only `adopt` reads the raw storage, which is not used here.
+    state: undefined as never,
+  };
+
+  const mcp = await run(McpConnections.make({ kv, dataKey: () => Redacted.make("11".repeat(32)) }));
+
+  const [connection] = await run(mcp.add("docs", A, "", null));
+
+  if (connection === undefined) throw new Error("no connection");
+
+  const { id } = connection;
+
+  const signIn = async (code: string, midway?: () => Promise<void>) => {
+    const { url } = await run(
+      mcp.startSignIn("owner", id, "https://f.example/callback", "https://f.example/client.json"),
+    );
+
+    await midway?.();
+
+    const nonce = new URL(url).searchParams.get("state")?.split("~")[1] ?? "";
+
+    await run(mcp.finishSignIn(nonce, { code, iss: null, error: null }));
+
+    // As after a check that passed, so that a project may ask for the token.
+    const list = data.get("mcp-connections") ?? "";
+
+    data.set("mcp-connections", list.replace('"pending"', '"active"'));
+  };
+
+  return { data, id, mcp, signIn };
+};
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("sends the token of one address to no other when the connection changes", async () => {
+  const { during, last, sent } = web();
+  const before = await open();
+
+  // The person gives the connection another address before the provider sends them back.
+  await expect(
+    before.signIn("one", async () => void (await run(before.mcp.add("docs", B, "", null)))),
+  ).rejects.toThrow("Sign in again");
+  expect(sent.filter((item) => item.startsWith("b.example"))).toEqual([]);
+
+  // The same while the provider works out the token.
+  const midway = await open();
+
+  during.push(async () => void (await run(midway.mcp.add("docs", B, "", null))));
+  await expect(midway.signIn("two")).rejects.toThrow("Sign in again");
+  expect(sent.filter((item) => item.startsWith("b.example"))).toEqual([]);
+
+  // And while an old token is made new.
+  const renewed = await open();
+
+  last(1);
+  await renewed.signIn("three");
+  last(3600);
+  during.push(async () => void (await run(renewed.mcp.add("docs", B, "", null))));
+  expect(await run(renewed.mcp.target(renewed.id))).toBeNull();
+  expect(sent.filter((item) => item.startsWith("b.example"))).toEqual([]);
+  expect([...renewed.data.keys()].filter((key) => key.startsWith("mcpoauth"))).toEqual([]);
+});
+
+it("keeps a new sign-in when news about the old token comes late", async () => {
+  const { during, last } = web();
+  const { data, id, mcp, signIn } = await open();
+
+  await signIn("one");
+  await signIn("two");
+
+  // A request that went out with the first token.
+  expect(await run(mcp.rejected(id, { url: A, token: "access-one" }))).toBeNull();
+  expect(await run(mcp.target(id))).toEqual({ url: A, token: "access-two" });
+  expect(await run(mcp.rejected(id, { url: A, token: "access-two" }))).not.toBeNull();
+  expect(await run(mcp.target(id))).toBeNull();
+
+  // Removed while its token is made new: nothing of it stays.
+  last(1);
+  await signIn("three");
+  last(3600);
+  during.push(async () => void (await run(mcp.remove(id))));
+  expect(await run(mcp.target(id))).toBeNull();
+  expect([...data.keys()].filter((key) => key.startsWith("mcp") && key.endsWith(id))).toEqual([]);
+});
