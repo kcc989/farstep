@@ -83,6 +83,30 @@ export const ownName = (prefix: string, name: string) => {
     : `${plain.slice(0, NAME_LIMIT - 8).replace(/-$/, "")}-${shortHash(name)}`;
 };
 
+/** Keeps the name a Worker was asked for, when its own name does not show it. */
+const NAME_TAG = "farstep:name:";
+
+/** Cloudflare takes no more tags on one Worker. */
+const TAG_LIMIT = 10;
+
+/** The tags of an upload. Alchemy knows its own Workers by them. */
+const tagsOf = (value: Schema.Json | undefined, prefix: string, asked: string) => {
+  const tags = (Array.isArray(value) ? value : [])
+    .map(text)
+    .filter((tag) => tag !== "" && !tag.startsWith(NAME_TAG));
+
+  return ownName(prefix, asked) === `${prefix}-${asked}` || tags.length >= TAG_LIMIT
+    ? tags
+    : [...tags, `${NAME_TAG}${asked}`];
+};
+
+/** The name the tool has for a Worker of the preview. */
+const askedName = (prefix: string, name: string, tags: Schema.Json | undefined) =>
+  (Array.isArray(tags) ? tags : [])
+    .map(text)
+    .find((tag) => tag.startsWith(NAME_TAG))
+    ?.slice(NAME_TAG.length) ?? name.slice(prefix.length + 1);
+
 /* ---------- Cloudflare's answers ---------- */
 
 const reply = <A>(result: A) =>
@@ -437,7 +461,12 @@ const migrationsOf = (value: Schema.Json | undefined): JsonObject | null => {
 };
 
 /** An upload's settings, as the preview may have them, and the bindings it does not get. */
-const metadataOf = async (asked: JsonObject, preview: Preview, resources: Resources) => {
+const metadataOf = async (
+  asked: JsonObject,
+  worker: string,
+  preview: Preview,
+  resources: Resources,
+) => {
   const bindings: Array<JsonObject> = [];
   const left: Array<string> = [];
   const all = Array.isArray(asked["bindings"]) ? asked["bindings"].filter(isObject) : [];
@@ -461,9 +490,11 @@ const metadataOf = async (asked: JsonObject, preview: Preview, resources: Resour
     bindings.push({ type: "plain_text", name: "FARSTEP_PREVIEW", text: "true" });
 
   const migrations = migrationsOf(asked["migrations"]);
+  const tags = tagsOf(asked["tags"], preview.prefix, worker);
 
   const metadata = {
     ...only(asked, SETTINGS),
+    ...(tags.length === 0 ? undefined : { tags }),
     ...(migrations === null ? undefined : { migrations }),
     bindings,
     // The errors of a preview are what it is for.
@@ -581,7 +612,9 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
   const goJson = (path: string, body: JsonObject) => go(path, JSON.stringify(body));
 
-  const upload = async (worker: string, path: string): Promise<Passed> => {
+  const upload = async (asName: string, path: string): Promise<Passed> => {
+    const worker = own(asName);
+
     const form = await new Response(asked.body, {
       headers: { "content-type": asked.headers.get("content-type") ?? "" },
     })
@@ -598,7 +631,7 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
     if (metadata === null) return refuse("an upload with settings that cannot be read");
 
-    const next = await metadataOf(metadata, preview, resources);
+    const next = await metadataOf(metadata, asName, preview, resources);
     const body = new FormData();
 
     body.set("metadata", new Blob([JSON.stringify(next.metadata)], { type: "application/json" }));
@@ -632,6 +665,25 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
     };
   };
 
+  /** Only the preview's Workers, by the names the tool has for them: it looks for those. */
+  const workerList = async (): Promise<Passed> => {
+    const response = await go(`/workers/scripts${url.search}`);
+
+    if (!response.ok) return answer(response);
+
+    const all = await jsonOf(Schema.Array(Schema.Record(Schema.String, Schema.Json)), response);
+
+    const mine = (all ?? []).flatMap((item) => {
+      const name = text(item["id"]);
+
+      return name.startsWith(`${preview.prefix}-`)
+        ? [{ ...item, id: askedName(preview.prefix, name, item["tags"]) }]
+        : [];
+    });
+
+    return answer(reply(mine));
+  };
+
   const worker = async (): Promise<Passed> => {
     const [kind = "", asName = "", ...more] = rest;
 
@@ -639,6 +691,8 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
       return answer(await go("/workers/subdomain"));
 
     if (kind === "domains") return reads ? answer(reply([])) : refuse("a domain");
+
+    if (kind === "scripts" && asName === "" && reads) return workerList();
 
     if (asName === "" || !["scripts", "services", "workers"].includes(kind))
       return refuse("this call");
@@ -653,10 +707,10 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
 
     if (absent !== null) return answer(absent);
 
-    if (asked.method === "PUT" && more.length === 0) return upload(name, path);
+    if (asked.method === "PUT" && more.length === 0) return upload(asName, path);
 
     if (asked.method === "POST" && more[0] === "versions" && more.length === 1)
-      return upload(name, `${path}/versions`);
+      return upload(asName, `${path}/versions`);
 
     if (reads && WORKER_READS.has(more[0] ?? ""))
       return answer(await go(`${path}${tail(more)}${url.search}`));
