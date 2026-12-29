@@ -61,8 +61,21 @@ export default class extends WorkerEntrypoint {
     return calls;
   }
 
-  async run(facts, asked, pipeline) {
+  async run(facts, asked, pipeline, passed) {
     const call = async (run, name) => run(Object.freeze({ ...facts, ...wrap(await pipeline.begin(name)) }));
+
+    // An action that looks at the branch or the commit can do something else after the merge.
+    const watched = async (run, name) => {
+      const { repository, ...rest } = facts;
+      const ci = { repository, ...wrap(await pipeline.begin(name)) };
+      let looked = false;
+
+      for (const [key, value] of Object.entries(rest))
+        Object.defineProperty(ci, key, { enumerable: true, get: () => { looked = true; return value; } });
+
+      await run(Object.freeze(ci));
+      if (!looked) await pipeline.passed(name);
+    };
 
     if (typeof file === "function") {
       await pipeline.listed(null);
@@ -84,7 +97,11 @@ export default class extends WorkerEntrypoint {
     if (asked !== null && picked.length === 0 && !facts.preview)
       throw new Error(\`there is no action "\${asked}". It has: \${all.map(({ name }) => name).join(", ")}\`);
 
-    for (const { name, run } of picked) await call(run, name);
+    for (const { name, on, run } of picked) {
+      if (!on.includes("push") || on.includes("merge")) await call(run, name);
+      else if (asked === null && passed.includes(name)) await pipeline.reused(name);
+      else await watched(run, name);
+    }
   }
 }
 `;

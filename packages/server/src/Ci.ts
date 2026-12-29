@@ -23,9 +23,9 @@ export const CiWorker = Cloudflare.Worker("Ci", {
     SANDBOX: Cloudflare.Container<CiSandbox>("CiSandbox", {
       className: "CiSandbox",
       image: SANDBOX_IMAGE,
-      // Not the size of a workspace: a container that Cloudflare schedules itself needs
-      // 3 GB of memory for each vCPU.
-      instanceType: "standard-1",
+      // Half a processor (standard-1) made each check and each copy of the files several times
+      // slower. A step ends sooner on this size, and only the time it runs costs money.
+      instanceType: "standard-4",
     }),
   },
 });

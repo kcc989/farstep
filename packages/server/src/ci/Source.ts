@@ -12,6 +12,8 @@ export interface Source {
   /** The commit a branch or a sha names, or null. */
   readonly commit: (ref: string) => Promise<string | null>;
   readonly text: (sha: string, path: string) => Promise<string | null>;
+  /** The hash of all files of a commit; null: not known. Two commits with the same one have the same code. */
+  readonly tree: (sha: string) => Promise<string | null>;
   /** The remote a step's sandbox clones, through the egress proxy. */
   readonly remote: string;
 }
@@ -75,6 +77,8 @@ export const sourceOf = (env: Bindings, request: Checks.RunRequest): Source => {
       },
       text: (sha, path) =>
         github(env, request, `/contents/${pathOf(path)}?ref=${sha}`, "application/vnd.github.raw"),
+      // GitHub's own checks run on GitHub, so there is no result to use again.
+      tree: () => Promise.resolve(null),
       remote: `https://github.com/${request.repository}.git`,
     };
 
@@ -89,6 +93,7 @@ export const sourceOf = (env: Bindings, request: Checks.RunRequest): Source => {
     },
     text: async (ref, path) =>
       (await (await (await open()).readFile({ ref, path }))?.text()) ?? null,
+    tree: async (sha) => (await (await open()).readCommit(sha))?.treeHash ?? null,
     remote:
       fork === null ? codeRemote(request.repository) : codeForkRemote(request.repository, fork),
   };

@@ -1,6 +1,7 @@
 import { RepositoryHost } from "@farstep/contract/Project";
 import {
   Action,
+  CHECKS_ACTION,
   CI_FILE,
   DEPLOY_ACTION,
   isPreviewStep,
@@ -83,6 +84,15 @@ export const RunRef = Schema.Struct({
 
 export type RunRef = typeof RunRef.Type;
 
+/** An action whose checks passed, and on which code: the hash of all files of the commit. */
+export const Passed = Schema.Struct({
+  tree: Schema.String,
+  sha: Schema.String,
+  action: Schema.String,
+});
+
+export type Passed = typeof Passed.Type;
+
 /** What the Ci Worker needs to run a pipeline. */
 export const RunRequest = Schema.Struct({
   run: RunRef,
@@ -106,6 +116,8 @@ export const RunRequest = Schema.Struct({
   trigger: Schema.optionalKey(PipelineTrigger),
   /** The one action to run; null or missing: those that listen to the trigger. */
   action: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** After a merge: what passed before. An action does not run again on the same code. */
+  passed: Schema.optionalKey(Schema.Array(Passed)),
 });
 
 export type RunRequest = typeof RunRequest.Type;
@@ -132,6 +144,10 @@ export const Report = Schema.TaggedUnion({
     exitCode: Schema.NullOr(Schema.Number),
     log: Schema.String,
   },
+  /** All steps of an action passed, and nothing in it depends on the branch or the commit. */
+  ActionPassed: { action: Schema.String, tree: Schema.String },
+  /** An action did not run, because it passed on the same code. */
+  ActionReused: { action: Schema.String, tree: Schema.String },
   /** `error`: why the pipeline's own code failed; null when only a step did, or nothing. */
   Ended: { error: Schema.NullOr(Schema.String) },
 });
@@ -148,6 +164,25 @@ export const STEP_HEADER = "x-farstep-ci-step";
 export const StepRole = Schema.Literals(["check", "deploy", "preview"]);
 
 export type StepRole = typeof StepRole.Type;
+
+/**
+ * Whose saved workspaces a pipeline uses: it writes `own`, and reads `own` and then `main`. All
+ * repositories share one bucket, so each name starts with the repository's stored name, which has its
+ * project in it. The default branch never reads what a change wrote.
+ */
+export const cacheScopes = (
+  request: Pick<RunRequest, "run" | "branch" | "defaultBranch" | "fork">,
+) => {
+  const of = (...parts: ReadonlyArray<string>) =>
+    [request.run.store, ...parts].map(encodeURIComponent).join("/");
+
+  const fork = request.fork ?? null;
+
+  return {
+    own: fork === null ? of("branch", request.branch) : of("fork", fork, request.branch),
+    main: of("branch", request.defaultBranch),
+  };
+};
 
 /* ---------- steps ---------- */
 
@@ -371,6 +406,34 @@ const DOMAIN_LINE = new RegExp(
   "gm",
 );
 
+/** When the parts of a step began or ended. A part that did not happen is missing. */
+export interface StepMarks {
+  /** Farstep asked for the machine. */
+  readonly asked?: number;
+  /** The machine runs. */
+  readonly ready?: number;
+  /** The files are there and the command starts. */
+  readonly command?: number;
+  readonly ended?: number;
+  /** The files are stored for the steps after it. */
+  readonly saved?: number;
+}
+
+const part = (name: string, from: number | undefined, to: number | undefined) =>
+  from === undefined || to === undefined ? [] : [`${name} ${((to - from) / 1000).toFixed(1)} s`];
+
+/** Where the time of a step went, in one line under its log. */
+export const timesLine = ({ asked, ready, command, ended, saved }: StepMarks) => {
+  const parts = [
+    ...part("start machine", asked, ready),
+    ...part("load files", ready, command),
+    ...part("command", command, ended),
+    ...part("save files", ended, saved),
+  ];
+
+  return parts.length === 0 ? "" : `[Farstep] ${parts.join(", ")}`;
+};
+
 /** Where a deploy is live, read from what its command printed. A custom domain goes first. */
 export const deployedTo = (log: string): ReadonlyArray<string> => {
   const plain = log.replace(ANSI, "");
@@ -381,6 +444,46 @@ export const deployedTo = (log: string): ReadonlyArray<string> => {
   ];
 
   return [...new Set(hosts)].slice(0, 5).map((host) => `https://${host}`);
+};
+
+/* ---------- checks that passed before the merge ---------- */
+
+/** What is kept of an action that passed: enough to show its checks on the merged commit. */
+export const PassedAction = Schema.Struct({
+  ...Passed.fields,
+  projectId: Schema.String,
+  at: Schema.Number,
+  steps: Schema.Array(
+    Schema.Struct({ name: Schema.String, kind: StepKind, command: Schema.String }),
+  ),
+});
+
+export type PassedAction = typeof PassedAction.Type;
+
+export const PASSED_KEPT = 100;
+
+/** Older results do not count: what the checks read from the network can have changed. */
+export const PASSED_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** The branch or the commit is in the command, so it can do something else after the merge. */
+const NAMES_COMMIT = /FARSTEP_(?:BRANCH|SHA)\b/;
+
+/** Whether a step does the same on each branch that has the same files. */
+export const sameEverywhere = (options: StepOptions) =>
+  options.deploy !== true && !NAMES_COMMIT.test(options.command);
+
+export const reusedLog = (sha: string) =>
+  `Not run again: this check passed on the same code before the merge (commit ${sha.slice(0, 7)}).`;
+
+/** The steps of one action. A repository without a list of actions has only checks, with no action in their names. */
+export const stepsOf = (steps: ReadonlyArray<PipelineStep>, action: string) => {
+  const own = steps.filter((step) => step.name.startsWith(`${action} / `));
+
+  return own.length > 0 || action !== CHECKS_ACTION.name
+    ? own
+    : steps.filter(
+        (step) => !step.name.includes(" / ") && (step.kind === "setup" || step.kind === "check"),
+      );
 };
 
 /* ---------- a pipeline as it runs ---------- */

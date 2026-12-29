@@ -11,12 +11,14 @@ import { afterChecks, Decision, type Seen } from "./AutoFix.ts";
 export const ACTIONS_GUIDE = `# Actions
 Farstep runs the actions of a repository when something happens to it. They are in \`${CI_FILE}\`:
 
+const install = (ci) => ci.runner({ name: "install", command: "npm ci", cache: { inputs: ["package-lock.json"] } });
+
 export default {
-  checks: { on: "push", run: async (ci) => { const installed = await ci.runner({ name: "install", command: "npm ci", cache: { inputs: ["package-lock.json"] } }); await installed.runner({ name: "test", command: "npm test" }); } },
-  deploy: { on: "merge", run: async (ci) => { const installed = await ci.runner({ name: "install", command: "npm ci" }); await installed.runner({ name: "ship", command: "npx wrangler deploy", deploy: true }); } },
+  checks: { on: "push", run: async (ci) => { const installed = await install(ci); await installed.runner({ name: "test", command: "npm test" }); } },
+  deploy: { on: "merge", run: async (ci) => { const installed = await install(ci); await installed.runner({ name: "ship", command: "npx wrangler deploy", deploy: true }); } },
 };
 
-The events are \`push\` (new commits on a branch) and \`merge\` (into the default branch; it runs what is on \`push\` too). Other events, such as \`issue.opened\`, run code with no sandbox: \`settings_read\` says how. Actions run in the order of the file and stop at the first one that fails. The file imports nothing. Only a step with \`deploy: true\` can reach Cloudflare. On the default branch it deploys to production.
+The events are \`push\` (new commits on a branch) and \`merge\` (into the default branch; it runs what is on \`push\` too, unless that passed on the same files). Other events, such as \`issue.opened\`, run code with no sandbox: \`settings_read\` says how. Actions run in the order of the file and stop at the first one that fails. Each step starts a new machine and loads the files, so put short commands together in one step. The file imports nothing. Only a step with \`deploy: true\` can reach Cloudflare. On the default branch it deploys to production.
 
 For a thread's change or a pull request, the action named \`deploy\` runs too, after the checks, and deploys a preview: the same code at an address of its own, with its own empty storage and test keys, and never production's data. \`preview_read\` gives the address. Open it and try the change before you say that it works, then look at \`app_errors\`. A preview needs a database's tables like production does: run the migrations in the deploy command. There the variable \`FARSTEP_PREVIEW\` is \`true\`, in the command and in the Worker, so a script can add test data (never data from production). The preview goes away when the change closes.
 

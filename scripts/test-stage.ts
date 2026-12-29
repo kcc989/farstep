@@ -50,6 +50,7 @@ const Check = Schema.Struct({
     "smoke",
     "probe",
     "pipeline",
+    "pipeline-speed",
     "vault",
     "preview",
     "copies",

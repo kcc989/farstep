@@ -7,6 +7,7 @@
  *   … bun scripts/acceptance.ts timing <owner/repo>
  *   … bun scripts/acceptance.ts kill <owner/repo> [runs]
  *   … bun scripts/acceptance.ts probe
+ *   … bun scripts/acceptance.ts pipeline-speed
  *   … bun scripts/acceptance.ts vault <stage>
  *   … bun scripts/acceptance.ts seed '<projects as JSON>'
  *   … bun scripts/acceptance.ts work [task,task]
@@ -2258,6 +2259,175 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "pipeline-speed": {
+      // Where the time of a pipeline goes, with about 1.3 GB of packages. The first run installs them,
+      // and the next ones take them from the cache: once on the same branch, once on a new one where the
+      // step has another name. Each step's log ends with its times.
+      const project = yield* newProject(`acceptance-pipeline-speed-${Date.now()}`);
+      const name = `speed-${Date.now().toString(36)}`;
+
+      const environment = yield* client.SaveEnvironment({
+        id: null,
+        name: "Acceptance pipeline speed",
+        setupScript: "",
+        envVars: "",
+        network: "limited",
+        packageManagers: true,
+        allowedHosts: [],
+        secrets: [],
+        secretValues: {},
+      });
+
+      yield* client.UpdateProject({ projectId: project.id, environmentId: environment.id });
+      yield* client.CreateCodeRepo({ projectId: project.id, name });
+
+      const access = yield* client.GetCodeRepoAccess({ projectId: project.id, name, write: true });
+      const secret = access.token.split("?expires=")[0] ?? access.token;
+
+      const file = `const install = (ci) => ci.runner({
+  name: "install",
+  command: "npm install --no-audit --no-fund --legacy-peer-deps && du -sh node_modules",
+  cache: { inputs: ["package.json"] },
+});
+
+export default {
+  checks: {
+    on: "push",
+    run: async (ci) => {
+      const installed = await install(ci);
+      await Promise.all([
+        installed.runner({ name: "lint", command: "npx oxlint --no-ignore --quiet node_modules/next/dist | tail -n 2; nproc" }),
+        installed.runner({ name: "count", command: "test -f old.txt && find node_modules -type f | wc -l" }),
+        installed.runner({ name: "quick", command: "echo quick" }),
+      ]);
+    },
+  },
+  more: {
+    on: "push",
+    run: async (ci) => {
+      const installed = await install(ci);
+      const first = await installed.runner({ name: "first", command: "echo made > made.txt" });
+      await first.runner({ name: "second", command: "cat made.txt && test -d node_modules/next" });
+    },
+  },
+};
+`;
+
+      const manifest = JSON.stringify({
+        name: "speed",
+        private: true,
+        dependencies: {
+          "@mui/icons-material": "7.3.5",
+          "@mui/material": "7.3.5",
+          "aws-sdk": "2.1692.0",
+          "date-fns": "4.1.0",
+          googleapis: "166.0.0",
+          "lucide-react": "0.553.0",
+          next: "16.0.0",
+          oxlint: "1.30.0",
+          react: "19.2.0",
+          "react-dom": "19.2.0",
+          "react-icons": "5.5.0",
+          typescript: "5.9.3",
+          vitest: "4.0.10",
+          wrangler: "4.76.0",
+        },
+      });
+
+      const pushed = yield* Effect.promise(async () => {
+        const child = Bun.spawn(
+          [
+            "sh",
+            "-c",
+            `set -e
+cd "$(mktemp -d)"
+git clone -q "$REMOTE" .
+git config user.name acceptance
+git config user.email acceptance@farstep.internal
+mkdir -p .farstep
+printf %s "$CI_FILE" > .farstep/ci.ts
+printf %s "$MANIFEST" > package.json
+echo old > old.txt
+git add -A
+git commit -q -m "Add checks"
+git push -q origin HEAD:main
+echo change > change.txt
+# What a change deletes must not come back from the workspace that main saved.
+rm old.txt
+sed -i 's/test -f old.txt/test ! -e old.txt/' .farstep/ci.ts
+sed -i 's/name: "install"/name: "packages"/' .farstep/ci.ts
+git add -A
+git commit -q -m "Change"
+git push -q origin HEAD:change`,
+          ],
+          {
+            env: {
+              ...process.env,
+              REMOTE: access.remote.replace(/^https:\/\//, `https://x:${secret}@`),
+              CI_FILE: file,
+              MANIFEST: manifest,
+            },
+            stderr: "ignore",
+          },
+        );
+
+        return (await child.exited) === 0;
+      });
+
+      const at = { projectId: project.id, repository: name };
+
+      const timed = (branch: string) =>
+        Effect.gen(function* () {
+          const started = yield* client.StartPipeline({ ...at, branch });
+          let pipeline = started;
+
+          while (pipeline.state === "queued" || pipeline.state === "running") {
+            yield* Effect.sleep("2 seconds");
+            pipeline = yield* client.GetPipeline({ ...at, pipelineId: started.id });
+          }
+
+          const steps = yield* Effect.forEach(pipeline.steps, (item, step) =>
+            client.GetPipelineLog({ ...at, pipelineId: started.id, step }).pipe(
+              Effect.map(({ text }) => ({
+                name: item.name,
+                state: item.state,
+                after: ((item.startedAt ?? 0) - pipeline.createdAt) / 1000,
+                seconds: ((item.endedAt ?? 0) - (item.startedAt ?? 0)) / 1000,
+                log: text.slice(-700),
+              })),
+            ),
+          );
+
+          console.log(
+            JSON.stringify({
+              branch,
+              state: pipeline.state,
+              note: pipeline.note,
+              seconds: ((pipeline.endedAt ?? 0) - pipeline.createdAt) / 1000,
+              steps,
+            }),
+          );
+
+          const waited = (pipeline.steps[0]?.startedAt ?? 0) - pipeline.createdAt;
+
+          // `main` takes turns, so only a branch must start at once.
+          return pipeline.state === "success" && (branch === "main" || waited < 30_000);
+        });
+
+      const pass =
+        pushed &&
+        (yield* timed("main")) &&
+        (yield* Effect.all([timed("main"), timed("change")], { concurrency: 2 })).every(Boolean);
+
+      console.log(JSON.stringify({ pushed, pass }));
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
+
+      if (!pass) process.exitCode = 1;
+
+      return;
+    }
+
     case "pipeline": {
       // Pipelines on real sandboxes: a stored repository with a CI file, pushed from here, then
       // Run checks. The steps must clone and install through the proxy, hand their workspace on,
@@ -2986,6 +3156,18 @@ process.exit(1);
         "Live at https://acceptance.example.workers.dev",
       );
 
+      // The merged commit has the files that the change's checks passed on: only the deploy runs.
+      const merged = (yield* client.ListPipelines(at)).find(
+        (item) => item.trigger === "merge" && item.steps.some((step) => step.kind === "deploy"),
+      );
+
+      const reusedAt = merged?.steps.findIndex((step) => step.name === "checks / test") ?? -1;
+
+      const reused =
+        merged === undefined || reusedAt === -1
+          ? ""
+          : (yield* client.GetPipelineLog({ ...at, pipelineId: merged.id, step: reusedAt })).text;
+
       // A second repository: a thread that works in both has a change to each, and one that
       // works in the first has one. The second one's copy is made at its first push.
       const second = `${name}-two`;
@@ -3021,6 +3203,7 @@ process.exit(1);
         changeToEach:
           two.map((change) => change.repository).join() === `${name},${second}` &&
           two.every((change) => change.commits === 1 && change.state === "open"),
+        notCheckedTwice: reused.startsWith("Not run again"),
         noChangeWithoutWork: one.map((change) => change.repository).join() === name,
         bothMerged:
           bothIn !== undefined &&
@@ -3454,7 +3637,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

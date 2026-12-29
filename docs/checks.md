@@ -52,6 +52,8 @@ export default {
   its result starts a step from the workspace that step left.
 - Steps in one `Promise.all` run side by side. A step that fails throws, so the
   code after it does not run.
+- Steps cost time: each one starts a machine and loads the files. So put short commands together in one
+  step, and give each install a `cache`. The same cached install in two actions runs once in a pipeline.
 - `ci.event` (`push`, `merge` or `manual`), `ci.branch`, `ci.defaultBranch`, `ci.sha` and `ci.repository` name the commit.
 
 The options of a step:
@@ -74,12 +76,41 @@ of the lockfile (bun, pnpm, yarn or npm), and the `lint`, `typecheck`, `test` an
 `build` scripts become checks. With no file and no such script, the commit has no
 checks.
 
+## What does not run again
+
+**After a merge**, an action on `push` that passed on exactly the same files does not run again. The
+merged commit shows its checks as passed, and the log of each says on which commit. The deploy then
+starts at once.
+
+- "The same files" is the tree hash of the commit. When `main` got other work since the checks, the merged
+  commit has other files, and all runs.
+- The result must be of the same project and at most 7 days old (`PASSED_MS`).
+- An action runs again when it can do something else on `main`: it has a `deploy` step, it reads
+  `ci.branch`, `ci.sha`, `ci.event` or `ci.defaultBranch`, or a command names `FARSTEP_BRANCH` or
+  `FARSTEP_SHA`. Farstep does not see it when a script of the repository reads those two. Such an action
+  belongs on `["push", "merge"]`: what listens to `merge` always runs.
+- It works for a list of actions and for a repository with no CI file. A file that is one function always
+  runs whole. So do GitHub repositories, because GitHub runs their checks.
+- What a person starts by hand always runs.
+
+The `Pipeline` object keeps which action passed on which tree (`ActionPassed`), gives the list to the
+pipeline of a merge, and copies the checks into it (`ActionReused`).
+
+**A step with `cache`** takes the workspace that the same command left, in any action and under any step
+name, when its `inputs` did not change. A branch writes only its own cache and also reads the one of the
+default branch, so a new change does not install the packages again. The default branch never reads the cache of
+a change: its code could hide something in the packages, and production deploys from there. Two
+repositories never share a cache (`cacheScopes` in `lib/Checks.ts`).
+
+A saved workspace has what the commands made, and not the files of the commit. Each step gets those from its own
+commit.
+
 ## The events
 
-| Event   | When                                                                                   |
-| ------- | -------------------------------------------------------------------------------------- |
-| `push`  | A branch has new commits: a thread pushed (the end of a worker turn), or a merge       |
-| `merge` | A change was merged into the default branch. Actions on `push` run too, in file order. |
+| Event   | When                                                                                                                         |
+| ------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `push`  | A branch has new commits: a thread pushed (the end of a worker turn), or a merge                                             |
+| `merge` | A change was merged into the default branch. Actions on `push` run too, in file order, unless they passed on the same files. |
 
 A repository on GitHub gives only merges (the App's `pull_request` webhook), and only when
 the project has deploys on. Its checks on pull requests stay on GitHub Actions.
@@ -252,8 +283,15 @@ keep logs. Production does when its Wrangler file has `observability`.
   pipeline is live and is never in the sandbox. A step cannot push code or change
   GitHub or Linear.
 - The workspace a step leaves is saved in the `PipelineWorkspaces` bucket for
-  the steps after it, and deleted after 8 days. The SDK saves it with R2 keys;
-  Farstep makes it use the bucket's binding, so there are no keys to set.
+  the steps after it, and deleted after 8 days. The container sends it in parts to a host that
+  the Ci Worker answers with the bucket's binding (`ci/Files.ts`), so there are no keys to set. The
+  SDK's own way without keys sends all as text through a Durable Object, and is many times slower.
+- A step ends when its command ends, and its workspace is saved after that. A step that starts from
+  it waits for the save. What still runs at the end of the pipeline is stopped, because most steps
+  have none after them. Only a step with `cache` ends after its save.
+- The last line of a step's log says where its time went: `[Farstep] start machine 2.1 s, load files
+  12.0 s, command 9.8 s`. `load files` has the checkout, and the wait for the step before.
+- Each step has 4 processors and 12 GB of memory (`Ci.ts`).
 - A command that fails is not run again. A sandbox that does not start is tried
   two more times.
 - A pipeline can run 60 minutes and have 40 steps.
@@ -275,6 +313,11 @@ status `waiting` has `waits`: the job's environment has a protection rule, so no
 approved there. The apps say "Waits for approval" (`onlyWaits`), and a failed check beside it counts at
 once. `ListPipelines`, `GetPipeline` and `GetPipelineLog`
 give the pipelines and logs.
+
+## Measure it
+
+The check `pipeline-speed` of a test deployment ([test-deployments.md](test-deployments.md)) runs pipelines with
+1.3 GB of packages and prints the times of each step: `{"checks":[{"name":"pipeline-speed"}]}`.
 
 ## Limits
 
