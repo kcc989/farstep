@@ -210,6 +210,7 @@ import { MessageSource } from "@farstep/contract/Run";
 import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
+import * as Stalled from "./lib/Stalled.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import { aroundMessage, carried, conversationLines, earlierText, recentOf } from "./lib/Recent.ts";
@@ -693,6 +694,12 @@ const SNAP_KEY = "box:snap";
 
 /** After a turn, the workspace is saved this much later: a quick next message comes first. */
 const SNAP_AFTER_MS = 20_000;
+
+/** For a command that starts, reads or stops a CLI. They take seconds, also with files to fetch. */
+const CLI_LIMIT = Duration.minutes(3);
+
+/** A workspace that did not answer this many looks in a row hangs. */
+const SILENT_LOOKS = 3;
 
 /** At most one save in this time; each one is a new stored filesystem. */
 const SNAP_EVERY_MS = 5 * 60 * 1000;
@@ -1223,6 +1230,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn that ended with an error, by its request. */
       let faulted: string | null = null;
 
+      /** Why something in the workspace stopped that turn, or null (lib/Stalled.ts). */
+      let stalled: string | null = null;
+
       /** The turn whose agent heard that its questions are still open. */
       let askedAbout: string | null = null;
 
@@ -1347,6 +1357,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         prepared = null;
 
         return box.destroy().pipe(Effect.ignore);
+      });
+
+      /** Stop a workspace that hangs, so that the next start goes on from its last save. */
+      const dropHung = Effect.gen(function* () {
+        if (!(yield* Box.hangs(box))) return false;
+
+        yield* Effect.logWarning("thread: the workspace answers nothing, so it restarts");
+        yield* dropBox;
+        yield* append(Fault.notice(Fault.HUNG));
+
+        return true;
       });
 
       const loadMeta = kv.get(Meta, "meta");
@@ -2705,7 +2726,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const cliHost: CliHost = {
           grant: grantOf(credentialId),
           ensureContainer: ensureContainer(provider),
-          sh: shIn,
+          sh: (script, more) => shIn(script, more, CLI_LIMIT),
           offset: (turnId) =>
             state.storage.get<number>(`off:${turnId}`).pipe(
               Effect.map((value) => value ?? 1),
@@ -3162,6 +3183,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The agent or its model ended the turn with an error. */
       const showEnded = (error: string) =>
         Effect.gen(function* () {
+          if (Stalled.isStall(error)) stalled = error;
+
           if (!UsageLimit.isUsageLimit(error)) return yield* showFault(Fault.ended(error));
 
           const current = yield* meta;
@@ -4271,6 +4294,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
 
+          const why = failed ? stalled : null;
+
+          stalled = null;
+
+          // Before the push and the save, which would wait for it.
+          const restarted = why !== null && (yield* dropHung);
+
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
           if (keeps && !failed && (yield* stands(turn))) {
@@ -4389,6 +4419,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
           }
 
+          const goOnId =
+            why !== null &&
+            current.summary.kind === "worker" &&
+            (yield* meta).queue.length === 0 &&
+            // It had finished, or it waits for the owner.
+            (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
+            (yield* approvals.open).length === 0 &&
+            (yield* selfWake.questions).length === 0
+              ? Stalled.goOnAfter(turn.requestId)
+              : null;
+
+          if (why !== null && goOnId !== null) {
+            // A workspace that restarts has nothing to push now: the next turn does it.
+            if (!restarted) {
+              const { changes, problems } = yield* ship(current, null, null);
+
+              yield* Effect.forEach(problems, noted, { discard: true });
+              yield* setChanges(changes);
+            }
+
+            if (!(yield* stands(turn))) return;
+
+            yield* noted(Stalled.NOTICE);
+
+            const after = yield* meta;
+
+            // The next turn is this one's repair, so this one is not kept to run again.
+            faulted = null;
+            yield* saveMeta({
+              ...after,
+              queue: [
+                {
+                  requestId: goOnId,
+                  source: "tool-result",
+                  text: Stalled.goOnText(why, restarted),
+                },
+                ...after.queue,
+              ],
+            });
+
+            return;
+          }
+
           // What it waits for starts its next turn: a thread, checks, or a command in the background.
           // Until then the work goes on, so the state stays Working and nobody is asked for anything.
           if (waitsByItself) {
@@ -4476,7 +4549,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (age !== boxAge) return;
 
           yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
-          yield* Box.sh(box, Box.MARK_SAVED).pipe(Effect.ignore);
+          yield* Box.sh(box, Box.MARK_SAVED, {}, Box.SHORT_LIMIT).pipe(Effect.ignore);
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace saved ${JSON.stringify({ bytes: made.bytes, ms: Date.now() - from })}`,
           );
@@ -4522,7 +4595,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const restBox = (saved: boolean) =>
         Effect.gen(function* () {
           const from = Date.now();
-          const ready = yield* Box.run(box, ["test", "-f", READY_FILE]);
+
+          const ready = yield* Box.run(box, ["test", "-f", READY_FILE], {
+            limit: Box.SHORT_LIMIT,
+          });
 
           // A workspace without the mark was never set up (a merge started it): a save of it
           // would replace the save that has the agent's work.
@@ -4608,6 +4684,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false));
         });
 
+      /** The looks in a row that got no answer. */
+      let silentLooks = 0;
+
       /**
        * Stop the workspace after its idle time. The platform's own timer starts only when
        * this object goes quiet, and an open chat, the CI watch or auto-fix keeps it awake.
@@ -4641,11 +4720,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Too busy to answer, for example. With no next look, the platform stops it soon.
           if (Option.isNone(seen)) {
+            silentLooks++;
+
+            // What it waited for will not come, so the agent hears of it now, not after hours.
+            if (silentLooks >= SILENT_LOOKS && (yield* dropHung)) {
+              silentLooks = 0;
+
+              return yield* tellCut(false);
+            }
+
             if (yield* stays({ busy: true, waits: true }))
               yield* idleArm.look(BUSY_AGAIN_MS, since);
 
             return;
           }
+
+          silentLooks = 0;
 
           const { busy, saved, waits, gone } = seen.value;
 
@@ -4979,6 +5069,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
           Effect.catchTag("AdapterError", (error) =>
             Effect.gen(function* () {
+              // Another try in a workspace that hangs would wait and fail the same way.
+              if (/^(exec|container): /.test(error.message)) yield* dropHung;
+
               const now = yield* meta;
               const failures = (now.turn?.failures ?? 0) + 1;
 

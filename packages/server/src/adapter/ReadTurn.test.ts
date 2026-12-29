@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
 import * as Fault from "../lib/Fault.ts";
-import { eventsOfLine, exitMessage, HUNG_TEXT, parseTurnRead } from "./Cli.ts";
+import { HUNG_TEXT, KILLED_TEXT } from "../lib/Stalled.ts";
+import { eventsOfLine, exitMessage, parseTurnRead } from "./Cli.ts";
 
 /* `read-turn` and `stop-turn` on a real shell, with a turn whose CLI hangs. */
 const dir = mkdtempSync(join(tmpdir(), "farstep-read-"));
@@ -21,7 +22,14 @@ for (const name of ["read-turn", "stop-turn"]) {
   chmodSync(join(dir, name), 0o755);
 }
 
-const env = { ...process.env, FARSTEP_TURN_DIR: dir, FARSTEP_TURN_IDLE_SECONDS: "60" };
+const env = {
+  ...process.env,
+  FARSTEP_TURN_DIR: dir,
+  FARSTEP_TURN_IDLE_SECONDS: "60",
+};
+
+/** As `chat-turn` gives it to the CLI, and not to `read-turn`. */
+const agentEnv = { ...env, FARSTEP_AGENT: dir };
 
 const read = (id: string) =>
   parseTurnRead(spawnSync(join(dir, "read-turn"), [id, "1"], { env, encoding: "utf8" }).stdout);
@@ -54,6 +62,40 @@ it("leaves a turn alone that wrote a line lately", () => {
 
   expect(read("fresh")).toEqual({ lines: ['{"type":"system"}'], exit: null });
   cli.kill("SIGKILL");
+});
+
+/** A command as Claude Code runs it with "&": in a session of its own, and its shell has ended. */
+const leftBuild = () => {
+  const pidFile = join(dir, "build.pid");
+
+  spawnSync("setsid", ["sh", "-c", 'sleep 300 > /dev/null 2>&1 & echo $! > "$1"', "x", pidFile], {
+    env: agentEnv,
+    stdio: "ignore",
+  });
+
+  return Number(readFileSync(pidFile, "utf8"));
+};
+
+it("ends a build that a hung turn left running, and nothing of another agent", () => {
+  const build = leftBuild();
+  const other = spawn("sleep", ["300"], { env: { ...env, FARSTEP_AGENT: "/other" } });
+
+  writeFileSync(join(dir, "turn-left.jsonl"), "");
+  utimesSync(join(dir, "turn-left.jsonl"), 1, 1);
+
+  expect(read("left").exit).toContain("124");
+  expect(alive(build)).toBe(false);
+  expect(alive(other.pid ?? 0)).toBe(true);
+  other.kill("SIGKILL");
+});
+
+it("ends a turn at once when its process is gone", () => {
+  writeFileSync(join(dir, "turn-gone.jsonl"), "");
+  writeFileSync(join(dir, "turn-gone.pid"), "99999999\n");
+
+  const got = read("gone");
+
+  expect(eventsOfLine(got.exit ?? "")).toMatchObject([{ error: KILLED_TEXT }]);
 });
 
 it("ends a turn whose log did not change for the idle time, with all it started", async () => {

@@ -189,6 +189,19 @@ const TRUST = [
     `cp ${EGRESS_CA} ${TRUSTED_COPY} && ( update-ca-certificates >/dev/null 2>&1 & ) >/dev/null 2>&1; exit 0`,
 ];
 
+/** A command that takes a moment in a workspace that is well. */
+export const SHORT_LIMIT = Duration.minutes(1);
+
+/** A save takes seconds. */
+const SAVE_LIMIT = Duration.minutes(3);
+
+/** For the first command after a start. One that got no answer in its time gets none later. */
+const FIRST_TRIES = {
+  schedule: Schedule.exponential("100 millis", 1.6),
+  times: 8,
+  while: (error: Error) => !(error instanceof CommandTimeout),
+};
+
 /** The workspace did not take Farstep's own scripts, for example because its disk is full. */
 export class ToolsMissing extends Schema.TaggedError<ToolsMissing>()("ToolsMissing", {
   message: Schema.String,
@@ -243,11 +256,7 @@ export const startTimed = (
       // A snapshot can be gone (30 days unused) or belong to an older image. A start
       // that cannot use it is seen at the first command; then the image starts.
       restored = yield* box.start({ ...plain, containerSnapshot: { id: snapshotId } }).pipe(
-        Effect.andThen(
-          run(box, ["true"]).pipe(
-            Effect.retry({ schedule: Schedule.exponential("100 millis", 1.6), times: 8 }),
-          ),
-        ),
+        Effect.andThen(run(box, ["true"], { limit: SHORT_LIMIT }).pipe(Effect.retry(FIRST_TRIES))),
         Effect.as(true),
         Effect.catch((error) =>
           Effect.logWarning("workspace snapshot not restored; starting from the image", error).pipe(
@@ -266,11 +275,8 @@ export const startTimed = (
     // The entrypoint can run before the CA exists; trust it on every start call.
     // A container that just started can drop the first exec, so this retries at once
     // and then a little later each time.
-    yield* run(box, TRUST).pipe(
-      Effect.retry({
-        schedule: Schedule.exponential("100 millis", 1.6),
-        times: 8,
-      }),
+    yield* run(box, TRUST, { limit: SHORT_LIMIT }).pipe(
+      Effect.retry(FIRST_TRIES),
       Effect.flatMap((trusted) =>
         trusted.exitCode === 0
           ? Effect.void
@@ -280,7 +286,7 @@ export const startTimed = (
     );
 
     // On every call too: a container that kept running gets the scripts of a newer server.
-    const tools = yield* run(box, writeTools());
+    const tools = yield* run(box, writeTools(), { limit: SHORT_LIMIT });
 
     // No turn can run without them.
     if (tools.exitCode !== 0) return yield* new ToolsMissing({ message: tools.stderr.trim() });
@@ -361,9 +367,16 @@ export const snapshot = (box: ContainerClient, name: string) =>
     const image = yield* box.image;
 
     // Written data must be on the disk that is saved.
-    yield* run(box, ["sh", "-c", `touch ${SAVING_FILE}; sync`]).pipe(Effect.ignore);
+    yield* run(box, ["sh", "-c", `touch ${SAVING_FILE}; sync`], { limit: SHORT_LIMIT }).pipe(
+      // A workspace that hangs would only replace the last good save with a worse one.
+      Effect.catch((error) => (error instanceof CommandTimeout ? Effect.fail(error) : Effect.void)),
+    );
 
-    const saved = yield* box.snapshotContainer({ name: name.slice(0, 60) });
+    // A thread does one job at a time: without a limit, its next turn would wait for ever.
+    const saved = yield* box
+      .snapshotContainer({ name: name.slice(0, 60) })
+      .pipe(Effect.timeout(SAVE_LIMIT));
+
     const made: Snapshot = { id: saved.id, image, bytes: saved.size, at: Date.now() };
 
     return made;
@@ -436,6 +449,23 @@ export const answers = (box: ContainerClient) =>
     Effect.as(true),
     Effect.orElseSucceed(() => false),
   );
+
+/**
+ * Whether the workspace hangs: it runs, and answers nothing for more than a minute. A build can
+ * take all of the processor or the memory for a while, so one missing answer says little.
+ */
+export const hangs = (box: ContainerClient) =>
+  Effect.gen(function* () {
+    for (let tries = 0; tries < 4; tries++) {
+      if (!(yield* box.running)) return false;
+
+      if (yield* answers(box)) return false;
+
+      yield* Effect.sleep("5 seconds");
+    }
+
+    return true;
+  }).pipe(Effect.orElseSucceed(() => false));
 
 /** Single-quote a value for `sh`. */
 export const quote = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;

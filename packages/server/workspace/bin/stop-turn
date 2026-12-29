@@ -1,19 +1,35 @@
 #!/bin/sh
 # End a running turn: the vendor CLI and every process it started.
 # Usage: stop-turn <turn-id> [exit-code]
+#        stop-turn --rest    only what the agent left running, after its own process was killed
 # Writes the exit file, so `read-turn` reports the end even though the CLI did not exit itself.
 # The code is 143 when not given: what a shell reports for a process ended by SIGTERM.
+# Claude Code gives each command a session of its own, and one started with "&" outlives its shell.
+# So all that an agent of this workspace started has the mark FARSTEP_AGENT in its environment. A
+# build that stays would take the memory from the next turn, which then hangs too.
 set -u
 exec 2>/dev/null
 id="$1"; code="${2:-143}"
 dir="${FARSTEP_TURN_DIR:-/var/farstep}"
+end_rest() {
+  # Again, for what a process started while the others were found.
+  for _ in 1 2 3 4 5; do
+    left="$(grep -lzx "FARSTEP_AGENT=$dir" /proc/[0-9]*/environ | cut -d/ -f3)"
+    [ -n "$left" ] || break
+    kill -s KILL $left
+    sleep 0.1
+  done
+}
+[ "$id" = --rest ] && { end_rest; exit 0; }
 done_file="$dir/turn-$id.exit"
 pid_file="$dir/turn-$id.pid"
 [ -f "$done_file" ] && exit 0
 pid=""
 [ -f "$pid_file" ] && pid="$(cat "$pid_file")"
+# An open process that hangs did not take the turn, so it wrote no pid. It must not get the next one.
+[ -n "$pid" ] || pid="$(cat "$dir/chat/pid")"
 echo "$code" > "$done_file"
-[ -n "$pid" ] || exit 0
+[ -n "$pid" ] || { end_rest; exit 0; }
 kill -s TERM -- "-$pid"
 for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
   kill -s 0 -- "-$pid" || break
@@ -23,4 +39,5 @@ kill -s KILL -- "-$pid"
 # A process that made a group of its own (a browser, a shell with job control) is still in
 # the session.
 pkill -KILL -s "$pid"
+end_rest
 exit 0

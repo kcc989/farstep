@@ -31,6 +31,8 @@ const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   // lib/BackgroundWork.ts
   ["bg:", "tool-result"],
   ["cut:", "tool-result"],
+  // lib/Stalled.ts
+  ["stalled:", "tool-result"],
   // lib/Report.ts
   ["report:", "tool-result"],
 ];
