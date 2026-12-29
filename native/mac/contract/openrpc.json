@@ -11397,6 +11397,65 @@
                                   ],
                                   "additionalProperties": false
                                 }
+                              },
+                              "secret": {
+                                "type": "object",
+                                "properties": {
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "host": {
+                                    "type": "string"
+                                  },
+                                  "header": {
+                                    "type": "string"
+                                  },
+                                  "template": {
+                                    "type": "string"
+                                  },
+                                  "otherHosts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "paths": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "moreHeaders": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "header": {
+                                          "type": "string"
+                                        },
+                                        "template": {
+                                          "type": "string"
+                                        },
+                                        "key": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "header",
+                                        "template",
+                                        "key"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "name",
+                                  "host",
+                                  "header",
+                                  "template"
+                                ],
+                                "additionalProperties": false
                               }
                             },
                             "required": [
@@ -14930,6 +14989,65 @@
                                       ],
                                       "additionalProperties": false
                                     }
+                                  },
+                                  "secret": {
+                                    "type": "object",
+                                    "properties": {
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "host": {
+                                        "type": "string"
+                                      },
+                                      "header": {
+                                        "type": "string"
+                                      },
+                                      "template": {
+                                        "type": "string"
+                                      },
+                                      "otherHosts": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "paths": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "moreHeaders": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "object",
+                                          "properties": {
+                                            "header": {
+                                              "type": "string"
+                                            },
+                                            "template": {
+                                              "type": "string"
+                                            },
+                                            "key": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "required": [
+                                            "header",
+                                            "template",
+                                            "key"
+                                          ],
+                                          "additionalProperties": false
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "name",
+                                      "host",
+                                      "header",
+                                      "template"
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 },
                                 "required": [
@@ -18460,6 +18578,65 @@
                                     ],
                                     "additionalProperties": false
                                   }
+                                },
+                                "secret": {
+                                  "type": "object",
+                                  "properties": {
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "host": {
+                                      "type": "string"
+                                    },
+                                    "header": {
+                                      "type": "string"
+                                    },
+                                    "template": {
+                                      "type": "string"
+                                    },
+                                    "otherHosts": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "paths": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "moreHeaders": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "header": {
+                                            "type": "string"
+                                          },
+                                          "template": {
+                                            "type": "string"
+                                          },
+                                          "key": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "header",
+                                          "template",
+                                          "key"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "name",
+                                    "host",
+                                    "header",
+                                    "template"
+                                  ],
+                                  "additionalProperties": false
                                 }
                               },
                               "required": [
@@ -50221,6 +50398,41 @@
                     },
                     "template": {
                       "type": "string"
+                    },
+                    "otherHosts": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "paths": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "moreHeaders": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "header": {
+                            "type": "string"
+                          },
+                          "template": {
+                            "type": "string"
+                          },
+                          "key": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "header",
+                          "template",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
                     }
                   },
                   "required": [
@@ -50332,6 +50544,41 @@
                 },
                 "template": {
                   "type": "string"
+                },
+                "otherHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "moreHeaders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "string"
+                      },
+                      "template": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "template",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -50471,6 +50718,41 @@
                   },
                   "template": {
                     "type": "string"
+                  },
+                  "otherHosts": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "moreHeaders": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "header": {
+                          "type": "string"
+                        },
+                        "template": {
+                          "type": "string"
+                        },
+                        "key": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "header",
+                        "template",
+                        "key"
+                      ],
+                      "additionalProperties": false
+                    }
                   }
                 },
                 "required": [
@@ -50586,6 +50868,41 @@
                 },
                 "template": {
                   "type": "string"
+                },
+                "otherHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "moreHeaders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "string"
+                      },
+                      "template": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "template",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  }
                 }
               },
               "required": [
@@ -50614,6 +50931,344 @@
           "allowedHosts",
           "secrets",
           "secretValues"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "CheckSecrets",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "secrets",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "header": {
+                  "type": "string"
+                },
+                "template": {
+                  "type": "string"
+                },
+                "otherHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "moreHeaders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "string"
+                      },
+                      "template": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "template",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "host",
+                "header",
+                "template"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "secrets": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "host": {
+                  "type": "string"
+                },
+                "header": {
+                  "type": "string"
+                },
+                "template": {
+                  "type": "string"
+                },
+                "otherHosts": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "paths": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "moreHeaders": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "header": {
+                        "type": "string"
+                      },
+                      "template": {
+                        "type": "string"
+                      },
+                      "key": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "header",
+                      "template",
+                      "key"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "host",
+                "header",
+                "template"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "secrets"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "GiveSecret",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "threadId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "inputId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "secret",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "header": {
+                "type": "string"
+              },
+              "template": {
+                "type": "string"
+              },
+              "otherHosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "moreHeaders": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "header": {
+                      "type": "string"
+                    },
+                    "template": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "header",
+                    "template",
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "name",
+              "host",
+              "header",
+              "template"
+            ],
+            "additionalProperties": false
+          },
+          "required": true
+        },
+        {
+          "name": "values",
+          "schema": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "null"
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string"
+          },
+          "inputId": {
+            "type": "string"
+          },
+          "secret": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "host": {
+                "type": "string"
+              },
+              "header": {
+                "type": "string"
+              },
+              "template": {
+                "type": "string"
+              },
+              "otherHosts": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "moreHeaders": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "header": {
+                      "type": "string"
+                    },
+                    "template": {
+                      "type": "string"
+                    },
+                    "key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "header",
+                    "template",
+                    "key"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "name",
+              "host",
+              "header",
+              "template"
+            ],
+            "additionalProperties": false
+          },
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "threadId",
+          "inputId",
+          "secret",
+          "values"
         ],
         "additionalProperties": false
       }

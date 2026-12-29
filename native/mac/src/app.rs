@@ -463,6 +463,8 @@ pub struct State {
     pub edit_keeps_files: bool,
     /// The card that the person answers in their own words, and those words.
     pub own_answer: Option<(String, rune::TextEdit)>,
+    /// The prompts for keys in the chat on show, by the id of their question.
+    pub prompts: HashMap<String, crate::secrets::Prompt>,
     /// What stands over the app: search, a side question, the keys, or a delete to confirm.
     pub layer: Option<crate::layer::Layer>,
     /// The `/` and `@` lists of the message box.
@@ -732,6 +734,7 @@ impl Default for State {
             editing: None,
             edit_keeps_files: false,
             own_answer: None,
+            prompts: HashMap::new(),
             layer: None,
             slash: crate::slash::Menu::default(),
             chat_name: None,
@@ -933,6 +936,8 @@ pub enum Update {
     ApprovalFailed(String),
     /// An answer to an MCP server did not send: its form opens again.
     InputFailed(String),
+    /// The key for this question is saved, or why not.
+    KeyGiven(String, Option<String>),
     /// The thread's share link as the Api has it now (`None`: no link), or the call failed.
     Shared(Result<Option<ThreadShare>, ()>),
     /// A change to the controls saved (the layers as they are now), or failed.
@@ -1103,6 +1108,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.confirm_delete = None;
         s.editing = None;
         s.own_answer = None;
+        s.prompts.clear();
         s.tasks_open = false;
         s.background_open = false;
         s.details = None;
@@ -2197,6 +2203,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::PageDeleted(id, result) => crate::page::deleted(s, &id, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
+            Update::KeyGiven(id, problem) => crate::secrets::given(s, &id, problem),
             Update::Reviews(news) => crate::reviews::take(s, news),
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
@@ -2417,6 +2424,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed |= copied;
     if changed {
         s.now = now_ms();
+        crate::secrets::meet(s, tx);
         ask_thumbs(s, false);
         ask_favicons(s, false);
     }

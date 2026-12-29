@@ -1750,6 +1750,33 @@ const SaveEnvironment = Rpc.make("SaveEnvironment", {
   error: ApiError,
 });
 
+/**
+ * What is wrong with these secrets, or null. The Mac app asks before it saves a secret with fields
+ * that an older deployment would drop: that one does not know this call, so nothing is saved there.
+ */
+const CheckSecrets = Rpc.make("CheckSecrets", {
+  payload: { secrets: Schema.Array(NetworkSecret) },
+  success: Schema.NullOr(Schema.String),
+  error: ApiError,
+});
+
+/**
+ * The person's key for an agent that asked for it (`McpInputRequest.secret`). The values go into the
+ * project's environment and nowhere else: the agent hears only that the secret is there.
+ */
+const GiveSecret = Rpc.make("GiveSecret", {
+  payload: {
+    threadId: ThreadId,
+    inputId: Schema.String,
+    /** As the agent asked for it, or as the person changed it. The name stays. */
+    secret: NetworkSecret,
+    /** A value for each header, by its key. */
+    values: Schema.Record(Schema.String, Schema.String),
+  },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** The environment's setup cache, or null when there is none that is fresh. */
 const GetSetupCache = Rpc.make("GetSetupCache", {
   payload: { environmentId: EnvironmentId },
@@ -2424,6 +2451,8 @@ export const Api = RpcGroup.make(
   DeleteCredential,
   ListEnvironments,
   SaveEnvironment,
+  CheckSecrets,
+  GiveSecret,
   GetSetupCache,
   ClearSetupCache,
   ListMcpConnections,

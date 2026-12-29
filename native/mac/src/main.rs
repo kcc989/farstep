@@ -61,6 +61,7 @@ mod review;
 mod reviews;
 mod rpc;
 mod screen;
+mod secrets;
 mod select;
 mod sending;
 mod sizes;
@@ -228,6 +229,7 @@ const SCENES: &[Scene] = &[
     // The model's account is signed out.
     ("signed-out-model", |s| open(s, Route::Thread("proj_farstep".into(), "thr_auth".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
+    ("key-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_key".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
     ("network-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_network".into()))),

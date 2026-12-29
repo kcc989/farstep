@@ -36,13 +36,7 @@ import {
   type Environment,
   type NetworkSecret,
 } from "@farstep/contract/Environment";
-import {
-  DEFAULT_POLICY,
-  hostMatches,
-  isPackageHost,
-  isRead,
-  requestAllowed,
-} from "@farstep/contract/Network";
+import { DEFAULT_POLICY, isPackageHost, isRead, requestAllowed } from "@farstep/contract/Network";
 import { ApiError, Invalid, NotFound } from "@farstep/contract/Errors";
 import { appNameProblem, loginProblem, slugIn } from "@farstep/contract/GitHub";
 import { CARDS_SERVER } from "@farstep/contract/Card";
@@ -115,6 +109,7 @@ import {
   Trigger,
 } from "@farstep/contract/Automation";
 import type { ScheduledTask } from "@farstep/contract/Schedule";
+import * as Secrets from "@farstep/contract/Secrets";
 import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
@@ -147,6 +142,7 @@ import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
 import * as Exit from "effect/Exit";
@@ -2238,9 +2234,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // A secret goes only over HTTPS, only to its own host, only after the request left the container.
         if (url.protocol === "https:") {
           for (const secret of secrets) {
-            const value = sealed[secret.name];
-
-            if (value === undefined || !hostMatches(url.hostname, secret.host)) continue;
+            if (!Secrets.goesTo(secret, url)) continue;
 
             // Any branch can hold any check, so only a deploy step gets the deploy token.
             if (
@@ -2264,9 +2258,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             )
               continue;
 
-            const plain = yield* unseal(value);
+            for (const { header, key, template } of Secrets.headersOf(secret)) {
+              const value = sealed[key];
+              const plain = value === undefined ? null : yield* unseal(value);
 
-            if (plain !== null) headers.set(secret.header, renderTemplate(secret.template, plain));
+              if (plain !== null) headers.set(header, renderTemplate(template, plain));
+            }
           }
 
           if (cloudflare !== null && CloudflareAccounts.wantsToken(headers.get("authorization"))) {
@@ -4195,6 +4192,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const editEnvironment = (
       scope: string,
       edit: (environment: Environment, isNew: boolean) => Environment | string,
+      sealed: Readonly<Record<string, string>> = {},
       tries = 5,
     ): Effect.Effect<string | null, never, RuntimeContext> =>
       Effect.gen(function* () {
@@ -4206,14 +4204,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (Schema.is(Schema.String)(next)) return next;
 
         // Someone else saved it after the read: do the same on theirs.
-        if (!(yield* owner().replaceEnvironment(before, next)))
+        if (!(yield* owner().replaceEnvironment(before, next, sealed)))
           return tries === 0
             ? "The environment changes all the time. Try again."
-            : yield* editEnvironment(scope, edit, tries - 1);
+            : yield* editEnvironment(scope, edit, sealed, tries - 1);
 
         if (before === null) yield* project.update({ environmentId: next.id });
 
         return null;
+      });
+
+    /** New values of secrets, as they are stored. The message of a refusal never has the value. */
+    const sealValues = (values: Readonly<Record<string, string>>) =>
+      Effect.gen(function* () {
+        const sealed: Record<string, string> = {};
+
+        for (const [key, value] of Object.entries(values)) {
+          if (value === "") continue;
+
+          const problem = Secrets.valueProblem(value);
+
+          if (problem !== null) return yield* new Invalid({ message: problem });
+
+          sealed[key] = yield* seal(value.trim());
+        }
+
+        return sealed;
       });
 
     /** The environment's hosts with these or without them. A project with none gets one. */
@@ -7913,27 +7929,35 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const id = payload.id ?? EnvironmentId.make(newId("env"));
               const before = payload.id === null ? null : yield* owner().environment(payload.id);
-              const sealed: Record<string, string> = {};
+              const secrets: Array<NetworkSecret> = [];
 
-              // Nobody can read a stored value, so it may not go to a host of someone's choice.
-              const moved = payload.secrets.find((secret) => {
+              for (const secret of payload.secrets) {
                 const old = before?.secrets.find((item) => item.name === secret.name);
+                const next = Secrets.keptParts(secret, old);
 
-                return (
-                  old !== undefined &&
-                  old.host !== secret.host &&
-                  (payload.secretValues[secret.name] ?? "") === ""
+                secrets.push(next);
+
+                // One that was saved before these rules stays as it is.
+                if (old !== undefined && Equal.equals(next, old)) continue;
+
+                const problem = Secrets.secretProblem(next);
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+
+                const missing = Secrets.needsValue(next, old).some(
+                  (key) => (payload.secretValues[key] ?? "").trim() === "",
                 );
-              });
 
-              if (moved !== undefined)
-                return yield* new Invalid({
-                  message: `Write the value of ${moved.name} again: its host changed.`,
-                });
-
-              for (const [name, value] of Object.entries(payload.secretValues)) {
-                if (value !== "") sealed[name] = yield* seal(value);
+                if (missing)
+                  return yield* new Invalid({
+                    message:
+                      old === undefined
+                        ? `Write the value of ${next.name}.`
+                        : `Write the value of ${next.name} again: its websites or headers changed.`,
+                  });
               }
+
+              const sealed = yield* sealValues(payload.secretValues);
 
               return yield* owner().saveEnvironment(
                 {
@@ -7947,10 +7971,63 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   packageManagers: payload.packageManagers,
                   allowedHosts: payload.allowedHosts,
                   webPages: payload.webPages ?? before?.webPages ?? true,
-                  secrets: payload.secrets,
+                  secrets,
                 },
                 sealed,
               );
+            }),
+
+          CheckSecrets: ({ secrets }) =>
+            Effect.succeed(
+              secrets.map(Secrets.secretProblem).find((problem) => problem !== null) ?? null,
+            ),
+
+          GiveSecret: ({ inputId, secret, threadId, values }) =>
+            Effect.gen(function* () {
+              const { stub, summary } = yield* threadOf(threadId);
+              const asked = yield* stub.askedSecret(inputId);
+
+              if (asked === null)
+                return yield* new Invalid({ message: "This question is closed already." });
+
+              const problem =
+                secret.name === asked.name
+                  ? Secrets.secretProblem(secret)
+                  : `The agent asked for ${asked.name}.`;
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              const keys = Secrets.headersOf(secret).map(({ key }) => key);
+
+              // All of them, so that no stored value goes to a host that it was not written for.
+              if (keys.some((key) => (values[key] ?? "").trim() === ""))
+                return yield* new Invalid({ message: "Paste the key." });
+
+              const sealed = yield* sealValues(
+                Object.fromEntries(keys.map((key) => [key, values[key] ?? ""])),
+              );
+
+              const refused = yield* editEnvironment(
+                summary.projectId,
+                (environment) => ({
+                  ...environment,
+                  secrets: [
+                    ...environment.secrets.filter((item) => item.name !== secret.name),
+                    secret,
+                  ],
+                }),
+                sealed,
+              );
+
+              if (refused !== null) return yield* new Invalid({ message: refused });
+
+              // From here on, all that the agent and the chat hear is the name and the websites.
+              yield* stub.secretGiven(inputId, secret.name, Secrets.hostsOf(secret));
+              yield* acted({
+                id: `thread:${threadId}`,
+                askId: inputId,
+                how: `You added ${secret.name}.`,
+              });
             }),
 
           GetSetupCache: (payload) =>
@@ -8110,8 +8187,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           AnswerMcpInput: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.answerMcp(payload.inputId, payload.answers)),
-              Effect.tap(() =>
-                acted(Inbox.inputAct(payload.threadId, payload.inputId, payload.answers)),
+              Effect.flatMap((isKept) =>
+                acted(Inbox.inputAct(payload.threadId, payload.inputId, payload.answers, isKept)),
               ),
               Effect.catchTag("McpThreadError", (cause) =>
                 Effect.fail(new Invalid({ message: cause.message })),

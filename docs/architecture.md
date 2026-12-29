@@ -475,8 +475,8 @@ What the counts cannot show:
 
 A container starts with `enableInternet: false`. Every HTTP and HTTPS request goes to the
 `Egress` entrypoint with props `{ projectId, threadId }`. `Egress` checks the host against
-the environment's allowed hosts, adds a secret for listed hosts after the request leaves
-the container, and uses `redirect: "manual"` so a secret never follows a redirect. Non-HTTP
+the environment's allowed hosts, adds the headers of a secret for its hosts and paths after the request
+leaves the container, and uses `redirect: "manual"` so a secret never follows a redirect. Non-HTTP
 traffic and DNS for other hosts are denied by the platform.
 
 Exception, Mode B only: the subscription credential of the CLI that runs in the container.

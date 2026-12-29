@@ -2,7 +2,20 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { EnvironmentId } from "./Ids.ts";
 
-/** Where a network secret goes on a request to a listed host. */
+/** One more header of a network secret, with a value of its own. */
+export const SecretHeader = Schema.Struct({
+  header: Schema.String,
+  template: Schema.String,
+  /** The name of its value in `secretValues`: the secret's name, "/" and a word of its own. */
+  key: Schema.String,
+});
+
+export type SecretHeader = typeof SecretHeader.Type;
+
+/**
+ * Where a network secret goes on a request to a listed host. The rules are in Secrets.ts. An app
+ * from before the optional fields leaves them out, and a saved secret then keeps what it has.
+ */
 export const NetworkSecret = Schema.Struct({
   name: Schema.String,
   /** Host the secret is added for, such as api.github.com. Globs like *.example.com work. */
@@ -11,6 +24,11 @@ export const NetworkSecret = Schema.Struct({
   header: Schema.String,
   /** Template for the header value. `{secret}` is replaced, for example "Bearer {secret}". */
   template: Schema.String,
+  /** The same key goes to these hosts too. */
+  otherHosts: Schema.optionalKey(Schema.Array(Schema.String)),
+  /** Only requests under these paths get it, such as /api/v1/. None: all of them. */
+  paths: Schema.optionalKey(Schema.Array(Schema.String)),
+  moreHeaders: Schema.optionalKey(Schema.Array(SecretHeader)),
 });
 
 export type NetworkSecret = typeof NetworkSecret.Type;

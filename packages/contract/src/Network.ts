@@ -12,6 +12,9 @@
  * (lib/Pages.ts in the server). It never opens such a host to commands or the browser.
  */
 import type { Environment } from "./Environment.ts";
+import { goesTo, hostMatches } from "./Secrets.ts";
+
+export { hostMatches };
 
 /** Hosts every level reaches: repositories are cloned and pushed through the proxy. */
 export const GITHUB_HOSTS: ReadonlyArray<string> = [
@@ -266,16 +269,6 @@ export const PACKAGE_MANAGER_HOSTS: ReadonlyArray<HostGroup> = [
   },
 ];
 
-/** `*.example.com` matches subdomains of example.com, not example.com itself. */
-export const hostMatches = (host: string, pattern: string) => {
-  const lower = host.toLowerCase();
-  const rule = pattern.toLowerCase().trim();
-
-  if (rule.startsWith("*.")) return lower.endsWith(rule.slice(1)) && lower.length > rule.length - 1;
-
-  return lower === rule;
-};
-
 /** The parts of an environment that decide what a container may reach. */
 export type NetworkPolicy = Pick<
   Environment,
@@ -319,8 +312,9 @@ export const requestAllowed = (
 
   const host = url.hostname;
 
-  if (matches(host, [...GITHUB_HOSTS, ...extra, ...policy.secrets.map((secret) => secret.host)]))
-    return true;
+  if (matches(host, [...GITHUB_HOSTS, ...extra])) return true;
+
+  if (policy.secrets.some((secret) => goesTo(secret, url))) return true;
 
   if (policy.network === "none") return false;
 

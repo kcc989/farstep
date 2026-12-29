@@ -18,6 +18,7 @@ import {
 import {
   type Environment,
   NetworkAccess,
+  type NetworkSecret,
   parseEnv,
   SIZE_LABEL,
   WorkspaceSize,
@@ -34,6 +35,7 @@ import {
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import { type McpEventType, MergeMethod, modelOf, type Project } from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
+import { hostsOf, secretProblem } from "@farstep/contract/Secrets";
 import type { ModelChoice } from "@farstep/contract/Credential";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -199,7 +201,7 @@ export interface Deps {
   readonly ask: (
     question: string,
     options: ReadonlyArray<AskChoice>,
-    secret?: SecretAsked,
+    secret?: NetworkSecret,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /** The calling thread's open questions and approval cards, in the words of the cards. */
   readonly openAsks: Effect.Effect<
@@ -222,6 +224,8 @@ export interface Deps {
 }
 
 const text = { type: "string" };
+
+const texts = { type: "array", items: text };
 
 export const SETTINGS_TOOL = "settings_update";
 
@@ -510,11 +514,32 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     "secret_request",
-    "Ask the owner to add a secret to the environment. You never see its value: Farstep puts it on requests to its host.",
+    "Ask the owner for a key. They get a prompt to paste it, and it goes into the environment. You never see its value: Farstep puts it on requests to its host. Never ask for a key in words.",
     {
       name: { type: "string", description: "Such as STRIPE_API_KEY." },
       host: { type: "string", description: "The host that needs it, such as api.stripe.com." },
-      reason: text,
+      otherHosts: {
+        ...texts,
+        description: "Only when the same key goes to more hosts, such as *.example.com.",
+      },
+      header: {
+        type: "string",
+        description: "The header that the API's docs name. Without it: Authorization.",
+      },
+      template: {
+        type: "string",
+        description:
+          'The value of the header, with {secret} for the key: "Bearer {secret}", which is the default for Authorization, or "{secret}" for the key alone. For HTTP basic: "Basic {basic:<user name>}".',
+      },
+      paths: {
+        ...texts,
+        description: "Only when the key must stay under some paths of the host, such as /api/v1/.",
+      },
+      reason: {
+        type: "string",
+        description:
+          "For the owner: what it is for, and where they get the key. One or two short sentences.",
+      },
     },
     ["name", "host", "reason"],
     true,
@@ -567,6 +592,9 @@ export const Args = Schema.Struct({
   source: Schema.optional(Schema.String),
   ref: Schema.optional(Schema.String),
   host: Schema.optional(Schema.String),
+  otherHosts: Schema.optional(Schema.Array(Schema.String)),
+  header: Schema.optional(Schema.String),
+  template: Schema.optional(Schema.String),
   hosts: Schema.optional(Schema.Array(Schema.String)),
   reason: Schema.optional(Schema.String),
   emoji: Schema.optional(Schema.String),
@@ -812,7 +840,7 @@ const readSettings = (deps: Deps) =>
         `Workspace size: ${environment.size} (${SIZE_LABEL[environment.size]})`,
         `Network: ${environment.network}${environment.network === "limited" ? `, package registries ${environment.packageManagers ? "allowed" : "blocked"}, allowed hosts: ${environment.allowedHosts.join(", ") || "(none)"}, web pages of other hosts ${environment.webPages ? "can be read" : "are blocked"}` : ""}`,
         `Variables (names only): ${names.join(", ") || "(none)"}`,
-        `Secrets (names and hosts only): ${environment.secrets.map((secret) => `${secret.name} for ${secret.host}`).join(", ") || "(none)"}`,
+        `Secrets (names and hosts only): ${environment.secrets.map((secret) => `${secret.name} for ${hostsOf(secret).join(" and ")}`).join(", ") || "(none)"}`,
         `Setup script:\n${environment.setupScript || "(none)"}`,
       ].join("\n\n"),
     );
@@ -1335,26 +1363,61 @@ const askGrant = (deps: Deps, args: Args) =>
     );
   });
 
+const named = (items: ReadonlyArray<string>) => [
+  ...new Set(items.flatMap((item) => (item.trim() === "" ? [] : [item.trim()]))),
+];
+
+/** The secret that the agent asks for, in the form that is saved. */
+const secretOf = (args: Args): NetworkSecret => {
+  const header = (args.header ?? "").trim() || "Authorization";
+  const template = (args.template ?? "").trim();
+  const host = (args.host ?? "").trim().toLowerCase();
+
+  return {
+    name: (args.name ?? "").trim().toUpperCase(),
+    host,
+    header,
+    template:
+      template || (header.toLowerCase() === "authorization" ? "Bearer {secret}" : "{secret}"),
+    otherHosts: named((args.otherHosts ?? []).map((item) => item.toLowerCase())).filter(
+      (item) => item !== host,
+    ),
+    paths: named(args.paths ?? []),
+    moreHeaders: [],
+  };
+};
+
 const requestSecret = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const name = (args.name ?? "").trim();
-    const host = (args.host ?? "").trim();
-    const environment = yield* deps.environment;
+    const secret = secretOf(args);
+    const { host, name } = secret;
+    const wrong = secretProblem(secret);
 
-    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) || !HOST.test(host))
-      return fail("Give a name such as STRIPE_API_KEY and a host such as api.stripe.com.");
+    if (wrong !== null) return fail(wrong);
 
-    if (environment?.secrets.some((secret) => secret.name === name && secret.host === host))
+    const known = (yield* deps.environment)?.secrets.find((item) => item.name === name);
+
+    if (known !== undefined && hostsOf(known).includes(host))
       return ok(`${name} is set for ${host}. Send requests there with no key: Farstep adds it.`);
 
+    // The new key would take the place of that one.
+    if (known !== undefined)
+      return fail(`${name} is the secret for ${hostsOf(known).join(", ")}. Give another name.`);
+
+    // An app from before the prompt shows these words and the choices. A new one draws the prompt.
     const problem = yield* deps.ask(
-      `Add the secret ${name} for ${host} in the ${environment === null ? "project's environment (it has none yet)" : `environment "${environment.name}"`}, under Settings. Do not type the value in this chat. ${(args.reason ?? "").trim()}`,
-      ["I added it", "Go on without it"].map((label) => ({ label, says: "" })),
-      { name, host },
+      `Add the key ${name} for ${hostsOf(secret).join(" and ")}.\n\n${(args.reason ?? "").trim()}`.trim(),
+      [
+        { label: SECRET_ADDED, says: "In the project's settings, under Environment. Never here." },
+        { label: "Go on without it", says: "" },
+      ],
+      secret,
     );
 
     return problem === null ? ok(ASKED) : fail(problem);
   });
+
+const SECRET_ADDED = "I added it";
 
 const ASKED = `The owner has the question. End your turn now; the answer arrives as your next message. If it needs no answer any more later, take it back with ${WITHDRAW_TOOL}.`;
 

@@ -57,6 +57,8 @@ const FLOWS = {
   issues: { scene: "home", shows: "Add a search box to the notes list" },
   // The app's own menus: of a right click in the message box, then of a project, worked by keys.
   menu: { scene: "chat", shows: "hue-Gray" },
+  // A key goes into the prompt of an agent's question, and the prompt closes.
+  "key-ask": { scene: "key-ask", shows: "The key is saved. The agent does not see it." },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   // Settings name merging only while changes merge by themselves. One press ends that.
