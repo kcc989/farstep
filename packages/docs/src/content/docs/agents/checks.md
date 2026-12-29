@@ -69,7 +69,7 @@ The file cannot import other files or packages. A step has Node, npm, bun and gi
 
 These two events run steps. For all other events, see [React to other events](#react-to-other-events).
 
-For a change that is not merged, the action named `deploy` runs too, and deploys a [preview](/connect/cloudflare/#previews).
+For a change that is not merged, the action named `deploy` runs too, and deploys a [preview](/connect/cloudflare/#previews). Its steps then have names such as **preview / ship**.
 
 For code on GitHub, Farstep acts on merges and previews only, and only if [deploys are on](/connect/cloudflare/) for the project.
 

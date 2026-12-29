@@ -4,6 +4,7 @@ import {
   isWaiting,
   type Pipeline,
   type PipelineLog,
+  stepName,
 } from "@farstep/contract/Checks";
 import {
   changesOf,
@@ -969,7 +970,12 @@ const log = (deps: Deps, target: Target, name: string) =>
 
       const { repository } = target.change;
       const pipeline = yield* deps.pipeline(repository, ci.pipelineId);
-      const step = pipeline?.steps.findIndex((item) => item.name === name) ?? -1;
+
+      // The list of checks has the names for people, and the CI file has its own.
+      const step =
+        pipeline?.steps.findIndex(
+          (item) => item.name === name || stepName(pipeline, item) === name,
+        ) ?? -1;
 
       if (step === -1)
         return fail(

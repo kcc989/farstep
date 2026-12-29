@@ -447,6 +447,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               trigger: input.trigger,
               ...(input.action == null ? undefined : { action: input.action }),
               state: "queued",
+              ...(input.previewOf == null ? undefined : { preview: true }),
               steps: [],
               note: null,
               createdAt: now,
