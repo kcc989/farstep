@@ -110,6 +110,8 @@ export const MergeSettings = Html.component({
       if (AsyncResult.isFailure(h.queries.merges))
         return h.p.class("setting-sub").children("Farstep could not load how changes merge.");
 
+      if (AsyncResult.isInitial(h.queries.merges)) return h.span.class("merge-none");
+
       const { rules } = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
       const method = METHOD_TEXT[h.props.mergeMethod];
       const merges = automatic(rules).length > 0;

@@ -641,7 +641,12 @@ export const ReviewFindings = Html.component({
         (): ReadonlyArray<ReviewAgent> => [],
       ).filter((agent) => h.props.open && agent.enabled);
 
-      if (reviews.length === 0 && on.length === 0) return h.div.class("review-agents-none");
+      if (
+        AsyncResult.isInitial(h.queries.reviews) ||
+        AsyncResult.isInitial(h.queries.agents) ||
+        (reviews.length === 0 && on.length === 0)
+      )
+        return h.div.class("review-agents-none");
 
       const busy = reviews.some((review) => isRunning(review, now));
       const high = reviews.flatMap(openHigh).length;

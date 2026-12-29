@@ -391,9 +391,11 @@ export const IssuesPanel = Html.component({
             ? h.p
                 .class("issues-none")
                 .children(
-                  issues.length === 0
-                    ? "No issues yet. Write down a bug or an idea, then start a thread on it when you are ready."
-                    : "No open issues.",
+                  AsyncResult.isInitial(h.queries.issues)
+                    ? "Loading"
+                    : issues.length === 0
+                      ? "No issues yet. Write down a bug or an idea, then start a thread on it when you are ready."
+                      : "No open issues.",
                 )
             : h.div.class("issues-list").children(rows(open)),
           closed.length === 0

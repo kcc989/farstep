@@ -52,7 +52,9 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
         .child(section_label(p, "Issues"))
         .child(el().grow(1.0))
         .children(now.form.is_none().then_some(new));
-    let empty = if all.is_empty() {
+    let empty = if now.issues.is_none() {
+        "Loading"
+    } else if all.is_empty() {
         "No issues yet. Write down a bug or an idea, then start a thread on it when you are ready."
     } else {
         "No open issues."

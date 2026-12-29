@@ -189,6 +189,17 @@ pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
         .children(time)
 }
 
+/// `.loading-line`: the chat is not all here yet, or gets no news.
+pub fn loading_line(s: &State, p: &Palette) -> Option<El> {
+    let text = label(crate::app::loading_line(s)?, sans(14.0, 24.0, 400.0), p.ink3.c());
+    let line = row().key("loading-line").w_full().h(24.0).items_center();
+    Some(if s.data.entries.is_empty() {
+        col().w_full().pt(28.0).child(line.justify_center().child(text))
+    } else {
+        line.child(text)
+    })
+}
+
 /// `.unread-dot`: gray is to read, blue is to do.
 pub fn dot(fill: Color) -> El {
     el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill)
@@ -281,6 +292,9 @@ fn lit(button: El, s: &State, p: &Palette, place: Place) -> El {
 
 /// The model picker in the composer, with the chat's effort: "Opus 5.6 Low".
 pub fn model_picker(s: &State, p: &Palette) -> El {
+    if !s.data.loaded && thread_choice(s).or(inherited_model(s)).is_none() {
+        return el();
+    }
     let shown = thread_choice(s)
         .or(inherited_model(s))
         .map_or_else(|| "Choose a model".to_owned(), |choice| model_name(&choice.model));
@@ -297,6 +311,9 @@ pub fn model_picker(s: &State, p: &Palette) -> El {
 /// Home's `.model-picker`: the model a new chat starts on, or Connect a model.
 pub fn home_model_picker(s: &State, p: &Palette) -> El {
     let Some(current) = new_chat_current(s) else {
+        if !s.data.loaded {
+            return el();
+        }
         return picker_button(s, p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Models));
     };
@@ -310,6 +327,9 @@ pub fn project_model_picker(s: &State, p: &Palette, form: &crate::projects::Form
     let options = new_chat_options(s);
     let current = crate::projects::current_model(s, form);
     let option = options.iter().find(|option| Some(&option.value) == current.as_ref());
+    if option.is_none() && !s.data.loaded {
+        return el();
+    }
     let shown = option.map_or_else(|| "Connect a model".to_owned(), |option| model_name(&option.model));
     let picker = row()
         .key("new-project-model")

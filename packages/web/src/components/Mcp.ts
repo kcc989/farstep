@@ -469,16 +469,18 @@ export const McpPage = Html.component({
             ? null
             : h.p.class("mcp-error bad").attr("role", "alert").children(model.error),
           connections.length === 0
-            ? model.open || loading
-              ? null
-              : h.div
-                  .class("empty")
-                  .children(
-                    h.h2.children("No connections yet"),
-                    h.p.children(
-                      "Add an MCP server, such as Sentry or Notion, and agents can use its tools. If it needs a sign-in, you do it once, here.",
-                    ),
-                  )
+            ? loading
+              ? h.p.class("setting-sub").children("Loading")
+              : model.open
+                ? null
+                : h.div
+                    .class("empty")
+                    .children(
+                      h.h2.children("No connections yet"),
+                      h.p.children(
+                        "Add an MCP server, such as Sentry or Notion, and agents can use its tools. If it needs a sign-in, you do it once, here.",
+                      ),
+                    )
             : h.div
                 .class("mcp-list")
                 .children(connections.map((connection) => row(h, connection, model.signIn))),

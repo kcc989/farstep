@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import { ListDevices, ListProjects, RevokeDevice, SetAgentProjects } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
@@ -106,6 +107,10 @@ export const OutsideAgentsSection = Html.component({
     },
     view: (h, model) => {
       const { address } = h.props;
+
+      if (isLoading(h.queries.projects, h.queries.devices))
+        return settingsSection(h, "Outside agents", h.p.class("st-note").children("Loading"));
+
       const projects = givable(AsyncResult.getOrElse(h.queries.projects, () => []));
 
       const agents = AsyncResult.getOrElse(h.queries.devices, () => []).flatMap((device) =>

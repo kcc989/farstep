@@ -413,7 +413,7 @@ pub fn composer(s: &State, p: &Palette, placeholder: &str) -> El {
         .on_submit(move |s: &mut State, _| on_side(s, right, send));
     let input = scrolling_field(s.at("composer-scroll"), 230.0, input).grow(1.0).flex_basis(0.0).min_w(0.0);
     let empty = s.draft.text.trim().is_empty() && s.staged.is_empty();
-    let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
+    let working = s.settled && s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let act = if working && empty {
         let square = el().size(11.0, 11.0).radius(2.5).fill(p.sheet.c());
         el().size(32.0, 32.0)

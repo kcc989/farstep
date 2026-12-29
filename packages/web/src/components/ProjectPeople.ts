@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import {
   GetMe,
   GetProject,
@@ -535,11 +536,14 @@ export const ProjectPeoplePage = Html.component({
         );
       };
 
+      const loading = h.section
+        .class("page settings-page")
+        .children(h.p.class("page-loading").children("Loading people"));
+
+      if (isLoading(h.queries.project, h.queries.people, h.queries.me)) return loading;
+
       return AsyncResult.match(h.queries.project, {
-        onInitial: () =>
-          h.section
-            .class("page settings-page")
-            .children(h.p.class("page-loading").children("Loading people")),
+        onInitial: () => loading,
         onFailure: () =>
           h.section
             .class("page settings-page")

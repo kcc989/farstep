@@ -176,6 +176,8 @@ export const OrganizationPage = Html.component({
           : $.evolve({ limitNotice: error }),
     },
     view: (h, model) => {
+      if (AsyncResult.isInitial(h.queries.keys)) return h.p.class("st-note").children("Loading");
+
       const keys: ReadonlyArray<Credential> = AsyncResult.getOrElse(h.queries.keys, () => []);
       const spend = AsyncResult.getOrElse(h.queries.spend, () => null);
       const now = Date.now();

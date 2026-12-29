@@ -21,7 +21,7 @@ fn card(p: &Palette) -> El {
 
 /// The agent's tasks: the one it does now, and the list when it is opened (`taskList`).
 fn task_list(s: &State, p: &Palette) -> Option<El> {
-    if s.data.thread.as_ref()?.state != ThreadState::Working {
+    if !s.settled || s.data.thread.as_ref()?.state != ThreadState::Working {
         return None;
     }
     let tasks = tasks_of(&s.data.entries);
@@ -224,6 +224,10 @@ fn background_list(s: &State, p: &Palette) -> Option<El> {
 
 /// `.pr-chips`: they wrap where the thread is narrow.
 fn chips(s: &State, p: &Palette) -> Option<El> {
+    // The kept chips can be of a change that is merged, or of work that ended.
+    if !s.settled {
+        return None;
+    }
     let (chip, background) = (pr_chip(s, p), background_chip(s, p));
     if chip.is_none() && background.is_none() {
         return None;

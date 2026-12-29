@@ -5,8 +5,8 @@ use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{TEXT_BOX, elevate, icon, icon_button, label, link};
 use super::{
-    account, app_general, environment, general, integrations, memory, models, plugins, preferences, shortcuts, sidebar,
-    team, tools, usage,
+    account, app_general, environment, flat, general, integrations, memory, models, plugins, preferences, shortcuts,
+    sidebar, team, tools, usage,
 };
 use crate::app::{Route, State};
 use crate::generated::contract::{McpConnectionStatus, Role};
@@ -285,8 +285,18 @@ fn below(p: &Palette, name: &str, route: Route, page: El) -> El {
         .child(col().w_full().grow(1.0).flex_basis(0.0).min_h(0.0).child(page))
 }
 
+/// A page with one line in place of its fields. A field shows only with its own value: an empty one
+/// looks as if nothing was set, and what is typed in it would be lost when the value comes.
+fn says(p: &Palette, text: &str) -> El {
+    flat::page("window-says", [flat::note(p, text)])
+}
+
 fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
     let page = match &s.route {
+        Route::Memory if !s.data.loaded => below(p, "Preferences", Route::Preferences, says(p, "Loading")),
+        Route::Preferences | Route::Models | Route::Tools | Route::Account | Route::Team if !s.data.loaded => {
+            says(p, "Loading")
+        }
         Route::Preferences => preferences::view(s, p),
         Route::Memory => below(p, "Preferences", Route::Preferences, memory::view(s, p)),
         Route::Models => models::view(s, p),
@@ -316,6 +326,8 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     }
     let id = s.route.project_id().filter(|_| s.route.is_window())?;
     let section = match &s.route {
+        _ if !s.data.loaded => says(p, "Loading"),
+        _ if s.data.project.is_none() || s.data.unread => says(p, "This project could not be loaded."),
         Route::ProjectMemory(_) => memory::project_view(s, p),
         Route::Environment(_) => environment::view(s, p),
         Route::Plugins(id, part) => plugins::view(s, p, id.as_deref(), *part),

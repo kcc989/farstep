@@ -955,6 +955,8 @@ const ContextPanelNoDeps = Html.component({
 
     const query = model.query ?? "";
     const searching = query.trim() !== "";
+    // The cards show what the project holds, so they wait for it.
+    const known = !AsyncResult.isInitial(h.queries.project);
     const top = model.folder === "" && !searching;
 
     const inOrder = searching
@@ -993,7 +995,7 @@ const ContextPanelNoDeps = Html.component({
             .on("keydown", ({ key }) => (key === "Escape" ? Message.ToggledSearch() : undefined)),
       notice,
       model.editor === "note" ? noteForm(h, model.noteName, model.noteBody, taken) : null,
-      top
+      top && known
         ? instructionsCard(
             h,
             project?.instructions ?? "",
@@ -1001,7 +1003,7 @@ const ContextPanelNoDeps = Html.component({
             model.instructions,
           )
         : null,
-      top
+      top && known
         ? reposCard(
             h,
             project?.repositories ?? [],

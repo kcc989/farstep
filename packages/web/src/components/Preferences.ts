@@ -185,6 +185,8 @@ export const PreferencesPage = Html.component({
       },
     },
     view: (h, model) => {
+      if (AsyncResult.isInitial(h.queries.saved)) return h.p.class("st-note").children("Loading");
+
       const saved = savedOf(h.queries.saved);
       const loaded = AsyncResult.isSuccess(h.queries.saved);
       const instructions = model.instructions ?? saved.instructions;

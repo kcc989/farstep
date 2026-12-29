@@ -499,8 +499,8 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
         let text = if agent.id == VERIFIER { "Check that it works".into() } else { format!("Run {}", agent.name) };
         start_button(s, p, &text, &verify_key(&agent.id), Some(&agent.id))
     });
-    let foot =
-        (start.is_some() || verify.len() > 0).then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
+    let foot = (s.data.loaded && (start.is_some() || verify.len() > 0))
+        .then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
     Some(
         col()
             .w_full()

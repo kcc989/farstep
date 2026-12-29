@@ -830,26 +830,34 @@ export const CredentialsPage = Html.component({
 
       const now = Date.now();
 
-      return h.div
-        .class("st-page")
-        .children(
-          openRouter !== null && openRouter.phase === "working"
-            ? h.div.class("cred-banner").children(spinner(h, 14), "Saving your OpenRouter key…")
-            : null,
-          openRouter !== null && openRouter.phase === "failed"
-            ? h.div
-                .class("cred-banner bad")
-                .attr("role", "alert")
-                .children(`OpenRouter did not connect: ${openRouter.message}`)
-            : null,
-          settingsSection<Msg, ApiClient>(
-            h,
-            "Accounts",
-            ...accounts.map((account) =>
-              accountRow(h, account, credentials, model.signIns, model.open === account.name, now),
-            ),
-          ),
-        );
+      return h.div.class("st-page").children(
+        openRouter !== null && openRouter.phase === "working"
+          ? h.div.class("cred-banner").children(spinner(h, 14), "Saving your OpenRouter key…")
+          : null,
+        openRouter !== null && openRouter.phase === "failed"
+          ? h.div
+              .class("cred-banner bad")
+              .attr("role", "alert")
+              .children(`OpenRouter did not connect: ${openRouter.message}`)
+          : null,
+        settingsSection<Msg, ApiClient>(
+          h,
+          "Accounts",
+          // Before the answer, each account would look as if it was not connected.
+          ...(AsyncResult.isInitial(h.queries.credentials)
+            ? [h.p.class("st-note").children("Loading")]
+            : accounts.map((account) =>
+                accountRow(
+                  h,
+                  account,
+                  credentials,
+                  model.signIns,
+                  model.open === account.name,
+                  now,
+                ),
+              )),
+        ),
+      );
     },
   })
   .pipe(
