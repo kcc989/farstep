@@ -22,6 +22,8 @@ const setup = () => {
   const shown: Array<Entry | null> = [];
   let now = 0;
   let ci: SelfWake.CiNow | null = null;
+  /** What happens while the host answers, once. */
+  let meanwhile: Effect.Effect<void, never, RuntimeContext> = Effect.void;
 
   const kv: SelfWake.Deps["kv"] = {
     get: (schema, key) =>
@@ -55,7 +57,11 @@ const setup = () => {
     startCi: Effect.void,
     stopCi: Effect.void,
     autoFixes: () => Effect.succeed(false),
-    ciNow: () => Effect.sync(() => ci),
+    ciNow: () =>
+      Effect.andThen(
+        Effect.suspend(() => meanwhile),
+        Effect.sync(() => ci),
+      ),
   });
 
   const at = (minutes: number, state: SelfWake.CiNow["state"]) => {
@@ -63,7 +69,11 @@ const setup = () => {
     ci = { state, text: state };
   };
 
-  return { at, heard, shown, stored, wake };
+  const during = (effect: typeof meanwhile) => {
+    meanwhile = effect;
+  };
+
+  return { at, during, heard, shown, stored, wake };
 };
 
 it("stops a thread that wakes itself again and again, until the owner writes", async () => {
@@ -126,4 +136,15 @@ it("wakes the thread once, when CI ends, and not for a commit whose checks did n
   expect(heard[0]).toContain("ci_log");
   // Else a thread shows as working for ever.
   expect(await run(wake.watching)).toBe(false);
+});
+
+it("does not wake a thread that a person stopped while the host was asked", async () => {
+  const { at, during, heard, wake } = setup();
+
+  await run(wake.watch("acme/app#1"));
+  at(5, "success");
+  during(wake.unwatch);
+  await run(wake.lookAtCi);
+
+  expect(heard).toHaveLength(0);
 });

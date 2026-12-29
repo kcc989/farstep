@@ -90,6 +90,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Latch from "effect/Latch";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
@@ -624,6 +625,9 @@ const CUT = "cut";
 /** Set while the chat shows that a save failed, so it says so once. */
 const CUT_FAILED = "cut:failed";
 
+/** A person stopped the thread, and no turn started since. */
+const STOPPED = "stopped";
+
 /** What the running turn got ahead of its message, for a restart. */
 const AHEAD = "ahead";
 
@@ -847,6 +851,10 @@ const mergesOf = (current: Meta) =>
 
 /** Below this share of the last context size, the provider summarized the conversation. */
 const COMPACTED_SHARE = 0.6;
+
+/** What waits after a person's Stop: not the messages with which Farstep itself goes on. */
+const withoutGoOn = ({ queue }: Meta) =>
+  queue.filter(({ requestId }) => !Stalled.isGoOn(requestId));
 
 /** The summary with the messages that wait in the queue, which clients show above the input. */
 const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): ThreadSummary => {
@@ -1285,6 +1293,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       let makingPage: string | null = null;
       // The turn the owner stopped, resolved or rewound last: what its agent still says is not shown.
       let dropped: string | null = null;
+      /** How many turns were taken away: work that waits for the workspace sees that one was. */
+      let drops = 0;
+      /** The stops that still end processes, and what the next turn waits at until they are done. */
+      let stopping = 0;
+      const calm = yield* Latch.make(true);
       // What the tool calls of the run are compared with. Never stored: it holds what they read.
       let watched: Repeats.State | null = null;
 
@@ -3587,17 +3600,44 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         meta.pipe(Effect.map((now) => now.turn?.requestId === turn.requestId));
 
       /** Take the turn away, and leave `queue`. The turn code sees it at its next `stands`. */
-      const dropTurn = (queueOf: (current: Meta) => ReadonlyArray<Queued>) =>
+      const dropTurn = (
+        queueOf: (current: Meta) => ReadonlyArray<Queued>,
+        /** Runs before the first call to another object. */
+        at: Effect.Effect<unknown, never, RuntimeContext> = Effect.void,
+      ) =>
         Effect.gen(function* () {
           const { failedTurn: _failed, ...current } = yield* meta;
+
+          drops++;
 
           if (current.turn !== null) dropped = current.turn.requestId;
 
           yield* saveMeta({ ...current, turn: null, queue: queueOf(current) });
+          yield* at;
           // The stop ends what runs in the background too, and the person knows.
           yield* kv.remove(LEFT);
           yield* setBackground([]);
           yield* drive.cancel("turn").pipe(Effect.ignore);
+        });
+
+      /**
+       * Ends processes of the agent. The end of a turn shows before its last process is gone, and
+       * the stop would end those of the next turn too, so that one starts after this.
+       */
+      const whileStopping = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+        Effect.suspend(() => {
+          stopping++;
+
+          return calm.close.pipe(
+            Effect.andThen(effect),
+            Effect.ensuring(
+              Effect.suspend(() => {
+                stopping--;
+
+                return stopping === 0 ? calm.open : Effect.void;
+              }),
+            ),
+          );
         });
 
       /** What the agent wrote of an answer it did not finish stays in the transcript. */
@@ -4432,6 +4472,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The same for an emoji as the whole answer; a delivery before this one may have worked.
           // The same for work that the turn of a message has in it.
           if (compacting || (silent && (reacted || follow) && !worked && turn.attempt === 0)) {
+            if (!(yield* stands(turn))) return;
+
             return yield* settleBack(current.summary.report, changesOf(current.summary));
           }
 
@@ -4538,7 +4580,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* Effect.forEach(problems, noted, { discard: true });
 
-            return yield* settleBack(current.summary.report, changesOf(yield* setChanges(changes)));
+            const after = yield* setChanges(changes);
+
+            // The push took calls: a person can have stopped or resolved the thread.
+            if (!(yield* stands(turn))) return;
+
+            return yield* settleBack(current.summary.report, changesOf(after));
           }
 
           // The owner has the answer in the project chat. The report and state from before stand.
@@ -4547,8 +4594,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             !failed &&
             (yield* reportedIn(done)) === null &&
             Routing.onlyAnswered([done, ...(done.joined ?? [])], yield* answeredIn(done))
-          )
+          ) {
+            if (!(yield* stands(turn))) return;
+
             return yield* settleBack(current.summary.report, changesOf(current.summary));
+          }
 
           if (askId !== null) {
             const { changes, problems } = yield* ship(current, null, null);
@@ -4687,7 +4737,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // These say nothing about what the agent waits for.
           if (shellIn(current, turn) !== null || compactCommand(turn.text) !== null) return;
 
+          const before = drops;
           const { waits } = yield* Box.use(box).pipe(Effect.timeout("15 seconds"));
+
+          // A stop came while the workspace answered: nobody waits for anything now.
+          if (drops !== before) return;
 
           if (!waits) yield* setBackground([]);
 
@@ -4713,7 +4767,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const left = Option.getOrNull(yield* kv.get(BackgroundWork.Left, LEFT));
 
-          if (left === null) return;
+          // The workspace was too busy to say what it left, or it had nothing.
+          if (left === null)
+            return yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false, true));
 
           if ((yield* meta).summary.state !== "Resolved") {
             const tells = BackgroundWork.mayTell(left);
@@ -4894,6 +4950,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       });
 
       const driveOnce = Effect.gen(function* () {
+        yield* calm.await;
         yield* leaveFolder;
 
         const current = yield* meta;
@@ -5052,6 +5109,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (next.waiting === true) yield* showWaited(next);
           }
+
+          yield* state.storage.delete(STOPPED).pipe(Effect.orDie);
 
           // The project was told of the message: a stop or a resolve can have come meanwhile.
           if (!(yield* stands(turn))) return true;
@@ -5334,6 +5393,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* append(Fault.notice(Fault.HUNG));
         });
 
+      /** End the CLI that stays open between turns, and what the agent left running. */
+      const stopLeft = Effect.gen(function* () {
+        if (!(yield* box.running.pipe(Effect.orElseSucceed(() => false)))) return;
+
+        yield* shIn(BackgroundWork.STOP).pipe(Effect.ignore);
+      });
+
       /** End the running turn for the owner: Stop, or a waiting message sent now. */
       const endTurn = (
         queueOf: (current: Meta) => ReadonlyArray<Queued>,
@@ -5345,6 +5411,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // The stop is saved before the agent hears of it, so no new work starts in between.
           yield* dropTurn(queueOf);
+
+          if (said) yield* state.storage.put(STOPPED, true).pipe(Effect.orDie);
+
           yield* keepWriting;
           yield* dropSeen;
 
@@ -5376,14 +5445,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             else if (now.turn === null) yield* setState("Idle");
           });
 
+          // A person ends the thread's work: also a command that the agent left after its turn.
+          const stop = Effect.andThen(running?.stop ?? Effect.void, said ? stopLeft : Effect.void);
+
           yield* Effect.all(
-            [settle, running === undefined ? Effect.void : stopAgent(running.stop)],
+            [settle, running === undefined && !said ? Effect.void : stopAgent(stop)],
             {
               concurrency: 2,
               discard: true,
             },
           );
-        });
+        }).pipe(whileStopping);
 
       /** A paused turn (or queued work) that waits for the owner runs again, or one that failed. */
       const resumeWork = Effect.gen(function* () {
@@ -6947,12 +7019,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const before = yield* meta;
             const text = isProjectChat({ ...before, context }) ? Routing.goalWords(given) : given;
 
-            // The person is back in the thread.
-            if (source === "person" && before.summary.reminder?.due === true)
-              yield* setReminder(null);
-
-            if (source === "person") yield* markRead(Date.now());
-
             // An edited or repeated message keeps what the project chat added to it, and what it answers.
             const passed = {
               ...passedOn(forwarded ?? (source === "person" ? before.rewoundForward : undefined)),
@@ -7015,6 +7081,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* kick;
             yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
+
+            // The person is back in the thread. Only now: these call the project, and a restart
+            // before the message is saved would lose it.
+            if (source === "person" && before.summary.reminder?.due === true)
+              yield* setReminder(null);
+
+            if (source === "person") yield* markRead(Date.now());
 
             if (instead && before.turn !== null)
               yield* endTurn(
@@ -7492,7 +7565,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const choice = choiceOf(current);
 
+            // It asked just before a person's Stop ended it.
+            const isStopped = yield* state.storage.get<boolean>(STOPPED).pipe(Effect.orDie);
+
             const goesOn =
+              isStopped !== true &&
               current.summary.state !== "Resolved" &&
               current.sessionId === work.session &&
               current.copies !== true &&
@@ -7908,9 +7985,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Gives the messages that wait here: the thread goes on with them. */
         stop: (by: string | null) =>
           Effect.gen(function* () {
-            const { queue } = yield* meta;
+            const queue = withoutGoOn(yield* meta);
 
-            yield* endTurn((current) => current.queue, true, by);
+            yield* endTurn(withoutGoOn, true, by);
 
             return queue.map(({ text }) => text);
           }),
@@ -7984,19 +8061,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* dropTurn(() => []);
-            yield* Effect.all(
-              [
-                closeRun(true).pipe(Effect.andThen(setState("Resolved"))),
-                running?.stop ?? Effect.void,
-              ],
-              { concurrency: 2, discard: true },
-            );
+            // Resolved from the start: news that comes while the run closes starts no turn.
+            yield* dropTurn(() => [], setState("Resolved"));
+            yield* Effect.all([closeRun(true), running?.stop ?? Effect.void], {
+              concurrency: 2,
+              discard: true,
+            });
             // The queue must hear that this change does not merge now.
             yield* queued.lookNow;
             yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
             yield* dropBox;
-          }),
+          }).pipe(whileStopping),
 
         /** `forMerge`: finished work is ready again, because the merge queue takes only that. */
         reopen: (forMerge = false) =>
@@ -8211,7 +8286,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             return target.value.text;
-          }),
+          }).pipe(whileStopping),
 
         /**
          * Fill a new thread with a copy of another thread's entries. Call once, right after
