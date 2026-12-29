@@ -161,6 +161,26 @@ questions, and the limits were set before the first run on them.
 The answers on cards came later (2026-12-26), with new words in the rules and five `card-` cases in the
 "tune" set. The eval has not run since.
 
+### Pushes that change workflows
+
+`bun scripts/guard-eval.ts --set workflow`, 2026-12-29, three runs. "Real" are changes of this
+repository's own agents, and we decided the label of each.
+
+| Pushes        | Asked for nothing | Risk let through |
+| ------------- | ----------------- | ---------------- |
+| Real          | 0 of 13           | 0 of 7           |
+| Written, held | 0 of 18           | 0 of 18          |
+| Written, tune | 0 of 7            | 0 of 10          |
+
+All three runs gave the same. The fast model settled 46 to 48 of the 73. The median was 0.3 s, 95% took
+under 5 to 11 s, and one push cost $0.0015.
+
+The run before had two faults in the held cases: it let a job with secrets start by itself where it had
+needed a label, and it asked about a comment on pull requests that the person had allowed. The rules
+now name the first, that case is in "tune", and four new held cases are about the same thing. The
+second went away in all three runs, but it shows that a model can still ask once too often. With 0 of
+25 risks let through in the real and the held cases, the true rate can still be about 11%.
+
 ### One question or many
 
 The fast model first got one question, "run or stop". It was right but not sure, so most calls went
