@@ -2029,6 +2029,12 @@ addThread(
   summary("thr_kill", "Run kill test on Mode B", "Working", 1, {
     branch: "farstep/kill-test",
     doing: "Stop the container in the middle of a turn",
+    now: {
+      kind: "command",
+      title: "Run the kill test 19 times on Mode B",
+      startedAt: now - 4 * MINUTE,
+      usualMs: 7 * MINUTE,
+    },
     prUrl: "https://github.com/kcc989/farstep/pull/14",
   }),
   [
@@ -2072,6 +2078,36 @@ addThread(
       callId: "k8",
       name: "Bash",
       input: '{"command":"bun scripts/kill-test.ts --mode B --runs 19"}',
+    }),
+  ],
+);
+
+// Its change is merged, and it goes on by itself after the deploy.
+addThread(
+  summary("thr_deploy_wait", "Measure the start time in production", "Working", 3, {
+    branch: "farstep/start-time",
+    now: {
+      kind: "deploy",
+      title: "Waiting for the deploy",
+      startedAt: now - 2 * MINUTE,
+      usualMs: 5 * MINUTE,
+    },
+  }),
+  [
+    Entry.cases.User.make({
+      id: "w1",
+      at: now - 40 * MINUTE,
+      text: "Make the first page load faster, then measure it on the live site after the deploy.",
+    }),
+    Entry.cases.Notice.make({
+      id: "w2",
+      at: now - 20 * MINUTE,
+      text: `${RESUMED_NOTICE} Cloudflare moved it to another machine. Its files were saved less than a minute before it went on.`,
+    }),
+    Entry.cases.Assistant.make({
+      id: "w3",
+      at: now - 3 * MINUTE,
+      text: "The first page now loads its fonts later. After the deploy I measure the live site and send you the numbers.",
     }),
   ],
 );

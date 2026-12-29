@@ -60,7 +60,7 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
 - A change of the contract must still read what older versions stored: new fields are optional.
 - The Mac app and a deployment update at different times, in either order. `bun scripts/contract-check.ts`
   finds a change of the contract that breaks one of them (`docs/versions.md`).
-- A new workspace image makes every saved workspace useless, so change `workspace/image` rarely.
+- A new workspace image makes the save of every thread at rest useless, so change `workspace/image` rarely.
 - A workspace that still runs gets the new scripts of `workspace/bin` while a process of the old ones
   goes on, so a change keeps the old call working.
 - The repository is public. No secrets, and no weakness that is not corrected yet, in code,

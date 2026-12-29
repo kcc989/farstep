@@ -300,6 +300,16 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 - Mode B: the `Thread` DO stores transcript, CLI session ID and queue. If the container
   dies, the DO starts a new container, restores the workspace from git (snapshot if
   present), and runs the CLI again with `--resume <session-id>`.
+- A workspace at work is saved every 10 minutes, during a turn and while a command runs in the
+  background (`guardFiles`, `lib/Restart.ts`). Cloudflare sends SIGTERM up to 15 minutes before it moves a
+  container. `Box.entrypoint` notes it, and the thread then saves at once and every 2 minutes. After 12
+  minutes it moves by itself, right after a save. The chat gives the reason and the age of the files.
+- A save is used on another image only when a turn or a background command was cut off. A thread at
+  rest has its work in git and takes the new image, with a notice.
+- `ThreadSummary.now` is the step that a thread is at, or what it waits for: a task of the agent's list,
+  a command that runs for more than 20 seconds, checks, a deploy or another thread. The usual time comes
+  from the last times of the same command in the thread (`lib/Pace.ts`), and for a deploy from the last
+  merges of the repository (`lib/DeployWait.ts`). With none, no end is shown.
 - A workspace that nobody uses is saved and stopped after 5 minutes (`Box.IDLE_MS`, `stopUnused`), or
   2 minutes after a review. It starts again when a person opens the thread or its message box
   (`WarmThread`), or a message comes. Do not make this shorter to save money: 3 minutes less saves about

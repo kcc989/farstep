@@ -6648,6 +6648,60 @@
               "doing": {
                 "type": "string"
               },
+              "now": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "command",
+                      "checks",
+                      "deploy",
+                      "thread"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "startedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "usualMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "startedAt"
+                ],
+                "additionalProperties": false
+              },
               "background": {
                 "type": "array",
                 "items": {
@@ -8156,6 +8210,60 @@
               },
               "doing": {
                 "type": "string"
+              },
+              "now": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "command",
+                      "checks",
+                      "deploy",
+                      "thread"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "startedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "usualMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "startedAt"
+                ],
+                "additionalProperties": false
               },
               "background": {
                 "type": "array",
@@ -12998,6 +13106,60 @@
                     "doing": {
                       "type": "string"
                     },
+                    "now": {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "task",
+                            "command",
+                            "checks",
+                            "deploy",
+                            "thread"
+                          ]
+                        },
+                        "title": {
+                          "type": "string"
+                        },
+                        "startedAt": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "usualMs": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "title",
+                        "startedAt"
+                      ],
+                      "additionalProperties": false
+                    },
                     "background": {
                       "type": "array",
                       "items": {
@@ -16379,6 +16541,60 @@
                         "doing": {
                           "type": "string"
                         },
+                        "now": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "task",
+                                "command",
+                                "checks",
+                                "deploy",
+                                "thread"
+                              ]
+                            },
+                            "title": {
+                              "type": "string"
+                            },
+                            "startedAt": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "usualMs": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "title",
+                            "startedAt"
+                          ],
+                          "additionalProperties": false
+                        },
                         "background": {
                           "type": "array",
                           "items": {
@@ -19757,6 +19973,60 @@
                       "doing": {
                         "type": "string"
                       },
+                      "now": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "task",
+                              "command",
+                              "checks",
+                              "deploy",
+                              "thread"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "startedAt": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "usualMs": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "title",
+                          "startedAt"
+                        ],
+                        "additionalProperties": false
+                      },
                       "background": {
                         "type": "array",
                         "items": {
@@ -21460,6 +21730,21 @@
                       "unknown"
                     ]
                   },
+                  "endedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
                   "waits": {
                     "type": "boolean"
                   },
@@ -22239,6 +22524,21 @@
                       "passed",
                       "failed",
                       "unknown"
+                    ]
+                  },
+                  "endedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
                     ]
                   },
                   "waits": {
@@ -23045,6 +23345,21 @@
                       "unknown"
                     ]
                   },
+                  "endedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
                   "waits": {
                     "type": "boolean"
                   },
@@ -23795,6 +24110,21 @@
                       "unknown"
                     ]
                   },
+                  "endedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
                   "waits": {
                     "type": "boolean"
                   },
@@ -24531,6 +24861,21 @@
                       "passed",
                       "failed",
                       "unknown"
+                    ]
+                  },
+                  "endedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
                     ]
                   },
                   "waits": {
@@ -34597,6 +34942,60 @@
             "doing": {
               "type": "string"
             },
+            "now": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task",
+                    "command",
+                    "checks",
+                    "deploy",
+                    "thread"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "usualMs": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "title",
+                "startedAt"
+              ],
+              "additionalProperties": false
+            },
             "background": {
               "type": "array",
               "items": {
@@ -39692,6 +40091,60 @@
               },
               "doing": {
                 "type": "string"
+              },
+              "now": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "task",
+                      "command",
+                      "checks",
+                      "deploy",
+                      "thread"
+                    ]
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "startedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "usualMs": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "startedAt"
+                ],
+                "additionalProperties": false
               },
               "background": {
                 "type": "array",
@@ -59453,6 +59906,60 @@
             "doing": {
               "type": "string"
             },
+            "now": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task",
+                    "command",
+                    "checks",
+                    "deploy",
+                    "thread"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "usualMs": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "title",
+                "startedAt"
+              ],
+              "additionalProperties": false
+            },
             "background": {
               "type": "array",
               "items": {
@@ -61087,6 +61594,60 @@
             },
             "doing": {
               "type": "string"
+            },
+            "now": {
+              "type": "object",
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "task",
+                    "command",
+                    "checks",
+                    "deploy",
+                    "thread"
+                  ]
+                },
+                "title": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "usualMs": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "kind",
+                "title",
+                "startedAt"
+              ],
+              "additionalProperties": false
             },
             "background": {
               "type": "array",

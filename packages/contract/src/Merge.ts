@@ -209,6 +209,8 @@ export const MergeRecord = Schema.Struct({
   at: Schema.Number,
   /** The checks and the deploy of the default branch after it. unknown: none, or not seen. */
   after: Schema.Literals(["pending", "passed", "failed", "unknown"]),
+  /** When they passed. Missing in older records. */
+  endedAt: Schema.optionalKey(Schema.Number),
   /** For "pending": nothing runs, and a person has to approve the rest on the Git host. */
   waits: Schema.optionalKey(Schema.Boolean),
   /** What failed, for "failed". */

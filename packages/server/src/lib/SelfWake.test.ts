@@ -22,6 +22,7 @@ const setup = () => {
   const shown: Array<Entry | null> = [];
   let now = 0;
   let ci: SelfWake.CiNow | null = null;
+  let open = false;
 
   const kv: SelfWake.Deps["kv"] = {
     get: (schema, key) =>
@@ -54,6 +55,7 @@ const setup = () => {
     scheduleReminder: () => Effect.void,
     startCi: Effect.void,
     stopCi: Effect.void,
+    unmerged: () => Effect.sync(() => open),
     autoFixes: () => Effect.succeed(false),
     ciNow: () => Effect.sync(() => ci),
   });
@@ -63,7 +65,11 @@ const setup = () => {
     ci = { state, text: state };
   };
 
-  return { at, heard, shown, stored, wake };
+  const setOpen = (next: boolean) => {
+    open = next;
+  };
+
+  return { at, heard, setOpen, shown, stored, wake };
 };
 
 it("stops a thread that wakes itself again and again, until the owner writes", async () => {
@@ -125,5 +131,32 @@ it("wakes the thread once, when CI ends, and not for a commit whose checks did n
   expect(heard).toHaveLength(1);
   expect(heard[0]).toContain("ci_log");
   // Else a thread shows as working for ever.
+  expect(await run(wake.watching)).toBe(false);
+});
+
+it("waits for the deploy only after the merge, and then wakes the thread once", async () => {
+  const { at, heard, setOpen, wake } = setup();
+
+  setOpen(true);
+  await run(wake.watch("acme/app#9", true));
+
+  // Days can pass before a person merges it, and the thread must be there to merge.
+  at(5000, "none");
+  await run(wake.lookAtCi);
+  expect(heard).toEqual([]);
+  expect(await run(wake.watching)).toBe(false);
+
+  setOpen(false);
+  expect(await run(wake.merged)).toBe(true);
+
+  at(5001, "pending");
+  await run(wake.lookAtCi);
+  expect(heard).toEqual([]);
+  expect((await run(wake.waitsFor))?.kind).toBe("deploy");
+
+  at(5003, "success");
+  await run(wake.lookAtCi);
+  await run(wake.lookAtCi);
+  expect(heard).toHaveLength(1);
   expect(await run(wake.watching)).toBe(false);
 });

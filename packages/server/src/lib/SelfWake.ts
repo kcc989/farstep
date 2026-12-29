@@ -39,7 +39,15 @@ const Watch = Schema.Struct({
   since: Schema.Number,
   /** From before auto-fix was on for every thread: Farstep followed it, the agent did not ask. */
   quiet: Schema.optional(Schema.Boolean),
+  /** It waits for the deploy after the merge of the change, not for the checks before it. */
+  deploy: Schema.optionalKey(Schema.Boolean),
+  /** What the last look said, for the people who see the thread wait. */
+  startedAt: Schema.optionalKey(Schema.Number),
+  usualMs: Schema.optionalKey(Schema.Number),
+  waits: Schema.optionalKey(Schema.Boolean),
 });
+
+type Watch = typeof Watch.Type;
 
 const Question = Schema.Struct({
   inputId: Schema.String,
@@ -54,6 +62,11 @@ const Question = Schema.Struct({
 export interface CiNow {
   readonly state: "none" | "pending" | "success" | "failure";
   readonly text: string;
+  /** Nothing runs: a person has to approve the rest. */
+  readonly waits?: boolean;
+  /** When it began, and how long it took before. */
+  readonly startedAt?: number | null;
+  readonly usualMs?: number | null;
 }
 
 export interface Deps {
@@ -74,7 +87,12 @@ export interface Deps {
   /** Call `lookAtCi` each minute, until `stopCi`. */
   readonly startCi: Effect.Effect<void, never, RuntimeContext>;
   readonly stopCi: Effect.Effect<void, never, RuntimeContext>;
-  readonly ciNow: (change: string) => Effect.Effect<CiNow | null, never, RuntimeContext>;
+  readonly ciNow: (
+    change: string,
+    deploy: boolean,
+  ) => Effect.Effect<CiNow | null, never, RuntimeContext>;
+  /** The change is this thread's own and not merged, so its deploy cannot begin. */
+  readonly unmerged: (change: string) => Effect.Effect<boolean, never, RuntimeContext>;
   /** Auto-fix looks at this change too, and wakes the thread itself when CI fails. */
   readonly autoFixes: (change: string) => Effect.Effect<boolean, never, RuntimeContext>;
 }
@@ -147,9 +165,20 @@ export const make = (deps: Deps) => {
       yield* kv.remove(`wake:${id}`);
     }).pipe(Effect.orDie);
 
-  const watch = (change: string) =>
+  /** The watches, without those for a deploy that waits for a merge: people see that as a change to merge. */
+  const live = Effect.gen(function* () {
+    const found: Array<readonly [string, Watch]> = [];
+
+    for (const [key, item] of yield* kv.list(Watch, "ci:"))
+      if (item.quiet !== true && !(item.deploy === true && (yield* deps.unmerged(item.change))))
+        found.push([key, item]);
+
+    return found;
+  });
+
+  const watch = (change: string, deploy = false) =>
     Effect.gen(function* () {
-      const key = `ci:${change}`;
+      const key = deploy ? `ci:deploy:${change}` : `ci:${change}`;
 
       const known = Option.getOrNull(yield* kv.get(Watch, key));
 
@@ -162,17 +191,45 @@ export const make = (deps: Deps) => {
 
       if (full !== null) return full;
 
-      yield* kv.put(Watch, key, { change, since: deps.now() });
+      yield* kv.put(Watch, key, { change, since: deps.now(), ...(deploy && { deploy }) });
       yield* deps.startCi;
 
       return null;
     }).pipe(Effect.orDie);
 
   /** The agent waits for checks that it asked for: their end wakes it, whatever it is. */
-  const watching = kv.list(Watch, "ci:").pipe(
-    Effect.map((rows) => rows.some(([, item]) => item.quiet !== true)),
+  const watching = live.pipe(
+    Effect.map((rows) => rows.length > 0),
     Effect.orDie,
   );
+
+  /** What it waits for now. A deploy comes first: it is the last step. */
+  const waitsFor = live.pipe(
+    Effect.map((rows) => {
+      const item = (rows.find(([, one]) => one.deploy === true) ?? rows[0])?.[1];
+
+      return item === undefined
+        ? null
+        : {
+            kind: item.deploy === true ? ("deploy" as const) : ("checks" as const),
+            startedAt: item.startedAt ?? item.since,
+            usualMs: item.usualMs ?? null,
+            waits: item.waits === true,
+          };
+    }),
+    Effect.orDie,
+  );
+
+  /** The change of this thread merged: a deploy that it waits for can begin. True: it waits for one. */
+  const merged = Effect.gen(function* () {
+    const deploys = (yield* live).filter(([, item]) => item.deploy === true);
+
+    for (const [key, item] of deploys) yield* kv.put(Watch, key, { ...item, since: deps.now() });
+
+    if (deploys.length > 0) yield* deps.startCi;
+
+    return deploys.length > 0;
+  }).pipe(Effect.orDie);
 
   /** The owner stopped the thread, so the end of checks must not start it again. */
   const unwatch = Effect.gen(function* () {
@@ -212,7 +269,11 @@ export const make = (deps: Deps) => {
         continue;
       }
 
-      const ci = yield* deps.ciNow(item.change);
+      const deploy = item.deploy === true;
+
+      if (deploy && (yield* deps.unmerged(item.change))) continue;
+
+      const ci = yield* deps.ciNow(item.change, deploy);
       const waited = deps.now() - item.since;
       const late = waited > WATCH_MS;
 
@@ -222,7 +283,41 @@ export const make = (deps: Deps) => {
           ci.state === "failure" ||
           (ci.state === "none" && waited > NO_CHECKS_MS));
 
-      if (!ended && !late) continue;
+      if (!ended && !late) {
+        if (ci !== null)
+          yield* kv.put(Watch, key, {
+            change: item.change,
+            since: item.since,
+            ...(deploy && { deploy }),
+            ...(ci.startedAt != null && { startedAt: ci.startedAt }),
+            ...(ci.usualMs != null && { usualMs: ci.usualMs }),
+            ...(ci.waits === true && { waits: true }),
+          });
+
+        continue;
+      }
+
+      if (deploy) {
+        yield* deps.enqueue(
+          "checks",
+          `ci:deploy:${item.change}:${item.since}`,
+          [
+            ended
+              ? "The deploy you waited for ended. Go on with what you had left for after it, and then report."
+              : "The deploy you waited for has not ended after three hours. Tell the owner what is missing.",
+            ci?.text ?? "It could not be read.",
+          ].join("\n\n"),
+          notice(
+            ended
+              ? ci.state === "none"
+                ? "No deploy ran after the merge. The agent goes on from there."
+                : `The deploy ${ci.state === "success" ? "passed" : "failed"}. The agent goes on from there.`
+              : "The deploy did not end in three hours. The agent looks at it.",
+          ),
+        );
+        yield* kv.remove(key);
+        continue;
+      }
 
       // One failure must not run two turns.
       if (ci?.state === "failure" && (yield* deps.autoFixes(item.change))) {
@@ -241,7 +336,8 @@ export const make = (deps: Deps) => {
       yield* kv.remove(key);
     }
 
-    if ((yield* kv.list(Watch, "ci:")).length === 0) yield* deps.stopCi;
+    // A merge starts it again (`merged`).
+    if ((yield* live).length === 0) yield* deps.stopCi;
   }).pipe(Effect.orDie);
 
   const questions = kv.list(Question, QUESTION).pipe(
@@ -349,6 +445,8 @@ export const make = (deps: Deps) => {
     ring,
     watch,
     watching,
+    waitsFor,
+    merged,
     unwatch,
     lookAtCi,
     awaitThread,

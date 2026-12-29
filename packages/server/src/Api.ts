@@ -2612,7 +2612,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ...(yield* placeFor(info, found.repo, branch, copied ? holder : null)),
               });
             }),
-          watch: (name) => stub.watchCi(name),
+          merges: project.merges(),
+          watch: (name, deploy) => stub.watchCi(name, deploy),
         };
 
         const placeOfDeploys = Effect.flatMap(cloudflareVault, (tokens) => tokens.status).pipe(

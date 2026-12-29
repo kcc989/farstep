@@ -14,6 +14,8 @@ import {
   snippetOf,
   type ThreadChange,
   type ThreadSummary,
+  stepOf,
+  stepTime,
 } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -225,12 +227,13 @@ const lineOf = (thread: ThreadSummary, { held, queue }: Merges) => {
   const now =
     queue.find((item) => item.threadId === thread.id)?.note ??
     held.find((item) => item.threadId === thread.id)?.reason ??
+    stepOf(thread)?.title ??
     thread.doing;
 
   if (now !== undefined) return now;
 
   // The last report is old news while the agent works again.
-  if (thread.state === "Working") return thread.background?.[0]?.title ?? null;
+  if (thread.state === "Working") return null;
 
   return thread.report === null ? null : snippetOf(thread.report.summary);
 };
@@ -317,6 +320,9 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
   const draft = readDraft(thread.id).trim() !== "";
   const queued = merges.queue.find((item) => item.threadId === thread.id);
   const line = lineOf(thread, merges);
+  const step = stepOf(thread);
+  // The line can say something else, such as what the merge queue does.
+  const time = step !== null && step.title === line ? stepTime(step, now) : "";
   const { page, pulls } = attachedTo(thread, shown);
   const change = openOf(thread, shown);
 
@@ -396,25 +402,27 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
                       : ago(thread.updatedAt, now),
               ),
           ),
-          h.div
-            .class("rail-thread-below")
-            .children(
-              h.div
-                .class("rail-thread-lines")
-                .children(
-                  line === null
-                    ? null
-                    : h.span.class("rail-thread-change").attr("title", line).children(line),
-                  branch,
-                ),
-              queued !== undefined
-                ? small(h, "Take out", PanelMessage.Queued({ threadId: thread.id, on: false }))
-                : change?.ready === true && group === "waiting"
-                  ? small(h, "Merge", PanelMessage.Queued({ threadId: thread.id, on: true }))
-                  : thread.reminder?.due === true
-                    ? small(h, "Done", PanelMessage.FinishedReminder({ threadId: thread.id }))
-                    : null,
+          h.div.class("rail-thread-below").children(
+            h.div.class("rail-thread-lines").children(
+              line === null
+                ? null
+                : h.span
+                    .class("rail-thread-change")
+                    .attr("title", time === "" ? line : `${line} · ${time}`)
+                    .children(
+                      h.span.class("rail-thread-step").children(line),
+                      time === "" ? null : h.span.class("rail-thread-time").children(`· ${time}`),
+                    ),
+              branch,
             ),
+            queued !== undefined
+              ? small(h, "Take out", PanelMessage.Queued({ threadId: thread.id, on: false }))
+              : change?.ready === true && group === "waiting"
+                ? small(h, "Merge", PanelMessage.Queued({ threadId: thread.id, on: true }))
+                : thread.reminder?.due === true
+                  ? small(h, "Done", PanelMessage.FinishedReminder({ threadId: thread.id }))
+                  : null,
+          ),
         ),
       )
   );

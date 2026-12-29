@@ -88,6 +88,7 @@ import {
   originOf,
   sameRepo,
   takesMessages,
+  isWait,
 } from "@farstep/contract/Thread";
 import {
   type ExportDetail,
@@ -727,6 +728,10 @@ const dataChanges = (entries: ReadonlyArray<Entry>) => {
   return entries.filter((entry) => Entry.guards.ToolResult(entry) && calls.has(entry.callId))
     .length;
 };
+
+/** The state of a thread in words. One that runs no turn says what it waits for. */
+const labelOf = ({ now, state }: ThreadSummary) =>
+  now !== undefined && isWait(now) ? now.title : stateLabel[state];
 
 /** When the turn that runs now started: the last thing that sets a thread to work. */
 const turnStart = (entries: ReadonlyArray<Entry>) =>
@@ -1664,12 +1669,10 @@ const header = (
                     .children(icon(h, "pin", 14))
                 : null,
             ),
-      worker && known ? statePill(h, summary.state) : null,
+      worker && known ? statePill(h, summary.state, labelOf(summary)) : null,
       h.span
         .class("thread-mobile-sub")
-        .children(
-          reviewer ?? (!worker ? "Project chat" : known ? stateLabel[summary.state] : "Loading"),
-        ),
+        .children(reviewer ?? (!worker ? "Project chat" : known ? labelOf(summary) : "Loading")),
     ),
     reviewer === null ? null : h.span.class("thread-leaf-sep").children(icon(h, "forward", 12, 2)),
     reviewer === null
@@ -6271,6 +6274,8 @@ export const ThreadPageNoDeps = Html.component({
 
         const tasks = tasksOf(value.entries);
         const background = summary?.background ?? [];
+        // The task list says which task it is. A long command, or a wait, is what the line is for.
+        const step = summary?.now === undefined || summary.now.kind === "task" ? null : summary.now;
 
         // A message such as `!ls`: a command for the workspace.
         const inShell = summary?.kind === "worker" && /^\s*!(?!\[)/.test(model.draft);
@@ -6511,7 +6516,9 @@ export const ThreadPageNoDeps = Html.component({
                                     },
                                   )),
                               working && !past
-                                ? activityLine(h, activityOf(value), turnStart(value.entries))
+                                ? step === null
+                                  ? activityLine(h, activityOf(value), turnStart(value.entries))
+                                  : activityLine(h, step.title, step.startedAt, step.usualMs)
                                 : null,
                               past || pending !== null ? null : loadingLine(h, value),
                               ...waitingMessages(

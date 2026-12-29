@@ -246,6 +246,7 @@ const setup = (
     mergePull: () => unused,
     reviews: () => Effect.sync(() => ran),
     reviewAgents: Effect.succeed(caller.reviews === true ? [VERIFIER] : []),
+    merges: Effect.succeed({ records: [] }),
     requestReview: () =>
       Effect.sync(() => {
         ran.push(RUNNING);

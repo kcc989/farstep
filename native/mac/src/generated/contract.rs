@@ -774,6 +774,30 @@ pub struct ThreadAsk {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadNowKind {
+    #[serde(rename = "task")]
+    Task,
+    #[serde(rename = "command")]
+    Command,
+    #[serde(rename = "checks")]
+    Checks,
+    #[serde(rename = "deploy")]
+    Deploy,
+    #[serde(rename = "thread")]
+    Thread,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadNow {
+    pub kind: ThreadNowKind,
+    pub title: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "usualMs", default, skip_serializing_if = "Option::is_none")]
+    pub usual_ms: Option<Num>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum BackgroundTaskKind {
     #[serde(rename = "command")]
     Command,
@@ -854,6 +878,8 @@ pub struct ThreadSummary {
     pub retry: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub doing: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<ThreadNow>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub background: Option<Vec<BackgroundTask>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1580,6 +1606,8 @@ pub struct MergeRecord {
     pub allowed: MergeAllowed,
     pub at: Num,
     pub after: MergeRecordAfter,
+    #[serde(rename = "endedAt", default, skip_serializing_if = "Option::is_none")]
+    pub ended_at: Option<Num>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<bool>,
     #[serde(default)]
