@@ -53,7 +53,8 @@ size limit and of proof, but a scenario that failed still stops it. The paths th
 ## Words and cards
 
 With the rule `ask`, an agent calls `change_merge` as soon as the owner wants the merge, also while
-checks run: the queue waits for them. One of two things allows it:
+checks run: with the owner's words the queue waits for them, and a card waits until they ended
+(see [When a card comes](#when-a-card-comes)). One of two things allows it:
 
 - **The owner's words**, in the project chat, in the thread that made the change, or in the chat
   that asks. `lib/MergeWords.ts` puts the last messages of these chats in one order of time, so a
@@ -76,6 +77,36 @@ person, or by a review agent that is off, is a condition that Farstep cannot see
 
 Both hold until the change is merged or is substantially different (see [A yes lasts](#a-yes-lasts)).
 
+### When a card comes
+
+A person who says yes must see the results, and the yes must not end because of a repair that was on
+its way. So a card about a merge comes only when all of these ended: the checks, the reviews and the
+turn of the change's own thread, unless that thread is the one that asks.
+
+- Until then `change_merge` answers that the owner has no question yet, and the thread that asked waits
+  (`askLater` in `lib/SelfWake.ts`). It is woken when two looks in a row, a minute apart, say that all
+  ended, and calls `change_merge` again. It is woken once for each commit.
+- When a check failed, its thread repairs it first, and nobody is asked about the old commit.
+- After three hours, or when the thread cannot wait any more, the card comes anyway and says what still
+  runs. A deploy that waits for an approval on the host does not hold the card back.
+
+Each answer has the name of its change ("Merge “Add search” into main", `said` of `AskChoice`) where it
+stands without its card: in the history of the inbox and in what the agent reads.
+
+### One yes for several changes
+
+For changes that depend on each other, an agent gives `changes` to `change_merge`: 2 to 10 of them, in
+the order to merge. The rule, a grant, words or one card allow all of them (`approve` in
+`lib/MergeQueue.ts`):
+
+- All go in the queue or none does. One new commit since the card stops the whole yes.
+- Each one waits until the one before it merged (`after`). The lines of that one are then no new work in
+  this one, so they do not end its yes.
+- When one was taken out, was closed or its thread is resolved, those after it are left to the person,
+  with that reason. When one needs a repair or a new yes, those after it wait.
+- **Merge** on one of them alone takes it out of the order, and the card still asks about the others.
+- Each one is a merge of its own, so the checks and deploys of the default branch run for each.
+
 When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the
 change out of the queue. New words put it back.
 
@@ -97,7 +128,7 @@ A yes and the queue are one thing, wherever the person says it:
 
 - A yes on a card puts the change in the queue at once (`AnswerApproval` calls `approveMerge`). The
   agent hears that it need not call `change_merge` again. When the change is not as the card said, the
-  agent calls again, and that asks anew.
+  chat says "Your yes did not count", with the reason, and the agent asks anew.
 - **Merge** in the Threads panel, in the inbox or on the thread answers the open cards about the change,
   in every chat of the project that waits for the person (`answerCards`).
 - `change_merge` for a change that a person put in the queue already asks nothing.
@@ -200,8 +231,9 @@ A person's yes to a merge (words, a card or a button) means "merge it", not "mer
   repair, and the base moves on meanwhile. The checks must pass. A serious finding in this commit
   that is there before the merge stops it, also in the last question (`MayMerge`). The agent repairs
   it and the yes goes on; when it does not, the change is left to the person.
-- **It never stops in silence.** When the queue leaves such a change to the person, the project chat
-  hears why at once (`stopped` in [project-news.md](project-news.md)).
+- **It never stops in silence.** When a new commit ends a yes, the project chat shows "A new commit canceled
+  your yes to merge …", and the inbox and the next card start with that reason (`CANCELED`). When the
+  queue leaves a change to the person for another reason, the project chat hears why at once (`stopped` in [project-news.md](project-news.md)).
 
 A rule or a grant looks at no single change, so these merges still wait for their reviews.
 
@@ -253,7 +285,10 @@ A pull request with no checks waits two minutes after its last push, because che
 
 ## After a merge
 
-Each merge has a record with what allowed it: a person, an approval, the rule or a grant. The queue
+Each merge has a record with what allowed it: a person, an approval with who gave it, the rule or a
+grant. The records of a project end after some time, so the change itself keeps the same words
+(`mergedBy` of `ThreadChange`). For a merge on the Git host it has the name from there. The card of the
+change shows it in both apps, and `change_read` tells agents. The queue
 watches the default branch after it, up to an hour. When its checks or deploy fail:
 
 - A merge that no person looked at gets a thread that finds the cause and reverts it, if the rule or

@@ -261,6 +261,41 @@ describe("a merge that the person allowed", () => {
   });
 });
 
+const mergeOf = (threadId: ThreadId) => ({
+  threadId,
+  repository: "acme/app",
+  head: "h",
+  patch: null,
+});
+
+describe("one card for several merges", () => {
+  const MERGE = "mcp__project__change_merge";
+  const [a, b] = [ThreadId.make("thr_a"), ThreadId.make("thr_b")];
+
+  it("still asks when a person merged only one of them", async () => {
+    const { approvals } = setup({});
+
+    await run(approvals.approve(MERGE, "both", true, undefined, [mergeOf(a), mergeOf(b)]));
+    await run(approvals.merging(a, "acme/app", true));
+
+    expect(await run(approvals.open)).toHaveLength(1);
+  });
+
+  it("gives no permission when the yes does not count, and says so", async () => {
+    const { approvals, asked, done, turns } = setup({});
+
+    await run(approvals.approve(MERGE, "both", true, undefined, [mergeOf(a), mergeOf(b)]));
+    await run(
+      approvals.answer(asked[0]?.approvalId ?? "", "once", "", "“Search” has a new commit."),
+    );
+
+    expect(done).toHaveLength(1);
+    expect(turns).toHaveLength(1);
+    expect(turns[0]).toContain("does not count: “Search” has a new commit.");
+    expect((await run(approvals.approve(MERGE, "both", false))).ok).toBe(false);
+  });
+});
+
 it("lets a call that had a yes reach its server one time, and for a minute", () => {
   let now = 0;
   const permits = Approvals.permits(() => now);

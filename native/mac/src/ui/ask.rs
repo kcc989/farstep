@@ -106,7 +106,7 @@ pub fn said_view(s: &State, p: &Palette, id: &str, text: &str) -> El {
 
 /// The words for a question from a server that did not write them (`plainCard`).
 fn plain_card(tool: &str, stopped: bool) -> AskCard {
-    let says = |label: &str| AskChoice { label: label.to_owned(), says: String::new(), recommended: None };
+    let says = |label: &str| AskChoice { label: label.to_owned(), says: String::new(), recommended: None, said: None };
     let name = TOOL_LABELS.iter().find(|(key, _)| *key == tool).map_or(tool, |(_, text)| text);
     let plan = tool == PLAN_KEY;
     let always = if stopped { "Allow calls like this" } else { "Allow in this chat" };
@@ -114,6 +114,7 @@ fn plain_card(tool: &str, stopped: bool) -> AskCard {
         question: if plan { "Start this plan?".into() } else { format!("Allow: {name}?") },
         link: None,
         thread: None,
+        threads: None,
         project: None,
         facts: Vec::new(),
         code: None,
@@ -143,7 +144,7 @@ fn choices_of(request: &McpInputRequest) -> Vec<AskChoice> {
             .into_iter()
             .take(1)
             .flat_map(|field| field.options)
-            .map(|(label, _)| AskChoice { label, says: String::new(), recommended: None })
+            .map(|(label, _)| AskChoice { label, says: String::new(), recommended: None, said: None })
             .collect()
     })
 }
@@ -379,7 +380,7 @@ fn link_of(p: &Palette, key: String, text: &str, url: &str, size: f32) -> El {
 }
 
 /// `threadLink`: the thread that a question is about. A press opens it.
-pub fn thread_link(p: &Palette, key: String, project_id: &str, thread: &AskCardThread) -> El {
+fn thread_link(p: &Palette, key: String, project_id: &str, thread: &AskCardThread) -> El {
     let (project_id, thread_id) = (project_id.to_owned(), thread.id.clone());
     row()
         .key(key)
@@ -398,9 +399,16 @@ pub fn thread_link(p: &Palette, key: String, project_id: &str, thread: &AskCardT
         .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
 }
 
+/// The threads that a question is about: more than one when one answer is for several
+/// (`threadLinks`).
+pub fn thread_links(p: &Palette, key: &str, project_id: &str, card: &AskCard) -> Option<El> {
+    let threads = card.threads.as_deref().unwrap_or(card.thread.as_slice());
+    let links = threads.iter().map(|thread| thread_link(p, format!("{key}-{}", thread.id), project_id, thread));
+    (!threads.is_empty()).then(|| col().w_full().min_w(0.0).gap(4.0).children(links))
+}
+
 fn thread_of(s: &State, p: &Palette, id: &str, card: &AskCard) -> Option<El> {
-    let project_id = s.route.project_id()?;
-    card.thread.as_ref().map(|thread| thread_link(p, s.at(&format!("ask-{id}-thread")), project_id, thread))
+    thread_links(p, &s.at(&format!("ask-{id}-thread")), s.route.project_id()?, card)
 }
 
 /// `.ask-key`
@@ -577,7 +585,7 @@ fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[
             .child(label(ran, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).truncate().max_lines(1).w_full())
     });
     let lines = choices.iter().enumerate().filter(|(index, _)| open || Some(*index) == picked);
-    let own = AskChoice { label: said.to_owned(), says: String::new(), recommended: None };
+    let own = AskChoice { label: said.to_owned(), says: String::new(), recommended: None, said: None };
     let card = col()
         .key(s.at(&format!("said-{id}")))
         .w_full()

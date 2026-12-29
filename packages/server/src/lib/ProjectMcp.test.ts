@@ -71,6 +71,20 @@ const STORED: Omit<ThreadChange, "repository" | "url"> = {
   state: "open",
 };
 
+const PULL = {
+  number: 9,
+  node_id: "PR_9",
+  title: "Add search",
+  body: null,
+  state: "open",
+  merged: false,
+  draft: false,
+  html_url: "https://github.com/acme/app/pull/9",
+  user: { login: "sam" },
+  head: { sha: SHA, ref: "search" },
+  base: { ref: "main" },
+};
+
 /** What GitHub answers, by a part of the path. The first that fits wins. */
 const GITHUB = new Map<string, object>([
   ["/issues/7", GITHUB_ISSUE],
@@ -88,22 +102,9 @@ const GITHUB = new Map<string, object>([
     },
   ],
   [`/commits/${SHA}/status`, { statuses: [] }],
-  [
-    "/pulls/9",
-    {
-      number: 9,
-      node_id: "PR_9",
-      title: "Add search",
-      body: null,
-      state: "open",
-      merged: false,
-      draft: false,
-      html_url: "https://github.com/acme/app/pull/9",
-      user: { login: "sam" },
-      head: { sha: SHA, ref: "search" },
-      base: { ref: "main" },
-    },
-  ],
+  ["/pulls/9", PULL],
+  ["/pulls/19", { ...PULL, number: 19, node_id: "PR_19" }],
+  ["/pulls/29", { ...PULL, number: 29, node_id: "PR_29" }],
 ]);
 
 const ENVIRONMENT: Environment = {
@@ -183,6 +184,12 @@ const setup = (
     thread("thr_a", "worker"),
     { ...thread("thr_busy", "worker"), state: "Working" as const },
     { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+    {
+      ...thread("thr_busy_pr", "worker"),
+      state: "Working" as const,
+      prUrl: "https://github.com/acme/app/pull/19",
+    },
+    { ...thread("thr_later", "worker"), prUrl: "https://github.com/acme/app/pull/29" },
     {
       ...thread("thr_closed", "worker"),
       state: "Resolved" as const,
@@ -545,6 +552,34 @@ it("merges only after the owner approved exactly the commit that has green check
   // The change is in the queue now: the owner gets no second card about it.
   expect((await call("change_merge", { change: "thr_pr" })).text).toContain("merge queue");
   expect([approvals.length, landed.length]).toEqual([2, 1]);
+});
+
+it("asks the owner about a merge only when nothing about it runs, but not for its own turn", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+
+  // The change of a thread that works: the owner gets the card after it.
+  expect((await chat.call("change_merge", { change: "thr_busy_pr" })).text).toContain(
+    "no question yet",
+  );
+  expect(chat.approvals).toEqual([]);
+
+  // Else it would wait for its own end.
+  const own = setup({ threadId: "thr_busy_pr", kind: "worker" });
+
+  await own.call("change_merge", { change: "thr_busy_pr" });
+  expect([own.approvals.length, own.acts]).toEqual([1, []]);
+});
+
+it("asks once about several changes, and queues them in the order of the call", async () => {
+  const { approvals, call, landed } = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const changes = ["thr_pr", "thr_later"];
+
+  await call("change_merge", { changes });
+  expect(approvals).toHaveLength(1);
+  expect(landed).toEqual([]);
+
+  await call("change_merge", { changes });
+  expect(landed).toEqual(["thr_pr then thr_later"]);
 });
 
 it("gets missing proof from the verifier, and asks the owner only when there is none", async () => {

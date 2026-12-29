@@ -837,20 +837,25 @@ const mergeable = (deps: Deps, target: Target) =>
 
 type Mergeable = Exclude<Effect.Success<ReturnType<typeof mergeable>>, string>;
 
-/** Its thread, a check or a review still works: what the owner would read now can still change. */
+/**
+ * Its thread, a check or a review still works: what the owner would read now can still change. The
+ * thread that asks does not count: it shows as working while it waits for this.
+ */
 const stillRuns = (
+  { caller }: Deps,
   thread: ThreadSummary | undefined,
   ci: Ci,
   reviews: ReadonlyArray<AgentReview>,
 ) =>
-  thread?.state === "Working" ||
+  (thread?.state === "Working" && thread.id !== caller) ||
   (ci.state === "pending" && ci.waits !== true) ||
   reviews.some((item) => isRunning(item, Date.now()));
 
 /** The answer while something still runs: the owner gets no question yet. Null: ask now. */
 const askedLater = (deps: Deps, all: ReadonlyArray<Mergeable>) =>
   Effect.gen(function* () {
-    if (!all.some(({ ci, reviews, target }) => stillRuns(target.thread, ci, reviews))) return null;
+    if (!all.some(({ ci, reviews, target }) => stillRuns(deps, target.thread, ci, reviews)))
+      return null;
 
     const now = yield* deps.askLater(
       all.map(({ ci, target }) => ({ change: refOf(target), commit: ci.sha })),
@@ -1202,7 +1207,7 @@ const status = (deps: Deps, target: Target) =>
       ...ok(describeCi(target, ci)),
       structured: {
         state: ci.state,
-        running: stillRuns(thread, ci, yield* reviewsOf(deps, target)),
+        running: stillRuns(deps, thread, ci, yield* reviewsOf(deps, target)),
         over: made !== undefined && made.state !== "open",
       },
     };

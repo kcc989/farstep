@@ -247,6 +247,23 @@ const project = () => {
       );
       await run(queue.advance);
     },
+    /** One yes to these commits, in this order. */
+    approveAll: async (...changes: ReadonlyArray<readonly [id: string, head: string]>) => {
+      const refused = await run(
+        queue.approve(
+          changes.map(([id, head]) => ({
+            threadId: ThreadId.make(id),
+            repository: "notes",
+            head,
+            patch: null,
+          })),
+        ),
+      );
+
+      await run(queue.advance);
+
+      return refused;
+    },
     ownChecks: (next: After) => (own = next),
     press: (id: string, force = false) => run(queue.press(ThreadId.make(id), null, force)),
     checks: (next: After) => (after = next),
@@ -800,4 +817,50 @@ it("says that a merge is on its way, and keeps what allowed it", async () => {
   // So its revert starts by itself.
   await run(flow.queue.mainEnded("notes", "c1", false, "test failed", flow.now()));
   expect(flow.started).toHaveLength(1);
+});
+
+it("merges the changes of one yes in their order, and holds the rest when one goes out", async () => {
+  const flow = project();
+
+  for (const id of ["a", "b", "c"]) await flow.finish(id, `${id}1`);
+
+  // A new commit in one of them stops the whole yes.
+  expect(await flow.approveAll(["a", "a1"], ["b", "b0"])).toContain("new commit");
+  expect(flow.tickets).toEqual([]);
+
+  expect(await flow.approveAll(["a", "a1"], ["b", "b1"], ["c", "c1"])).toBeNull();
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a"]);
+
+  await flow.end(merged);
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a", "b"]);
+
+  await flow.leave("b");
+  await run(flow.queue.advance);
+
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["a", "b"]);
+  expect((await flow.state()).held.find((item) => item.threadId === "c")?.reason).toContain(
+    "did not merge",
+  );
+});
+
+it("keeps the yes of a change when only the one before it left its lines", async () => {
+  const flow = project();
+
+  flow.write("one", null);
+  flow.files.set("a", ["src/first.ts"]);
+  // The second change was built on the first, so it shows the lines of both.
+  flow.files.set("b", ["src/first.ts", "src/second.ts"]);
+  await flow.finish("a", "a1");
+  await flow.finish("b", "b1");
+  await flow.approveAll(["a", "a1"], ["b", "b1"]);
+  flow.free(false);
+  await flow.end(merged);
+
+  // With the first one in the base, only its own lines are left.
+  flow.files.set("b", ["src/second.ts"]);
+  flow.write("one", "It removes the first file.");
+  flow.free(true);
+  await flow.finish("b", "b2");
+
+  expect(flow.tickets.at(-1)).toMatchObject({ thread: "b", ticket: { head: "b2" } });
 });
