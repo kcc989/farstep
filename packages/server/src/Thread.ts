@@ -5107,11 +5107,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Close the cards of this chat that ask to merge this change. Gives how many. */
-      const closeMergeCards = (
-        threadId: string,
-        repository: string | null,
-        end: Omit<Settled.Over, "id">,
-      ) =>
+      const closeMergeCards = (threadId: string, repository: string | null, end: Settled.End) =>
         Effect.gen(function* () {
           const about = (yield* openAsks).filter(
             ({ merge }) =>
@@ -7273,12 +7269,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Nobody wants this change merged now: no card asks for it. Gives how many did. */
-        callOffMerge: (threadId: ThreadId) =>
-          closeMergeCards(threadId, null, {
-            done: false,
-            how: "The merge was called off.",
-            tell: null,
-          }),
+        callOffMerge: (threadId: ThreadId, end: Settled.End) =>
+          closeMergeCards(threadId, null, end),
 
         /** The agent takes one of its questions back. */
         withdrawAsk: (id: string) =>

@@ -53,7 +53,7 @@ export interface Now {
   readonly at: number;
 }
 
-type End = Omit<Over, "id">;
+export type End = Omit<Over, "id">;
 
 const MERGE_ENDS: Readonly<Record<"merged" | "closed", End>> = {
   merged: { done: true, how: "The change was merged.", tell: null },
@@ -64,20 +64,31 @@ const MERGE_ENDS: Readonly<Record<"merged" | "closed", End>> = {
 export const ofChange = (state: "open" | "draft" | "merged" | "closed"): End | null =>
   state === "merged" || state === "closed" ? MERGE_ENDS[state] : null;
 
+/**
+ * This end, for a chat that asked to merge the change of this thread. The project chat hears of a
+ * merge as news, and the thread of the change follows it itself. Any other thread must be told.
+ */
+const toldIn = (chat: Now["chat"], threadId: string, end: End): End =>
+  chat.kind === "worker" && chat.id !== threadId
+    ? {
+        ...end,
+        tell: `${end.how} Your question about its merge is closed, so do not call change_merge for it again. Go on with what is left of your task, or end your turn.`,
+      }
+    : end;
+
+/** The owner wrote to the thread of the change, so there is more to do before a merge. */
+export const ofReply = (chat: Now["chat"], threadId: string): End =>
+  toldIn(chat, threadId, {
+    done: false,
+    how: "You replied in the thread of this change.",
+    tell: null,
+  });
+
 const ofMerge = (
   { repository, threadId }: Pick<MergeAsked, "repository"> & { readonly threadId: string },
   { chat, threads }: Now,
 ): End | null => {
-  // The project chat hears of a merge as news, and the thread of the change follows it itself.
-  const waits = chat.kind === "worker" && chat.id !== threadId;
-
-  const told = (end: End): End =>
-    waits
-      ? {
-          ...end,
-          tell: `${end.how} Your question about its merge is closed, so do not call change_merge for it again. Go on with what is left of your task, or end your turn.`,
-        }
-      : end;
+  const told = (end: End) => toldIn(chat, threadId, end);
 
   const thread = threads.find((item) => item.id === threadId);
 

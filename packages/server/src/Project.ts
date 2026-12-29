@@ -86,6 +86,7 @@ import {
   type ReplyTo,
   changesOf,
   sameRepo,
+  shellCommand,
   fromOutside,
   taskFrom,
 } from "@farstep/contract/Thread";
@@ -2213,6 +2214,39 @@ This project is shared, so it has no general memory: use only the project scope,
           );
         });
 
+      /** Close the cards of all chats that ask to merge this thread's changes. Gives how many. */
+      const endMergeCards = (threadId: string, endIn: (chat: ThreadSummary) => Settled.End) =>
+        Effect.gen(function* () {
+          const { orchestratorId } = yield* info;
+
+          const chats = (yield* summaries).filter(
+            ({ id, state }) => state === "WaitingOnYou" || id === orchestratorId || id === threadId,
+          );
+
+          const closed = yield* Effect.forEach(
+            chats,
+            (chat) =>
+              threads
+                .getByName(chat.id)
+                .callOffMerge(ThreadId.make(threadId), endIn(chat))
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("project: a merge card stays open", cause).pipe(Effect.as(0)),
+                  ),
+                ),
+            { concurrency: 4 },
+          );
+
+          return closed.reduce((sum, cards) => sum + cards, 0);
+        });
+
+      /**
+       * The owner's words reached the thread of a change, there or through the project chat: the
+       * question to merge it is answered. If the words ask for the merge, the agent merges by them.
+       */
+      const repliedTo = (threadId: string) =>
+        endMergeCards(threadId, (chat) => Settled.ofReply(chat, threadId));
+
       /** Close the questions of these chats that something else answered (lib/Settled.ts). */
       const settleIn = (chats: ReadonlyArray<ThreadSummary>, told: boolean) =>
         Effect.gen(function* () {
@@ -3190,6 +3224,9 @@ This project is shared, so it has no general memory: use only the project scope,
                 false,
                 replyTo,
               );
+
+            // A question about the work changes nothing in it, and a note alone is not the owner's.
+            if (passesOn && !question) yield* repliedTo(target.id);
           }
 
           const thread =
@@ -4099,24 +4136,14 @@ This project is shared, so it has no general memory: use only the project scope,
         leaveQueue: (threadId: ThreadId, byAgent = false) =>
           Effect.gen(function* () {
             const { count, sent } = yield* merges.leave(threadId, byAgent);
-            const { orchestratorId } = yield* info;
 
-            const chats = (yield* summaries).filter(
-              ({ id, state }) =>
-                state === "WaitingOnYou" || id === orchestratorId || id === threadId,
-            );
+            const closed = yield* endMergeCards(threadId, () => ({
+              done: false,
+              how: "The merge was called off.",
+              tell: null,
+            }));
 
-            const closed = yield* Effect.forEach(
-              chats,
-              ({ id }) =>
-                threads
-                  .getByName(id)
-                  .callOffMerge(threadId)
-                  .pipe(Effect.catchCause(() => Effect.succeed(0))),
-              { concurrency: 4 },
-            );
-
-            return { count: closed.reduce((sum, cards) => sum + cards, count), sent };
+            return { count: count + closed, sent };
           }),
 
         pressMerge: (threadId: ThreadId, by: Author | null) =>
@@ -4288,6 +4315,10 @@ This project is shared, so it has no general memory: use only the project scope,
                 false,
                 replyTo,
               );
+
+            // A command with "!" is no answer.
+            if (kind === "worker" && source === "person" && shellCommand(text) === null)
+              yield* repliedTo(threadId);
           }),
 
         /** The project chat is done with a message, so nothing asks again where it went. */
