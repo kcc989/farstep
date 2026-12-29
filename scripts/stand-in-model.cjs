@@ -171,7 +171,10 @@ const journey = (messages) => {
 
   if (!saidIn(all).includes("JOURNEY")) return null;
 
-  if (saidIn(all).includes("JOURNEY-THREAD")) {
+  const news = all.findLastIndex((block) => block.text?.includes("News of your threads"));
+
+  // The project chat can read its own note again, so the word alone does not tell a thread.
+  if (news === -1 && saidIn(all).includes("<project-chat-note>\nJOURNEY-THREAD")) {
     const asked = all.findIndex((block) => block.name === "mcp__project__ask_owner");
 
     if (asked === -1)
@@ -200,17 +203,13 @@ const journey = (messages) => {
     ];
   }
 
-  const used = usedIn(all);
-
-  if (used.length === 0)
+  if (news === -1 && usedIn(all).length === 0 && !saidIn(all).includes("JOURNEY-THREAD"))
     return [
       tool("mcp__project__start_thread", { title: "Give the app a color", note: "JOURNEY-THREAD" }),
     ];
 
-  // The news of the finished change. The one before it says that the thread waits for an answer.
-  const news = all.findLastIndex((block) => block.text?.includes("Its checks passed."));
-
-  if (news === -1) return [text("NOTED")];
+  // The first news says that the thread waits for an answer, and the next that its change is ready.
+  if (news === -1 || !all[news].text.includes("Its checks passed.")) return [text("NOTED")];
 
   const since = usedIn(all.slice(news));
 
@@ -220,7 +219,9 @@ const journey = (messages) => {
 
   if (!since.includes("mcp__project__change_merge"))
     return [
-      tool("mcp__project__change_merge", { change: /\((thr_\w+)\)/.exec(all[news].text)?.[1] }),
+      tool("mcp__project__change_merge", {
+        change: /Thread "[^"]*" \((thr_\w+)\)/.exec(all[news].text)?.[1],
+      }),
     ];
 
   return [text("NOTED")];
