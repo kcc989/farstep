@@ -1,5 +1,6 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import {
+  allowedLabel,
   DEFAULT_MERGE_RULES,
   forceProblem,
   grantHolds,
@@ -55,6 +56,8 @@ export const MergeAsked = Schema.Struct({
   repository: Schema.String,
   head: Schema.String,
   patch: Schema.NullOr(Schema.String),
+  /** Its title on the card. */
+  title: Schema.optionalKey(Schema.String),
 });
 
 export type MergeAsked = typeof MergeAsked.Type;
@@ -70,6 +73,8 @@ export const Ticket = Schema.Struct({
   asIs: Schema.optionalKey(Schema.Boolean),
   /** A yes or a grant of a person: this commit merges when its checks pass, also behind its base. */
   direct: Schema.optionalKey(Schema.Boolean),
+  /** Who or what allowed it, for the record on the change. */
+  by: Schema.optionalKey(Schema.String),
 });
 
 export type Ticket = typeof Ticket.Type;
@@ -201,6 +206,17 @@ const Yes = Schema.Struct({
   ),
 });
 
+/** The change that has to merge before another one of the same yes. */
+const Before = Schema.Struct({
+  threadId: ThreadId,
+  repository: Schema.String,
+  title: Schema.String,
+  /** When the yes came: a merge from before it was of other work. */
+  at: Schema.Number,
+});
+
+type Before = typeof Before.Type;
+
 const Item = Schema.Struct({
   ...QueuedMerge.fields,
   /** The ticket its thread holds while it merges. */
@@ -211,6 +227,8 @@ const Item = Schema.Struct({
   asIs: Schema.optionalKey(Schema.Boolean),
   /** A person said yes for when its reviews pass, so it waits for them too. */
   afterReviews: Schema.optionalKey(Schema.Boolean),
+  /** It waits until this one merged. */
+  after: Schema.optionalKey(Before),
 });
 
 type Item = typeof Item.Type;
@@ -247,6 +265,11 @@ const yesKey = (id: string) => `merge-yes:${id}`;
 /** What the change was at the yes. It is large, so it is not in the list of the yeses. */
 const seenKey = (id: string) => `merge-seen:${id}`;
 
+/** The lines of the changes that this one waited for and that merged. */
+const baseKey = (id: string) => `merge-base:${id}`;
+
+const SeenFiles = Schema.Array(MergeSeen.SeenFile);
+
 /**
  * The last yes to a ticket (`mayMerge`). Its merge is on its way then, also when the change leaves
  * the queue before the end is told.
@@ -281,6 +304,9 @@ const CALLED_OFF = "Your agent took it out of the merge queue, because you asked
 /** A person wanted it out. Only they put it back, no rule and no grant. */
 const isOut = (reason: string) => reason === TAKEN_OUT || reason === CALLED_OFF;
 
+/** Why a yes ended by itself. The inbox puts these words first. */
+export const CANCELED = "A new commit canceled your yes:";
+
 const AFTER_REVIEWS = "Merges when its review passes";
 
 const LOOK_MS = 60_000;
@@ -310,6 +336,7 @@ const publicOf = ({
   rounds: _rounds,
   asIs: _asIs,
   afterReviews: _afterReviews,
+  after: _after,
   ...item
 }: Item): QueuedMerge => item;
 
@@ -370,7 +397,23 @@ export const make = (deps: Deps) => {
 
   const yesAt = (id: string) => kv.get(Yes, yesKey(id)).pipe(Effect.map(Option.getOrNull));
 
-  const dropYes = (id: string) => Effect.andThen(kv.remove(yesKey(id)), kv.remove(seenKey(id)));
+  const dropYes = (id: string) =>
+    Effect.forEach([yesKey(id), seenKey(id), baseKey(id)], (key) => kv.remove(key), {
+      discard: true,
+    });
+
+  const filesAt = (key: string) =>
+    kv.get(SeenFiles, key).pipe(Effect.map(Option.getOrElse((): typeof SeenFiles.Type => [])));
+
+  /** This change merged: its lines are no new work in the ones that waited for it. */
+  const mergedFirst = (id: string) =>
+    Effect.gen(function* () {
+      const lines = [...(yield* filesAt(baseKey(id))), ...(yield* filesAt(seenKey(id)))];
+
+      for (const item of yield* items)
+        if (item.after !== undefined && idOf(item.after.threadId, item.after.repository) === id)
+          yield* kv.put(SeenFiles, baseKey(item.id), lines);
+    });
 
   const seenNow = (threadId: ThreadId, repository: string, head: string) =>
     Effect.gen(function* () {
@@ -388,6 +431,7 @@ export const make = (deps: Deps) => {
       const at = deps.now();
 
       yield* kv.remove(seenKey(id));
+      yield* kv.remove(baseKey(id));
       yield* kv.put(Yes, yesKey(id), {
         head: change.head,
         patch: change.patch,
@@ -415,7 +459,16 @@ export const make = (deps: Deps) => {
 
       if (before === null || now === null) return "Farstep could not compare the new commits.";
 
-      const differences = MergeSeen.differences(before, now);
+      const base = yield* filesAt(baseKey(id));
+
+      const differences =
+        base.length === 0
+          ? MergeSeen.differences(before, now)
+          : MergeSeen.differences(
+              MergeSeen.leaving(before, base),
+              MergeSeen.leaving(now, base),
+            ).filter((file) => !MergeSeen.isSame(file));
+
       const rule = mergeRuleOf(yield* rules, change.repository);
 
       const [asking] =
@@ -464,7 +517,17 @@ export const make = (deps: Deps) => {
     thread: ThreadSummary,
     change: OpenChange,
     allowed: MergeAllowed,
-    { asIs = false, renews = false, afterReviews = false } = {},
+    {
+      asIs = false,
+      renews = false,
+      afterReviews = false,
+      after,
+    }: {
+      readonly asIs?: boolean;
+      readonly renews?: boolean;
+      readonly afterReviews?: boolean;
+      readonly after?: Before | undefined;
+    } = {},
   ) =>
     Effect.gen(function* () {
       const id = idOf(thread.id, change.repository);
@@ -482,6 +545,9 @@ export const make = (deps: Deps) => {
       // "Merge now" ends the wait for the reviews, so its words go too.
       const note = before?.note === AFTER_REVIEWS ? undefined : before?.note;
 
+      // Who presses Merge on this change alone wants it now, and not after another one.
+      const first = after ?? (MergeAllowed.guards.Person(allowed) ? undefined : before?.after);
+
       const item: Item = {
         id,
         threadId: thread.id,
@@ -496,6 +562,7 @@ export const make = (deps: Deps) => {
         rounds: before?.rounds ?? 0,
         asIs,
         afterReviews,
+        ...(first === undefined ? undefined : { after: first }),
       };
 
       yield* kv.remove(heldKey(id));
@@ -578,6 +645,42 @@ export const make = (deps: Deps) => {
         JSON.stringify(now.allowed) === JSON.stringify(item.allowed),
     );
 
+  /** Whether the change that this one waits for merged. A string is why it never will. */
+  const beforeOf = (before: Before) =>
+    Effect.gen(function* () {
+      const { at, repository, threadId, title } = before;
+      const id = idOf(threadId, repository);
+
+      if ((yield* itemAt(id)) !== null) return false;
+
+      const isIn = (yield* records).some(
+        (record) =>
+          record.threadId === threadId &&
+          sameRepo(record.repository, repository) &&
+          record.at >= at,
+      );
+
+      if (isIn) return true;
+
+      const thread = yield* deps.thread(threadId);
+
+      const state =
+        thread === null
+          ? undefined
+          : changesOf(thread).find((change) => sameRepo(change.repository, repository))?.state;
+
+      if (state === "merged") return true;
+
+      const kept = Option.getOrNull(yield* kv.get(HeldMerge, heldKey(id)));
+
+      // A person decides about it, and this one goes on after that.
+      return state === "open" &&
+        thread?.state !== "Resolved" &&
+        (kept === null || !isOut(kept.reason))
+        ? false
+        : `“${title}” did not merge, and this change comes after it.`;
+    });
+
   /** A review found a problem and its agent gets it now: the yes waits for that repair. */
   const forFinding = (item: Item) =>
     Effect.gen(function* () {
@@ -617,6 +720,21 @@ export const make = (deps: Deps) => {
 
       if (!rests) return yield* note("Waits for its thread");
 
+      if (item.after !== undefined) {
+        const isIn = yield* beforeOf(item.after);
+
+        // The look took a call: a person can have taken it out.
+        if (!(yield* unchanged(item))) return false;
+
+        if (isIn === false) return yield* note(`Merges after “${item.after.title}”`);
+
+        if (isIn !== true) {
+          yield* hold(item, change.head, isIn);
+
+          return false;
+        }
+      }
+
       if (!byItself(item.allowed)) {
         const yes = yield* yesAt(item.id);
 
@@ -647,7 +765,11 @@ export const make = (deps: Deps) => {
             return false;
           }
 
-          yield* hold(item, change.head, `It changed since your yes: ${question.reason}`);
+          yield* hold(item, change.head, `${CANCELED} ${question.reason}`);
+          yield* deps.note(
+            `A new commit canceled your yes to merge “${thread.title}”: ${question.reason} It does not merge until you say yes again.`,
+            `canceled:${item.id}:${change.head}`,
+          );
 
           return false;
         }
@@ -736,6 +858,7 @@ export const make = (deps: Deps) => {
         asIs: item.asIs === true,
         // Also for a grant: its person said yes, and the reviews are about this commit.
         direct: !MergeAllowed.guards.Rule(allowed),
+        by: allowedLabel(allowed),
       };
 
       const started: Item = {
@@ -1036,21 +1159,75 @@ export const make = (deps: Deps) => {
       }),
 
     /**
-     * A person said yes on a card to one commit: put it in the queue. A string is why not, such
-     * as newer work that they did not see.
+     * A person said yes to these commits: put them in the queue, to merge in this order. All or
+     * none go in. A string is why not, such as newer work that they did not see. `by`: who pressed
+     * yes on the card. `ruled`: the rule or a grant allows them, and no person said yes.
      */
-    approve: ({ threadId, repository, head, patch }: MergeAsked) =>
+    approve: (
+      asked: ReadonlyArray<MergeAsked>,
+      {
+        afterReviews = false,
+        by,
+        ruled = false,
+      }: {
+        readonly afterReviews?: boolean;
+        readonly by?: Author | null | undefined;
+        readonly ruled?: boolean;
+      } = {},
+    ) =>
       Effect.gen(function* () {
-        const thread = yield* deps.thread(threadId);
-        const change = changeOf(thread, repository);
+        const at = deps.now();
+        const ready: Array<{ readonly thread: ThreadSummary; readonly change: OpenChange }> = [];
 
-        if (thread === null || change === undefined) return "That thread has nothing to merge.";
+        for (const { head, patch, repository, threadId, title } of asked) {
+          const thread = yield* deps.thread(threadId);
+          const change = changeOf(thread, repository);
+          const name = `“${title ?? thread?.title ?? repository}”`;
 
-        if (!covers({ head, patch }, change)) return "It changed after the card.";
+          if (thread === null || change === undefined) {
+            const isIn =
+              thread !== null &&
+              changesOf(thread).some(
+                (one) => sameRepo(one.repository, repository) && one.state === "merged",
+              );
 
-        yield* add(thread, change, MergeAllowed.cases.Approval.make({ head, patch }), {
-          renews: true,
-        });
+            // One of the group is in already, so the others can go on.
+            if (isIn && asked.length > 1) continue;
+
+            return `${name} has nothing to merge.`;
+          }
+
+          if (!covers({ head, patch }, change)) return `${name} has a new commit since the card.`;
+
+          ready.push({ thread, change });
+        }
+
+        for (const [index, { thread, change }] of ready.entries()) {
+          const before = ready[index - 1];
+
+          const allowed = ruled
+            ? MergeAllowed.cases.Rule.make({})
+            : MergeAllowed.cases.Approval.make({
+                head: change.head,
+                patch: change.patch,
+                ...(by === undefined ? undefined : { by }),
+              });
+
+          yield* add(thread, change, allowed, {
+            renews: !ruled,
+            afterReviews,
+            after:
+              before === undefined
+                ? undefined
+                : {
+                    threadId: before.thread.id,
+                    repository: before.change.repository,
+                    title: before.thread.title,
+                    at,
+                  },
+          });
+        }
+
         yield* deps.later(0);
 
         return null;
@@ -1300,6 +1477,7 @@ export const make = (deps: Deps) => {
               yield* Effect.andThen(kv.remove(recordKey(old.id)), kv.remove(failedKey(old.id)));
           }
 
+          yield* mergedFirst(id);
           yield* kv.remove(itemKey(id));
           yield* kv.remove(heldKey(id));
           yield* dropYes(id);

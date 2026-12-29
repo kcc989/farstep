@@ -533,10 +533,10 @@ it("puts a yes on a card in the queue at once, for the commit on the card", asyn
   const allowed = () => run(flow.queue.allowed(threadId, "notes"));
 
   await flow.finish("a", "h1");
-  expect(await run(flow.queue.approve({ ...card, head: "h0" }))).toContain("changed");
+  expect(await run(flow.queue.approve([{ ...card, head: "h0" }]))).toContain("new commit");
   expect([(await flow.state()).queue.length, await allowed()]).toEqual([0, false]);
 
-  expect(await run(flow.queue.approve(card))).toBeNull();
+  expect(await run(flow.queue.approve([card]))).toBeNull();
   expect([(await flow.state()).queue[0]?.threadId, await allowed()]).toEqual(["a", true]);
 });
 

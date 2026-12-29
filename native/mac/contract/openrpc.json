@@ -5568,6 +5568,9 @@
                     "closed": {
                       "type": "boolean"
                     },
+                    "mergedBy": {
+                      "type": "string"
+                    },
                     "checks": {
                       "type": "object",
                       "properties": {
@@ -5746,6 +5749,9 @@
                     },
                     "closed": {
                       "type": "boolean"
+                    },
+                    "mergedBy": {
+                      "type": "string"
                     },
                     "checks": {
                       "type": "object",
@@ -6432,6 +6438,25 @@
                         ],
                         "additionalProperties": false
                       },
+                      "threads": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "project": {
                         "type": "object",
                         "properties": {
@@ -6542,6 +6567,9 @@
                           },
                           "recommended": {
                             "type": "boolean"
+                          },
+                          "said": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -6563,6 +6591,9 @@
                               },
                               "recommended": {
                                 "type": "boolean"
+                              },
+                              "said": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -6587,6 +6618,9 @@
                           },
                           "recommended": {
                             "type": "boolean"
+                          },
+                          "said": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -6621,6 +6655,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -7077,6 +7114,9 @@
                     "closed": {
                       "type": "boolean"
                     },
+                    "mergedBy": {
+                      "type": "string"
+                    },
                     "checks": {
                       "type": "object",
                       "properties": {
@@ -7255,6 +7295,9 @@
                     },
                     "closed": {
                       "type": "boolean"
+                    },
+                    "mergedBy": {
+                      "type": "string"
                     },
                     "checks": {
                       "type": "object",
@@ -7941,6 +7984,25 @@
                         ],
                         "additionalProperties": false
                       },
+                      "threads": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "project": {
                         "type": "object",
                         "properties": {
@@ -8051,6 +8113,9 @@
                           },
                           "recommended": {
                             "type": "boolean"
+                          },
+                          "said": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -8072,6 +8137,9 @@
                               },
                               "recommended": {
                                 "type": "boolean"
+                              },
+                              "said": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -8096,6 +8164,9 @@
                           },
                           "recommended": {
                             "type": "boolean"
+                          },
+                          "said": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -8130,6 +8201,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -8432,6 +8506,25 @@
                                 ],
                                 "additionalProperties": false
                               },
+                              "threads": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
                               "project": {
                                 "type": "object",
                                 "properties": {
@@ -8542,6 +8635,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -8563,6 +8659,9 @@
                                       },
                                       "recommended": {
                                         "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -8587,6 +8686,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -8621,6 +8723,9 @@
                                 },
                                 "recommended": {
                                   "type": "boolean"
+                                },
+                                "said": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -9234,6 +9339,25 @@
                                     ],
                                     "additionalProperties": false
                                   },
+                                  "threads": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "title"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
                                   "project": {
                                     "type": "object",
                                     "properties": {
@@ -9344,6 +9468,9 @@
                                       },
                                       "recommended": {
                                         "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -9365,6 +9492,9 @@
                                           },
                                           "recommended": {
                                             "type": "boolean"
+                                          },
+                                          "said": {
+                                            "type": "string"
                                           }
                                         },
                                         "required": [
@@ -9389,6 +9519,9 @@
                                       },
                                       "recommended": {
                                         "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -9423,6 +9556,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -11082,6 +11218,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -11249,6 +11388,25 @@
                               ],
                               "additionalProperties": false
                             },
+                            "threads": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "title"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "project": {
                               "type": "object",
                               "properties": {
@@ -11359,6 +11517,9 @@
                                 },
                                 "recommended": {
                                   "type": "boolean"
+                                },
+                                "said": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -11380,6 +11541,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -11404,6 +11568,9 @@
                                 },
                                 "recommended": {
                                   "type": "boolean"
+                                },
+                                "said": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -11918,6 +12085,9 @@
                           "closed": {
                             "type": "boolean"
                           },
+                          "mergedBy": {
+                            "type": "string"
+                          },
                           "checks": {
                             "type": "object",
                             "properties": {
@@ -12096,6 +12266,9 @@
                           },
                           "closed": {
                             "type": "boolean"
+                          },
+                          "mergedBy": {
+                            "type": "string"
                           },
                           "checks": {
                             "type": "object",
@@ -12782,6 +12955,25 @@
                               ],
                               "additionalProperties": false
                             },
+                            "threads": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "title"
+                                ],
+                                "additionalProperties": false
+                              }
+                            },
                             "project": {
                               "type": "object",
                               "properties": {
@@ -12892,6 +13084,9 @@
                                 },
                                 "recommended": {
                                   "type": "boolean"
+                                },
+                                "said": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -12913,6 +13108,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -12937,6 +13135,9 @@
                                 },
                                 "recommended": {
                                   "type": "boolean"
+                                },
+                                "said": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -12971,6 +13172,9 @@
                               },
                               "recommended": {
                                 "type": "boolean"
+                              },
+                              "said": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -14463,6 +14667,9 @@
                                         },
                                         "recommended": {
                                           "type": "boolean"
+                                        },
+                                        "said": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -14630,6 +14837,25 @@
                                   ],
                                   "additionalProperties": false
                                 },
+                                "threads": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "title"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
                                 "project": {
                                   "type": "object",
                                   "properties": {
@@ -14740,6 +14966,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -14761,6 +14990,9 @@
                                         },
                                         "recommended": {
                                           "type": "boolean"
+                                        },
+                                        "said": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -14785,6 +15017,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -15299,6 +15534,9 @@
                               "closed": {
                                 "type": "boolean"
                               },
+                              "mergedBy": {
+                                "type": "string"
+                              },
                               "checks": {
                                 "type": "object",
                                 "properties": {
@@ -15477,6 +15715,9 @@
                               },
                               "closed": {
                                 "type": "boolean"
+                              },
+                              "mergedBy": {
+                                "type": "string"
                               },
                               "checks": {
                                 "type": "object",
@@ -16163,6 +16404,25 @@
                                   ],
                                   "additionalProperties": false
                                 },
+                                "threads": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "title"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
                                 "project": {
                                   "type": "object",
                                   "properties": {
@@ -16273,6 +16533,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -16294,6 +16557,9 @@
                                         },
                                         "recommended": {
                                           "type": "boolean"
+                                        },
+                                        "said": {
+                                          "type": "string"
                                         }
                                       },
                                       "required": [
@@ -16318,6 +16584,9 @@
                                     },
                                     "recommended": {
                                       "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
                                     }
                                   },
                                   "required": [
@@ -16352,6 +16621,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -17841,6 +18113,9 @@
                                       },
                                       "recommended": {
                                         "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -18008,6 +18283,25 @@
                                 ],
                                 "additionalProperties": false
                               },
+                              "threads": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
                               "project": {
                                 "type": "object",
                                 "properties": {
@@ -18118,6 +18412,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -18139,6 +18436,9 @@
                                       },
                                       "recommended": {
                                         "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -18163,6 +18463,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -18677,6 +18980,9 @@
                             "closed": {
                               "type": "boolean"
                             },
+                            "mergedBy": {
+                              "type": "string"
+                            },
                             "checks": {
                               "type": "object",
                               "properties": {
@@ -18855,6 +19161,9 @@
                             },
                             "closed": {
                               "type": "boolean"
+                            },
+                            "mergedBy": {
+                              "type": "string"
                             },
                             "checks": {
                               "type": "object",
@@ -19541,6 +19850,25 @@
                                 ],
                                 "additionalProperties": false
                               },
+                              "threads": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
                               "project": {
                                 "type": "object",
                                 "properties": {
@@ -19651,6 +19979,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -19672,6 +20003,9 @@
                                       },
                                       "recommended": {
                                         "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
                                       }
                                     },
                                     "required": [
@@ -19696,6 +20030,9 @@
                                   },
                                   "recommended": {
                                     "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
                                   }
                                 },
                                 "required": [
@@ -19730,6 +20067,9 @@
                                 },
                                 "recommended": {
                                   "type": "boolean"
+                                },
+                                "said": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -21122,6 +21462,29 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -21350,6 +21713,29 @@
                             "anyOf": [
                               {
                                 "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"
@@ -21903,6 +22289,29 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -22131,6 +22540,29 @@
                             "anyOf": [
                               {
                                 "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"
@@ -22707,6 +23139,29 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -22935,6 +23390,29 @@
                             "anyOf": [
                               {
                                 "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"
@@ -23457,6 +23935,29 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -23685,6 +24186,29 @@
                             "anyOf": [
                               {
                                 "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"
@@ -24195,6 +24719,29 @@
                                 "type": "null"
                               }
                             ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           }
                         },
                         "required": [
@@ -24423,6 +24970,29 @@
                             "anyOf": [
                               {
                                 "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "by": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "userId": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "userId",
+                                  "name"
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "null"
@@ -33517,6 +34087,9 @@
                   "closed": {
                     "type": "boolean"
                   },
+                  "mergedBy": {
+                    "type": "string"
+                  },
                   "checks": {
                     "type": "object",
                     "properties": {
@@ -33695,6 +34268,9 @@
                   },
                   "closed": {
                     "type": "boolean"
+                  },
+                  "mergedBy": {
+                    "type": "string"
                   },
                   "checks": {
                     "type": "object",
@@ -34381,6 +34957,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "threads": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "project": {
                       "type": "object",
                       "properties": {
@@ -34491,6 +35086,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -34512,6 +35110,9 @@
                             },
                             "recommended": {
                               "type": "boolean"
+                            },
+                            "said": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -34536,6 +35137,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -34570,6 +35174,9 @@
                       },
                       "recommended": {
                         "type": "boolean"
+                      },
+                      "said": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -38613,6 +39220,9 @@
                     "closed": {
                       "type": "boolean"
                     },
+                    "mergedBy": {
+                      "type": "string"
+                    },
                     "checks": {
                       "type": "object",
                       "properties": {
@@ -38791,6 +39401,9 @@
                     },
                     "closed": {
                       "type": "boolean"
+                    },
+                    "mergedBy": {
+                      "type": "string"
                     },
                     "checks": {
                       "type": "object",
@@ -39477,6 +40090,25 @@
                         ],
                         "additionalProperties": false
                       },
+                      "threads": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "title": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "title"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
                       "project": {
                         "type": "object",
                         "properties": {
@@ -39587,6 +40219,9 @@
                           },
                           "recommended": {
                             "type": "boolean"
+                          },
+                          "said": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -39608,6 +40243,9 @@
                               },
                               "recommended": {
                                 "type": "boolean"
+                              },
+                              "said": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -39632,6 +40270,9 @@
                           },
                           "recommended": {
                             "type": "boolean"
+                          },
+                          "said": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -39666,6 +40307,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -58373,6 +59017,9 @@
                   "closed": {
                     "type": "boolean"
                   },
+                  "mergedBy": {
+                    "type": "string"
+                  },
                   "checks": {
                     "type": "object",
                     "properties": {
@@ -58551,6 +59198,9 @@
                   },
                   "closed": {
                     "type": "boolean"
+                  },
+                  "mergedBy": {
+                    "type": "string"
                   },
                   "checks": {
                     "type": "object",
@@ -59237,6 +59887,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "threads": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "project": {
                       "type": "object",
                       "properties": {
@@ -59347,6 +60016,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -59368,6 +60040,9 @@
                             },
                             "recommended": {
                               "type": "boolean"
+                            },
+                            "said": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -59392,6 +60067,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -59426,6 +60104,9 @@
                       },
                       "recommended": {
                         "type": "boolean"
+                      },
+                      "said": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -60008,6 +60689,9 @@
                   "closed": {
                     "type": "boolean"
                   },
+                  "mergedBy": {
+                    "type": "string"
+                  },
                   "checks": {
                     "type": "object",
                     "properties": {
@@ -60186,6 +60870,9 @@
                   },
                   "closed": {
                     "type": "boolean"
+                  },
+                  "mergedBy": {
+                    "type": "string"
                   },
                   "checks": {
                     "type": "object",
@@ -60872,6 +61559,25 @@
                       ],
                       "additionalProperties": false
                     },
+                    "threads": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
                     "project": {
                       "type": "object",
                       "properties": {
@@ -60982,6 +61688,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -61003,6 +61712,9 @@
                             },
                             "recommended": {
                               "type": "boolean"
+                            },
+                            "said": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -61027,6 +61739,9 @@
                         },
                         "recommended": {
                           "type": "boolean"
+                        },
+                        "said": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -61061,6 +61776,9 @@
                       },
                       "recommended": {
                         "type": "boolean"
+                      },
+                      "said": {
+                        "type": "string"
                       }
                     },
                     "required": [

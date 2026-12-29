@@ -237,6 +237,18 @@ const setup = (
 
         return null;
       }),
+    queueMerges: (merges) =>
+      Effect.sync(() => {
+        landed.push(merges.map(({ threadId }) => threadId).join(" then "));
+
+        return null;
+      }),
+    askLater: () =>
+      Effect.sync(() => {
+        acts.push("later");
+
+        return acts.filter((act) => act === "later").length > 1 ? "waited" : null;
+      }),
     stopMerge: (id) =>
       Effect.sync(() =>
         landed.includes(`${id} acme/app ${SHA}`)

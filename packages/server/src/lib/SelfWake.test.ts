@@ -56,6 +56,7 @@ const setup = () => {
     stopCi: Effect.void,
     autoFixes: () => Effect.succeed(false),
     ciNow: () => Effect.sync(() => ci),
+    mergeNow: () => Effect.sync(() => ci),
   });
 
   const at = (minutes: number, state: SelfWake.CiNow["state"]) => {

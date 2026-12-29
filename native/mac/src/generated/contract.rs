@@ -526,6 +526,8 @@ pub struct ThreadChange {
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub closed: Option<bool>,
+    #[serde(rename = "mergedBy", default, skip_serializing_if = "Option::is_none")]
+    pub merged_by: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checks: Option<ThreadChangeChecks>,
 }
@@ -733,6 +735,8 @@ pub struct AskChoice {
     pub says: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recommended: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub said: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -742,6 +746,8 @@ pub struct AskCard {
     pub link: Option<AskCardLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<AskCardThread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Vec<AskCardThread>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<ProjectRef>,
     pub facts: Vec<AskFact>,
@@ -1519,6 +1525,8 @@ pub enum MergeAllowed {
         head: String,
         #[serde(default)]
         patch: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+        by: Option<Option<Author>>,
     },
     #[serde(rename = "Rule")]
     Rule,

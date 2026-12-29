@@ -2467,8 +2467,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const stub = threads.getByName(threadId);
 
-        const approve = (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
-          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merge);
+        const approve = (
+          tool: string,
+          input: string,
+          about?: AskCard,
+          merges?: ReadonlyArray<MergeAsked>,
+        ) => stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merges);
 
         /** The repositories whose issues are on GitHub. */
         const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
@@ -2571,6 +2575,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             project.mergeAfterReviews(ThreadId.make(id), repository),
           queueMerge: (id, repository, allowed, afterReviews) =>
             project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
+          queueMerges: (merges, options) =>
+            project.approveMerge(merges, ThreadId.make(threadId), options),
+          askLater: (changes) => stub.askLater(changes),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
@@ -6828,11 +6835,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
-              const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+              const asked = decision === "deny" ? [] : yield* stub.mergeAsked(approvalId);
 
-              // The queue takes the change now, so every list shows it. That answers the card too.
-              if (asked !== null)
-                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+              // The queue takes the changes now, so every list shows them. That can answer the
+              // card too. Else a string says why the yes does not count.
+              const lost =
+                asked.length === 0
+                  ? null
+                  : yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
+                      by: (yield* teamAuthor) ?? null,
+                    });
 
               const peer = decision === "always" ? yield* stub.messageAsked(approvalId) : null;
 
@@ -6859,8 +6871,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.
-              yield* stub.answerApproval(approvalId, decision, reason);
-              yield* acted(Inbox.approvalAct(threadId, approvalId, decision));
+              yield* stub.answerApproval(approvalId, decision, reason, lost);
+              yield* acted(Inbox.approvalAct(threadId, approvalId, decision, lost));
             }),
 
           ListMemory: (payload) =>

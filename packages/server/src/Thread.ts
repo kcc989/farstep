@@ -565,6 +565,10 @@ interface Writing {
 /** Why `change_open` did nothing, as its result. */
 const notOpened = (text: string) => ({ text, isError: true });
 
+/** Who merged a pull request on its Git host, for the record on the change. */
+const mergedOn = ({ mergedBy = null, url }: Pick<Pull, "mergedBy" | "url">) =>
+  mergedBy === null ? undefined : `Merged on ${new URL(url).host} by ${mergedBy}`;
+
 /** The commit that a merge left on the base, when the host says. */
 const mergeCommitOf = ({ host, slug, number }: PullAt) =>
   host.pull(slug, number).pipe(
@@ -578,6 +582,8 @@ const CiAnswer = Schema.Struct({
     content: Schema.Array(Schema.Struct({ text: Schema.String })),
     structuredContent: Schema.Struct({
       state: Schema.Literals(["none", "pending", "success", "failure"]),
+      running: Schema.optional(Schema.Boolean),
+      over: Schema.optional(Schema.Boolean),
     }),
   }),
 });
@@ -5227,6 +5233,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           input: item.input,
           question: item.card?.question ?? `Allow ${item.tool}?`,
           merge: item.merge ?? null,
+          ...(item.rest === undefined ? undefined : { rest: item.rest }),
           secret: null,
         }));
 
@@ -5253,9 +5260,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const closeMergeCards = (threadId: string, repository: string | null, end: Settled.End) =>
         Effect.gen(function* () {
           const about = (yield* openAsks).filter(
-            ({ merge }) =>
-              merge?.threadId === threadId &&
-              (repository === null || sameRepo(merge.repository, repository)),
+            ({ merge, rest = [] }) =>
+              // One that merged leaves the others of its card to ask about.
+              !(end.done && rest.length > 0) &&
+              [...(merge === null ? [] : [merge]), ...rest].some(
+                (one) =>
+                  one.threadId === threadId &&
+                  (repository === null || sameRepo(one.repository, repository)),
+              ),
           );
 
           if (about.length > 0) yield* closeAsks(about.map(({ id }) => ({ id, ...end })));
@@ -5739,25 +5751,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         }),
       );
 
-      /**
-       * The checks of a change that the agent waits for. The thread reads its own pull requests;
-       * the project tool server knows the changes of other threads and those stored in Farstep.
-       */
-      const ciNow = (change: string) =>
+      /** What `ci_status` says about a change of the project, whoever made it. */
+      const askCi = (change: string) =>
         Effect.gen(function* () {
           const current = yield* meta;
-          const { summary: thread } = current;
-
-          for (const { url } of changesOf(thread)) {
-            const found = pullAt(hostsFor("agent", current), url);
-
-            if (found === null || `${found.slug}#${found.number}` !== change) continue;
-
-            const { head: sha } = yield* found.host.pull(found.slug, found.number);
-            const ci = { ...(yield* readChecks(found, url, sha)), sha, pipelineId: null };
-
-            return { state: ci.state, text: ChangeTools.describeCi({ ...found, thread }, ci) };
-          }
 
           const gateway = yield* loopback(
             InterceptProps.cases.Mcp.make({
@@ -5784,7 +5781,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* response.text,
           );
 
-          return { state: result.structuredContent.state, text: result.content[0]?.text ?? "" };
+          return { ...result.structuredContent, text: result.content[0]?.text ?? "" };
+        });
+
+      /**
+       * The checks of a change that the agent waits for. The thread reads its own pull requests;
+       * the project tool server knows the changes of other threads and those stored in Farstep.
+       */
+      const ciNow = (change: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const { summary: thread } = current;
+
+          for (const { url } of changesOf(thread)) {
+            const found = pullAt(hostsFor("agent", current), url);
+
+            if (found === null || `${found.slug}#${found.number}` !== change) continue;
+
+            const { head: sha } = yield* found.host.pull(found.slug, found.number);
+            const ci = { ...(yield* readChecks(found, url, sha)), sha, pipelineId: null };
+
+            return { state: ci.state, text: ChangeTools.describeCi({ ...found, thread }, ci) };
+          }
+
+          return yield* askCi(change);
         }).pipe(Effect.catch(() => Effect.succeed(null)));
 
       const selfWake = SelfWake.make({
@@ -5797,6 +5817,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         startCi: ciJob.schedule("ci", { every: "1 minute", payload: null }).pipe(Effect.orDie),
         stopCi: ciJob.cancel("ci").pipe(Effect.ignore),
         ciNow,
+        mergeNow: (change) => askCi(change).pipe(Effect.catch(() => Effect.succeed(null))),
         autoFixes: (change) =>
           meta.pipe(
             Effect.map(({ summary }) => autoFixes(summary) && refsOf(summary).includes(change)),
@@ -6114,9 +6135,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** One change is in, with the commit that its host names. The others may still wait. */
-      const markMerged = (change: ThreadChange, head = change.head) =>
+      const markMerged = (change: ThreadChange, by: string | undefined, head = change.head) =>
         Effect.gen(function* () {
-          const merged = { state: "merged" as const };
+          const merged = {
+            state: "merged" as const,
+            ...(by === undefined ? undefined : { mergedBy: by }),
+          };
 
           const summary = yield* editChange(
             change.repository,
@@ -6143,7 +6167,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // A merge that Farstep does itself says how it ends.
           if (change === undefined || news === null || summary.state === "Landing") return;
 
-          if (news.state === "merged") yield* markMerged(change, pull.head);
+          if (news.state === "merged") yield* markMerged(change, mergedOn(pull), pull.head);
           else {
             yield* editChange(change.repository, { state: news.state, head: pull.head });
             yield* noted(news.text);
@@ -6540,7 +6564,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }),
         showLanding: (on) => Effect.asVoid(setState(on ? "Landing" : "ReadyForReview")),
-        finish: (change) => Effect.andThen(markMerged(change), closeLanded),
+        finish: (change, { by }) => Effect.andThen(markMerged(change, by), closeLanded),
         refused: showRefused,
         later: (after) => landArm.look(after),
       });
@@ -7443,8 +7467,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** The owner answered a tool approval. */
-        answerApproval: (approvalId: string, decision: Approvals.Decision, reason?: string) =>
-          approvals.answer(approvalId, decision, reason).pipe(
+        answerApproval: (
+          approvalId: string,
+          decision: Approvals.Decision,
+          reason?: string,
+          /** Why a yes to a merge does not count. */
+          lost: string | null = null,
+        ) =>
+          approvals.answer(approvalId, decision, reason, lost).pipe(
             // "Allow in this chat" answers the other cards about the same tool.
             Effect.andThen(approvals.closeRuled),
             Effect.andThen(settleAsk),
@@ -8745,10 +8775,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
-        approveCall: (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
-          approvals.approve(tool, input, true, about, merge),
+        approveCall: (
+          tool: string,
+          input: string,
+          about?: AskCard,
+          wanted?: ReadonlyArray<MergeAsked>,
+        ) => approvals.approve(tool, input, true, about, wanted),
 
-        /** The change that a card asks to merge, or null. */
+        /** The changes that a card asks to merge, in order. */
         mergeAsked: (approvalId: string) => approvals.mergeAsked(approvalId),
 
         /** The project that a card asks to message, or null. */
@@ -8889,6 +8923,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         remind: (minutes: number, note: string) => selfWake.remind(minutes, note),
 
         watchCi: (change: string) => selfWake.watch(change),
+
+        /** Wake this thread when the owner can be asked to merge these. A string: ask them now. */
+        askLater: (changes: ReadonlyArray<SelfWake.Asking>) => selfWake.askLater(changes),
 
         askOwner: (question: string, options: ReadonlyArray<AskChoice>, secret?: SecretAsked) =>
           selfWake.ask(question, options, secret),

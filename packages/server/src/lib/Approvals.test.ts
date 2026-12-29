@@ -233,7 +233,7 @@ describe("a merge that the person allowed", () => {
   const ask = async (chat: ReturnType<typeof setup>, repository: string, threadId = change) => {
     const merge = { threadId, repository, head: "abc", patch: null };
 
-    await run(chat.approvals.approve(MERGE, repository, true, undefined, merge));
+    await run(chat.approvals.approve(MERGE, repository, true, undefined, [merge]));
 
     return chat.asked.at(-1)?.approvalId ?? "";
   };
@@ -245,7 +245,7 @@ describe("a merge that the person allowed", () => {
     await ask(chat, "acme/docs");
     await ask(chat, "acme/other", ThreadId.make("thr_b"));
 
-    expect(await run(chat.approvals.mergeAsked(card))).toMatchObject({ head: "abc" });
+    expect(await run(chat.approvals.mergeAsked(card))).toMatchObject([{ head: "abc" }]);
 
     await run(chat.approvals.merging(change, "acme/app", true));
 

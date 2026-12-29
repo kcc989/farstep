@@ -154,6 +154,8 @@ export const ThreadChange = Schema.Struct({
    * apps refuse a state that they do not know: read a change with `changesOf`.
    */
   closed: Schema.optionalKey(Schema.Boolean),
+  /** Who or what merged it, in the words that the apps show. Missing: not merged, or not known. */
+  mergedBy: Schema.optionalKey(Schema.String),
   /**
    * What the checks of the commit `sha` said when Farstep last read them from the Git host.
    * Missing for a repository stored in Farstep: read those with ListChecks.

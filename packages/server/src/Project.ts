@@ -4153,14 +4153,24 @@ This project is shared, so it has no general memory: use only the project scope,
             return problem;
           }),
 
-        /** A yes on the card of the chat `asker`. A string is why the queue does not take it. */
-        approveMerge: (asked: MergeQueue.MergeAsked, asker: ThreadId) =>
+        /**
+         * A yes to these changes, to merge in this order: on the card of the chat `asker`, or in
+         * words. A string is why the queue does not take them.
+         */
+        approveMerge: (
+          asked: ReadonlyArray<MergeQueue.MergeAsked>,
+          asker: ThreadId,
+          options: Parameters<typeof merges.approve>[1] = {},
+        ) =>
           Effect.gen(function* () {
-            yield* reopenForMerge(asked.threadId);
+            for (const { threadId } of asked) yield* reopenForMerge(threadId);
 
-            const problem = yield* merges.approve(asked);
+            const problem = yield* merges.approve(asked, options);
 
-            if (problem === null) yield* answerCards(asked.threadId, asked.repository, { asker });
+            // A rule can still leave the changes to the person.
+            if (problem === null && options.ruled !== true)
+              for (const { repository, threadId } of asked)
+                yield* answerCards(threadId, repository, { asker });
 
             return problem;
           }),

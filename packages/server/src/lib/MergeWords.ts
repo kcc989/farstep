@@ -62,11 +62,17 @@ const subjectIn = (input: string) =>
 /** Whether two cards are about the same change, or the same setting. */
 export const sameSubject = (a: string, b: string) => subjectIn(a) === subjectIn(b);
 
+/** Whether a card for several changes is also about this one. */
+const isAmong = (card: string, input: string) =>
+  /"changes":(\[[^\]]*\])/.exec(card)?.[1]?.includes(JSON.stringify(subjectIn(input))) === true;
+
 /** What people and the agent said in one chat, oldest first. */
 export const heardIn = (entries: ReadonlyArray<Entry>, tool: string, input: string): Heard => {
   const cards = new Set(
     entries.flatMap((entry) =>
-      Entry.guards.Approval(entry) && entry.tool === tool && sameSubject(entry.input, input)
+      Entry.guards.Approval(entry) &&
+      entry.tool === tool &&
+      (sameSubject(entry.input, input) || isAmong(entry.input, input))
         ? [entry.approvalId]
         : [],
     ),

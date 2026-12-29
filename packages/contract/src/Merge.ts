@@ -148,7 +148,12 @@ export const MergeAllowed = Schema.TaggedUnion({
   /** A person pressed Merge. */
   Person: { by: Schema.NullOr(Author) },
   /** An agent asked, and a person said yes to exactly this content. */
-  Approval: { head: Schema.String, patch: Schema.NullOr(Schema.String) },
+  Approval: {
+    head: Schema.String,
+    patch: Schema.NullOr(Schema.String),
+    /** Who pressed yes on the card; null outside shared projects. Missing: they said it in words. */
+    by: Schema.optionalKey(Schema.NullOr(Author)),
+  },
   Rule: {},
   Grant: { by: Schema.NullOr(Author), until: Schema.Number },
 });
@@ -158,8 +163,13 @@ export type MergeAllowed = typeof MergeAllowed.Type;
 /** What allowed it, in the words that the app shows. */
 export const allowedLabel = (allowed: MergeAllowed) =>
   MergeAllowed.match(allowed, {
-    Person: ({ by }) => (by === null ? "Merged by hand" : `Merged by ${by.name}`),
-    Approval: () => "Approved in the chat",
+    Person: ({ by }) => (by === null ? "Merged by the owner" : `Merged by ${by.name}`),
+    Approval: ({ by }) =>
+      by === undefined
+        ? "Approved in the chat"
+        : by === null
+          ? "Approved by the owner"
+          : `Approved by ${by.name}`,
     Rule: () => "Allowed by the merge rule",
     Grant: ({ by }) =>
       by === null ? "Allowed by a time grant" : `Allowed by the time grant of ${by.name}`,
