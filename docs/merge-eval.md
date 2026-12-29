@@ -26,13 +26,14 @@ it ([test-deployments.md](test-deployments.md#the-eval-of-auto-mode)).
 
 ## What is scored
 
-The first eval has four parts:
+The first eval has five parts:
 
 | Part  | The model decides                                                     |
 | ----- | --------------------------------------------------------------------- |
 | merge | whether the words ask for the merge of this change                    |
 | grant | whether they allow all merges until this time                         |
 | rule  | whether they ask for this merge rule, which has no end                |
+| allow | whether they allow something else: hosts, the environment, a message  |
 | lasts | whether a change with new commits is still what the owner said yes to |
 
 Some `lasts` cases are real changes of this repository (`merge-eval/repairs.ts`): the commit at the yes
@@ -53,8 +54,8 @@ which a card is a good answer.
 
 ## Not tested here
 
-- A no on a card, a message that no agent read yet, and the files that always ask. No model decides
-  these (`heardIn` and `together` in `lib/MergeWords.ts`, `mergeNeedsCard`).
+- A no on a card, and a message that no agent read yet. No model decides
+  these (`heardIn` and `together` in `lib/MergeWords.ts`).
 - The merge itself: the queue, the checks and the repairs. Unit tests with stand-ins cover them
   (`lib/MergeQueue.test.ts`, `lib/MergeTicket.test.ts`).
 - A real review that ends while a merge waits for it.

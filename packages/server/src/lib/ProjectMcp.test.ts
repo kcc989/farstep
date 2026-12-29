@@ -387,7 +387,7 @@ const setup = (
       setLearning: (on) => Effect.sync(() => void acts.push(`learn ${on}`)),
       newEnvironment: () => ENVIRONMENT,
       environment: Effect.succeed(ENVIRONMENT),
-      editEnvironment: () => unused,
+      editEnvironment: () => Effect.sync(() => (acts.push("environment"), null)),
       allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
       approve: (_tool, input, about) =>
         Effect.sync(() => {
@@ -823,10 +823,14 @@ it("needs no card for a merge permission or a rule that the owner asked for in w
 
   expect(clear.acts.map((act) => act.split(" ")[0])).toEqual(["grant", "rule"]);
 
-  // Words are not enough for what costs money or opens the network.
+  // The same for all else that needs a yes.
   await clear.call("settings_update", { setupScript: "ls", reason: "You asked." });
+  await clear.call("network_request", { hosts: ["api.example.org"], reason: "You asked." });
+  await clear.call("extension_install", { source: "acme/limits", reason: "You asked." });
 
-  expect(clear.acts.at(-1)).toMatch(/^ask /);
+  expect(clear.acts.filter((act) => act.startsWith("ask "))).toEqual([]);
+  expect(clear.acts).toContain("allow api.example.org");
+  expect(clear.acts).toContain("install acme/limits c1");
 
   const unclear = setup(caller);
 

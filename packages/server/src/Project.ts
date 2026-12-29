@@ -133,7 +133,8 @@ import {
   defaultsOf,
   MERGES_SECTION,
   mergesPrompt,
-  subjectOf,
+  topicOf,
+  topics,
   SUBJECTS,
 } from "./lib/ProjectRules.ts";
 import { LINEAR_SERVER } from "@farstep/contract/Linear";
@@ -3705,6 +3706,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
+            if (patch.deploys !== undefined) yield* steered(topics.deploys);
+
             if (
               patch.model !== undefined ||
               patch.orchestratorModel !== undefined ||
@@ -4161,9 +4164,12 @@ This project is shared, so it has no general memory: use only the project scope,
             Effect.andThen(tellMerges),
           ),
 
+        /** The owner changed this themselves: what they said about it before does not count. */
+        steered: (topic: string) => steered(topic),
+
         /** When the setting that a card's input is about last changed; 0 when never. */
         steeredAt: (input: string) => {
-          const subject = subjectOf(input);
+          const subject = topicOf(input);
 
           return subject === null
             ? Effect.succeed(0)
@@ -4228,8 +4234,8 @@ This project is shared, so it has no general memory: use only the project scope,
         mergeProblem: (threadId: ThreadId, repository: string, hasChecks: boolean) =>
           merges.problemOf(threadId, repository, hasChecks),
 
-        mergeNeedsCard: (threadId: ThreadId, repository: string) =>
-          merges.needsCard(threadId, repository),
+        mergeAskingFiles: (threadId: ThreadId, repository: string) =>
+          merges.askingFiles(threadId, repository),
 
         mergeChanged: (threadId: ThreadId, repository: string) =>
           merges.changedSince(threadId, repository),
@@ -5123,7 +5129,9 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.andThen(extensions.install(extension), eventActions.refresh),
 
         removeExtension: (source: string) =>
-          Effect.andThen(extensions.remove(source), eventActions.refresh),
+          Effect.andThen(extensions.remove(source), eventActions.refresh).pipe(
+            Effect.andThen(steered(topics.extension(source))),
+          ),
 
         /** A screen of an extension with the files that it may read. Null: it is not installed. */
         screen: (id: string) =>

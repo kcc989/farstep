@@ -13,7 +13,8 @@ it knows, pass on a decision or hand over work. The answer comes back to the cha
 
 ## The owner's yes
 
-The first message between two projects waits on a card that shows all of it.
+A message that the owner asked for in clear words goes at once ("tell the shop project that the API moved").
+Else the first message between two projects waits on a card that shows all of it.
 
 - **Allow once** sends this message. The other project can send one answer within 24 hours with no card.
   A message takes that answer, and its place in the hour, before it goes (`claimPeer`), so two calls at the

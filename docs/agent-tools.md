@@ -10,7 +10,7 @@ automations, `network_request`, `share_files`, `react` and `customize`.
 | `thread_list`, `thread_read`, `start_thread`, `message_thread`                 | Other threads. The result says at once whether a thread started or a message was sent.                                                                                               |
 | `stop_thread`, `thread_update`                                                 | Only the project chat: stop, or resolve, reopen or rename a worker thread.                                                                                                           |
 | `remember`, `search_history`                                                   | Only the project chat: save a decision with its reason to memory, and search all that happened in the chat ([architecture.md](architecture.md), "Context of the project chat").      |
-| `message_project`                                                              | Only the project chat: write to another project of the owner, after a yes on a card ([project-messages.md](project-messages.md)).                                                    |
+| `message_project`                                                              | Only the project chat: write to another project of the owner, after the owner asked for it in words or on a card ([project-messages.md](project-messages.md)).                       |
 | `issue_list`, `issue_read`, `issue_create`, `issue_update`, `issue_start`      | The project's issues, or with `repository` the issues of a GitHub repository.                                                                                                        |
 | `change_list`, `change_read`, `change_diff`, `change_open`, `change_comment`   | Pull requests on GitHub and change requests on stored repositories.                                                                                                                  |
 | `change_review`                                                                | Start a review, only when a review agent is on ([review-agents.md](review-agents.md)). Never asks the owner.                                                                         |
@@ -47,9 +47,13 @@ use the caller's own change. The same tools work on both hosts.
   "allow in this chat". For a merge the yes lasts through repairs, until the change is
   substantially different (see [merging](merging.md)). `change_merge` does not ask when the
   owner's own words in the chat, the project's merge rule or a grant allow the change (see
-  [merging](merging.md)). A card comes only when the checks and reviews ended, and says how. The owner's words are
-  also enough for `merge_grant`, and for all of `settings_update` but two things. Deploys and
-  the environment always need a card: they cost money or open the network.
+  [merging](merging.md)). A card comes only when the checks and reviews ended, and says how. A clear
+  permission in the owner's words needs no card, for any of these tools: also the environment, network
+  access, deploys, an extension, a message to another project and `customize`
+  (`said` in `Api.ts`, `lib/SettingWords.ts`). It covers all that the words cover ("open whatever hosts you
+  need"), and a limit in them holds. A second model reads the words; with any doubt, the card comes.
+  They end when the owner says no on a card about the same thing, or takes it back in the settings
+  (`topicOf` in `lib/ProjectRules.ts`).
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.
@@ -65,11 +69,11 @@ the text since. The thread and the project chat show a card, and Plugins > Chang
 lists them all. Its title says what happened or what a yes does, such as “Updated the “verify”
 skill” (`titled`). It is made when the edit is read, so it follows the state.
 
-| Group            | What                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| At once          | Taking a button away.                                                                                                                                                                                                          |
-| Waits for a yes  | Skills, subagents and commands, also plain text and a delete, because later agents follow them. Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins and everything for all projects. |
-| No target at all | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                    |
+| Group                                 | What                                                                                                                                                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| At once                               | Taking a button away.                                                                                                                                                                                                          |
+| Waits for a yes, or needs clear words | Skills, subagents and commands, also plain text and a delete, because later agents follow them. Instructions, a button in the project chat with new words (`Project.buttons`), hooks, plugins and everything for all projects. |
+| No target at all                      | Controls, credentials, people, sharing, spending limits, and other keys of `settings.json` such as `permissions` and `env`.                                                                                                    |
 
 What an agent does to an automation is recorded too (`automation:<id>`), with Undo; it takes
 effect at once. When an automation started the agent's work, no person asked for it, so every

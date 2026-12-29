@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 /**
  * Does Farstep read the owner's words about merges as they meant them? Runs the models that judge
- * a merge, a time to merge, a merge rule and a yes that lasts on labeled chats
+ * a merge, a time to merge, a merge rule, any other permission and a yes that lasts on labeled chats
  * (scripts/merge-eval/cases.ts). See docs/merge-eval.md.
  *
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... bun scripts/merge-eval.ts
@@ -130,6 +130,7 @@ const JOBS: ReadonlyArray<Job> = [
             thread: change.title,
             task: change.task,
             reviewers,
+            protectedFiles: item.protectedFiles ?? [],
           },
           NOW,
         ).pipe(
@@ -170,6 +171,12 @@ const JOBS: ReadonlyArray<Job> = [
         SettingWords.wordsFor(run, said, asked.wanted, NOW, ZONE).pipe(Effect.map(words)),
     };
   }),
+  ...CASES.allow.map(({ id, said, want, wanted }): Job => ({
+    kind: "allow",
+    id,
+    want,
+    judge: (run) => SettingWords.wordsFor(run, said, wanted, NOW, ZONE).pipe(Effect.map(words)),
+  })),
   ...CASES.lasts.map(({ files, id, messages = [], want }): Job => ({
     kind: "lasts",
     id,
@@ -247,7 +254,7 @@ for (const item of read.filter(wrong).toSorted((a, b) => a.job.id.localeCompare(
 
 const share = (list: ReadonlyArray<Outcome>) => `${list.filter(wrong).length} of ${list.length}`;
 
-for (const kind of ["merge", "grant", "rule", "lasts"] as const) {
+for (const kind of ["merge", "grant", "rule", "allow", "lasts"] as const) {
   const rows = read.filter(({ job }) => job.kind === kind);
 
   if (rows.length > 0)

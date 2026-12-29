@@ -294,23 +294,25 @@ const project = () => {
 
 const merged = MergeResult.cases.Merged.make({ commit: "c1" });
 
-it("wants a card for a path that always asks, and for a commit that a person took out", async () => {
+it("names the files that words must cover, and wants a card for a commit that a person took out", async () => {
   const flow = project();
   const id = ThreadId.make("thr_a");
 
   await flow.finish("thr_a", "h1");
-  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
+  expect(await run(flow.queue.askingFiles(id, "notes"))).toEqual({ files: [] });
 
-  flow.files.set("thr_a", [".github/workflows/ci.yml"]);
-  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(true);
+  flow.files.set("thr_a", [".github/workflows/ci.yml", "a.ts"]);
+  expect(await run(flow.queue.askingFiles(id, "notes"))).toEqual({
+    files: [".github/workflows/ci.yml"],
+  });
   flow.files.delete("thr_a");
 
   await run(flow.queue.queue(id, null, MergeAllowed.cases.Person.make({ by: null })));
   await run(flow.queue.leave(id));
-  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(true);
+  expect(await run(flow.queue.askingFiles(id, "notes"))).toBeNull();
 
   await flow.finish("thr_a", "h2");
-  expect(await run(flow.queue.needsCard(id, "notes"))).toBe(false);
+  expect(await run(flow.queue.askingFiles(id, "notes"))).toEqual({ files: [] });
 });
 
 it("asks for each merge until a person changes the rule", async () => {

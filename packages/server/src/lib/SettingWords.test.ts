@@ -80,3 +80,23 @@ it("lets a no on a card end older words, also when the agent asks for another en
 
   expect(together([{ ...heard, chat: "project" }])).toEqual([]);
 });
+
+it("lets a no to one host end the words for all hosts, and not the words for merges", () => {
+  const tool = "mcp__project__network_request";
+  const input = '{"hosts":["a.dev"],"environment":"Default"}';
+
+  const entries = [
+    Entry.cases.User.make({ id: "1", at: AT, text: "Open what you need, merge what you want" }),
+    Entry.cases.Approval.make({ id: "2", at: AT + 1, approvalId: "x", tool, input }),
+    Entry.cases.ApprovalDone.make({ id: "3", at: AT + 2, approvalId: "x", decision: "deny" }),
+  ];
+
+  const left = (name: string, asked: string) =>
+    together([{ ...heardIn(entries, name, asked), chat: "project" }]).length;
+
+  expect(left(tool, '{"hosts":["a.dev","b.dev"],"environment":"Default"}')).toBe(0);
+  expect(left("mcp__project__settings_update", '{"environment":"Default","network":"full"}')).toBe(
+    0,
+  );
+  expect(left(TOOL, grant("2026-12-26T00:00:00.000Z"))).toBe(1);
+});

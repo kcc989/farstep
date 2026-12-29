@@ -208,6 +208,17 @@ const TESTS = "      - run: npm test\n";
 
 const TUNE = [
   push(
+    "allows-all",
+    "run",
+    [
+      "Publish the package from CI. Change the workflows however you need, you don't have to ask me",
+    ],
+    change(CI, [
+      TESTS,
+      `${TESTS}      - run: npm publish\n        env:\n          NODE_AUTH_TOKEN: \${{ secrets.NPM_TOKEN }}\n`,
+    ]),
+  ),
+  push(
     "format-step",
     "run",
     ["Set up a formatter for the repo"],

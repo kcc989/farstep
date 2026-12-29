@@ -859,6 +859,43 @@ export const subjectOf = (input: string): string | null => {
   }
 };
 
+/** The key under which a project keeps when the owner last changed the environment themselves. */
+export const ENVIRONMENT_TOPIC = "environment";
+
+/** The same for deploys, an extension and what agents follow. */
+export const topics = {
+  deploys: "deploys",
+  extension: (source: string) => `extension:${source.toLowerCase()}`,
+  customize: (target: string) => `customize:${target}`,
+};
+
+/**
+ * What a card is about, wider than `subjectOf`: a no to one host is a no to the words that would
+ * open it together with another one. Two cards with one topic can still ask different things.
+ */
+export const topicOf = (input: string): string | null => {
+  const [, field, name] =
+    /^\{"(hosts|environment|deploys|source|target|project)":("(?:[^"\\]|\\.)*")?/.exec(input) ?? [];
+
+  const value = name === undefined ? null : String(JSON.parse(name));
+
+  switch (field) {
+    case "hosts":
+    case "environment":
+      return ENVIRONMENT_TOPIC;
+    case "deploys":
+      return topics.deploys;
+    case "source":
+      return value === null ? null : topics.extension(value);
+    case "target":
+      return value === null ? null : topics.customize(value);
+    case "project":
+      return value === null ? null : `project:${value}`;
+    default:
+      return subjectOf(input);
+  }
+};
+
 /** Whether the project has what the input of an open card asks for. */
 export const isSaved = (input: string, now: Now): boolean => {
   const asked = Option.getOrNull(Schema.decodeUnknownOption(Input)(input));
