@@ -116,7 +116,14 @@ import { refresh, scoresCard, weatherCard } from "../packages/server/src/lib/Car
 import type { DeploymentUpdate, UpdateSignIn } from "@farstep/contract/Update";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import { type ConsentAnswer, OUTSIDE_PATHS } from "@farstep/contract/OutsideAgent";
-import type { AuthSettings, Device, Member, OAuthProvider, Passkey } from "@farstep/contract/User";
+import type {
+  AccessLogin,
+  AuthSettings,
+  Device,
+  Member,
+  OAuthProvider,
+  Passkey,
+} from "@farstep/contract/User";
 
 import {
   type BrowserElement,
@@ -6959,6 +6966,10 @@ const withCors = (response: Response) => {
   return response;
 };
 
+// FARSTEP_DEV_ACCESS: the address of the Cloudflare Access login of every browser.
+const accessNow = process.env["FARSTEP_DEV_ACCESS"] ?? null;
+let accessLinked: string | null = null;
+
 const port = Number(process.env["PORT"] ?? 8787);
 
 Bun.serve({
@@ -6982,9 +6993,15 @@ Bun.serve({
           carry: process.env["FARSTEP_DEV_NEW_ADDRESS"] !== "1",
           addresses: [process.env["FARSTEP_DEV_ADDRESS"] ?? ""].filter((item) => item !== ""),
           magicLink: process.env["FARSTEP_EMAIL_FROM"] !== undefined,
+          access: accessLinked !== null,
           providers: process.env["FARSTEP_DEV_NEW_ADDRESS"] === "1" ? [] : [...providers.keys()],
         }),
       );
+
+    if (url.pathname === "/access-exchange" && request.method === "POST")
+      return accessLinked === null
+        ? new Response("This Cloudflare login does not sign in anyone here.\n", { status: 401 })
+        : withCors(Response.json({ token: owner }));
 
     // An invite link signs the device in as the invited person (here: the owner).
     if (url.pathname === "/invite-accept" && request.method === "POST") {
@@ -7037,6 +7054,16 @@ Bun.serve({
 
     if (url.pathname !== "/health" && !authorized(request))
       return withCors(new Response("Unauthorized\n", { status: 401 }));
+
+    if (url.pathname === "/access-login") {
+      if (request.method === "POST") accessLinked = accessNow;
+
+      if (request.method === "DELETE") accessLinked = null;
+
+      return withCors(
+        Response.json({ current: accessNow, linked: accessLinked } satisfies AccessLogin),
+      );
+    }
 
     // Carry the sign-in to another address (here: any).
     if (url.pathname === "/sign-in-code" && request.method === "POST")
