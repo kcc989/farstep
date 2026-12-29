@@ -47,7 +47,8 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
   `docs/ideal-eval.md`.
 - A change of an adapter, a turn script or the approvals: `bun scripts/agent-check.ts` plays the same
   checks on all four sign-ins at no cost (`docs/agent-check.md`).
-- A real deployment for a test: `docs/test-deployments.md`.
+- A real deployment for a test: `docs/test-deployments.md`. A pull request that changes the server
+  gets one by itself, where an agent starts a thread, asks a question, merges and deploys (`journey`).
 
 ## Rules
 

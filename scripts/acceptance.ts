@@ -16,6 +16,7 @@
  *   … bun scripts/acceptance.ts background
  *   … bun scripts/acceptance.ts busy   (a test deployment made for this check only)
  *   … bun scripts/acceptance.ts context   (a test deployment only: deletes the accounts)
+ *   … bun scripts/acceptance.ts journey
  *   … bun scripts/acceptance.ts threads
  *   … bun scripts/acceptance.ts types
  *   … bun scripts/acceptance.ts signin
@@ -1259,6 +1260,150 @@ const program = Effect.gen(function* () {
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "journey": {
+      // What the owner does with each piece of work: ask for it in the project chat, answer the
+      // thread's question, say yes to the merge, and hear that it is live. Real Claude Code in real
+      // workspaces, with a model that follows a script. It runs for each pull request that changes
+      // the server (.github/workflows/diag.yml), so it stays short.
+      const project = yield* standInProject("journey");
+      const chat = project.orchestratorId;
+      const from = Date.now();
+      const checks: Record<string, boolean> = {};
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `journey-${Date.now().toString(36)}`,
+      });
+
+      const all = client.ListThreads({ projectId: project.id });
+
+      /** Waits for one step. A step that does not come ends the check: the next ones need it. */
+      const step = <A, E, R>(
+        name: string,
+        look: Effect.Effect<A | undefined, E, R>,
+        limitMs: number,
+      ) =>
+        Effect.gen(function* () {
+          const started = Date.now();
+
+          for (;;) {
+            const found = yield* look;
+
+            checks[name] = found !== undefined;
+
+            if (found !== undefined) {
+              console.log(`journey: ${name} after ${Math.round((Date.now() - from) / 1000)}s`);
+
+              return found;
+            }
+
+            if (Date.now() - started > limitMs)
+              return yield* Effect.fail(new Error(`journey: "${name}" did not happen.`));
+
+            yield* Effect.sleep("2 seconds");
+          }
+        });
+
+      const worker = Effect.map(all, (threads) => threads.find(({ kind }) => kind === "worker"));
+
+      const mergedNow = Effect.map(
+        worker,
+        (thread) =>
+          thread !== undefined && changesOf(thread).some((change) => change.state === "merged"),
+      );
+
+      const walk = Effect.gen(function* () {
+        yield* send(chat, "Give the app a color. JOURNEY");
+
+        const thread = yield* step("startsThread", worker, 3 * MINUTE);
+
+        const question = yield* step(
+          "asksOwner",
+          Effect.map(worker, (now) => (now?.ask?.kind === "question" ? now.ask : undefined)),
+          4 * MINUTE,
+        );
+
+        checks["questionInInbox"] = (yield* client.GetInbox()).items.some(
+          (item) => item.threadId === thread.id && item.ask?.id === question.id,
+        );
+
+        // Not the answer that the agent recommends, so the change shows whose answer it used.
+        yield* client.AnswerMcpInput({
+          threadId: thread.id,
+          inputId: question.id,
+          answers: { answer: { action: "accept", content: { answer: "Use red" } } },
+        });
+
+        yield* step(
+          "opensChange",
+          Effect.map(worker, (now) =>
+            now?.report?.outcome === "done" && changesOf(now).some(({ state }) => state === "open")
+              ? now
+              : undefined,
+          ),
+          3 * MINUTE,
+        );
+
+        checks["questionClosed"] = (yield* worker)?.ask?.id !== question.id;
+
+        const card = yield* step(
+          "asksForMerge",
+          Effect.map(all, (threads) => {
+            const ask = threads.find(({ id }) => id === chat)?.ask;
+
+            return ask?.kind === "approval" ? ask : undefined;
+          }),
+          4 * MINUTE,
+        );
+
+        checks["waitsForYes"] = !(yield* mergedNow);
+
+        yield* client.AnswerApproval({ threadId: chat, approvalId: card.id, decision: "once" });
+
+        yield* step(
+          "merges",
+          Effect.map(mergedNow, (merged) => merged || undefined),
+          4 * MINUTE,
+        );
+
+        yield* step(
+          "deploys",
+          Effect.map(transcript(chat), (entries) =>
+            entries.find(
+              (entry) =>
+                Entry.guards.Notice(entry) &&
+                entry.text.includes("Live at https://red-journey.example.workers.dev"),
+            ),
+          ),
+          4 * MINUTE,
+        );
+      });
+
+      const problem = yield* walk.pipe(
+        Effect.as(null),
+        Effect.catch((error) => Effect.succeed(String(error))),
+      );
+
+      const pass = problem === null && Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ ...checks, problem, pass }));
+
+      if (!pass) {
+        for (const thread of yield* all) {
+          console.log(`${thread.kind} "${thread.title}": ${thread.state}`);
+
+          for (const entry of yield* transcript(thread.id))
+            console.log(`  ${JSON.stringify(entry).slice(0, 600)}`);
+        }
+
+        process.exitCode = 1;
+      }
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 
       return;
     }
@@ -3637,7 +3782,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
