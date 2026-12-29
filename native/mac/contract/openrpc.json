@@ -6185,6 +6185,21 @@
                               "quote": {
                                 "type": "string"
                               },
+                              "nth": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
                               "text": {
                                 "type": "string"
                               },
@@ -7621,6 +7636,21 @@
                               },
                               "quote": {
                                 "type": "string"
+                              },
+                              "nth": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
                               },
                               "text": {
                                 "type": "string"
@@ -9631,6 +9661,21 @@
                                   },
                                   "quote": {
                                     "type": "string"
+                                  },
+                                  "nth": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
                                   },
                                   "text": {
                                     "type": "string"
@@ -12172,6 +12217,21 @@
                                     "quote": {
                                       "type": "string"
                                     },
+                                    "nth": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "Infinity",
+                                            "-Infinity",
+                                            "NaN"
+                                          ]
+                                        }
+                                      ]
+                                    },
                                     "text": {
                                       "type": "string"
                                     },
@@ -12816,6 +12876,21 @@
                                       },
                                       "quote": {
                                         "type": "string"
+                                      },
+                                      "nth": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "Infinity",
+                                              "-Infinity",
+                                              "NaN"
+                                            ]
+                                          }
+                                        ]
                                       },
                                       "text": {
                                         "type": "string"
@@ -15357,6 +15432,21 @@
                                         "quote": {
                                           "type": "string"
                                         },
+                                        "nth": {
+                                          "anyOf": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "Infinity",
+                                                "-Infinity",
+                                                "NaN"
+                                              ]
+                                            }
+                                          ]
+                                        },
                                         "text": {
                                           "type": "string"
                                         },
@@ -15998,6 +16088,21 @@
                                     },
                                     "quote": {
                                       "type": "string"
+                                    },
+                                    "nth": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "Infinity",
+                                            "-Infinity",
+                                            "NaN"
+                                          ]
+                                        }
+                                      ]
                                     },
                                     "text": {
                                       "type": "string"
@@ -18538,6 +18643,21 @@
                                       },
                                       "quote": {
                                         "type": "string"
+                                      },
+                                      "nth": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "Infinity",
+                                              "-Infinity",
+                                              "NaN"
+                                            ]
+                                          }
+                                        ]
                                       },
                                       "text": {
                                         "type": "string"
@@ -33101,6 +33221,21 @@
                             "quote": {
                               "type": "string"
                             },
+                            "nth": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
                             "text": {
                               "type": "string"
                             },
@@ -38124,6 +38259,21 @@
                               },
                               "quote": {
                                 "type": "string"
+                              },
+                              "nth": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
                               },
                               "text": {
                                 "type": "string"
@@ -57793,6 +57943,21 @@
                             "quote": {
                               "type": "string"
                             },
+                            "nth": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
                             "text": {
                               "type": "string"
                             },
@@ -59355,6 +59520,21 @@
                             },
                             "quote": {
                               "type": "string"
+                            },
+                            "nth": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
                             },
                             "text": {
                               "type": "string"

@@ -55,11 +55,21 @@ pub struct Panel {
     pub listed: bool,
     /// The page beside a chat has the place of all chats.
     pub full: bool,
+    /// The passage of the document that the person came for, from a comment in the chat.
+    pub sought: Option<Sought>,
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
     /// How many comments the agents of the chat answered.
     answers: usize,
+}
+
+/// Some words of the document on show, to go to and to mark.
+pub struct Sought {
+    pub quote: String,
+    pub nth: usize,
+    /// The text did not go there yet: the document is read first.
+    waits: bool,
 }
 
 /// An MCP tool call of the page, or a message it wants to send.
@@ -617,6 +627,9 @@ pub fn on_show(s: &State) -> Option<&str> {
     s.page.open.as_deref().filter(|id| s.page.listed || tab_of(s, id).is_some())
 }
 
+/// The mark of the passage that the person came for.
+pub const SOUGHT_KEY: &str = "doc-sought";
+
 /// Shows a page from the list in the Context tab, which stays open behind it, or from a card in a
 /// chat. The diff gives it its place.
 pub fn show_listed(s: &mut State, artifact_id: String) {
@@ -624,6 +637,14 @@ pub fn show_listed(s: &mut State, artifact_id: String) {
     s.page.open = Some(artifact_id);
     s.page.listed = true;
     s.page.full = false;
+    s.page.sought = None;
+    s.panel_hidden = false;
+}
+
+/// Shows a document at one of its passages.
+pub fn show_passage(s: &mut State, artifact_id: String, quote: String, nth: usize) {
+    show_listed(s, artifact_id);
+    s.page.sought = Some(Sought { quote, nth, waits: true });
 }
 
 /// The page that has the place of all chats. The diff and the browser stand over it.
@@ -660,6 +681,7 @@ pub fn close(s: &mut State) {
     s.page.open = None;
     s.page.listed = false;
     s.page.full = false;
+    s.page.sought = None;
 }
 
 /// Asks the thread that made the page to correct it.
@@ -697,6 +719,7 @@ pub fn show(s: &mut State, artifact_id: String) {
     s.issues.open = false;
     s.page.open = Some(artifact_id);
     s.page.listed = false;
+    s.page.sought = None;
 }
 
 /// `show` for a headless scene, which draws once.
@@ -782,9 +805,15 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     }
     let changed = frame.read();
     frame.mount(tx);
+    let is_read = frame.document.edit.is_some();
     let leaves = std::mem::take(&mut frame.escaped) && s.page.full;
     s.page.full &= !leaves;
-    changed || leaves
+    let goes = is_read && s.page.sought.as_mut().is_some_and(|sought| std::mem::take(&mut sought.waits));
+    if goes {
+        tx.instant();
+        tx.scroll_center(s.at(SOUGHT_KEY));
+    }
+    changed || leaves || goes
 }
 
 /// How many comments on documents the agents of the chat answered (`dataChanges`).

@@ -1,9 +1,16 @@
 import type { SentComments } from "@farstep/contract/Thread";
 import type { Html } from "effect/ui/html";
 import { icon, type IconName } from "../ui/Icons.ts";
+import type { Passage } from "../client/Passage.ts";
 import { bubble } from "./Bubble.ts";
 
 type Document = NonNullable<SentComments["document"]>;
+
+/** Opens the document that the comments are on, at the passage of one of them. */
+type Open<Msg> = (document: Document, passage: Passage | null) => Msg;
+
+/** The end of a drag that selects words of a comment is no press on it. */
+const isSelecting = () => globalThis.getSelection()?.isCollapsed === false;
 
 const PLACES = {
   document: { glyph: "file", name: "Document" },
@@ -16,8 +23,8 @@ const card = <Msg>(
   h: Html.H<Msg>,
   id: string,
   { document, items, note, on }: SentComments,
-  /** Opens the document that they are on; null where it cannot open. */
-  open: ((document: Document) => Msg) | null,
+  /** Null where a document cannot open. */
+  open: Open<Msg> | null,
 ) => {
   const { glyph, name } = PLACES[on];
 
@@ -41,34 +48,53 @@ const card = <Msg>(
         : h.button
             .class("sent-comments-head")
             .attr("type", "button")
-            .on("click", open(document))
+            .on("click", open(document, null))
             .children(...head, h.span.class("artifact-card-open").children("Open")),
-      items.map((item, index) =>
-        h.article
-          .key(String(index))
-          .class("sent-comment")
-          .children(
-            item.place === "" ? null : h.p.class("sent-comment-place").children(item.place),
-            item.quote === ""
-              ? null
-              : h.p
+      items.map((item, index) => {
+        const { nth = 0, quote } = item;
+
+        const pressed =
+          document === undefined || open === null || quote === ""
+            ? null
+            : open(document, { quote, nth });
+
+        const comment = h.article.key(String(index));
+
+        return (
+          pressed === null
+            ? comment.class("sent-comment")
+            : comment
+                .class("sent-comment sent-comment-link")
+                .on("click", () => (isSelecting() ? undefined : pressed))
+        ).children(
+          item.place === "" ? null : h.p.class("sent-comment-place").children(item.place),
+          quote === ""
+            ? null
+            : pressed === null
+              ? h.p
                   .class("sent-comment-quote", on === "change" && "sent-comment-code")
-                  .attr("title", item.quote)
-                  .children(item.quote),
-            item.place === "" && item.quote === ""
-              ? h.p.class("sent-comment-place").children("The whole document")
-              : null,
-            h.p.class("bubble").children(item.text),
-            (item.replies ?? []).map((reply, at) =>
-              reply.fromAgent
-                ? h.div
-                    .key(`reply-${at}`)
-                    .class("sent-comment-answer")
-                    .children(h.span.class("doc-by").children("Agent"), h.p.children(reply.text))
-                : h.p.key(`reply-${at}`).class("bubble").children(reply.text),
-            ),
+                  .attr("title", quote)
+                  .children(quote)
+              : // For the keyboard: its press goes up to the comment.
+                h.button
+                  .class("sent-comment-quote")
+                  .attr("type", "button")
+                  .attr("title", "Show in the document")
+                  .children(quote),
+          item.place === "" && item.quote === ""
+            ? h.p.class("sent-comment-place").children("The whole document")
+            : null,
+          h.p.class("bubble").children(item.text),
+          (item.replies ?? []).map((reply, at) =>
+            reply.fromAgent
+              ? h.div
+                  .key(`reply-${at}`)
+                  .class("sent-comment-answer")
+                  .children(h.span.class("doc-by").children("Agent"), h.p.children(reply.text))
+              : h.p.key(`reply-${at}`).class("bubble").children(reply.text),
           ),
-      ),
+        );
+      }),
     ),
   );
 };
@@ -78,7 +104,7 @@ export const said = <Msg>(
   h: Html.H<Msg>,
   id: string,
   { comments, text }: { readonly text: string; readonly comments?: SentComments | undefined },
-  open: ((document: Document) => Msg) | null,
+  open: Open<Msg> | null,
 ) =>
   comments !== undefined
     ? card(h, id, comments, open)

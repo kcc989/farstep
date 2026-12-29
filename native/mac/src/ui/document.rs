@@ -18,6 +18,7 @@ use crate::document::{self, About, Edit, Format, Pane, TableChange};
 use crate::generated::contract::{ArtifactView, DocumentComment, ReactionBy};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::page::SOUGHT_KEY;
 use crate::theme::sans;
 use crate::web::one_line;
 
@@ -36,10 +37,33 @@ pub fn body(s: &State, p: &Palette, pane: &Pane, view: &ArtifactView) -> El {
         .min_h(0.0)
         .children(edit.is_changed().then(|| save_bar(p, pane, edit.is_behind(view))))
         .children(notice)
+        .children(is_gone(s, edit).then(|| gone_bar(p)))
         .child(tools(p, edit))
         .children(edit.link.as_ref().map(|link| link_bar(s, p, link)))
         .child(text(s, p, pane, edit, view))
         .child(foot(p, pane))
+}
+
+/// The passage that the person came for is not in the text now.
+fn is_gone(s: &State, edit: &Edit) -> bool {
+    s.page.sought.as_ref().is_some_and(|sought| edit.doc.flat().find(&sought.quote, sought.nth).is_empty())
+}
+
+fn gone_bar(p: &Palette) -> El {
+    let says = label("The text of this comment is not in the document now.", sans(13.0, 19.5, 400.0), p.ink2.c());
+    let close = quiet_button(p, "Close").h(30.0).key("doc-gone-close");
+    row()
+        .w_full()
+        .py(8.0)
+        .pl(16.0)
+        .pr(10.0)
+        .gap(6.0)
+        .items_center()
+        .fill(p.sunken.c())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(says.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(close.on_press(|s: &mut State| s.page.sought = None))
 }
 
 /// `.doc-bar`: what a save does now, and the way out of the changes.
@@ -328,6 +352,7 @@ fn dressed(s: &State, p: &Palette, field: El, at: At, marked: Vec<TextHighlight>
             edit.doc.settle();
         })
         .on_input_press(move |s: &mut State, press, tx: &mut Tx| {
+            s.side(right).page.sought = None;
             let Some(field) = document::field(s.side(right), at) else { return false };
             let link = press.glyph_offset().filter(|_| press.mods().cmd).and_then(|offset| {
                 let link =
@@ -395,6 +420,19 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         match place(quote, nth) {
             Some(line) => cards.push((line, composer(s, p, pane))),
             None => elsewhere.push(composer(s, p, pane)),
+        }
+    }
+    if let Some(sought) = &s.page.sought {
+        let mut key = Some(s.at(SOUGHT_KEY));
+        for (at, range) in doc.flat().find(&sought.quote, sought.nth) {
+            // It stands in place of the mark of an open comment on the same words.
+            marked.retain(|(own, mark)| {
+                *own != at || mark.end as usize <= range.start || range.end <= mark.start as usize
+            });
+            let mark = TextHighlight::new(range, p.signal.c().alpha(0.22)).radius(2.0).ring(p.signal.c(), 1.5);
+            // The text goes to the first part.
+            let mark = if let Some(key) = key.take() { mark.key(key) } else { mark };
+            marked.push((at, mark));
         }
     }
     let marked_in = |at: At| -> Vec<TextHighlight> {

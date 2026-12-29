@@ -258,6 +258,8 @@ export const SentComment = Schema.Struct({
   place: Schema.String,
   /** The passage or the line of code that it is about. Empty: none. */
   quote: Schema.String,
+  /** In a document: which of the passages with these words it is, from 0. Missing: the first. */
+  nth: Schema.optionalKey(Schema.Number),
   text: Schema.String,
   /** What was said under it before it was sent. */
   replies: Schema.optionalKey(

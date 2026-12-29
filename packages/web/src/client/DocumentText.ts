@@ -15,6 +15,7 @@ import {
   type NodeSpec,
   Schema as EditorSchema,
 } from "prosemirror-model";
+import type { Passage } from "./Passage.ts";
 
 /**
  * A document's Markdown as the editor's tree, and back. The way back keeps the source of every
@@ -360,11 +361,6 @@ export const passageAt = (doc: Node, from: number, to: number) => {
 
   return quote === "" ? null : { quote, nth: Math.max(0, startsOf(text, quote).indexOf(start)) };
 };
-
-export interface Passage {
-  readonly quote: string;
-  readonly nth: number;
-}
 
 /** Where the passages stand now; null for one that the document does not have any more. */
 export const findPassages = (doc: Node, passages: ReadonlyArray<Passage>) => {

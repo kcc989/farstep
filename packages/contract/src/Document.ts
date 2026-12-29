@@ -104,9 +104,10 @@ export const sentFromDocument = (
   on: "document",
   document: { id, title, version },
   note: "",
-  items: comments.map(({ quote, replies, text }) => ({
+  items: comments.map(({ quote, nth, replies, text }) => ({
     place: "",
     quote,
+    ...(nth > 0 && { nth }),
     text,
     ...(replies.length > 0 && {
       replies: replies.map((reply) => ({ fromAgent: reply.by === "agent", text: reply.text })),

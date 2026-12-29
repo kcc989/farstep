@@ -652,7 +652,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
             .fill(look::bubble(s, p))
             .child(label(text, WORDS, p.ink.c()).wrap_anywhere().shrink().selectable(true))
     };
-    let items = comments.items.iter().map(|item| {
+    let items = comments.items.iter().enumerate().map(|(at, item)| {
         let whole = item.place.is_empty() && item.quote.is_empty();
         let place = if whole { "The whole document" } else { &item.place };
         let place = (!place.is_empty()).then(|| label(place, META, p.ink3.c()).wrap_anywhere().w_full());
@@ -672,7 +672,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
                 own(&reply.text)
             }
         });
-        col()
+        let view = col()
             .w_full()
             .items_start()
             .pt(12.0)
@@ -683,7 +683,18 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
             .children(place)
             .children(quote)
             .child(own(&item.text))
-            .children(replies)
+            .children(replies);
+        // A press shows the passage in its document.
+        match &comments.document {
+            Some(document) if !item.quote.is_empty() => {
+                let (id, quote) = (document.id.clone(), item.quote.clone());
+                let nth = item.nth.as_ref().map_or(0, |nth| nth.0 as usize);
+                view.hover_fill(p.sunken.c()).key(format!("sent-comment-{id}-{at}")).on_press(move |s: &mut State| {
+                    crate::page::show_passage(s, id.clone(), quote.clone(), nth);
+                })
+            }
+            _ => view,
+        }
     });
     let card = elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group)
         .child(col().w_full().clip_rounded(tokens::RADIUS_CARD).child(head).children(items));

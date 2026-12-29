@@ -6735,6 +6735,13 @@ input.search-input:focus {
   box-shadow: 0 0 0 1.5px var(--comment-ink);
 }
 
+/* The passage that a comment in the chat opened, also over the mark of an open comment. */
+.doc-text .doc-sought {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--signal) 22%, transparent);
+  box-shadow: 0 0 0 1.5px var(--signal);
+}
+
 .doc-bubble {
   position: absolute;
   z-index: 5;
@@ -8335,6 +8342,23 @@ button.sent-comments-head:hover {
 
 .sent-comment p {
   margin: 0;
+}
+
+/* A press shows the passage in its document. */
+.sent-comment-link {
+  cursor: pointer;
+}
+
+.sent-comment-link:hover {
+  background: var(--sunken);
+}
+
+button.sent-comment-quote {
+  border-width: 0 0 0 2px;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
 }
 
 /* The whole path, because the line number is at its end. */

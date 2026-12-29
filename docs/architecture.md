@@ -506,6 +506,8 @@ A message made of comments (from a document, a diff or the running app) has them
 the agent reads, and as data in `comments` (`SentComments`), which both apps draw as one card with
 each comment under its quote. A message with no `comments`, such as one from before this field or a very
 long one, shows as text.
+A press on a document comment opens the newest version at the quote. The apps look for the words again
+(`nth` says which ones), and say so when the document does not have them any more.
 Both parts use calls that were there before, because TypeScript cannot check a larger `Api` group.
 
 ## MCP

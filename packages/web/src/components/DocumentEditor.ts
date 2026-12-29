@@ -49,6 +49,7 @@ import {
   toCell,
   type Tool,
 } from "./DocumentCommands.ts";
+import { Passage, Sought } from "../client/Passage.ts";
 
 /**
  * The text of a document, to read and to type in. It is a ProseMirror view on a node of its own:
@@ -66,12 +67,12 @@ export const DocumentEvent = UiSchema.TaggedEnum({
   Asked: { quote: Schema.String, nth: Schema.Number },
   /** The person pressed a marked passage. */
   Picked: { id: Schema.String },
+  /** Whether the text has the passage that the person came for. */
+  Sought: { found: Schema.Boolean },
   Saves: {},
 });
 
 export type DocumentEvent = typeof DocumentEvent.Type;
-
-const Passage = Schema.Struct({ quote: Schema.String, nth: Schema.Number });
 
 const Mark = Schema.Struct({ id: Schema.String, ...Passage.fields });
 
@@ -89,6 +90,8 @@ const Args = Schema.Struct({
   picked: Schema.NullOr(Schema.String),
   /** The passage of the comment that the person writes now. */
   asked: Schema.NullOr(Passage),
+  /** The passage that the person came for: the text goes there each time that `at` is new. */
+  sought: Schema.optional(Sought),
 });
 
 type Args = typeof Args.Type;
@@ -188,10 +191,14 @@ const drawPassages = new Plugin<DecorationSet>({
   props: { decorations: (state) => passages.getState(state) },
 });
 
-/** Marks the passages of the comments, and gives the ids of those that it found, in order. */
-const mark = (view: EditorView, { marks, picked, asked }: Args) => {
+/**
+ * Marks the passages of the comments, and gives the ids of those that it found, in order, and where
+ * the passage starts that the person came for.
+ */
+const mark = (view: EditorView, { marks, picked, asked }: Args, sought: Passage | undefined) => {
   const { doc } = view.state;
   const places = findPassages(doc, [...marks, ...(asked === null ? [] : [asked])]);
+  const spot = sought === undefined ? null : (findPassages(doc, [sought])[0] ?? null);
   const drawn: Array<Decoration> = [];
   const found: Array<{ readonly id: string; readonly from: number }> = [];
 
@@ -211,9 +218,16 @@ const mark = (view: EditorView, { marks, picked, asked }: Args) => {
     );
   });
 
+  if (spot !== null) {
+    drawn.push(Decoration.inline(spot.from, spot.to, { class: "doc-sought" }));
+  }
+
   view.dispatch(view.state.tr.setMeta(passages, DecorationSet.create(doc, drawn)));
 
-  return found.toSorted((a, b) => a.from - b.from).map((item) => item.id);
+  return {
+    ids: found.toSorted((a, b) => a.from - b.from).map((item) => item.id),
+    spot: spot?.from ?? null,
+  };
 };
 
 /* ---------- The bars ---------- */
@@ -469,6 +483,10 @@ export const DocumentEditor = Mount.makeStream(
         let parsed: Parsed = parseDocument(first.text);
         let own: ReadonlyArray<string> = [];
         let placed = "";
+        let found: boolean | null = null;
+        // A press in the text takes the mark of the passage away.
+        let left: number | null = null;
+        let wentTo: number | null = null;
 
         const page = document.createElement("div");
         const title = document.createElement("h1");
@@ -507,7 +525,24 @@ export const DocumentEditor = Mount.makeStream(
           });
 
         const draw = (view: EditorView) => {
-          const ids = mark(view, args);
+          const sought = args.sought?.at === left ? undefined : args.sought;
+          const { ids, spot } = mark(view, args, sought);
+
+          if (sought !== undefined && (sought.at !== wentTo || (spot !== null) !== found)) {
+            found = spot !== null;
+            tell(DocumentEvent.Sought({ found }));
+          }
+
+          if (sought !== undefined && sought.at !== wentTo) {
+            wentTo = sought.at;
+
+            if (spot !== null) {
+              const { top } = view.coordsAtPos(spot);
+              const edge = page.getBoundingClientRect().top;
+
+              page.scrollTop += top - edge - page.clientHeight / 3;
+            }
+          }
 
           if (ids.join() === placed) return;
 
@@ -550,6 +585,11 @@ export const DocumentEditor = Mount.makeStream(
                     globalThis.open(link.href, "_blank", "noopener,noreferrer");
 
                     return true;
+                  }
+
+                  if (args.sought !== undefined && args.sought.at !== left) {
+                    left = args.sought.at;
+                    draw(editor);
                   }
 
                   const id = target?.closest("[data-comment]")?.getAttribute("data-comment");
