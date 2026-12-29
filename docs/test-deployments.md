@@ -25,7 +25,9 @@ A branch gets no Cloudflare token. Its requests go through [the test guard](#the
 Without the guard, a branch needs a `CLOUDFLARE_API_TOKEN` in `test`. Then add yourself there as a
 required reviewer, and read the change before you approve a run.
 
-To start one: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
+A pull request that changes the server gets a small run by itself: [the owner's path](#the-owners-path).
+
+To start one with all checks: put the label `diag` on a pull request, or Actions > **Test deployment** > Run
 workflow, with the settings as JSON. Runs do not wait for each other.
 
 The checks `scenarios` and `search` play the web app in a browser. They run each night, and only
@@ -35,15 +37,15 @@ when you ask for them: [scenarios.md](scenarios.md).
 
 `--config` takes a file or JSON. Everything has a default.
 
-| Setting    | What                                                                                                                      | Default                                                                                                                                  |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                                                                                                                        |
-| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                                                                                                                  |
-| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set                                                                                                     |
-| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`                                                                                                      |
-| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                                                                                                                     |
-| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | `CHECKS` in `scripts/test-stage.ts`: `smoke`, `probe`, `pipeline`, `vault`, `preview`, `copies`, `flow`, `speed`, `signin`, `signin-agy` |
-| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                                                                                                                     |
+| Setting    | What                                                                                                                      | Default                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `hours`    | How long it may live, 1 to 72                                                                                             | 2                                                                                                                                                   |
+| `keep`     | `run` leaves it for its hours, so that you can look at it                                                                 | `false`                                                                                                                                             |
+| `keys`     | Model keys to store: provider (`openrouter-key`, `anthropic-key`) and the variable that has the key                       | `OPENROUTER_API_KEY`, when it is set                                                                                                                |
+| `models`   | The only OpenRouter models it offers, first choice first                                                                  | `deepseek/deepseek-v4.1-flash-1214`                                                                                                                 |
+| `projects` | Projects to start with: `name`, `instructions`, and `code` (a stored repository: `name`, `importUrl`)                     | none                                                                                                                                                |
+| `checks`   | Which checks of `scripts/acceptance.ts` run: `name`, `only` for its argument, and `optional` when a failure is only shown | `CHECKS` in `scripts/test-stage.ts`: `smoke`, `probe`, `pipeline`, `vault`, `preview`, `copies`, `journey`, `flow`, `speed`, `signin`, `signin-agy` |
+| `settings` | `FARSTEP_EMAIL_FROM`, the sender of sign-in emails                                                                        | none                                                                                                                                                |
 
 ```json
 {
@@ -63,6 +65,27 @@ set them either: they would reach what belongs to production.
 The check `preview` deploys the preview of a real change: static files, a database, a second push
 and the removal. It makes a Cloudflare token for the test and deletes it at the end. The token of
 the run needs **Account API Tokens: Edit** for that. Without it the check does nothing and says so.
+
+## The owner's path
+
+The check `journey` does what the owner does with each piece of work, on a real deployment:
+
+1. asks for work in the project chat, and a thread starts,
+2. finds the thread's question in the inbox, and gives the answer that the agent did not recommend,
+3. sees the finished change, with checks that passed,
+4. says yes on the merge card. The change must not be merged before that,
+5. hears in the project chat that it is live, at an address that has the answer in it.
+
+The agents are the real Claude Code in real workspaces, with `scripts/stand-in-model.cjs` as their
+model, so it needs no key and does the same each time. The deploy action runs, but it puts nothing
+on Cloudflare: that needs a token, which the test of a branch does not have. The check `preview` does deploy there, in a run on `main`.
+
+It starts by itself on each pull request that changes the server, the contract, the deploy or the scripts of these
+tests, when `FARSTEP_TEST_GUARD` is set and the branch is in this repository. The merge queue waits
+for it as for all checks. A new push that leaves these files as they were in a run that passed, such as newer work of `main`,
+does not play it again.
+
+When you add a step that every owner takes, add it here. Keep it short: each such pull request waits for it.
 
 ## The first run
 
