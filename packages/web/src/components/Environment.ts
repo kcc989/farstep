@@ -14,6 +14,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import { GetProject, ListEnvironments, SaveEnvironment, UpdateProject } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { segments, settingsRow, toggle } from "../ui/Settings.ts";
@@ -699,8 +700,10 @@ export const EnvironmentPage = Html.component({
           h.section
             .class("page settings-page")
             .children(h.p.class("bad").children("This project could not be loaded.")),
-        onSuccess: ({ value: project }) =>
-          AsyncResult.match(h.queries.environments, {
+        onSuccess: ({ value: project }) => {
+          if (isLoading(h.queries.project)) return loading;
+
+          return AsyncResult.match(h.queries.environments, {
             onInitial: () => loading,
             onFailure: () =>
               h.section
@@ -715,7 +718,8 @@ export const EnvironmentPage = Html.component({
                 props: { project, environment },
               });
             },
-          }),
+          });
+        },
       });
     },
   })

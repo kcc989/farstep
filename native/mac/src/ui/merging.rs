@@ -164,6 +164,10 @@ fn in_review(s: &State, thread: &ThreadSummary) -> bool {
 
 /// "Merge" at the foot of the review pane, for a change that can go in the queue.
 pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    // Whether a review runs is not known yet: a button that merges at once must not show first.
+    if !s.data.loaded && s.data.reviews.is_empty() {
+        return None;
+    }
     let merges = s.data.merges.as_ref()?;
     if !can_merge(merges, thread) || merges.queue.iter().any(|entry| entry.thread_id == thread.id) {
         return None;
@@ -195,6 +199,10 @@ fn merge_parts(
     key: String,
     radius: f32,
 ) -> Option<(Option<String>, El)> {
+    // Whether a review runs is not known yet: a button that merges at once must not show first.
+    if !s.data.loaded && s.data.reviews.is_empty() {
+        return None;
+    }
     let merges = s.data.merges.as_ref()?;
     let waiting = merges.queue.iter().find(|entry| entry.thread_id == thread.id);
     if waiting.is_none() && !can_merge(merges, thread) {

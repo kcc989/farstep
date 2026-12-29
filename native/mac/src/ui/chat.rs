@@ -227,7 +227,7 @@ pub fn context_width(s: &State, split: bool, window: f32) -> Option<f32> {
 }
 
 fn project_name(s: &State) -> &str {
-    s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project")
+    s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default()
 }
 
 /// `.thread-head`: the chat's own bar, with the project's name, its menu and its settings. While
@@ -426,10 +426,11 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     // Nothing came yet from a chat that is still opening: only then is it empty.
     let waits = s.data.thread.as_ref().is_some_and(|thread| thread.waiting.as_ref().is_some_and(|all| !all.is_empty()))
         || !crate::sending::on_show(s).is_empty();
-    let empty = entries.is_empty() && s.opening.is_done() && !waits;
+    let empty = entries.is_empty() && s.settled && s.opening.is_done() && !waits;
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     let count = items.len();
-    items.extend(waiting);
+    // Until all of the chat is here, a question that has an answer looks open.
+    items.extend(waiting.into_iter().filter(|_| s.settled));
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
         Item::User(at, text, attachments, reply_to) => {
             let body = user_message(s, p, &text, &attachments, reply_to.as_ref());

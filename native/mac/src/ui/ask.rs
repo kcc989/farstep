@@ -241,7 +241,7 @@ fn closed<'a>(s: &State, entries: &'a [Entry], entry: &Entry) -> Option<&'a str>
 
 /// A number key picks a row of the oldest card that waits.
 pub fn key(s: &mut State, text: &str) -> bool {
-    let Some(index) = text.parse::<usize>().ok().filter(|n| (1..=9).contains(n)) else { return false };
+    let Some(index) = text.parse::<usize>().ok().filter(|n| s.settled && (1..=9).contains(n)) else { return false };
     let waits = s.data.entries.iter().find(|entry| asks(entry) && closed(s, &s.data.entries, entry).is_none());
     let Some(entry) = waits.cloned() else { return false };
     pick(s, &entry, index - 1)

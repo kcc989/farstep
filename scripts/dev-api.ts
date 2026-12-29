@@ -4888,9 +4888,10 @@ const handlers = Api.toLayer({
           : events;
 
       const replay: Array<ThreadEvent> = [
-        ...(beats === true ? [beat] : []),
+        ...(beats === true ? [ThreadEvent.cases.Beat.make({ replay: "started" })] : []),
         ThreadEvent.cases.Summary.make({ thread: thread.summary }),
         ...thread.entries.map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
+        ...(beats === true ? [ThreadEvent.cases.Beat.make({ replay: "ended" })] : []),
       ];
 
       return Stream.concat(Stream.fromIterable(replay), live);

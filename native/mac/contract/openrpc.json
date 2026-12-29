@@ -12217,6 +12217,13 @@
                   "enum": [
                     "Beat"
                   ]
+                },
+                "replay": {
+                  "type": "string",
+                  "enum": [
+                    "started",
+                    "ended"
+                  ]
                 }
               },
               "required": [
@@ -15210,6 +15217,13 @@
                       "enum": [
                         "Beat"
                       ]
+                    },
+                    "replay": {
+                      "type": "string",
+                      "enum": [
+                        "started",
+                        "ended"
+                      ]
                     }
                   },
                   "required": [
@@ -18199,6 +18213,13 @@
                     "type": "string",
                     "enum": [
                       "Beat"
+                    ]
+                  },
+                  "replay": {
+                    "type": "string",
+                    "enum": [
+                      "started",
+                      "ended"
                     ]
                   }
                 },

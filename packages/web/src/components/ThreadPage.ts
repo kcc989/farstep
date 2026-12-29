@@ -2702,20 +2702,30 @@ const mergeWords = (changes: ReadonlyArray<ThreadChange>) => {
   };
 };
 
-/** `reviewing`: a review of one of its changes runs. */
-const mergeButton = (h: H, summary: ThreadSummary, reviewing: boolean, place: "rail" | "chip") =>
-  MergeButton(h, {
-    // The button is on the page more than once, and a key is used once.
-    key: `merge-${summary.id}-${place}`,
-    props: {
-      projectId: summary.projectId,
-      threadId: summary.id,
-      state: summary.state,
-      ...mergeWords(changesOf(summary)),
-      reviewing,
-      chip: place === "chip",
-    },
-  });
+/**
+ * `reviewing`: a review of one of its changes runs. Null while that is not known yet: a button that
+ * merges at once must not show and then change.
+ */
+const mergeButton = (
+  h: H,
+  summary: ThreadSummary,
+  reviewing: boolean | null,
+  place: "rail" | "chip",
+) =>
+  reviewing === null
+    ? null
+    : MergeButton(h, {
+        // The button is on the page more than once, and a key is used once.
+        key: `merge-${summary.id}-${place}`,
+        props: {
+          projectId: summary.projectId,
+          threadId: summary.id,
+          state: summary.state,
+          ...mergeWords(changesOf(summary)),
+          reviewing,
+          chip: place === "chip",
+        },
+      });
 
 /** The name of a change at the top of its card. `alone`: the thread changed one repository. */
 const changeName = (h: H, change: ThreadChange, alone: boolean) =>
@@ -2909,7 +2919,7 @@ const changeCard = (
   change: ThreadChange,
   checks: ReadonlyArray<PullRequestCheck>,
   records: ReadonlyArray<MergeRecord>,
-  reviewing: boolean,
+  reviewing: boolean | null,
   at: CardPlace,
   now: number,
 ) => {
@@ -3022,7 +3032,7 @@ const changeCards = (
   summary: ThreadSummary,
   checks: ReadonlyArray<PullRequestCheck>,
   records: ReadonlyArray<MergeRecord>,
-  reviewing: boolean,
+  reviewing: boolean | null,
   at: CardPlace,
   now: number,
 ) => {
@@ -3128,6 +3138,7 @@ const pullsPage = (
   checks: ReadonlyArray<PullRequestCheck>,
   records: ReadonlyArray<MergeRecord>,
   reviews: ReadonlyArray<Review>,
+  reviewing: boolean | null,
   at: CardPlace,
   now: number,
 ) => {
@@ -3138,7 +3149,7 @@ const pullsPage = (
     .class("thread-main thread-pulls")
     .children(
       h.div.class("pulls-column").children(
-        changeCards(h, summary, checks, records, isInReview(summary, reviews, now), at, now),
+        changeCards(h, summary, checks, records, reviewing, at, now),
         earlier.length === 0
           ? null
           : h.h2
@@ -3342,8 +3353,11 @@ const workerRail = (
   project: Project | null,
   credentials: ReadonlyArray<Credential>,
   now: number,
+  /** The project or the sign-ins are not here yet. */
+  loading: boolean,
   { outside, thread: starter }: Starter = { thread: null },
 ) => {
+  const none = loading ? "Loading" : "Not chosen yet";
   const runsOn = summary.model ?? (project === null ? null : modelOf(project, summary.kind));
   const credential = credentials.find((item) => item.id === runsOn?.credentialId);
 
@@ -3361,7 +3375,11 @@ const workerRail = (
     h.section.class("rail-section").children(
       h.h2.class("rail-label").children("Thread"),
       starter === null
-        ? factRow(h, "Started by", outside ?? project?.name ?? "Project chat")
+        ? factRow(
+            h,
+            "Started by",
+            outside ?? project?.name ?? (loading ? "Loading" : "Project chat"),
+          )
         : contextRow(
             h,
             AppRoute.Thread.href({
@@ -3370,12 +3388,8 @@ const workerRail = (
             "Started by",
             starter.title,
           ),
-      factRow(h, "Model", runsOn === null ? "Not chosen yet" : modelName(runsOn.model)),
-      factRow(
-        h,
-        "Credential",
-        credential === undefined ? "Not chosen yet" : providerName[credential.provider],
-      ),
+      factRow(h, "Model", runsOn === null ? none : modelName(runsOn.model)),
+      factRow(h, "Credential", credential === undefined ? none : providerName[credential.provider]),
       summary.kind === "reviewer" || summary.folder !== undefined
         ? null
         : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
@@ -3957,185 +3971,187 @@ const transcript = (
 
   const first = firstRow(shown.length, ui.older);
 
-  const rows = [...shown.slice(first), ...blocks.filter(waitsHere)].map((block, at) => {
-    const index = first + at;
-    const next = shown[index + 1];
+  const rows = [...shown.slice(first), ...(view.settled ? blocks.filter(waitsHere) : [])].map(
+    (block, at) => {
+      const index = first + at;
+      const next = shown[index + 1];
 
-    // Text between two steps of one turn: its tools float, so they take no room in the turn.
-    const middle =
-      block.kind === "agent" &&
-      block !== lastReply &&
-      (next === undefined
-        ? working
-        : next.kind !== "user" && next.kind !== "said" && !isAnswered(next));
+      // Text between two steps of one turn: its tools float, so they take no room in the turn.
+      const middle =
+        block.kind === "agent" &&
+        block !== lastReply &&
+        (next === undefined
+          ? working
+          : next.kind !== "user" && next.kind !== "said" && !isAnswered(next));
 
-    // Before reviewers were read only, a person could write to one: that is a message like any other.
-    const brief =
-      block.kind === "user" &&
-      view.summary?.kind === "reviewer" &&
-      block.entry.relayed !== undefined;
+      // Before reviewers were read only, a person could write to one: that is a message like any other.
+      const brief =
+        block.kind === "user" &&
+        view.summary?.kind === "reviewer" &&
+        block.entry.relayed !== undefined;
 
-    const origin = block.kind === "user" && !brief ? originOf(block.entry) : null;
+      const origin = block.kind === "user" && !brief ? originOf(block.entry) : null;
 
-    const body: TranscriptContent = (() => {
-      switch (block.kind) {
-        case "user":
-          if (ui.editing?.entryId === block.entry.id)
+      const body: TranscriptContent = (() => {
+        switch (block.kind) {
+          case "user":
+            if (ui.editing?.entryId === block.entry.id)
+              return h.div
+                .class("msg-user-body")
+                .children(
+                  messageAttachments(h, projectId, block.entry.attachments),
+                  editBox(h, ui.editing.text, ui.editing.files),
+                );
+
+            if (brief) return briefCard(h, block.entry.id, block.entry.text);
+
+            if (origin !== null) return originCard(h, block.entry.id, projectId, origin, titleOf);
+
             return h.div
               .class("msg-user-body")
               .children(
+                authorLine(h, block.entry.author, ui.me),
+                answeredLine(h, block.entry.replyTo),
                 messageAttachments(h, projectId, block.entry.attachments),
-                editBox(h, ui.editing.text, ui.editing.files),
+                block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
+                forwardedLine(h, block.entry.id, block.entry.forwarded),
+                block.entry.unanswered === true && index === shown.length - 1
+                  ? unansweredLine(h)
+                  : null,
               );
+          case "agent":
+            if (view.live?.entryId === block.entry.id)
+              return liveProse(h, block.entry.id, block.entry.text);
 
-          if (brief) return briefCard(h, block.entry.id, block.entry.text);
-
-          if (origin !== null) return originCard(h, block.entry.id, projectId, origin, titleOf);
-
-          return h.div
-            .class("msg-user-body")
-            .children(
-              authorLine(h, block.entry.author, ui.me),
-              answeredLine(h, block.entry.replyTo),
-              messageAttachments(h, projectId, block.entry.attachments),
-              block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
-              forwardedLine(h, block.entry.id, block.entry.forwarded),
-              block.entry.unanswered === true && index === shown.length - 1
-                ? unansweredLine(h)
-                : null,
-            );
-        case "agent":
-          if (view.live?.entryId === block.entry.id)
-            return liveProse(h, block.entry.id, block.entry.text);
-
-          return block.entry.attachments === undefined
-            ? prose(h, block.entry.id, block.entry.text)
-            : h.div
-                .class("msg-shared")
-                .children(
-                  block.entry.text === "" ? null : prose(h, block.entry.id, block.entry.text),
-                  messageAttachments(h, projectId, block.entry.attachments),
-                );
-        case "steps":
-          return stepsView(h, block, facts);
-        case "started":
-          return h.div.class("worker-cards").children(
-            block.routes.map((route) =>
-              workerCard(
-                h,
-                projectId,
-                route,
-                threads.find((thread) => thread.id === route.threadId),
-                credentials,
+            return block.entry.attachments === undefined
+              ? prose(h, block.entry.id, block.entry.text)
+              : h.div
+                  .class("msg-shared")
+                  .children(
+                    block.entry.text === "" ? null : prose(h, block.entry.id, block.entry.text),
+                    messageAttachments(h, projectId, block.entry.attachments),
+                  );
+          case "steps":
+            return stepsView(h, block, facts);
+          case "started":
+            return h.div.class("worker-cards").children(
+              block.routes.map((route) =>
+                workerCard(
+                  h,
+                  projectId,
+                  route,
+                  threads.find((thread) => thread.id === route.threadId),
+                  credentials,
+                ),
               ),
-            ),
-          );
-        case "followed":
-          return h.div.class("routed").children(
-            icon(h, "arrowRight", 14, 2),
-            h.span.children("Sent to"),
-            h.a
-              .class("routed-link")
-              .attr(
-                "href",
-                AppRoute.Thread.href({ params: { projectId, threadId: block.entry.threadId } }),
-              )
-              .children(titleOf(block.entry.threadId) ?? block.entry.title),
-            h.span.children("as a follow-up"),
-          );
-        case "report":
-          return reportCard(
-            h,
-            projectId,
-            block.entry,
-            titleOf(block.entry.threadId) ?? "a worker",
-            now,
-          );
-        case "notice":
-          return noticeLine(
-            h,
-            block.entry,
-            block.times,
-            block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
-            ui.others,
-          );
-        case "said":
-          return h.div.class("bubble").children(block.text);
-        case "approval":
-          return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
-        case "input":
-          return McpInputCard(h, {
-            key: `in-${block.entry.inputId}`,
-            props: {
-              threadId: currentThreadId,
-              inputId: block.entry.inputId,
-              server: block.entry.server,
-              tool: block.entry.tool,
-              requests: block.entry.requests,
-              done: block.done?.action ?? null,
-              said: block.done?.said ?? null,
-            },
-          });
-        case "app":
-          return McpAppFrame(h, {
-            key: `app-${block.entry.appId}`,
-            props: {
-              threadId: currentThreadId,
-              appId: block.entry.appId,
-              server: block.entry.server,
-              tool: block.entry.tool,
-            },
-          });
-        case "artifact":
-          return artifactCard(h, block.entry, open, ui.project, false);
-        case "card":
-          return LiveCard(h, {
-            key: `card-${block.entry.id}`,
-            props: { card: block.card, at: block.entry.at, input: block.input },
-          });
-        case "message": {
-          const incoming = block.entry.direction === "in";
-
-          return h.div.class("thread-message", incoming ? "incoming" : "outgoing").children(
-            h.div.class("thread-message-head").children(
-              icon(h, incoming ? "back" : "arrowRight", 14, 2),
-              h.span.children(incoming ? "From" : "To"),
+            );
+          case "followed":
+            return h.div.class("routed").children(
+              icon(h, "arrowRight", 14, 2),
+              h.span.children("Sent to"),
               h.a
                 .class("routed-link")
                 .attr(
                   "href",
-                  AppRoute.Thread.href({
-                    params: { projectId, threadId: block.entry.threadId },
-                  }),
+                  AppRoute.Thread.href({ params: { projectId, threadId: block.entry.threadId } }),
                 )
                 .children(titleOf(block.entry.threadId) ?? block.entry.title),
-            ),
-            prose(h, block.entry.id, block.entry.text),
-          );
-        }
-      }
-    })();
+              h.span.children("as a follow-up"),
+            );
+          case "report":
+            return reportCard(
+              h,
+              projectId,
+              block.entry,
+              titleOf(block.entry.threadId) ?? "a worker",
+              now,
+            );
+          case "notice":
+            return noticeLine(
+              h,
+              block.entry,
+              block.times,
+              block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
+              ui.others,
+            );
+          case "said":
+            return h.div.class("bubble").children(block.text);
+          case "approval":
+            return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
+          case "input":
+            return McpInputCard(h, {
+              key: `in-${block.entry.inputId}`,
+              props: {
+                threadId: currentThreadId,
+                inputId: block.entry.inputId,
+                server: block.entry.server,
+                tool: block.entry.tool,
+                requests: block.entry.requests,
+                done: block.done?.action ?? null,
+                said: block.done?.said ?? null,
+              },
+            });
+          case "app":
+            return McpAppFrame(h, {
+              key: `app-${block.entry.appId}`,
+              props: {
+                threadId: currentThreadId,
+                appId: block.entry.appId,
+                server: block.entry.server,
+                tool: block.entry.tool,
+              },
+            });
+          case "artifact":
+            return artifactCard(h, block.entry, open, ui.project, false);
+          case "card":
+            return LiveCard(h, {
+              key: `card-${block.entry.id}`,
+              props: { card: block.card, at: block.entry.at, input: block.input },
+            });
+          case "message": {
+            const incoming = block.entry.direction === "in";
 
-    return h.div
-      .key(blockKey(block))
-      .class(
-        "block",
-        `block-${block.kind}`,
-        block.kind === "said" && "block-user",
-        (brief || origin !== null) && "block-brief",
-        middle && "block-middle",
-        ui.menu === `react:${blockKey(block)}` && "block-menu-open",
-      )
-      .children(
-        body,
-        block.kind === "user" || block.kind === "agent"
-          ? reactionChips(h, block.entry.id, block.entry.reactions, ui.me)
-          : null,
-        view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
-          ? null
-          : turnTools(h, block, ui, block === lastReply, again),
-      );
-  });
+            return h.div.class("thread-message", incoming ? "incoming" : "outgoing").children(
+              h.div.class("thread-message-head").children(
+                icon(h, incoming ? "back" : "arrowRight", 14, 2),
+                h.span.children(incoming ? "From" : "To"),
+                h.a
+                  .class("routed-link")
+                  .attr(
+                    "href",
+                    AppRoute.Thread.href({
+                      params: { projectId, threadId: block.entry.threadId },
+                    }),
+                  )
+                  .children(titleOf(block.entry.threadId) ?? block.entry.title),
+              ),
+              prose(h, block.entry.id, block.entry.text),
+            );
+          }
+        }
+      })();
+
+      return h.div
+        .key(blockKey(block))
+        .class(
+          "block",
+          `block-${block.kind}`,
+          block.kind === "said" && "block-user",
+          (brief || origin !== null) && "block-brief",
+          middle && "block-middle",
+          ui.menu === `react:${blockKey(block)}` && "block-menu-open",
+        )
+        .children(
+          body,
+          block.kind === "user" || block.kind === "agent"
+            ? reactionChips(h, block.entry.id, block.entry.reactions, ui.me)
+            : null,
+          view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
+            ? null
+            : turnTools(h, block, ui, block === lastReply, again),
+        );
+    },
+  );
 
   return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
@@ -4503,6 +4519,7 @@ const chatTranscript = (
   threads: ReadonlyArray<ThreadSummary>,
   ui: ChatUi,
   open: { readonly artifactId: string; readonly version: number } | null,
+  settled: boolean,
 ): ReadonlyArray<TranscriptContent> => {
   const now = Date.now();
 
@@ -4516,136 +4533,138 @@ const chatTranscript = (
 
   const first = firstRow(items.length, ui.older);
 
-  const rows = [...items.slice(first), ...all.filter(waitsHere)].map((item, at) => {
-    const index = first + at;
+  const rows = [...items.slice(first), ...(settled ? all.filter(waitsHere) : [])].map(
+    (item, at) => {
+      const index = first + at;
 
-    switch (item.kind) {
-      case "user":
-        return h.div
-          .key(item.id)
-          .attr("id", `m-${item.id}`)
-          .class("msg msg-user")
-          .children(
-            messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
-            authorLine(h, item.author, ui.me),
-            answeredLine(h, item.replyTo),
-            messageAttachments(h, projectId, item.attachments),
-            item.text.trim() === "" ? null : bubble(h, item.id, item.text),
-            item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
-            reactionChips(h, item.id, item.reactions, ui.me),
-          );
-      case "agent":
-        return h.div
-          .key(item.id)
-          .attr("id", `m-${item.id}`)
-          .class("msg msg-agent")
-          .children(
-            messageActions(h, ui, item, false, null, now, live === item.id),
-            live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
-            messageAttachments(h, projectId, item.attachments),
-            reactionChips(h, item.id, item.reactions, ui.me),
-            item.threads.length === 0
-              ? null
-              : h.div
-                  .class("thread-rows")
-                  .children(
-                    item.threads.map((link) =>
-                      threadRow(h, projectId, link, byId.get(link.threadId)),
+      switch (item.kind) {
+        case "user":
+          return h.div
+            .key(item.id)
+            .attr("id", `m-${item.id}`)
+            .class("msg msg-user")
+            .children(
+              messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
+              authorLine(h, item.author, ui.me),
+              answeredLine(h, item.replyTo),
+              messageAttachments(h, projectId, item.attachments),
+              item.text.trim() === "" ? null : bubble(h, item.id, item.text),
+              item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
+              reactionChips(h, item.id, item.reactions, ui.me),
+            );
+        case "agent":
+          return h.div
+            .key(item.id)
+            .attr("id", `m-${item.id}`)
+            .class("msg msg-agent")
+            .children(
+              messageActions(h, ui, item, false, null, now, live === item.id),
+              live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
+              messageAttachments(h, projectId, item.attachments),
+              reactionChips(h, item.id, item.reactions, ui.me),
+              item.threads.length === 0
+                ? null
+                : h.div
+                    .class("thread-rows")
+                    .children(
+                      item.threads.map((link) =>
+                        threadRow(h, projectId, link, byId.get(link.threadId)),
+                      ),
                     ),
-                  ),
-          );
-      case "from-thread":
-        return h.div
-          .key(item.id)
-          .attr("id", `m-${item.id}`)
-          .class("msg msg-agent msg-from-thread")
-          .children(
-            messageActions(h, ui, item, false, { href: threadHref(item.threadId) }, now),
-            threadHeader(
-              h,
-              projectId,
-              item.threadId,
-              byId.get(item.threadId)?.title ?? (item.title || "A thread"),
-            ),
-            prose(h, item.id, item.text),
-            messageAttachments(h, projectId, item.attachments),
-            item.report === null ? null : reportMeta(h, item.report),
-            reactionChips(h, item.id, item.reactions, ui.me),
-          );
-      case "threads":
-        return h.div
-          .key(item.id)
-          .class("thread-rows thread-rows-alone")
-          .children(
-            item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
-          );
-      case "artifact":
-        return h.div
-          .key(item.id)
-          .class("msg")
-          .children(artifactCard(h, item.entry, open, ui.project, true));
-      case "card":
-        return h.div
-          .key(item.id)
-          .class("msg")
-          .children(
-            LiveCard(h, {
-              key: `card-${item.id}`,
-              props: { card: item.card, at: item.at, input: item.input },
-            }),
-          );
-      case "notice":
-        return h.div
-          .key(item.id)
-          .class(item.edit === undefined ? "msg-notice" : "msg")
-          .children(
-            noticeLine(h, item, item.times, index === items.length - 1 && !ui.working, ui.others),
-          );
-      case "said":
-        return h.div
-          .key(item.id)
-          .class("msg msg-user")
-          .children(h.div.class("bubble").children(item.text));
-      case "approval":
-        return h.div
-          .key(item.id)
-          .class("msg")
-          .children(approvalCard(h, projectId, currentThreadId, item.entry, item.done));
-      case "input":
-        return h.div
-          .key(item.id)
-          .class("msg")
-          .children(
-            McpInputCard(h, {
-              key: `in-${item.entry.inputId}`,
-              props: {
-                threadId: currentThreadId,
-                inputId: item.entry.inputId,
-                server: item.entry.server,
-                tool: item.entry.tool,
-                requests: item.entry.requests,
-                done: item.done?.action ?? null,
-                said: item.done?.said ?? null,
-              },
-            }),
-          );
-      case "app":
-        return h.div
-          .key(item.id)
-          .class("msg")
-          .children(
-            McpAppFrame(h, {
-              key: `app-${item.entry.appId}`,
-              props: {
-                threadId: currentThreadId,
-                appId: item.entry.appId,
-                server: item.entry.server,
-                tool: item.entry.tool,
-              },
-            }),
-          );
-    }
-  });
+            );
+        case "from-thread":
+          return h.div
+            .key(item.id)
+            .attr("id", `m-${item.id}`)
+            .class("msg msg-agent msg-from-thread")
+            .children(
+              messageActions(h, ui, item, false, { href: threadHref(item.threadId) }, now),
+              threadHeader(
+                h,
+                projectId,
+                item.threadId,
+                byId.get(item.threadId)?.title ?? (item.title || "A thread"),
+              ),
+              prose(h, item.id, item.text),
+              messageAttachments(h, projectId, item.attachments),
+              item.report === null ? null : reportMeta(h, item.report),
+              reactionChips(h, item.id, item.reactions, ui.me),
+            );
+        case "threads":
+          return h.div
+            .key(item.id)
+            .class("thread-rows thread-rows-alone")
+            .children(
+              item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
+            );
+        case "artifact":
+          return h.div
+            .key(item.id)
+            .class("msg")
+            .children(artifactCard(h, item.entry, open, ui.project, true));
+        case "card":
+          return h.div
+            .key(item.id)
+            .class("msg")
+            .children(
+              LiveCard(h, {
+                key: `card-${item.id}`,
+                props: { card: item.card, at: item.at, input: item.input },
+              }),
+            );
+        case "notice":
+          return h.div
+            .key(item.id)
+            .class(item.edit === undefined ? "msg-notice" : "msg")
+            .children(
+              noticeLine(h, item, item.times, index === items.length - 1 && !ui.working, ui.others),
+            );
+        case "said":
+          return h.div
+            .key(item.id)
+            .class("msg msg-user")
+            .children(h.div.class("bubble").children(item.text));
+        case "approval":
+          return h.div
+            .key(item.id)
+            .class("msg")
+            .children(approvalCard(h, projectId, currentThreadId, item.entry, item.done));
+        case "input":
+          return h.div
+            .key(item.id)
+            .class("msg")
+            .children(
+              McpInputCard(h, {
+                key: `in-${item.entry.inputId}`,
+                props: {
+                  threadId: currentThreadId,
+                  inputId: item.entry.inputId,
+                  server: item.entry.server,
+                  tool: item.entry.tool,
+                  requests: item.entry.requests,
+                  done: item.done?.action ?? null,
+                  said: item.done?.said ?? null,
+                },
+              }),
+            );
+        case "app":
+          return h.div
+            .key(item.id)
+            .class("msg")
+            .children(
+              McpAppFrame(h, {
+                key: `app-${item.entry.appId}`,
+                props: {
+                  threadId: currentThreadId,
+                  appId: item.entry.appId,
+                  server: item.entry.server,
+                  tool: item.entry.tool,
+                },
+              }),
+            );
+      }
+    },
+  );
 
   return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
@@ -5723,6 +5742,13 @@ export const ThreadPageNoDeps = Html.component({
       (): ReadonlyArray<Credential> => [],
     );
 
+    /** What a thread runs on is not known yet, so it must not look as if nothing was chosen. */
+    const choosing =
+      AsyncResult.isInitial(h.queries.project) ||
+      AsyncResult.isInitial(
+        project?.sharing === undefined ? h.queries.credentials : h.queries.teamCredentials,
+      );
+
     const modelSettings = AsyncResult.getOrElse(
       h.queries.modelSettings,
       () => EMPTY_MODEL_SETTINGS,
@@ -5730,6 +5756,9 @@ export const ThreadPageNoDeps = Html.component({
 
     const reviews = listOf(h.queries.reviews);
     const original = originalOf(h.props.threadId, reviews, threads);
+
+    const reviewingOf = (thread: ThreadSummary) =>
+      AsyncResult.isInitial(h.queries.reviews) ? null : isInReview(thread, reviews, Date.now());
 
     const read = reviews.find(({ reviewerId }) => reviewerId === h.props.threadId);
 
@@ -5772,7 +5801,7 @@ export const ThreadPageNoDeps = Html.component({
                   reviewer,
                   h.props.projectId,
                   project,
-                  project?.name ?? "Project",
+                  project?.name ?? "",
                   false,
                   detailsToggles(h),
                   {
@@ -5793,7 +5822,7 @@ export const ThreadPageNoDeps = Html.component({
                     h.div
                       .class("thread-main")
                       .children(h.div.class("page-loading").children("Loading thread")),
-                    workerRail(h, original, project, credentials, Date.now()),
+                    workerRail(h, original, project, credentials, Date.now(), choosing),
                   ),
               )
           : h.props.pending === undefined || h.props.pending === null
@@ -5816,8 +5845,9 @@ export const ThreadPageNoDeps = Html.component({
 
         const readOnly = summary !== null && !takesMessages(summary.kind);
 
-        const projectName =
-          project?.name ?? (starting === null ? "Project" : chatTitle(starting.text));
+        const reviewing = summary === null ? null : reviewingOf(summary);
+
+        const projectName = project?.name ?? (starting === null ? "" : chatTitle(starting.text));
 
         const now = Date.now();
 
@@ -5838,7 +5868,12 @@ export const ThreadPageNoDeps = Html.component({
 
         const seen: ThreadView =
           past && summary !== null
-            ? { summary: { ...summary, state: "Idle" }, entries: picked.entries, live: null }
+            ? {
+                summary: { ...summary, state: "Idle" },
+                entries: picked.entries,
+                live: null,
+                settled: value.settled,
+              }
             : { ...value, entries: picked.entries };
 
         const effective =
@@ -6028,7 +6063,16 @@ export const ThreadPageNoDeps = Html.component({
               )
               .children(
                 pulls && summary !== null
-                  ? pullsPage(h, original ?? summary, checks, merges.records, reviews, place, now)
+                  ? pullsPage(
+                      h,
+                      original ?? summary,
+                      checks,
+                      merges.records,
+                      reviews,
+                      reviewingOf(original ?? summary),
+                      place,
+                      now,
+                    )
                   : h.div.class("thread-main").children(
                       readOnly
                         ? runBar(h, {
@@ -6051,7 +6095,11 @@ export const ThreadPageNoDeps = Html.component({
                                 ? h.div.class("banner banner-quiet").children("Reconnecting")
                                 : null,
                               // The error at the end of the chat says it already.
-                              summary === null || past || endsWithFault(value.entries)
+                              summary === null ||
+                                past ||
+                                choosing ||
+                                !value.settled ||
+                                endsWithFault(value.entries)
                                 ? null
                                 : waitingBanner(
                                     h,
@@ -6065,7 +6113,10 @@ export const ThreadPageNoDeps = Html.component({
                               pending === null || summary?.state === "Working"
                                 ? null
                                 : activityLine(h, "Thinking"),
-                              value.entries.length === 0 && pending === null && sending.length === 0
+                              value.settled &&
+                                value.entries.length === 0 &&
+                                pending === null &&
+                                sending.length === 0
                                 ? orchestrator && project !== null
                                   ? projectStart(h, project, me?.name ?? "")
                                   : h.div
@@ -6099,6 +6150,7 @@ export const ThreadPageNoDeps = Html.component({
                                       others,
                                     },
                                     model.artifact,
+                                    value.settled,
                                   )
                                 : transcript(
                                     h,
@@ -6116,7 +6168,7 @@ export const ThreadPageNoDeps = Html.component({
                                       others,
                                     },
                                   )),
-                              summary?.state === "Working" && !past
+                              summary?.state === "Working" && value.settled && !past
                                 ? activityLine(h, activityOf(value), turnStart(value.entries))
                                 : null,
                               ...waitingMessages(
@@ -6174,12 +6226,7 @@ export const ThreadPageNoDeps = Html.component({
                                           ),
                                       changeChip(h, summary, storedChecks, reviews, merges.queue),
                                       hasOpenChange(summary)
-                                        ? mergeButton(
-                                            h,
-                                            summary,
-                                            isInReview(summary, reviews, Date.now()),
-                                            "chip",
-                                          )
+                                        ? mergeButton(h, summary, reviewingOf(summary), "chip")
                                         : null,
                                     ),
                               orchestrator ? null : jumpToLatest(h),
@@ -6418,7 +6465,9 @@ export const ThreadPageNoDeps = Html.component({
                                         )
                                     : null,
                                   h.span.class("spacer"),
-                                  summary === null
+                                  summary === null ||
+                                    choosing ||
+                                    AsyncResult.isInitial(h.queries.modelSettings)
                                     ? null
                                     : modelPicker(
                                         h,
@@ -6483,10 +6532,11 @@ export const ThreadPageNoDeps = Html.component({
                             model.reviewChange === null &&
                             summary !== null &&
                             summary.state === "ReadyForReview" &&
+                            reviewing !== null &&
                             hasOpenChange(summary)
                               ? {
                                   ...mergeWords(changesOf(summary)),
-                                  reviewing: isInReview(summary, reviews, Date.now()),
+                                  reviewing,
                                 }
                               : null,
                         },
@@ -6526,6 +6576,7 @@ export const ThreadPageNoDeps = Html.component({
                               project,
                               credentials,
                               now,
+                              choosing,
                               original === null ? starterOf(value.entries, threads) : undefined,
                             ),
               ),

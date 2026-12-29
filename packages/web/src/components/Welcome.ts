@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import {
   doneCount,
   doneSteps,
@@ -189,6 +190,20 @@ export const WelcomePage = Html.component({
       Navigated: ($) => $.model,
     },
     view: (h, model) => {
+      // Before these answers, a step that is done looks as if it was not.
+      if (
+        isLoading(
+          h.queries.credentials,
+          h.queries.me,
+          h.queries.projects,
+          h.queries.preferences,
+          h.queries.github,
+        )
+      )
+        return h.section
+          .class("page welcome")
+          .children(h.p.class("page-loading").children("Loading"));
+
       const credentials = AsyncResult.getOrElse(h.queries.credentials, () => null);
 
       const github = AsyncResult.getOrElse(h.queries.github, () => null);

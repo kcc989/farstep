@@ -359,6 +359,9 @@ Raised, with the float shadow. A menu grows from its button (0.96 to 1), a windo
 
 An error is a sunken box with a small red icon: what failed, what to do, and the technical text behind "Details". An empty state says what will be here and gives the action that starts it.
 
+A field, a list or a card shows only when its data is loaded. Until then its place says "Loading". An
+empty field, "none yet" or a question that has an answer already is wrong, also for a moment.
+
 ### Motion
 
 - 150ms for a hover, a press and a menu, 200ms for a window, 300ms for a sheet on a phone. Only opacity and transform move.

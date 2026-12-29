@@ -587,6 +587,7 @@ export const ThinkingSection = Html.component({
     },
     view: (h, model) => {
       const { effort } = generalOf(h.queries.view);
+      const loading = AsyncResult.isInitial(h.queries.view);
 
       return h.div.class("st-page").children(
         settingsSection(
@@ -596,27 +597,32 @@ export const ThinkingSection = Html.component({
             h,
             {
               label: "How long agents think",
-              sub:
-                effort === undefined
+              sub: loading
+                ? "Loading"
+                : effort === undefined
                   ? "Each model thinks as long as its maker suggests."
                   : "Longer is slower and uses more tokens.",
             },
-            Dropdown(h, {
-              key: "effort",
-              props: {
-                label: "How long agents think",
-                options: [
-                  { value: "", label: "Auto" },
-                  ...Effort.literals.map((level) => ({
-                    value: level,
-                    label: EFFORT_LABELS[level],
-                  })),
-                ],
-                value: effort ?? "",
-                look: "st-select",
-              },
-              onEmit: { Picked: ({ value }) => ThinkingMessage.PickedEffort({ effort: value }) },
-            }),
+            loading
+              ? null
+              : Dropdown(h, {
+                  key: "effort",
+                  props: {
+                    label: "How long agents think",
+                    options: [
+                      { value: "", label: "Auto" },
+                      ...Effort.literals.map((level) => ({
+                        value: level,
+                        label: EFFORT_LABELS[level],
+                      })),
+                    ],
+                    value: effort ?? "",
+                    look: "st-select",
+                  },
+                  onEmit: {
+                    Picked: ({ value }) => ThinkingMessage.PickedEffort({ effort: value }),
+                  },
+                }),
           ),
           notSaved(h, model.failed),
         ),

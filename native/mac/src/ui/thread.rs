@@ -353,7 +353,7 @@ pub fn set_details(s: &mut State, open: bool) {
 /// `split`: another chat stands beside this one.
 /// `bar`: the height of the thread's bar.
 pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: f32) -> El {
-    let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or("Project");
+    let project = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();
     let Some(thread) = crate::reviews::subject(s) else {
         return col().w_full().h_full();
     };
@@ -402,7 +402,7 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
 /// and share, then the transcript at reading width with its steps. It has no rail, but a page that
 /// the agent made opens beside the chat, or in its place where both do not fit in `room`.
 pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f32) -> El {
-    let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or("Chat");
+    let name = crate::app::conversation_on_show(s).map(|project| project.name.as_str()).unwrap_or_default();
     let head = row()
         .h(tokens::BAR_HEIGHT)
         .pl(title_at)
@@ -878,7 +878,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         blocks.pop();
     }
     let last = blocks.len();
-    blocks.extend(waits);
+    // Until all of the thread is here, a question that has an answer looks open.
+    blocks.extend(waits.into_iter().filter(|_| s.settled));
     let kinds: Vec<Turn> = (blocks.iter().enumerate())
         .map(|(index, (_, block))| match block {
             Block::User(..) | Block::Said(..) => Turn::User,
@@ -1065,8 +1066,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         (id.to_owned(), view.key(id.to_owned()))
     });
 
-    let activity = working.then(|| activity_line(s, p, activity));
-    let banner = waiting_banner(s, p).filter(|_| !past);
+    let activity = (working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity));
+    let banner = waiting_banner(s, p).filter(|_| !past && s.settled);
     let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
     let sending = sending_messages(s, p);
     let ahead = kinds.len() + usize::from(activity.is_some()) + waiting_messages(s, p).len();
@@ -1446,12 +1447,13 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
             .child(label(key, sans(13.0, 19.5, 400.0), p.ink3.c()))
             .child(label(value, sans(13.0, 19.5, 400.0), p.ink.c()).shrink().truncate())
     };
+    let none = if s.data.loaded { "Not chosen yet" } else { "Loading" };
     let runs_on = thread.model.as_ref().or(crate::app::inherited_model(s));
-    let model = runs_on.map(|choice| model_name(&choice.model)).unwrap_or_else(|| "Not chosen yet".into());
+    let model = runs_on.map(|choice| model_name(&choice.model)).unwrap_or_else(|| none.into());
     let credential = runs_on
         .and_then(|choice| s.data.credentials.iter().find(|credential| credential.id == choice.credential_id))
         .map(|credential| provider_name(credential.provider).to_owned())
-        .unwrap_or_else(|| "Not chosen yet".into());
+        .unwrap_or_else(|| none.into());
     // A reviewer has no branch of its own and sends no report.
     let own = thread.kind == ThreadKind::Worker;
     let facts = col()

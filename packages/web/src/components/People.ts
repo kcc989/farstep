@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import {
   GetAuthSettings,
   GetMe,
@@ -250,6 +251,9 @@ export const PeoplePage = Html.component({
 
       if (me !== null && me.role !== "admin")
         return h.p.class("st-note").children("Only an admin of this Farstep can see this page.");
+
+      if (isLoading(h.queries.me, h.queries.members, h.queries.settings))
+        return h.p.class("st-note").children("Loading");
 
       const memberRow = (member: Member) => {
         const self = member.id === me?.id;

@@ -255,9 +255,13 @@ export const GitHostsSection = Html.component({
           {
             label: "Other Git hosts",
             sub:
-              hosts.length === 0
-                ? "GitLab and GitHub Enterprise."
-                : `Connected to ${hosts.map((host) => host.address).join(", ")}.`,
+              status === null
+                ? AsyncResult.isInitial(h.queries.hosts)
+                  ? "Loading"
+                  : "GitLab and GitHub Enterprise."
+                : hosts.length === 0
+                  ? "GitLab and GitHub Enterprise."
+                  : `Connected to ${hosts.map((host) => host.address).join(", ")}.`,
             lead: h.span
               .class("logo-tile")
               .attr("aria-hidden", "true")

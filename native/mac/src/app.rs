@@ -26,8 +26,8 @@ use crate::generated::contract::{
     CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
     ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, ListThreads,
     ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider, PullRequestCheck,
-    ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent, ThreadSummary,
-    WatchThread, WatchThreadPayload,
+    ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
+    ThreadEventBeatReplay, ThreadSummary, WatchThread, WatchThreadPayload,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -156,6 +156,8 @@ impl Route {
 pub struct Data {
     /// The Api was asked for all of it. Until then a list with nothing in it may still load.
     pub loaded: bool,
+    /// A part of the form on show could not be read: it must not show as empty, and be saved so.
+    pub unread: bool,
     pub projects: Vec<Project>,
     /// Whether `projects` could be read: `None` while it loads.
     pub projects_read: Option<bool>,
@@ -446,6 +448,9 @@ pub struct State {
     pub project_repos: Vec<Repository>,
     /// What the thread on show had before it was opened has begun to come.
     pub read: bool,
+    /// All that the server holds of the thread on show is here. Before that a question can look open,
+    /// because its answer is still on its way, so no card that waits shows.
+    pub settled: bool,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -764,6 +769,7 @@ impl Default for State {
             repo_picker: None,
             project_repos: Vec::new(),
             read: false,
+            settled: false,
             project_model: None,
             project_effort: None,
             chat_model: None,
@@ -822,6 +828,8 @@ pub enum Update {
     Connected(String, Result<(), String>),
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
+    /// The server sent all that the thread on show holds.
+    Settled,
     /// The sidebar's projects, and the threads of the project on show, read again.
     Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
     /// The threads of every project, for search.
@@ -1038,6 +1046,7 @@ pub fn open_now(s: &mut State, route: Route) {
     s.inbox.now = crate::inbox::read(&client());
     s.route = route;
     s.read = true;
+    s.settled = true;
     crate::context::read_pages_now(s, &client());
     if s.route == Route::Usage {
         crate::cost::read_now(s, &client());
@@ -1119,6 +1128,8 @@ pub fn navigate(s: &mut State, route: Route) {
     s.answer = None;
     s.opening = crate::reveal::Opening::default();
     s.read = false;
+    // The same screen again has the answers already.
+    s.settled = s.settled && !opened;
     s.repo_picker = None;
     s.data.checks.clear();
     // A load of the same screen again has newer rows on show than the kept ones.
@@ -1190,9 +1201,6 @@ pub fn navigate(s: &mut State, route: Route) {
     follow_rows(&route, send.clone(), follow.clone());
     // Only the page has the sidebar, which shows the inbox's number.
     if !s.right {
-        if s.inbox.now.is_none() {
-            s.inbox.now = crate::inbox::read(&client().kept());
-        }
         s.inbox.failed = None;
         crate::inbox::follow(s.live.generation.clone(), send.clone());
     }
@@ -1286,10 +1294,21 @@ fn follow_thread(
         let mut first = true;
         let ended = client.stream::<WatchThread>(&payload, |event| {
             wait = SOONEST;
-            let beat = matches!(event, ThreadEvent::Beat);
+            let first = std::mem::take(&mut first);
+            let beat = matches!(event, ThreadEvent::Beat { .. });
             // A server that knows `Beat` starts with one.
-            let beats = if std::mem::take(&mut first) { beat } else { last(heard).is_some() };
+            let beats = if first { beat } else { last(heard).is_some() };
             *last(heard) = beats.then(std::time::Instant::now);
+            // An older server does not say when it has sent all, so what is here counts at once.
+            let told = match &event {
+                ThreadEvent::Beat { replay } => {
+                    *replay == Some(ThreadEventBeatReplay::Ended) || first && replay.is_none()
+                }
+                _ => first,
+            };
+            if told && !send(Update::Settled) {
+                return false;
+            }
             if beat { on_show() } else { send(Update::Event(Box::new(event))) }
         });
         // The server says no: to ask again gives the same.
@@ -2101,6 +2120,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.form_save = FormSave::Saved;
                 }
             }
+            Update::Settled => s.settled = true,
             Update::Event(event) => {
                 let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
                 let before = state(s).filter(|_| s.read);
@@ -2455,7 +2475,7 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             data.entries.retain(|known| !entry_id(known).starts_with(DRAFT_ID));
             data.entries.push(entry);
         }
-        ThreadEvent::Beat => {}
+        ThreadEvent::Beat { .. } => {}
         ThreadEvent::Delta { entry_id, text, offset, making } => {
             data.making = making;
             write_draft(&mut data.entries, &entry_id, &text, offset);
@@ -2651,11 +2671,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
 
     if let Route::Environment(_) = route {
         let wanted = data_out.project.as_ref().and_then(|project| project.environment_id.clone());
-        data_out.environment = client
-            .call::<ListEnvironments>(&())
-            .unwrap_or_default()
-            .into_iter()
-            .find(|env| Some(&env.id) == wanted.as_ref());
+        let environments = client.call::<ListEnvironments>(&());
+        data_out.unread = environments.is_err();
+        data_out.environment =
+            environments.unwrap_or_default().into_iter().find(|env| Some(&env.id) == wanted.as_ref());
     }
 
     if let Route::Plugins(_, Part::Connections) = route {
