@@ -218,7 +218,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 ### Tertiary
 
 - **Project colors** (gray, violet, blue, teal, green, orange, pink): each project has one. It colors the project's icon, and at 15% over the sheet it fills the owner's messages in that project.
-- **Comment yellow** (card #FFF7DB, dark #332C14; line #E8CB72, dark #80681F; ink #7A5600, dark #EBC55C; mark #FFE38F, dark #5C4B17): a comment on a document, a diff or a page, as a marker pen on paper. The mark goes over the words that the comment is about. A resolved comment is gray again.
+- **Comment yellow** (card #FFF7DB, dark #332C14; line #E8CB72, dark #80681F; ink #7A5600, dark #EBC55C; mark #FFE38F, dark #5C4B17): a comment on a document, a diff or a page, as a marker pen on paper. The mark goes over the words that the comment is about. A resolved comment is gray again. In the chat, comments that were sent have no yellow: they stand on a card as a page has, and the owner's words in it have the color of their messages.
 - **Alert red** (#C93A27, dark #F0705E): a failure, a lost sign-in or a removal. It colors a small icon or a word, not a whole box.
 - **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff.
 

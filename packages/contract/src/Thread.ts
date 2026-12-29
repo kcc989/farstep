@@ -252,6 +252,40 @@ export const snippetOf = (text: string) =>
     .trim()
     .slice(0, 300);
 
+/** One comment of a person, as the chat shows it after they sent it. */
+export const SentComment = Schema.Struct({
+  /** What it is on, in a few words: a file and line, or a part of the app. Empty in a document. */
+  place: Schema.String,
+  /** The passage or the line of code that it is about. Empty: none. */
+  quote: Schema.String,
+  /** In a document: which of the passages with these words it is, from 0. Missing: the first. */
+  nth: Schema.optionalKey(Schema.Number),
+  text: Schema.String,
+  /** What was said under it before it was sent. */
+  replies: Schema.optionalKey(
+    Schema.Array(Schema.Struct({ fromAgent: Schema.Boolean, text: Schema.String })),
+  ),
+});
+
+export type SentComment = typeof SentComment.Type;
+
+/**
+ * The comments of a message that a person sent from a document, a diff or the running app. The
+ * message's `text` says the same for the agent: this is for clients, which show a card for each.
+ */
+export const SentComments = Schema.Struct({
+  on: Schema.Literals(["document", "change", "app"]),
+  /** With `on` "document": which one, and the version that was there. */
+  document: Schema.optionalKey(
+    Schema.Struct({ id: Schema.String, title: Schema.String, version: Schema.Number }),
+  ),
+  /** What the person wrote beside the comments. Empty: nothing. */
+  note: Schema.String,
+  items: Schema.Array(SentComment),
+});
+
+export type SentComments = typeof SentComments.Type;
+
 /** An owner message that waits for the running turn. It is not in the transcript yet. */
 export const WaitingMessage = Schema.Struct({
   requestId: Schema.String,
@@ -259,6 +293,7 @@ export const WaitingMessage = Schema.Struct({
   attachments: Schema.Array(Attachment),
   author: Schema.optionalKey(Author),
   replyTo: Schema.optionalKey(ReplyTo),
+  comments: Schema.optionalKey(SentComments),
 });
 
 export type WaitingMessage = typeof WaitingMessage.Type;
@@ -674,6 +709,7 @@ export const Entry = Schema.TaggedUnion({
     relayed: Schema.optionalKey(Schema.String),
     forwarded: Schema.optionalKey(Forwarded),
     replyTo: Schema.optionalKey(ReplyTo),
+    comments: Schema.optionalKey(SentComments),
     /** The id it was sent with: the client that sent it shows its own copy until this one is here. */
     requestId: Schema.optionalKey(Schema.String),
     reactions,
@@ -948,7 +984,12 @@ export type ThreadShare = typeof ThreadShare.Type;
  * Tool inputs and outputs, thinking and MCP data stay private.
  */
 export const SharedEntry = Schema.TaggedUnion({
-  User: { id: Schema.String, at: Schema.Number, text: Schema.String },
+  User: {
+    id: Schema.String,
+    at: Schema.Number,
+    text: Schema.String,
+    comments: Schema.optionalKey(SentComments),
+  },
   Assistant: { id: Schema.String, at: Schema.Number, text: Schema.String },
   Tool: { id: Schema.String, at: Schema.Number, name: Schema.String },
   Artifact: { id: Schema.String, at: Schema.Number, title: Schema.String },
@@ -962,7 +1003,12 @@ export const sharedEntriesOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Sh
   entries.flatMap((entry): ReadonlyArray<SharedEntry> =>
     Entry.match(entry, {
       User: (value) => [
-        SharedEntry.cases.User.make({ id: value.id, at: value.at, text: value.text }),
+        SharedEntry.cases.User.make({
+          id: value.id,
+          at: value.at,
+          text: value.text,
+          ...(value.comments !== undefined && { comments: value.comments }),
+        }),
       ],
       // The output of a command can hold secrets, as a tool's can.
       Assistant: (value) =>

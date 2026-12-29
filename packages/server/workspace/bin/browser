@@ -36,7 +36,9 @@ if (!existsSync(CHROME)) {
 if (!(await up())) {
   // Detached, with its output in a log: an exec waits for every open output to close.
   const log = openSync("/tmp/browserd.log", "a");
-  spawn(process.execPath, [DAEMON], { detached: true, stdio: ["ignore", log, log] }).unref();
+  // The owner can be in the browser, so the end of a turn does not close it (`stop-turn`).
+  const { FARSTEP_AGENT: _mark, ...env } = process.env;
+  spawn(process.execPath, [DAEMON], { detached: true, stdio: ["ignore", log, log], env }).unref();
   let ready = false;
   for (let i = 0; i < 50 && !ready; i++) {
     await sleep(200);

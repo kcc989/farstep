@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { Author } from "./Thread.ts";
+import { Author, type SentComments } from "./Thread.ts";
 
 /**
  * Documents: artifacts whose text is Markdown (`format: "markdown"`), for a plan, a report or a
@@ -95,3 +95,22 @@ export const commentsMessage = (
     }),
   ].join("\n\n");
 };
+
+/** The same comments for the cards in the chat. */
+export const sentFromDocument = (
+  { id, title, version }: { readonly id: string; readonly title: string; readonly version: number },
+  comments: ReadonlyArray<DocumentComment>,
+): SentComments => ({
+  on: "document",
+  document: { id, title, version },
+  note: "",
+  items: comments.map(({ quote, nth, replies, text }) => ({
+    place: "",
+    quote,
+    ...(nth > 0 && { nth }),
+    text,
+    ...(replies.length > 0 && {
+      replies: replies.map((reply) => ({ fromAgent: reply.by === "agent", text: reply.text })),
+    }),
+  })),
+});

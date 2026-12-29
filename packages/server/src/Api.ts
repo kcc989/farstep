@@ -91,8 +91,13 @@ import {
   repositoriesIn,
   repositoriesProblem,
 } from "@farstep/contract/GitHosts";
-import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
-import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
+import {
+  browserMessage,
+  isElementId,
+  MAX_BROWSER_COMMENT,
+  sentFromApp,
+} from "@farstep/contract/Browser";
+import { MAX_REVIEW_TEXT, reviewMessage, sentFromReview } from "@farstep/contract/Review";
 import {
   MAX_REVIEW_AGENTS,
   type Proof,
@@ -113,6 +118,7 @@ import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
   type ReplyTo,
+  type SentComments,
   Entry,
   type ThreadSummary,
   ATTACHMENTS_FOLDER,
@@ -184,6 +190,7 @@ import {
   ARTIFACT_HTML_LIMIT,
   ArtifactId,
   commentsMessage,
+  sentFromDocument,
   isArtifactId,
   type PageChecks,
   waitingComments,
@@ -4981,12 +4988,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly forAgent?: true;
         /** The entry of this thread that it answers. */
         readonly replyTo?: string | undefined;
+        readonly comments?: SentComments;
       },
     ) =>
       Effect.gen(function* () {
         yield* refuseReadOnly(summary);
 
-        const { attachments, requestId, source, text } = message;
+        const { attachments, comments, requestId, source, text } = message;
 
         // An entry that is gone, as after a rewind, does not hold the message back.
         const replyTo =
@@ -4998,7 +5006,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const sharing = yield* project.sharing();
 
         if (sharing === null)
-          yield* project.send(summary.id, text, requestId, attachments, undefined, source, replyTo);
+          yield* project.send(
+            summary.id,
+            text,
+            requestId,
+            attachments,
+            undefined,
+            source,
+            replyTo,
+            comments,
+          );
         else {
           // These ids are for messages that Farstep makes, which carry no name.
           if (isReserved(requestId))
@@ -5019,6 +5036,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               { author, space: who.space },
               source,
               replyTo,
+              comments,
             );
           else yield* stub.hear(text, requestId, attachments, author, replyTo);
         }
@@ -6319,7 +6337,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return yield* projects
                   .getByName(summary.projectId)
-                  .send(payload.threadId, browserMessage(page), payload.requestId, []);
+                  .send(
+                    payload.threadId,
+                    browserMessage(page),
+                    payload.requestId,
+                    [],
+                    undefined,
+                    "person",
+                    undefined,
+                    sentFromApp(page),
+                  );
               }
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
@@ -6351,6 +6378,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   reviewMessage(comments, payload.note, place),
                   payload.requestId,
                   [],
+                  undefined,
+                  "person",
+                  undefined,
+                  sentFromReview(comments, payload.note),
                 );
             }).pipe(asApiError),
 
@@ -6902,6 +6933,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               yield* deliver(yield* threadOf(document.threadId), {
                 text: commentsMessage(document, waiting),
+                comments: sentFromDocument(document, waiting),
                 requestId: payload.requestId,
                 attachments: [],
                 source: "person",

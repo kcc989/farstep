@@ -6735,6 +6735,13 @@ input.search-input:focus {
   box-shadow: 0 0 0 1.5px var(--comment-ink);
 }
 
+/* The passage that a comment in the chat opened, also over the mark of an open comment. */
+.doc-text .doc-sought {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--signal) 22%, transparent);
+  box-shadow: 0 0 0 1.5px var(--signal);
+}
+
 .doc-bubble {
   position: absolute;
   z-index: 5;
@@ -8280,6 +8287,117 @@ button.msg-answered {
 
 button.msg-answered:hover {
   color: var(--ink-2);
+}
+
+/* Comments that a person sent from a document, a diff or the running app: a card as a page has. */
+.sent-comments {
+  display: flex;
+  width: min(460px, 100%);
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.msg-user-body:has(> .sent-comments) {
+  width: 100%;
+}
+
+.sent-comments-card {
+  overflow: hidden;
+  width: 100%;
+  border-radius: var(--radius-card);
+  background: var(--raised);
+  box-shadow: var(--shadow-group);
+}
+
+.sent-comments-head {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  padding: 10px 14px 10px 10px;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  gap: 12px;
+  text-align: left;
+}
+
+button.sent-comments-head {
+  cursor: pointer;
+}
+
+button.sent-comments-head:hover {
+  background: var(--sunken);
+}
+
+.sent-comment {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--line);
+  gap: 6px;
+}
+
+.sent-comment p {
+  margin: 0;
+}
+
+/* A press shows the passage in its document. */
+.sent-comment-link {
+  cursor: pointer;
+}
+
+.sent-comment-link:hover {
+  background: var(--sunken);
+}
+
+button.sent-comment-quote {
+  border-width: 0 0 0 2px;
+  background: none;
+  cursor: pointer;
+  font-family: inherit;
+  text-align: left;
+}
+
+/* The whole path, because the line number is at its end. */
+.sent-comment-place {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
+/* The words that the comment is about, at most three lines of them. */
+.sent-comment-quote {
+  display: -webkit-box;
+  overflow: hidden;
+  padding-left: 10px;
+  border-left: 2px solid var(--track);
+  -webkit-box-orient: vertical;
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+}
+
+.sent-comment-quote.sent-comment-code {
+  font-family: var(--font-mono);
+  font-size: var(--text-code);
+}
+
+/* The person's own words, as in a message of theirs. */
+.sent-comment > .bubble {
+  max-width: 100%;
+  padding: 7px 12px;
+  border-radius: var(--radius-card);
+  font-size: var(--text-ui);
+}
+
+.sent-comment-answer {
+  font-size: var(--text-ui);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 
 .composer-answering {

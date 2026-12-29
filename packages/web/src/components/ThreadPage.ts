@@ -24,6 +24,7 @@ import {
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
+import { said } from "./SentComments.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
@@ -147,6 +148,7 @@ import {
 } from "./PendingChat.ts";
 import { ScreenPanel } from "./Screen.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { type Passage, Sought } from "../client/Passage.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
@@ -346,6 +348,13 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedSignIn: {},
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
+  /** A comment in the chat: its document opens at the passage. */
+  OpenedPassage: {
+    artifactId: Schema.String,
+    version: Schema.Number,
+    quote: Schema.String,
+    nth: Schema.Number,
+  },
   ClosedArtifact: {},
   ToggledArtifactFull: {},
   /** Null: the only change of the thread, or its branch. */
@@ -2270,6 +2279,15 @@ const originCard = (
     prose(h, id, text),
   );
 
+/** Opens the document that sent comments are on. */
+const openCommented = (
+  { id, version }: { readonly id: string; readonly version: number },
+  passage: Passage | null,
+) =>
+  passage === null
+    ? ThreadPageMessage.OpenedArtifact({ artifactId: id, version })
+    : ThreadPageMessage.OpenedPassage({ artifactId: id, version, ...passage });
+
 /** Below a message that the project chat passed on: where it is from. It opens to the chat's note. */
 const forwardedLine = (h: H, id: string, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
@@ -3971,187 +3989,188 @@ const transcript = (
 
   const first = firstRow(shown.length, ui.older);
 
-  const rows = [...shown.slice(first), ...(view.settled ? blocks.filter(waitsHere) : [])].map(
-    (block, at) => {
-      const index = first + at;
-      const next = shown[index + 1];
+  // Until all of the thread is here, a question that has an answer looks open.
+  const asking = view.settled ? blocks.filter(waitsHere) : [];
 
-      // Text between two steps of one turn: its tools float, so they take no room in the turn.
-      const middle =
-        block.kind === "agent" &&
-        block !== lastReply &&
-        (next === undefined
-          ? working
-          : next.kind !== "user" && next.kind !== "said" && !isAnswered(next));
+  const rows = [...shown.slice(first), ...asking].map((block, at) => {
+    const index = first + at;
+    const next = shown[index + 1];
 
-      // Before reviewers were read only, a person could write to one: that is a message like any other.
-      const brief =
-        block.kind === "user" &&
-        view.summary?.kind === "reviewer" &&
-        block.entry.relayed !== undefined;
+    // Text between two steps of one turn: its tools float, so they take no room in the turn.
+    const middle =
+      block.kind === "agent" &&
+      block !== lastReply &&
+      (next === undefined
+        ? working
+        : next.kind !== "user" && next.kind !== "said" && !isAnswered(next));
 
-      const origin = block.kind === "user" && !brief ? originOf(block.entry) : null;
+    // Before reviewers were read only, a person could write to one: that is a message like any other.
+    const brief =
+      block.kind === "user" &&
+      view.summary?.kind === "reviewer" &&
+      block.entry.relayed !== undefined;
 
-      const body: TranscriptContent = (() => {
-        switch (block.kind) {
-          case "user":
-            if (ui.editing?.entryId === block.entry.id)
-              return h.div
-                .class("msg-user-body")
-                .children(
-                  messageAttachments(h, projectId, block.entry.attachments),
-                  editBox(h, ui.editing.text, ui.editing.files),
-                );
+    const origin = block.kind === "user" && !brief ? originOf(block.entry) : null;
 
-            if (brief) return briefCard(h, block.entry.id, block.entry.text);
-
-            if (origin !== null) return originCard(h, block.entry.id, projectId, origin, titleOf);
-
+    const body: TranscriptContent = (() => {
+      switch (block.kind) {
+        case "user":
+          if (ui.editing?.entryId === block.entry.id)
             return h.div
               .class("msg-user-body")
               .children(
-                authorLine(h, block.entry.author, ui.me),
-                answeredLine(h, block.entry.replyTo),
                 messageAttachments(h, projectId, block.entry.attachments),
-                block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
-                forwardedLine(h, block.entry.id, block.entry.forwarded),
-                block.entry.unanswered === true && index === shown.length - 1
-                  ? unansweredLine(h)
-                  : null,
+                editBox(h, ui.editing.text, ui.editing.files),
               );
-          case "agent":
-            if (view.live?.entryId === block.entry.id)
-              return liveProse(h, block.entry.id, block.entry.text);
 
-            return block.entry.attachments === undefined
-              ? prose(h, block.entry.id, block.entry.text)
-              : h.div
-                  .class("msg-shared")
-                  .children(
-                    block.entry.text === "" ? null : prose(h, block.entry.id, block.entry.text),
-                    messageAttachments(h, projectId, block.entry.attachments),
-                  );
-          case "steps":
-            return stepsView(h, block, facts);
-          case "started":
-            return h.div.class("worker-cards").children(
-              block.routes.map((route) =>
-                workerCard(
-                  h,
-                  projectId,
-                  route,
-                  threads.find((thread) => thread.id === route.threadId),
-                  credentials,
-                ),
-              ),
+          if (brief) return briefCard(h, block.entry.id, block.entry.text);
+
+          if (origin !== null) return originCard(h, block.entry.id, projectId, origin, titleOf);
+
+          return h.div
+            .class("msg-user-body")
+            .children(
+              authorLine(h, block.entry.author, ui.me),
+              answeredLine(h, block.entry.replyTo),
+              messageAttachments(h, projectId, block.entry.attachments),
+              said(h, block.entry.id, block.entry, openCommented),
+              forwardedLine(h, block.entry.id, block.entry.forwarded),
+              block.entry.unanswered === true && index === shown.length - 1
+                ? unansweredLine(h)
+                : null,
             );
-          case "followed":
-            return h.div.class("routed").children(
-              icon(h, "arrowRight", 14, 2),
-              h.span.children("Sent to"),
+        case "agent":
+          if (view.live?.entryId === block.entry.id)
+            return liveProse(h, block.entry.id, block.entry.text);
+
+          return block.entry.attachments === undefined
+            ? prose(h, block.entry.id, block.entry.text)
+            : h.div
+                .class("msg-shared")
+                .children(
+                  block.entry.text === "" ? null : prose(h, block.entry.id, block.entry.text),
+                  messageAttachments(h, projectId, block.entry.attachments),
+                );
+        case "steps":
+          return stepsView(h, block, facts);
+        case "started":
+          return h.div.class("worker-cards").children(
+            block.routes.map((route) =>
+              workerCard(
+                h,
+                projectId,
+                route,
+                threads.find((thread) => thread.id === route.threadId),
+                credentials,
+              ),
+            ),
+          );
+        case "followed":
+          return h.div.class("routed").children(
+            icon(h, "arrowRight", 14, 2),
+            h.span.children("Sent to"),
+            h.a
+              .class("routed-link")
+              .attr(
+                "href",
+                AppRoute.Thread.href({ params: { projectId, threadId: block.entry.threadId } }),
+              )
+              .children(titleOf(block.entry.threadId) ?? block.entry.title),
+            h.span.children("as a follow-up"),
+          );
+        case "report":
+          return reportCard(
+            h,
+            projectId,
+            block.entry,
+            titleOf(block.entry.threadId) ?? "a worker",
+            now,
+          );
+        case "notice":
+          return noticeLine(
+            h,
+            block.entry,
+            block.times,
+            block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
+            ui.others,
+          );
+        case "said":
+          return h.div.class("bubble").children(block.text);
+        case "approval":
+          return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
+        case "input":
+          return McpInputCard(h, {
+            key: `in-${block.entry.inputId}`,
+            props: {
+              threadId: currentThreadId,
+              inputId: block.entry.inputId,
+              server: block.entry.server,
+              tool: block.entry.tool,
+              requests: block.entry.requests,
+              done: block.done?.action ?? null,
+              said: block.done?.said ?? null,
+            },
+          });
+        case "app":
+          return McpAppFrame(h, {
+            key: `app-${block.entry.appId}`,
+            props: {
+              threadId: currentThreadId,
+              appId: block.entry.appId,
+              server: block.entry.server,
+              tool: block.entry.tool,
+            },
+          });
+        case "artifact":
+          return artifactCard(h, block.entry, open, ui.project, false);
+        case "card":
+          return LiveCard(h, {
+            key: `card-${block.entry.id}`,
+            props: { card: block.card, at: block.entry.at, input: block.input },
+          });
+        case "message": {
+          const incoming = block.entry.direction === "in";
+
+          return h.div.class("thread-message", incoming ? "incoming" : "outgoing").children(
+            h.div.class("thread-message-head").children(
+              icon(h, incoming ? "back" : "arrowRight", 14, 2),
+              h.span.children(incoming ? "From" : "To"),
               h.a
                 .class("routed-link")
                 .attr(
                   "href",
-                  AppRoute.Thread.href({ params: { projectId, threadId: block.entry.threadId } }),
+                  AppRoute.Thread.href({
+                    params: { projectId, threadId: block.entry.threadId },
+                  }),
                 )
                 .children(titleOf(block.entry.threadId) ?? block.entry.title),
-              h.span.children("as a follow-up"),
-            );
-          case "report":
-            return reportCard(
-              h,
-              projectId,
-              block.entry,
-              titleOf(block.entry.threadId) ?? "a worker",
-              now,
-            );
-          case "notice":
-            return noticeLine(
-              h,
-              block.entry,
-              block.times,
-              block === shown.at(-1) && !working && view.summary?.state !== "Resolved",
-              ui.others,
-            );
-          case "said":
-            return h.div.class("bubble").children(block.text);
-          case "approval":
-            return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
-          case "input":
-            return McpInputCard(h, {
-              key: `in-${block.entry.inputId}`,
-              props: {
-                threadId: currentThreadId,
-                inputId: block.entry.inputId,
-                server: block.entry.server,
-                tool: block.entry.tool,
-                requests: block.entry.requests,
-                done: block.done?.action ?? null,
-                said: block.done?.said ?? null,
-              },
-            });
-          case "app":
-            return McpAppFrame(h, {
-              key: `app-${block.entry.appId}`,
-              props: {
-                threadId: currentThreadId,
-                appId: block.entry.appId,
-                server: block.entry.server,
-                tool: block.entry.tool,
-              },
-            });
-          case "artifact":
-            return artifactCard(h, block.entry, open, ui.project, false);
-          case "card":
-            return LiveCard(h, {
-              key: `card-${block.entry.id}`,
-              props: { card: block.card, at: block.entry.at, input: block.input },
-            });
-          case "message": {
-            const incoming = block.entry.direction === "in";
-
-            return h.div.class("thread-message", incoming ? "incoming" : "outgoing").children(
-              h.div.class("thread-message-head").children(
-                icon(h, incoming ? "back" : "arrowRight", 14, 2),
-                h.span.children(incoming ? "From" : "To"),
-                h.a
-                  .class("routed-link")
-                  .attr(
-                    "href",
-                    AppRoute.Thread.href({
-                      params: { projectId, threadId: block.entry.threadId },
-                    }),
-                  )
-                  .children(titleOf(block.entry.threadId) ?? block.entry.title),
-              ),
-              prose(h, block.entry.id, block.entry.text),
-            );
-          }
+            ),
+            prose(h, block.entry.id, block.entry.text),
+          );
         }
-      })();
+      }
+    })();
 
-      return h.div
-        .key(blockKey(block))
-        .class(
-          "block",
-          `block-${block.kind}`,
-          block.kind === "said" && "block-user",
-          (brief || origin !== null) && "block-brief",
-          middle && "block-middle",
-          ui.menu === `react:${blockKey(block)}` && "block-menu-open",
-        )
-        .children(
-          body,
-          block.kind === "user" || block.kind === "agent"
-            ? reactionChips(h, block.entry.id, block.entry.reactions, ui.me)
-            : null,
-          view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
-            ? null
-            : turnTools(h, block, ui, block === lastReply, again),
-        );
-    },
-  );
+    return h.div
+      .key(blockKey(block))
+      .class(
+        "block",
+        `block-${block.kind}`,
+        block.kind === "said" && "block-user",
+        (brief || origin !== null) && "block-brief",
+        middle && "block-middle",
+        ui.menu === `react:${blockKey(block)}` && "block-menu-open",
+      )
+      .children(
+        body,
+        block.kind === "user" || block.kind === "agent"
+          ? reactionChips(h, block.entry.id, block.entry.reactions, ui.me)
+          : null,
+        view.live?.entryId === blockKey(block) || ui.editing?.entryId === blockKey(block)
+          ? null
+          : turnTools(h, block, ui, block === lastReply, again),
+      );
+  });
 
   return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
@@ -4324,7 +4343,7 @@ const waitingMessages = (
             authorLine(h, message.author, me),
             answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
-            message.text.trim() === "" ? null : bubble(h, message.requestId, message.text),
+            said(h, message.requestId, message, openCommented),
           ),
         h.div
           .class("waiting-actions")
@@ -4533,138 +4552,138 @@ const chatTranscript = (
 
   const first = firstRow(items.length, ui.older);
 
-  const rows = [...items.slice(first), ...(settled ? all.filter(waitsHere) : [])].map(
-    (item, at) => {
-      const index = first + at;
+  const asking = settled ? all.filter(waitsHere) : [];
 
-      switch (item.kind) {
-        case "user":
-          return h.div
-            .key(item.id)
-            .attr("id", `m-${item.id}`)
-            .class("msg msg-user")
-            .children(
-              messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
-              authorLine(h, item.author, ui.me),
-              answeredLine(h, item.replyTo),
-              messageAttachments(h, projectId, item.attachments),
-              item.text.trim() === "" ? null : bubble(h, item.id, item.text),
-              item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
-              reactionChips(h, item.id, item.reactions, ui.me),
-            );
-        case "agent":
-          return h.div
-            .key(item.id)
-            .attr("id", `m-${item.id}`)
-            .class("msg msg-agent")
-            .children(
-              messageActions(h, ui, item, false, null, now, live === item.id),
-              live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
-              messageAttachments(h, projectId, item.attachments),
-              reactionChips(h, item.id, item.reactions, ui.me),
-              item.threads.length === 0
-                ? null
-                : h.div
-                    .class("thread-rows")
-                    .children(
-                      item.threads.map((link) =>
-                        threadRow(h, projectId, link, byId.get(link.threadId)),
-                      ),
+  const rows = [...items.slice(first), ...asking].map((item, at) => {
+    const index = first + at;
+
+    switch (item.kind) {
+      case "user":
+        return h.div
+          .key(item.id)
+          .attr("id", `m-${item.id}`)
+          .class("msg msg-user")
+          .children(
+            messageActions(h, ui, item, isOwn(item.author, ui.me), null, now),
+            authorLine(h, item.author, ui.me),
+            answeredLine(h, item.replyTo),
+            messageAttachments(h, projectId, item.attachments),
+            said(h, item.id, item, openCommented),
+            item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
+            reactionChips(h, item.id, item.reactions, ui.me),
+          );
+      case "agent":
+        return h.div
+          .key(item.id)
+          .attr("id", `m-${item.id}`)
+          .class("msg msg-agent")
+          .children(
+            messageActions(h, ui, item, false, null, now, live === item.id),
+            live === item.id ? liveProse(h, item.id, item.text) : prose(h, item.id, item.text),
+            messageAttachments(h, projectId, item.attachments),
+            reactionChips(h, item.id, item.reactions, ui.me),
+            item.threads.length === 0
+              ? null
+              : h.div
+                  .class("thread-rows")
+                  .children(
+                    item.threads.map((link) =>
+                      threadRow(h, projectId, link, byId.get(link.threadId)),
                     ),
-            );
-        case "from-thread":
-          return h.div
-            .key(item.id)
-            .attr("id", `m-${item.id}`)
-            .class("msg msg-agent msg-from-thread")
-            .children(
-              messageActions(h, ui, item, false, { href: threadHref(item.threadId) }, now),
-              threadHeader(
-                h,
-                projectId,
-                item.threadId,
-                byId.get(item.threadId)?.title ?? (item.title || "A thread"),
-              ),
-              prose(h, item.id, item.text),
-              messageAttachments(h, projectId, item.attachments),
-              item.report === null ? null : reportMeta(h, item.report),
-              reactionChips(h, item.id, item.reactions, ui.me),
-            );
-        case "threads":
-          return h.div
-            .key(item.id)
-            .class("thread-rows thread-rows-alone")
-            .children(
-              item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
-            );
-        case "artifact":
-          return h.div
-            .key(item.id)
-            .class("msg")
-            .children(artifactCard(h, item.entry, open, ui.project, true));
-        case "card":
-          return h.div
-            .key(item.id)
-            .class("msg")
-            .children(
-              LiveCard(h, {
-                key: `card-${item.id}`,
-                props: { card: item.card, at: item.at, input: item.input },
-              }),
-            );
-        case "notice":
-          return h.div
-            .key(item.id)
-            .class(item.edit === undefined ? "msg-notice" : "msg")
-            .children(
-              noticeLine(h, item, item.times, index === items.length - 1 && !ui.working, ui.others),
-            );
-        case "said":
-          return h.div
-            .key(item.id)
-            .class("msg msg-user")
-            .children(h.div.class("bubble").children(item.text));
-        case "approval":
-          return h.div
-            .key(item.id)
-            .class("msg")
-            .children(approvalCard(h, projectId, currentThreadId, item.entry, item.done));
-        case "input":
-          return h.div
-            .key(item.id)
-            .class("msg")
-            .children(
-              McpInputCard(h, {
-                key: `in-${item.entry.inputId}`,
-                props: {
-                  threadId: currentThreadId,
-                  inputId: item.entry.inputId,
-                  server: item.entry.server,
-                  tool: item.entry.tool,
-                  requests: item.entry.requests,
-                  done: item.done?.action ?? null,
-                  said: item.done?.said ?? null,
-                },
-              }),
-            );
-        case "app":
-          return h.div
-            .key(item.id)
-            .class("msg")
-            .children(
-              McpAppFrame(h, {
-                key: `app-${item.entry.appId}`,
-                props: {
-                  threadId: currentThreadId,
-                  appId: item.entry.appId,
-                  server: item.entry.server,
-                  tool: item.entry.tool,
-                },
-              }),
-            );
-      }
-    },
-  );
+                  ),
+          );
+      case "from-thread":
+        return h.div
+          .key(item.id)
+          .attr("id", `m-${item.id}`)
+          .class("msg msg-agent msg-from-thread")
+          .children(
+            messageActions(h, ui, item, false, { href: threadHref(item.threadId) }, now),
+            threadHeader(
+              h,
+              projectId,
+              item.threadId,
+              byId.get(item.threadId)?.title ?? (item.title || "A thread"),
+            ),
+            prose(h, item.id, item.text),
+            messageAttachments(h, projectId, item.attachments),
+            item.report === null ? null : reportMeta(h, item.report),
+            reactionChips(h, item.id, item.reactions, ui.me),
+          );
+      case "threads":
+        return h.div
+          .key(item.id)
+          .class("thread-rows thread-rows-alone")
+          .children(
+            item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
+          );
+      case "artifact":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(artifactCard(h, item.entry, open, ui.project, true));
+      case "card":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(
+            LiveCard(h, {
+              key: `card-${item.id}`,
+              props: { card: item.card, at: item.at, input: item.input },
+            }),
+          );
+      case "notice":
+        return h.div
+          .key(item.id)
+          .class(item.edit === undefined ? "msg-notice" : "msg")
+          .children(
+            noticeLine(h, item, item.times, index === items.length - 1 && !ui.working, ui.others),
+          );
+      case "said":
+        return h.div
+          .key(item.id)
+          .class("msg msg-user")
+          .children(h.div.class("bubble").children(item.text));
+      case "approval":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(approvalCard(h, projectId, currentThreadId, item.entry, item.done));
+      case "input":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(
+            McpInputCard(h, {
+              key: `in-${item.entry.inputId}`,
+              props: {
+                threadId: currentThreadId,
+                inputId: item.entry.inputId,
+                server: item.entry.server,
+                tool: item.entry.tool,
+                requests: item.entry.requests,
+                done: item.done?.action ?? null,
+                said: item.done?.said ?? null,
+              },
+            }),
+          );
+      case "app":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(
+            McpAppFrame(h, {
+              key: `app-${item.entry.appId}`,
+              props: {
+                threadId: currentThreadId,
+                appId: item.entry.appId,
+                server: item.entry.server,
+                tool: item.entry.tool,
+              },
+            }),
+          );
+    }
+  });
 
   return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
@@ -4847,12 +4866,16 @@ export const ThreadPageNoDeps = Html.component({
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
     /** The artifact open in the panel beside the chat, or null. */
+    /** How many comments the person pressed, so that the same one works again. */
+    passages: Schema.Number,
     artifact: Schema.NullOr(
       Schema.Struct({
         artifactId: Schema.String,
         version: Schema.Number,
         /** In place of the chat, and of another chat beside it. */
         full: Schema.Boolean,
+        /** The passage of a document that it opened for. */
+        sought: Schema.optional(Sought),
       }),
     ),
     /** The review pane (the branch's diff) is open beside the chat. */
@@ -5032,6 +5055,7 @@ export const ThreadPageNoDeps = Html.component({
     panelFull: false,
     menu: null,
     copied: null,
+    passages: 0,
     artifact: null,
     review: changesIn(hashOf(props)) !== null,
     reviewOf: changesIn(hashOf(props))?.repository ?? null,
@@ -5663,6 +5687,22 @@ export const ThreadPageNoDeps = Html.component({
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
       $.evolve({ artifact: { artifactId, version, full: false }, review: false }),
+    OpenedPassage: ($, { artifactId, version, quote, nth }) => {
+      const open = $.model.artifact;
+      const at = $.model.passages + 1;
+
+      return $.evolve({
+        passages: at,
+        artifact: {
+          artifactId,
+          // The panel stays when it has the document already: the person can be writing in it.
+          version: open?.artifactId === artifactId ? open.version : version,
+          full: false,
+          sought: { quote, nth, at },
+        },
+        review: false,
+      });
+    },
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
     ToggledArtifactFull: ($) =>
       $.evolve({ artifact: (open) => (open === null ? null : { ...open, full: !open.full }) }),
@@ -6510,6 +6550,7 @@ export const ThreadPageNoDeps = Html.component({
                         standalone: false,
                         full: model.artifact.full,
                         dataRevision: dataChanges(value.entries),
+                        sought: model.artifact.sought,
                       },
                       onEmit: {
                         Closed: () => ThreadPageMessage.ClosedArtifact(),

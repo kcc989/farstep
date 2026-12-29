@@ -10,13 +10,14 @@ use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
 use crate::generated::contract::{ModelChoice, ReplyTo, ReplyToFrom, ThreadState};
+use crate::generated::contract::{SentComments, SentCommentsOn};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::model_menu::{Place, is_open, toggle};
 use crate::models::{Offer, key_of, offer_for, value_of};
 use crate::replies::{self, Answering};
 use crate::select::Options;
-use crate::theme::{self, sans};
+use crate::theme::{self, mono, sans};
 use crate::ui::context::format_bytes;
 use crate::ui::controls::chat_effort;
 use crate::ui::look;
@@ -571,7 +572,14 @@ pub fn answering_card(p: &Palette, answering: &Answering) -> El {
 }
 
 /// A person's message: what it answers, its attachments, then the grey bubble (`.msg-user-body`).
-pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachment], reply: Option<&ReplyTo>) -> El {
+pub fn user_message(
+    s: &State,
+    p: &Palette,
+    text: &str,
+    attachments: &[Attachment],
+    reply: Option<&ReplyTo>,
+    comments: Option<&SentComments>,
+) -> El {
     // A row child keeps its full width unless it has `shrink`, and then runs past its box.
     let mut body =
         col().shrink().max_w(560.0).items_end().gap(6.0).children(reply.map(|reply| answered_line(p, reply)));
@@ -585,17 +593,127 @@ pub fn user_message(s: &State, p: &Palette, text: &str, attachments: &[Attachmen
             opens(view, item)
         })));
     }
+    if let Some(comments) = comments {
+        return row().w_full().justify_end().child(body.w_full().child(sent_comments(s, p, comments)));
+    }
     if !text.is_empty() {
-        let typed = text.trim_start();
-        // A command (`!ls *.ts`) shows as it was typed.
-        let words = if typed.starts_with('!') && !typed.starts_with("![") {
-            label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)
-        } else {
-            typed_prose(s, text, p)
-        };
-        body = body.child(el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(words));
+        body = body.child(bubble(s, p, text));
     }
     row().w_full().justify_end().child(body)
+}
+
+/// A person's words on the color of the project.
+fn bubble(s: &State, p: &Palette, text: &str) -> El {
+    let typed = text.trim_start();
+    // A command (`!ls *.ts`) shows as it was typed.
+    let words = if typed.starts_with('!') && !typed.starts_with("![") {
+        label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)
+    } else {
+        typed_prose(s, text, p)
+    };
+    el().py(10.0).px(16.0).radius(tokens::RADIUS_COMPOSER).fill(look::bubble(s, p)).child(words)
+}
+
+/// The comments that a person sent from a document, a diff or the running app, on a card as the one
+/// of a page. Their own words have the color of a message (`SentComments.ts`).
+fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
+    const META: TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
+    const WORDS: TextStyle = sans(14.0, 21.0, 400.0);
+    let count = match comments.items.len() {
+        1 => "1 comment".to_owned(),
+        count => format!("{count} comments"),
+    };
+    let (glyph, name) = match comments.on {
+        SentCommentsOn::Document => (&icons::FILE, "Document"),
+        SentCommentsOn::Change => (&icons::CODE_BLOCK, "Code changes"),
+        SentCommentsOn::App => (&icons::GLOBE, "Running app"),
+    };
+    let title = comments.document.as_ref().map_or(name, |document| document.title.as_str());
+    let tile = el()
+        .size(40.0, 40.0)
+        .center()
+        .radius(tokens::RADIUS_CONTROL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .child(icon(glyph, 18.0, p.ink2.c()));
+    let head = row().w_full().pt(10.0).pr(14.0).pb(10.0).pl(10.0).gap(12.0).items_center().child(tile).child(
+        col()
+            .grow(1.0)
+            .min_w(0.0)
+            .gap(1.0)
+            .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
+            .child(label(count, META, p.ink3.c())),
+    );
+    let head = match &comments.document {
+        None => head,
+        Some(document) => {
+            let id = document.id.clone();
+            head.child(label("Open", META, p.ink3.c()))
+                .hover_fill(p.sunken.c())
+                .key(format!("sent-comments-{id}"))
+                .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()))
+        }
+    };
+    let own = |text: &str| {
+        el().py(7.0)
+            .px(12.0)
+            .radius(tokens::RADIUS_CARD)
+            .fill(look::bubble(s, p))
+            .child(label(text, WORDS, p.ink.c()).wrap_anywhere().shrink().selectable(true))
+    };
+    let items = comments.items.iter().enumerate().map(|(at, item)| {
+        let whole = item.place.is_empty() && item.quote.is_empty();
+        let place = if whole { "The whole document" } else { &item.place };
+        let place = (!place.is_empty()).then(|| label(place, META, p.ink3.c()).wrap_anywhere().w_full());
+        let quote = (!item.quote.is_empty()).then(|| {
+            let style =
+                if comments.on == SentCommentsOn::Change { mono(tokens::TYPE_CODE, 18.75, 400.0) } else { META };
+            el().w_full()
+                .pl(10.0)
+                .border_sides([0.0, 0.0, 0.0, 2.0], p.track.c())
+                .child(label(&item.quote, style, p.ink2.c()).wrap_anywhere().max_lines(3).w_full())
+        });
+        let replies = item.replies.iter().flatten().map(|reply| {
+            if reply.from_agent {
+                let words = label(&reply.text, WORDS, p.ink.c()).wrap_anywhere().selectable(true).w_full();
+                col().w_full().child(label("Agent", META, p.ink3.c())).child(words)
+            } else {
+                own(&reply.text)
+            }
+        });
+        let view = col()
+            .w_full()
+            .items_start()
+            .pt(12.0)
+            .px(14.0)
+            .pb(14.0)
+            .gap(6.0)
+            .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+            .children(place)
+            .children(quote)
+            .child(own(&item.text))
+            .children(replies);
+        // A press shows the passage in its document.
+        match &comments.document {
+            Some(document) if !item.quote.is_empty() => {
+                let (id, quote) = (document.id.clone(), item.quote.clone());
+                let nth = item.nth.as_ref().map_or(0, |nth| nth.0 as usize);
+                view.hover_fill(p.sunken.c()).key(format!("sent-comment-{id}-{at}")).on_press(move |s: &mut State| {
+                    crate::page::show_passage(s, id.clone(), quote.clone(), nth);
+                })
+            }
+            _ => view,
+        }
+    });
+    let card = elevate(col().w_full().radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.group)
+        .child(col().w_full().clip_rounded(tokens::RADIUS_CARD).child(head).children(items));
+    col()
+        .w_full()
+        .max_w(460.0)
+        .items_end()
+        .gap(6.0)
+        .children((!comments.note.is_empty()).then(|| bubble(s, p, &comments.note)))
+        .child(card)
 }
 
 /// The files an agent shows (`share_files`): pictures whole and large enough to read, other files
@@ -693,7 +811,7 @@ pub fn sending_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
             thread_id: None,
             text: answering.text.clone(),
         });
-        let body = user_message(s, p, &message.text, &message.attachments, reply.as_ref());
+        let body = user_message(s, p, &message.text, &message.attachments, reply.as_ref(), None);
         (format!("sending-{}", message.request_id), body)
     };
     crate::sending::on_show(s).into_iter().map(view).collect()
@@ -729,7 +847,8 @@ pub fn waiting_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
             actions = actions.child(act("Remove").on_press(move |s: &mut State| {
                 crate::app::take_back(s, remove.clone(), String::new(), None, false);
             }));
-            let body = user_message(s, p, &message.text, &message.attachments, message.reply_to.as_ref()).opacity(0.6);
+            let (reply, comments) = (message.reply_to.as_ref(), message.comments.as_ref());
+            let body = user_message(s, p, &message.text, &message.attachments, reply, comments).opacity(0.6);
             (format!("waiting-{}", message.request_id), col().w_full().child(body).child(actions))
         })
         .collect()
