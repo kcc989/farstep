@@ -1736,22 +1736,31 @@ pub fn deliver(
     hand_over(client, &SendMessagePayload { thread_id, text: text.to_owned(), request_id, attachments, reply_to })
 }
 
-/// Sends a message, and again on a new connection when there is no answer: the connection can be
-/// dead. The server takes a message with the same request id once.
+/// Sends a message, and again on a new connection when it fails: the connection can be dead, or the
+/// server restarts for an update. The server takes a message with the same request id once.
 fn hand_over(client: &Client, message: &SendMessagePayload) -> Result<(), String> {
     const TRIES: u32 = 3;
     const PATIENCE: Duration = Duration::from_secs(20);
     let mut client = client.clone().within(PATIENCE);
-    for left in (0..TRIES).rev() {
-        match client.call::<SendMessage>(message) {
+    let mut tries = 1;
+    loop {
+        let error = match client.call::<SendMessage>(message) {
             Ok(()) => return Ok(()),
-            Err(RpcError::Transport(_)) if left > 0 => {}
-            Err(_) => break,
+            Err(error) => error,
+        };
+        if tries == TRIES || matches!(error, RpcError::Denied(_)) {
+            let why = match error {
+                RpcError::Api(ApiFailure::Invalid { message }) => message,
+                RpcError::Transport(_) => "Farstep did not answer. Check the connection.".to_owned(),
+                RpcError::Denied(_) => "Farstep refused your sign-in.".to_owned(),
+                other => other.to_string(),
+            };
+            return Err(format!("The message could not be sent. {why}"));
         }
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(500) * tries);
+        tries += 1;
         client = client.fresh();
     }
-    Err("The message could not be sent.".to_owned())
 }
 
 /// An id for one message, so that a repeat of the call does not send it twice.
@@ -3313,13 +3322,12 @@ mod tests {
     use super::{Update, follow_thread, model_name};
     use crate::generated::contract::ThreadEvent;
 
-    /// A deploy cuts the connection; what the agent wrote since then still comes.
-    #[test]
-    fn a_chat_connects_again_when_its_connection_ends() {
+    /// A client of a server that gives these answers, each to one request.
+    fn answering(answers: Vec<String>) -> crate::rpc::Client {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let client = crate::rpc::Client::new(format!("http://{}", server.local_addr().unwrap()), Some("t".into()));
         std::thread::spawn(move || {
-            for from in ["1", "2"] {
+            for answer in answers {
                 let (mut socket, _) = server.accept().unwrap();
                 let mut request = BufReader::new(socket.try_clone().unwrap());
                 let mut length = 0;
@@ -3334,11 +3342,38 @@ mod tests {
                     }
                 }
                 request.read_exact(&mut vec![0; length]).unwrap();
-                let event = format!(r#"{{"_tag":"Rewound","from":"{from}"}}"#);
-                let chunk = format!(r#"{{"_tag":"Chunk","requestId":"1","values":[{event}]}}"#);
-                write!(socket, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{chunk}\n").unwrap();
+                write!(socket, "HTTP/1.1 200 OK\r\nconnection: close\r\n\r\n{answer}\n").unwrap();
             }
         });
+        client
+    }
+
+    /// An update restarts the server, which then answers with an error for a moment.
+    #[test]
+    fn a_message_goes_again_after_an_error_of_the_server() {
+        let failed = |error: &str| {
+            let cause = format!(r#"{{"_tag":"Fail","error":{{"_tag":"Invalid","message":"{error}"}}}}"#);
+            format!(r#"{{"_tag":"Exit","requestId":"1","exit":{{"_tag":"Failure","cause":[{cause}]}}}}"#)
+        };
+        let taken = r#"{"_tag":"Exit","requestId":"1","exit":{"_tag":"Success","value":null}}"#.to_owned();
+        let message = super::message("t".into(), "Go on".into(), None);
+
+        let client = answering(vec![failed("restarts"), taken]);
+        assert_eq!(super::hand_over(&client, &message), Ok(()));
+
+        let client = answering(vec![failed("a"), failed("b"), failed("The thread is gone.")]);
+        let why = "The message could not be sent. The thread is gone.";
+        assert_eq!(super::hand_over(&client, &message), Err(why.into()));
+    }
+
+    /// A deploy cuts the connection; what the agent wrote since then still comes.
+    #[test]
+    fn a_chat_connects_again_when_its_connection_ends() {
+        let rewound = |from: &str| {
+            let event = format!(r#"{{"_tag":"Rewound","from":"{from}"}}"#);
+            format!(r#"{{"_tag":"Chunk","requestId":"1","values":[{event}]}}"#)
+        };
+        let client = answering(vec![rewound("1"), rewound("2")]);
         let came = RefCell::new(Vec::new());
         follow_thread(
             &client,

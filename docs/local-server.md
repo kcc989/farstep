@@ -13,6 +13,8 @@ start is a new, empty Farstep. A change of the code loads again by itself. The l
 ([deploy-check.md](deploy-check.md)). CI runs it for each pull request, and a deploy waits for it. The
 unit tests never start the Workers and Durable Objects, so they also pass when no agent can answer.
 
+Then it runs `acceptance.ts resolved`: a message to a resolved thread must open it and get an answer.
+
 Then it runs `acceptance.ts secret`. The model asks for a key, and the check gives it as the apps do. After
 that it looks for the key in the chat, in the inbox and its history, in all that the model was sent (`MODEL-WAS-SENT` in the log), in
 the rest of the log and in each file of the storage. It must be in none of them. It does the same with a key
