@@ -27202,6 +27202,9 @@
                 "sha": {
                   "type": "string"
                 },
+                "head": {
+                  "type": "string"
+                },
                 "addresses": {
                   "type": "array",
                   "items": {

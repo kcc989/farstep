@@ -639,6 +639,26 @@ export const summaryOf = (pipeline: Pipeline): CheckSummary => {
   };
 };
 
+/** The newest commit of a change, as its thread knows it. */
+export interface KnownHead {
+  readonly sha: string | null;
+  /** False: a newer one can be there that the thread did not hear of. */
+  readonly sure: boolean;
+}
+
+/**
+ * The newest commit of a change. `ran`: the commits of its pipelines, the newest pipeline first. A
+ * pipeline of a later commit shows that the known one is old. An old commit can run again, so only
+ * its first pipeline says when it came.
+ */
+export const newestCommit = ({ sha, sure }: KnownHead, ran: ReadonlyArray<string>) => {
+  if (sure && sha !== null) return sha;
+
+  const [last, ...older] = [...new Set(ran.toReversed())].toReversed();
+
+  return sha === null || older.includes(sha) ? (last ?? sha) : sha;
+};
+
 /** How a change's preview stands, from its newest pipeline and what runs at its addresses. */
 export const previewOf = (
   newest: Pipeline | undefined,

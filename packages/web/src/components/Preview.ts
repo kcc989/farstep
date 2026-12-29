@@ -16,25 +16,32 @@ import { segments } from "../ui/Settings.ts";
  * keys that previews get.
  */
 
-const HINT: Record<Preview["state"], string> = {
-  building: "Deploying the newest commit",
-  ready: "Runs this change",
-  failed: "The last deploy failed",
-  none: "",
-};
+/** What the line says under its name: the commit that runs, and if it is the newest. */
+const hintOf = ({ state, sha, head, addresses, left }: Preview) => {
+  const runs = sha.slice(0, 7);
+  const newest = head?.slice(0, 7) ?? "the newest commit";
 
-/** What the line says under its name. */
-const hintOf = (preview: Preview) => {
-  const older = preview.addresses.length > 0 && preview.state !== "ready";
+  const deploy = {
+    building: `Deploying ${newest}`,
+    failed: `The deploy of ${newest} failed`,
+    ready: "",
+    none: "",
+  }[state];
 
-  const missing =
-    preview.state === "ready" && preview.left.length > 0
-      ? ` Without ${preview.left.join(", ")}.`
-      : "";
+  if (addresses.length === 0) return deploy;
 
-  return older
-    ? `${HINT[preview.state] || "Not updated"}. ${preview.sha.slice(0, 7)} runs now.`
-    : `${HINT[preview.state]}${missing === "" ? "" : `.${missing}`}`;
+  // A server from before `head` says only by the state that an older commit runs.
+  const current = head === undefined ? state === "ready" : head === sha;
+
+  return [
+    current
+      ? `Runs ${runs}${head === undefined ? "" : ", the newest commit"}`
+      : `Out of date: runs ${runs}`,
+    current || deploy !== "" || head === undefined ? deploy : `The newest commit is ${newest}`,
+    left.length > 0 ? `Without ${left.join(", ")}` : "",
+  ]
+    .filter((part) => part !== "")
+    .join(". ");
 };
 
 export const ChangePreview = Html.component({

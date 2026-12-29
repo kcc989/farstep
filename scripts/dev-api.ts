@@ -5356,8 +5356,13 @@ const handlers = Api.toLayer({
     Effect.succeed(
       threadId === "thr_csv" || threadId === "thr_safari"
         ? {
+            // One preview runs the newest commit of its change, and one is out of date.
             state: threadId === "thr_csv" ? ("ready" as const) : ("building" as const),
             sha: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
+            head:
+              threadId === "thr_csv"
+                ? "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c"
+                : "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
             addresses: ["https://fsp-3f9a1c7b20de-field-notes.example.workers.dev"],
             left: [],
             note: null,

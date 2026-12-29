@@ -39,6 +39,10 @@ const PERMISSIONS = [
   { key: "account_analytics", type: "read" },
   // Workers Observability: Edit. Cloudflare asks for it to read logs. The form takes the id.
   { key: "82c075da3f4647a2a03becd0fe240f8a", type: "edit" },
+  // Vectorize: Edit.
+  { key: "64156ba5be47441096c83c7fc17c488b", type: "edit" },
+  // Secrets Store: Edit. Alchemy keeps the keys of its state there.
+  { key: "adc8fa2bc6124928a8b3314dc63a1235", type: "edit" },
 ];
 
 /** Cloudflare's form for a new account token, with the name and the permissions filled in. */

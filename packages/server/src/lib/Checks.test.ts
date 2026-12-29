@@ -6,6 +6,7 @@ import {
   deployed,
   endState,
   endStep,
+  newestCommit,
   previewOf as previewState,
   shownCommand,
   startStep,
@@ -168,6 +169,15 @@ describe("a preview", () => {
     expect(previewState(newest({}), served).state).toBe("building");
     expect(previewState(newest({ state: "success", steps }), served).state).toBe("ready");
     expect(previewState(newest({ state: "success", steps, sha: "b" }), served).state).toBe("none");
+  });
+
+  it("knows the newest commit when the thread hears late of a push, and when an old one runs again", () => {
+    expect(newestCommit({ sha: "a", sure: false }, ["b", "a"])).toBe("b");
+    expect(newestCommit({ sha: "b", sure: false }, ["a", "b", "a"])).toBe("b");
+    // A push that started no pipeline.
+    expect(newestCommit({ sha: "c", sure: false }, ["b", "a"])).toBe("c");
+    expect(newestCommit({ sha: null, sure: false }, ["b", "a"])).toBe("b");
+    expect(newestCommit({ sha: "a", sure: true }, ["b", "a"])).toBe("a");
   });
 });
 

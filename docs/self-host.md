@@ -136,8 +136,8 @@ in your browser (Alchemy's OAuth login, the same device-code flow as
 Cloudflare's own CLI). It asks only for what Farstep uses: Workers, containers,
 R2, Artifacts, AI Gateway, Secrets Store (for the deploy's own state), DNS and
 routes for your own domain, and Access. Only if you answered yes, it also asks to
-create API tokens, and for what those tokens can hold (analytics for the cost; KV, D1
-and Queues for deploys). The lists are in `packages/server/src/lib/cloudflare-scopes.json`. Approve it and pick
+create API tokens, and for what those tokens can hold (analytics for the cost; KV, D1,
+Queues and Vectorize for deploys). The lists are in `packages/server/src/lib/cloudflare-scopes.json`. Approve it and pick
 the account. The sign-in stays on your machine in an Alchemy profile
 with the name of the copy, not in `.env`. Or paste an API token instead, which `setup` keeps in `.env`. Then `setup` creates a workers.dev subdomain if the account has none,
 checks that R2 is on, asks once whether to set up your own domain or Cloudflare Access

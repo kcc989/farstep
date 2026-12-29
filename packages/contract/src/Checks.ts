@@ -31,6 +31,8 @@ export const Preview = Schema.Struct({
   state: Schema.Literals(["building", "ready", "failed", "none"]),
   /** The commit that runs at the addresses; empty: none does yet. */
   sha: Schema.String,
+  /** The change's newest commit. Another one than `sha`: the preview is out of date. Missing: not known. */
+  head: Schema.optionalKey(Schema.String),
   /** Its https addresses: one for each Worker, in the order they were deployed. */
   addresses: Schema.Array(Schema.String),
   /** Bindings it does not have, because they cannot be kept apart from production. */
