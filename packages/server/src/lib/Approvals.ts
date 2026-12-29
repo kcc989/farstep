@@ -2,6 +2,7 @@ import { AskCard } from "@farstep/contract/Ask";
 import {
   ALWAYS_ASKED,
   decide,
+  MESSAGE_PROJECT,
   PLAN_KEY,
   PROXY_KEYS,
   mcpToolKey,
@@ -689,7 +690,11 @@ export const make = (deps: Deps) => {
 
       const grants = yield* deps.grants;
 
-      if (decision === "once")
+      // Such a yes is saved with the project (`messageAsked` in Api.ts), and a grant
+      // for this call would stay after the owner takes it back.
+      const lasting = given === "always" && pending.tool === MESSAGE_PROJECT;
+
+      if (decision === "once" && !lasting)
         yield* deps.saveGrants({
           ...grants,
           once: [...grants.once, pending.grant ?? `${pending.tool}|${pending.input}`],
@@ -791,6 +796,17 @@ export const make = (deps: Deps) => {
       Effect.orDie,
     );
 
+  /** The project that a card asks to message, or null for a card about something else. */
+  const messageAsked = (approvalId: string) =>
+    deps.kv.get(PendingApproval, key(approvalId)).pipe(
+      Effect.map((stored) => {
+        const asked = Option.getOrNull(stored);
+
+        return asked?.tool === MESSAGE_PROJECT ? (asked.card?.project?.id ?? null) : null;
+      }),
+      Effect.orDie,
+    );
+
   /**
    * A person said yes to the merge of this change, on a card or with a Merge button: the open
    * cards about it are answered. With `repository` null, all changes of the thread. Without
@@ -858,6 +874,7 @@ export const make = (deps: Deps) => {
     saidYes,
     hasYes,
     mergeAsked,
+    messageAsked,
     merging,
     leftOver,
     withdraw,

@@ -83,6 +83,7 @@ import {
   isOnGitHub,
   repositoryHost,
   serverOf,
+  refOf,
   tabNameOf,
 } from "@farstep/contract/Project";
 import {
@@ -232,6 +233,7 @@ import {
   ConsentBody,
   OUTSIDE_PATHS,
 } from "@farstep/contract/OutsideAgent";
+import * as PeerMessages from "./lib/PeerMessages.ts";
 import * as ProjectMcp from "./lib/ProjectMcp.ts";
 import * as McpEvents from "./lib/McpEvents.ts";
 import * as McpServer from "./lib/McpServer.ts";
@@ -2877,6 +2879,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
             conversation: (id, before) => threads.getByName(id).conversation(before),
             message: (to, message, question) =>
               project.relay(threadId, to, message, `relay:tool:${crypto.randomUUID()}`, question),
+            messageProject: (to, text) =>
+              PeerMessages.send(
+                {
+                  self: info,
+                  others: owner()
+                    .projects()
+                    .pipe(
+                      Effect.flatMap((list) =>
+                        Effect.forEach(list, ({ id }) => projects.getByName(id).get(), {
+                          concurrency: 8,
+                        }),
+                      ),
+                    ),
+                  side: (id, about) => projects.getByName(id).peer(about),
+                  approve: (input, card) => approve("message_project", input, card),
+                  room: (id, words) => project.peerRoom(id, words),
+                  deliver: (target, words, isAnswer) =>
+                    projects
+                      .getByName(target.id)
+                      .peerReceive(refOf(info), info.orchestratorId, words, isAnswer),
+                  sent: (target, words, isAnswer) =>
+                    project.peerSent(refOf(target), target.orchestratorId, words, isAnswer),
+                },
+                to,
+                text,
+              ),
             answerChat: (said) => project.answerChat(threadId, said),
             issues: project.issues(),
             createIssue: (draft) =>
@@ -5408,6 +5436,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.mergeMethod !== undefined) patch.mergeMethod = payload.mergeMethod;
 
+              if (payload.projectMessages !== undefined)
+                patch.projectMessages = payload.projectMessages;
+
               const before = yield* stub.get();
 
               yield* onlyOwnThings(
@@ -6788,6 +6819,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // The queue takes the change now, so every list shows it. That answers the card too.
               if (asked !== null)
                 yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+
+              const peer = decision === "always" ? yield* stub.messageAsked(approvalId) : null;
+
+              // Both sides save it, so that either of them can take it back.
+              if (peer !== null && peer !== summary.projectId) {
+                const other = yield* projectOf(peer).pipe(
+                  // It was deleted: the agent hears that when it calls again.
+                  Effect.catchTag("NotFound", () => Effect.succeed(null)),
+                );
+
+                if (other !== null) {
+                  yield* (yield* projectOf(summary.projectId)).allowPeer(peer, false);
+                  yield* other.allowPeer(summary.projectId, true);
+                }
+              }
 
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.

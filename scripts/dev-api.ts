@@ -63,7 +63,7 @@ import { catalog } from "../packages/server/src/lib/ProviderModels.ts";
 import { noChecks, summaryOf } from "../packages/server/src/lib/Checks.ts";
 import { helpTask, helpTitle } from "../packages/server/src/lib/Lifecycle.ts";
 import * as PreviewKeys from "../packages/server/src/lib/PreviewKeys.ts";
-import { type Controls, patchControls } from "@farstep/contract/Controls";
+import { type Controls, MESSAGE_PROJECT, patchControls } from "@farstep/contract/Controls";
 import {
   ArtifactId,
   type ArtifactSummary,
@@ -2345,6 +2345,78 @@ cardChat(
     "Fenway Park and three places to eat near it.",
   ),
   "All three are a 5 minute walk from the park. **Sweet Cheeks Q** is Texas barbecue with big trays. **Eventide Fenway** is a counter for lobster rolls and oysters. **Time Out Market** is a food hall, so it is the best choice for a group that can't agree.",
+);
+
+const NOTES_PROJECT = {
+  id: ProjectId.make("proj_notes"),
+  name: "Field notes",
+  icon: "book" as const,
+  hue: "teal" as const,
+};
+
+const REPORTS_PROJECT = {
+  id: ProjectId.make("proj_reports"),
+  name: "Reports app",
+  icon: "chart" as const,
+  hue: "orange" as const,
+};
+
+const NOTES_QUESTION = "Which port does the sync service use? The firewall here must let it in.";
+
+const notesCard = {
+  approvalId: "appr_notes",
+  tool: MESSAGE_PROJECT,
+  input: JSON.stringify({ project: NOTES_PROJECT.id, text: NOTES_QUESTION }),
+  card: ApprovalCards.messageCard(NOTES_PROJECT, NOTES_QUESTION),
+};
+
+// A project chat that asked one project, and wants to ask another.
+addThread(
+  {
+    ...summary("thr_proj_server", "Project chat", "WaitingOnYou", 1, {
+      waitingReason: notesCard.card.question,
+      ask: Asks.ofApproval(notesCard),
+    }),
+    projectId: ProjectId.make("proj_server"),
+    kind: "orchestrator",
+    branch: null,
+  },
+  [
+    Entry.cases.User.make({
+      id: "hs1",
+      at: now - 9 * MINUTE,
+      text: "Ask my Reports app project when its nightly export runs.",
+    }),
+    Entry.cases.Message.make({
+      id: "hs2",
+      at: now - 9 * MINUTE,
+      direction: "out",
+      threadId: ThreadId.make("thr_proj_reports"),
+      title: REPORTS_PROJECT.name,
+      text: "When does the nightly export run? The backup of the server should start after it.",
+      project: REPORTS_PROJECT,
+    }),
+    Entry.cases.Message.make({
+      id: "hs3",
+      at: now - 7 * MINUTE,
+      direction: "in",
+      threadId: ThreadId.make("thr_proj_reports"),
+      title: REPORTS_PROJECT.name,
+      text: "The export starts at 2:00 AM and is done by 2:20 AM.",
+      project: REPORTS_PROJECT,
+    }),
+    Entry.cases.Assistant.make({
+      id: "hs4",
+      at: now - 7 * MINUTE,
+      text: "The export runs from 2:00 to 2:20 AM, so a backup at 2:30 AM is safe.",
+    }),
+    Entry.cases.User.make({
+      id: "hs5",
+      at: now - 2 * MINUTE,
+      text: "Good. Now ask Field notes which port its sync service uses.",
+    }),
+    Entry.cases.Approval.make({ id: "hs6", at: now - 1 * MINUTE, ...notesCard }),
+  ],
 );
 
 addThread(

@@ -24,7 +24,7 @@ use crate::theme::{mono, sans};
 const PLAN_KEY: &str = "plan";
 
 /// `ALWAYS_ASKED`: tools the owner is asked about each time.
-const ALWAYS_ASKED: [&str; 7] = [
+const ALWAYS_ASKED: [&str; 8] = [
     "mcp__project__workflow_push",
     "mcp__project__change_merge",
     "mcp__project__settings_update",
@@ -32,10 +32,11 @@ const ALWAYS_ASKED: [&str; 7] = [
     "mcp__project__merge_grant",
     "mcp__project__extension_install",
     "mcp__project__extension_remove",
+    "mcp__project__message_project",
 ];
 
 /// `TOOL_KEYS`, for a question from a server that did not write a card.
-const TOOL_LABELS: [(&str, &str); 17] = [
+const TOOL_LABELS: [(&str, &str); 18] = [
     ("mcp__project__workflow_push", "Push a change to GitHub workflow files"),
     ("mcp__project__change_merge", "Merge this change"),
     ("mcp__project__merge_grant", "Merge finished changes without asking"),
@@ -43,6 +44,7 @@ const TOOL_LABELS: [(&str, &str); 17] = [
     ("mcp__project__network_request", "Allow a blocked address"),
     ("mcp__project__extension_install", "Install an extension"),
     ("mcp__project__extension_remove", "Remove an extension"),
+    ("mcp__project__message_project", "Message another project"),
     ("bash", "Run shell commands"),
     ("edit", "Edit and write files"),
     ("read", "Read files"),
@@ -111,6 +113,7 @@ fn plain_card(tool: &str, stopped: bool) -> AskCard {
         question: if plan { "Start this plan?".into() } else { format!("Allow: {name}?") },
         link: None,
         thread: None,
+        project: None,
         facts: Vec::new(),
         code: None,
         covered: plan,

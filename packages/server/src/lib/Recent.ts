@@ -46,7 +46,7 @@ const sayingOf = (entry: Entry): Saying | null => {
 
   if (Entry.guards.Message(entry))
     return {
-      head: `${entry.direction === "in" ? "Message from" : "Message to"} thread "${entry.title}": `,
+      head: `${entry.direction === "in" ? "Message from" : "Message to"} ${entry.project === undefined ? "thread" : "the project"} "${entry.title}": `,
       words: entry.text,
       foreign: entry.direction === "in",
       tail: "",

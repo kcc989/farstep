@@ -1,4 +1,5 @@
 import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
+import type { ProjectRef } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import { Component, Mount } from "effect/ui";
 import type { View } from "effect/ui";
@@ -114,6 +115,60 @@ export const threadLink = <M>(h: Html.H<M>, thread: AskCard["thread"], href: str
           h.span.children(thread.title),
           icon(h, "chevronRight", 12, 2),
         );
+
+/** Another project by its icon and name. A press opens it. */
+export const projectLink = <M>(h: Html.H<M>, project: ProjectRef, href: string) =>
+  h.a
+    .class("project-link")
+    .attr("href", href)
+    .attr("title", `Open the project “${project.name}”`)
+    .children(
+      h.span.class("project-icon", `hue-${project.hue}`).children(icon(h, project.icon, 15)),
+      h.span.children(project.name),
+    );
+
+/** The question whether two projects may message each other, with the message that waits. */
+export const projectQuestion = <M>(
+  h: Html.H<M>,
+  card: AskCard,
+  project: ProjectRef,
+  href: string,
+  answers: ReadonlyArray<{ readonly choice: AskChoice; readonly message: M }>,
+) => {
+  // The name ends the question, so a project with a name such as "this" does no harm.
+  const at = card.question.lastIndexOf(project.name);
+  const before = at < 0 ? `${card.question} ` : card.question.slice(0, at);
+  const after = at < 0 ? "" : card.question.slice(at + project.name.length);
+  const note = card.facts.flatMap(({ label, text }) => (label === null ? [text] : []));
+
+  return [
+    h.div
+      .class("ask-project-head")
+      .children(icon(h, "swap", 17), h.p.children(before, projectLink(h, project, href), after)),
+    ...card.facts.flatMap(({ label, text }) =>
+      label === null
+        ? []
+        : [
+            h.div
+              .key(label)
+              .class("ask-project-message")
+              .children(h.span.children(label), h.p.children(text)),
+          ],
+    ),
+    note.length === 0 ? null : h.p.class("ask-project-note").children(note.join(" ")),
+    h.div.class("ask-project-answers").children(
+      ...answers.map(({ choice, message }, index) =>
+        h.button
+          .key(choice.label)
+          .class("button", index === answers.length - 1 && "button-primary")
+          .attr("type", "button")
+          .attr("title", choice.says)
+          .on("click", message)
+          .children(choice.label),
+      ),
+    ),
+  ];
+};
 
 /**
  * A question with its answer: what was asked, and the answer that the person picked or wrote. A

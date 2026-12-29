@@ -68,6 +68,7 @@ const NOW: Now = {
     learning: true,
     defaults: { threadModel: "claude-opus-5-6", threadEffort: null, chatModel: null },
   },
+  messages: { on: true, allowed: [] },
   at: 1000,
 };
 

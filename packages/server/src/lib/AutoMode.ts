@@ -186,7 +186,7 @@ const answerOn = (card: Entry | undefined, done: Entry): ReadonlyArray<Said> => 
 
 const saidIn = (entry: Entry): ReadonlyArray<Said> => {
   if (Entry.guards.Message(entry) && entry.direction === "in")
-    return [{ from: "thread", text: entry.text }];
+    return [{ from: entry.project === undefined ? "thread" : "another project", text: entry.text }];
 
   if (!Entry.guards.User(entry)) return [];
 

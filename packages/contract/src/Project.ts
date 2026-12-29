@@ -231,6 +231,16 @@ export const ProjectIcon = Schema.Literals([
 
 export type ProjectIcon = typeof ProjectIcon.Type;
 
+/** Another project of the same person, as a message or a question about it shows it. */
+export const ProjectRef = Schema.Struct({
+  id: ProjectId,
+  name: Schema.String,
+  icon: ProjectIcon,
+  hue: ProjectHue,
+});
+
+export type ProjectRef = typeof ProjectRef.Type;
+
 /** An artifact that stands as a tab in the project's side panel, for everyone in the project. */
 export const ProjectTab = Schema.Struct({
   artifactId: Schema.String,
@@ -351,6 +361,8 @@ export const Project = Schema.Struct({
   deploys: Schema.optional(Schema.Boolean),
   /** How its changes are merged, where the repository allows it. Missing: "auto". */
   mergeMethod: Schema.optional(MergeMethod),
+  /** Whether it and the person's other projects may message each other. Missing: yes. */
+  projectMessages: Schema.optional(Schema.Boolean),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
   /** The screens of its extensions. Read with the project, never stored. Missing: none. */
@@ -415,6 +427,24 @@ export const withTab = (
       : [...tabs, { artifactId, ...tab }];
 
 export const iconOf = (project: Pick<Project, "icon">): ProjectIcon => project.icon ?? "folder";
+
+export const refOf = (project: Pick<Project, "id" | "name" | "icon" | "hue">): ProjectRef => ({
+  id: project.id,
+  name: project.name,
+  icon: iconOf(project),
+  hue: hueOf(project),
+});
+
+/**
+ * Whether a project can message others at all: one of a single person. In a shared one, people
+ * would read projects that they may not open.
+ */
+export const hasMessages = (project: Pick<Project, "kind" | "sharing">) =>
+  project.kind !== "conversation" && project.sharing === undefined;
+
+/** Whether it can, and its person did not turn it off. */
+export const takesMessages = (project: Pick<Project, "kind" | "sharing" | "projectMessages">) =>
+  hasMessages(project) && project.projectMessages !== false;
 
 /** The states a project shows for its threads, the most urgent first. */
 const URGENCY: ReadonlyArray<ThreadState> = [

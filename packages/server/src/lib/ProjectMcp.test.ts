@@ -394,6 +394,7 @@ const setup = (
 
         return to === "thr_a" ? null : "no such thread";
       }),
+    messageProject: () => Effect.succeed({ ok: true, message: "Sent." }),
     answerChat: (text) => Effect.sync(() => void acts.push(`answer ${text}`)).pipe(Effect.as(null)),
     issues: Effect.sync(() => issues),
     createIssue: (draft) =>

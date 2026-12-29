@@ -193,6 +193,8 @@ const UpdateProject = Rpc.make("UpdateProject", {
     hue: Schema.optional(ProjectHue),
     deploys: Schema.optional(Schema.Boolean),
     mergeMethod: Schema.optional(MergeMethod),
+    /** False also forgets the projects that it may always message. */
+    projectMessages: Schema.optional(Schema.Boolean),
   },
   success: Project,
   error: ApiError,

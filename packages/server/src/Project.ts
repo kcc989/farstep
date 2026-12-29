@@ -24,6 +24,8 @@ import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@fa
 import {
   CONTEXT_HOST,
   activityOf,
+  type ProjectRef,
+  takesMessages,
   mayOpen,
   MemoryFile,
   modelOf,
@@ -146,6 +148,7 @@ import * as MemoryRepo from "./lib/MemoryRepo.ts";
 import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
 import type { PrinciplesFile } from "@farstep/contract/Principles";
+import * as PeerMessages from "./lib/PeerMessages.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
@@ -258,6 +261,18 @@ const DeployHelpers = Schema.Record(Schema.String, ThreadId);
 
 /** Messages that one outside agent may send in an hour. */
 const OUTSIDE_MESSAGE_LIMIT = 30;
+
+/** The messages to other projects that one project may send in an hour. */
+const PEER_MESSAGE_LIMIT = 20;
+
+/** `peer:<project>`: the owner always allows messages with it. Both projects must have the other's. */
+const PEER = "peer:";
+
+/** `owes:<project>`: when messages came from there that may still get their one answer. */
+const OWES = "owes:";
+
+/** How long such an answer needs no card. */
+const OWES_MS = 24 * 3_600_000;
 
 /** The last start by an outside agent with one title and task. */
 const OutsideStart = Schema.Struct({ at: Schema.Number, requestId: Schema.String });
@@ -406,6 +421,7 @@ export type ProjectPatch = {
       | "hue"
       | "deploys"
       | "mergeMethod"
+      | "projectMessages"
   ]?: ProjectInfo[K];
 };
 
@@ -2249,7 +2265,12 @@ This project is shared, so it has no general memory: use only the project scope,
         endMergeCards(threadId, (chat) => Settled.ofReply(chat, threadId));
 
       /** Close the questions of these chats that something else answered (lib/Settled.ts). */
-      const settleIn = (chats: ReadonlyArray<ThreadSummary>, told: boolean) =>
+      const settleIn = (
+        chats: ReadonlyArray<ThreadSummary>,
+        told: boolean,
+        /** The projects that a card in one of them just allowed messages with. */
+        allowed: ReadonlyArray<string> = [],
+      ) =>
         Effect.gen(function* () {
           if (chats.length === 0) return;
 
@@ -2268,6 +2289,10 @@ This project is shared, so it has no general memory: use only the project scope,
               runNotes: yield* reviews.runNotes,
               learning: yield* learning,
               defaults: defaultsOf(project),
+            },
+            messages: {
+              on: takesMessages(project),
+              allowed,
             },
             at: Date.now(),
           };
@@ -3264,6 +3289,16 @@ This project is shared, so it has no general memory: use only the project scope,
           };
         });
 
+      /** Every message with another project asks the owner again. */
+      const forgetPeers = Effect.gen(function* () {
+        const kept = [
+          ...(yield* kv.list(Schema.Boolean, PEER)),
+          ...(yield* kv.list(RelayLog, OWES)),
+        ];
+
+        yield* Effect.forEach(kept, ([key]) => kv.remove(key), { discard: true });
+      });
+
       /** The times under `key` within the last hour. */
       const lastHour = (key: string, now: number) =>
         kv.get(RelayLog, key).pipe(
@@ -3594,6 +3629,7 @@ This project is shared, so it has no general memory: use only the project scope,
               };
 
               yield* kv.put(Schema.String, `person:${args.sharing.sharedBy}`, args.sharerSpace);
+              yield* forgetPeers;
               yield* kv.put(Schema.Boolean, "moving", true);
               yield* saveInfo({
                 ...(yield* info),
@@ -3626,6 +3662,8 @@ This project is shared, so it has no general memory: use only the project scope,
             const before = yield* settled;
 
             yield* saveInfo({ ...(yield* info), ...patch });
+
+            if (patch.projectMessages === false) yield* forgetPeers;
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
@@ -4671,6 +4709,119 @@ This project is shared, so it has no general memory: use only the project scope,
               );
 
             return null;
+          }),
+
+        /** What this project's side says of messages with another one (lib/PeerMessages.ts). */
+        peer: (id: string) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const owed = yield* kv.get(RelayLog, `${OWES}${id}`);
+
+            return {
+              takes: takesMessages(yield* info),
+              always: Option.isSome(yield* kv.get(Schema.Boolean, `${PEER}${id}`)),
+              owes: Option.match(owed, {
+                onNone: () => false,
+                onSome: ({ at }) => at.some((time) => now - time < OWES_MS),
+              }),
+            };
+          }),
+
+        /**
+         * The owner always allows messages with this project. The other side saves the same.
+         * `there`: they answered a card of the other one, so a card here about it is over.
+         */
+        allowPeer: (id: string, there: boolean) =>
+          Effect.gen(function* () {
+            yield* kv.put(Schema.Boolean, `${PEER}${id}`, true);
+
+            if (there)
+              yield* settleIn(
+                (yield* summaries).filter(({ kind }) => kind === "orchestrator"),
+                false,
+                [id],
+              );
+          }),
+
+        /** Whether a message may go now: "again" when the same one went a moment ago. */
+        peerRoom: (to: string, text: string) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const last = yield* kv.get(Schema.Number, `peer-same:${textKey(`${to}|${text}`)}`);
+
+            if (Option.isSome(last) && now - last.value < RELAY_SAME_MS) return "again" as const;
+
+            return (yield* lastHour("peer-messages", now)).length >= PEER_MESSAGE_LIMIT
+              ? ("full" as const)
+              : ("free" as const);
+          }),
+
+        /** A message went to another project: count it, and show it in the project chat. */
+        peerSent: (to: ProjectRef, chat: ThreadId, text: string, isAnswer: boolean) =>
+          Effect.gen(function* () {
+            const now = Date.now();
+            const owes = `${OWES}${to.id}`;
+
+            yield* kv.put(Schema.Number, `peer-same:${textKey(`${to.id}|${text}`)}`, now);
+            yield* kv.put(RelayLog, "peer-messages", {
+              at: [...(yield* lastHour("peer-messages", now)), now],
+            });
+
+            if (isAnswer) {
+              const owed = Option.getOrElse(yield* kv.get(RelayLog, owes), () => ({ at: [] }));
+
+              // One answer for one message, the oldest first.
+              const left = owed.at.filter((time) => now - time < OWES_MS).slice(1);
+
+              yield* left.length === 0 ? kv.remove(owes) : kv.put(RelayLog, owes, { at: left });
+            }
+
+            yield* threads.getByName((yield* info).orchestratorId).note(
+              Entry.cases.Message.make({
+                id: "",
+                at: 0,
+                direction: "out",
+                threadId: chat,
+                title: to.name,
+                text,
+                project: to,
+              }),
+            );
+          }),
+
+        /** The agent of another project writes to this project's chat. False: messages are off. */
+        peerReceive: (from: ProjectRef, chat: ThreadId, text: string, isAnswer: boolean) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (!takesMessages(project)) return false;
+
+            if (!isAnswer) {
+              const owes = `${OWES}${from.id}`;
+              const owed = Option.getOrElse(yield* kv.get(RelayLog, owes), () => ({ at: [] }));
+
+              yield* kv.put(RelayLog, owes, { at: [...owed.at, Date.now()] });
+            }
+
+            yield* threads.getByName(project.orchestratorId).send(
+              PeerMessages.asRead(from, text, isAnswer),
+              `peer:${crypto.randomUUID()}`,
+              yield* contextFor("orchestrator"),
+              Entry.cases.Message.make({
+                id: "",
+                at: 0,
+                direction: "in",
+                threadId: chat,
+                title: from.name,
+                text,
+                project: from,
+              }),
+              [],
+              undefined,
+              "thread",
+            );
+
+            return true;
           }),
 
         /** Whether this outside agent started the thread, so that it may stop it. */

@@ -119,10 +119,13 @@ export const PROXY_KEYS: ReadonlyArray<string> = [...GITHUB_KEYS, ...LINEAR_KEYS
 /** The question before a push that changes GitHub workflow files. No tool has this name. */
 export const WORKFLOW_PUSH = "mcp__project__workflow_push";
 
+/** A message to the chat of another project. */
+export const MESSAGE_PROJECT = "mcp__project__message_project";
+
 /**
  * Tools the owner is asked about each time, whatever the controls say: a merge, a time to
  * merge without a question, a change of the project's settings, an address for its network access,
- * and an extension. There is no "allow in this chat" for them.
+ * an extension, and a message to another project. There is no "allow in this chat" for them.
  */
 export const ALWAYS_ASKED_LABELS = new Map([
   [WORKFLOW_PUSH, "Push a change to GitHub workflow files"],
@@ -132,6 +135,7 @@ export const ALWAYS_ASKED_LABELS = new Map([
   ["mcp__project__network_request", "Allow a blocked address"],
   ["mcp__project__extension_install", "Install an extension"],
   ["mcp__project__extension_remove", "Remove an extension"],
+  [MESSAGE_PROJECT, "Message another project"],
 ]);
 
 export const ALWAYS_ASKED: ReadonlyArray<string> = [...ALWAYS_ASKED_LABELS.keys()];

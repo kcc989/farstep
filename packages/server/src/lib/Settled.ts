@@ -1,5 +1,6 @@
 import { type Environment, parseEnv } from "@farstep/contract/Environment";
 import { GRANT_TOOL, GrantRequest, type MergeGrant } from "@farstep/contract/Merge";
+import { MESSAGE_PROJECT } from "@farstep/contract/Controls";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
 import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
@@ -50,6 +51,8 @@ export interface Now {
   readonly environment: Environment | null;
   readonly grant: MergeGrant | null;
   readonly project: ProjectRules.Now;
+  /** Whether the project may message others, and the ones that the owner just allowed for good. */
+  readonly messages: { readonly on: boolean; readonly allowed: ReadonlyArray<string> };
   readonly at: number;
 }
 
@@ -176,6 +179,27 @@ const ofGrant = (input: string, grant: Now["grant"], at: number): End | null => 
     : null;
 };
 
+const Message = Schema.fromJsonString(Schema.Struct({ project: Schema.String }));
+
+const ofMessage = (input: string, { messages }: Now): End | null => {
+  if (!messages.on)
+    return {
+      done: false,
+      how: "Messages between projects are off in the settings.",
+      tell: "The owner turned messages between this project and others off in the settings, so your message was not sent. Go on without it.",
+    };
+
+  const asked = Option.getOrNull(Schema.decodeUnknownOption(Message)(input));
+
+  return asked !== null && messages.allowed.includes(asked.project)
+    ? {
+        done: true,
+        how: "The two projects can message each other already.",
+        tell: "The owner allows messages between the two projects now. Call message_project again with the same input.",
+      }
+    : null;
+};
+
 const PROJECT = "mcp__project__";
 
 const endOf = (open: Open, now: Now): End | null => {
@@ -201,6 +225,8 @@ const endOf = (open: Open, now: Now): End | null => {
       return ofSettings(input, now);
     case `${PROJECT}${GRANT_TOOL}`:
       return ofGrant(input, now.grant, now.at);
+    case MESSAGE_PROJECT:
+      return ofMessage(input, now);
     default:
       return null;
   }

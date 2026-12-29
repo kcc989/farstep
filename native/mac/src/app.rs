@@ -1581,6 +1581,7 @@ pub fn save_project(s: &mut State) {
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
+        project_messages: None,
         project_id,
         name: Some(Some(if name.is_empty() { "Untitled".to_owned() } else { name })),
         instructions: Some(Some(s.project_instructions.text.clone())),

@@ -306,6 +306,7 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
+        project_messages: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -345,6 +346,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
+        project_messages: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -372,6 +374,7 @@ pub fn rename_chat(s: &mut State) {
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
+        project_messages: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,
