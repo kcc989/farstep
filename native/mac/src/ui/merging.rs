@@ -4,7 +4,7 @@
 use rune::{El, Tx, col, el, row};
 
 use super::flat;
-use super::parts::{button, elevate, icon, label};
+use super::parts::{button, elevate, icon, label, quiet_button};
 use crate::app::State;
 use crate::generated::contract::{MergeAllowed, MergeMethod, Merges, QueuedMergeState, ThreadState, ThreadSummary};
 use crate::generated::icons;
@@ -119,16 +119,38 @@ fn merge_label(thread: &ThreadSummary) -> &'static str {
     if open > 1 { "Merge all" } else { "Merge" }
 }
 
-/// `.merge-split`: while a review runs, a quiet button and beside it a small menu with "Merge now",
-/// which does not wait for the review (`MergeNow`). `radius`: of the outer corners.
+type Act = fn(&mut State, String);
+
+const FORCE: &str = "Force merge";
+
+/// The first press on "Force merge": the card asks once more.
+fn ask_force(s: &mut State, thread_id: String) {
+    s.merging.notice = None;
+    s.merging.forcing = Some(thread_id);
+}
+
+/// Whether a person can force the merge here (`forceProblem`): of a change that Farstep stores, whose
+/// thread rests, and that something holds.
+fn can_force(s: &State, thread: &ThreadSummary) -> bool {
+    let Some(merges) = s.data.merges.as_ref().filter(|merges| merges.can_force == Some(true)) else { return false };
+    let all = crate::changes::of(thread);
+    let mut open = all.iter().filter(|change| crate::changes::is_open(change));
+    let stored = crate::changes::has_open(thread) && open.all(|change| change.url.is_none());
+    let (_, stands) = crate::changes::standing(thread, &s.data.change_checks, &s.data.reviews, &merges.queue, s.now);
+    stored && thread.state != ThreadState::Working && stands != crate::changes::Standing::Ready
+}
+
+/// `.merge-split`: a quiet button and beside it a small menu with the other ways to merge (`MergeNow`):
+/// "Merge now", which does not wait for the review that runs, and "Force merge", which waits for
+/// nothing. `radius`: of the outer corners.
 fn split(
     s: &State,
     p: &Palette,
     text: &str,
-    now: String,
+    ways: Vec<(String, Act)>,
     (key, radius): (String, f32),
     act: impl Fn(&mut State) + 'static,
-    at_once: impl Fn(&mut State) + Clone + 'static,
+    thread_id: String,
 ) -> El {
     let part = || row().h(36.0).center().hover_fill(p.sunken.c());
     let main = part()
@@ -147,9 +169,13 @@ fn split(
         .key(anchor.clone())
         .label("More ways to merge")
         .on_press(move |s: &mut State, tx: &mut Tx| {
-            let at_once = at_once.clone();
-            let menu = Options::new([("now", now.clone())], "");
-            crate::select::open(s, tx, anchor.clone(), menu, move |s: &mut State, _| at_once(s));
+            let (ways, id) = (ways.clone(), thread_id.clone());
+            let menu = Options::new(ways.iter().map(|(name, _)| (name.clone(), name.clone())), "");
+            crate::select::open(s, tx, anchor.clone(), menu, move |s: &mut State, picked| {
+                if let Some((_, run)) = ways.iter().find(|(name, _)| name == picked) {
+                    run(s, id);
+                }
+            });
         });
     let line = el().w(1.0).h(36.0).fill(p.line.c());
     let both = row().h(36.0).items_center().radius(radius).fill(p.raised.c());
@@ -175,18 +201,23 @@ pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El
     }
     let right = s.right;
     // The chat and the change's card say how the merge goes, so the pane gives the room back.
-    let press = |run: fn(&mut State, String)| {
+    let press = |run: Act| {
         let id = thread.id.clone();
         move |s: &mut State| {
             crate::beside::on_side(s, right, crate::review::close);
             run(s, id.clone());
         }
     };
+    let at_once: Act = |s, id| {
+        crate::review::close(s);
+        merging::merge(s, id);
+    };
     let (text, key) = (merge_label(thread), s.at("review-merge"));
     if in_review(s, thread) {
         let (wait, now) = (format!("{text} when verified"), format!("{text} now"));
         let look = (key, tokens::RADIUS_BUTTON);
-        return Some(split(s, p, &wait, now, look, press(merging::merge_when_verified), press(merging::merge)));
+        let act = press(merging::merge_when_verified);
+        return Some(split(s, p, &wait, vec![(now, at_once)], look, act, thread.id.clone()));
     }
     Some(waits(s, button(p, text, true, 36.0)).key(key).on_press(press(merging::merge)))
 }
@@ -199,6 +230,7 @@ fn merge_parts(
     thread: &ThreadSummary,
     key: String,
     radius: f32,
+    force: bool,
 ) -> Option<(Option<String>, El)> {
     // Whether a review runs, or the change is merged, is not known yet: a button that merges at once
     // must not show first.
@@ -207,26 +239,30 @@ fn merge_parts(
     }
     let merges = s.data.merges.as_ref()?;
     let waiting = merges.queue.iter().find(|entry| entry.thread_id == thread.id);
-    if waiting.is_none() && !can_merge(merges, thread) {
-        return None;
-    }
-    let press = |run: fn(&mut State, String)| {
+    let press = |run: Act| {
         let id = thread.id.clone();
         move |s: &mut State| run(s, id.clone())
     };
-    let take_out: fn(&mut State, String) = |s, id| merging::queue(s, id, false);
+    if waiting.is_none() && !can_merge(merges, thread) {
+        let alone = || waits(s, button(p, FORCE, false, 36.0)).radius(radius).key(key).on_press(press(ask_force));
+        return force.then(|| (None, alone()));
+    }
+    let take_out: Act = |s, id| merging::queue(s, id, false);
     let name = merge_label(thread);
     // A change that merges already waits for no review.
     let can_wait = waiting.is_none_or(|entry| entry.state == QueuedMergeState::Waiting);
-    let act = if can_wait && in_review(s, thread) {
+    let skips_review = can_wait && in_review(s, thread);
+    let act = if skips_review || force {
         let (text, run) = match waiting {
-            None => (format!("{name} when verified"), merging::merge_when_verified as fn(&mut State, String)),
+            None if skips_review => (format!("{name} when verified"), merging::merge_when_verified as Act),
+            None => (name.to_owned(), merging::merge as Act),
             Some(_) => (OUT.to_owned(), take_out),
         };
-        split(s, p, &text, format!("{name} now"), (key, radius), press(run), press(merging::merge))
+        let now = skips_review.then(|| (format!("{name} now"), merging::merge as Act));
+        let ways = now.into_iter().chain(force.then(|| (FORCE.to_owned(), ask_force as Act))).collect();
+        split(s, p, &text, ways, (key, radius), press(run), thread.id.clone())
     } else {
-        let (text, run) =
-            if waiting.is_none() { (name, merging::merge as fn(&mut State, String)) } else { (OUT, take_out) };
+        let (text, run) = if waiting.is_none() { (name, merging::merge as Act) } else { (OUT, take_out) };
         waits(s, button(p, text, waiting.is_none(), 36.0)).radius(radius).key(key).on_press(press(run))
     };
     Some((waiting.map(|entry| entry.note.clone()), act))
@@ -234,7 +270,11 @@ fn merge_parts(
 
 /// `.pull-merge`: the merge at the top of the tab with the thread's changes, and how it goes.
 pub fn card_merge(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    let (note, act) = merge_parts(s, p, thread, s.at("merge-change"), tokens::RADIUS_BUTTON).unzip();
+    let force = can_force(s, thread);
+    if force && s.merging.forcing.as_ref() == Some(&thread.id) {
+        return Some(force_question(s, p, thread));
+    }
+    let (note, act) = merge_parts(s, p, thread, s.at("merge-change"), tokens::RADIUS_BUTTON, force).unzip();
     let failed = s.merging.notice.as_ref().map(|text| flat::bad(p, text));
     if act.is_none() && failed.is_none() {
         return None;
@@ -243,11 +283,28 @@ pub fn card_merge(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> 
     Some(row().min_w(0.0).shrink().flex_wrap().items_center().gap(12.0).children(note).children(act).children(failed))
 }
 
+/// `.merge-force`: the question before a merge that waits for nothing.
+fn force_question(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
+    let text = "Merge it as it is, without waiting for checks or reviews?";
+    let id = thread.id.clone();
+    let yes = waits(s, flat::danger(p, FORCE).h(36.0)).key(s.at("merge-force"));
+    let no = quiet_button(p, "Cancel").h(36.0).key(s.at("merge-force-cancel"));
+    row()
+        .min_w(0.0)
+        .shrink()
+        .flex_wrap()
+        .items_center()
+        .gap(8.0)
+        .child(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap())
+        .child(yes.on_press(move |s: &mut State| merging::force(s, id.clone())))
+        .child(no.on_press(|s: &mut State| s.merging.forcing = None))
+}
+
 /// `.merge-chip`: Merge over the message box, while a person can press it. The chip of the change
 /// beside it says how the merge goes, and the tab Pull requests has the way out of the queue.
 pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
     let queued = s.data.merges.as_ref()?.queue.iter().any(|entry| entry.thread_id == thread.id);
-    let parts = if queued { None } else { merge_parts(s, p, thread, s.at("merge-chip"), tokens::RADIUS_PILL) };
+    let parts = if queued { None } else { merge_parts(s, p, thread, s.at("merge-chip"), tokens::RADIUS_PILL, false) };
     let failed = s.merging.notice.as_ref().map(|text| {
         let words = label(text, sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.danger.c()).shrink().min_w(0.0).truncate();
         let pill = row().h(36.0).px(14.0).min_w(0.0).shrink().items_center().radius(tokens::RADIUS_PILL);

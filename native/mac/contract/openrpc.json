@@ -20035,6 +20035,20 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "force",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -20048,6 +20062,16 @@
         "properties": {
           "threadId": {
             "type": "string"
+          },
+          "force": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -20733,6 +20757,9 @@
               }
             },
             "canWait": {
+              "type": "boolean"
+            },
+            "canForce": {
               "type": "boolean"
             }
           },
@@ -21511,6 +21538,9 @@
               }
             },
             "canWait": {
+              "type": "boolean"
+            },
+            "canForce": {
               "type": "boolean"
             }
           },
@@ -22313,6 +22343,9 @@
             },
             "canWait": {
               "type": "boolean"
+            },
+            "canForce": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -23060,6 +23093,9 @@
             },
             "canWait": {
               "type": "boolean"
+            },
+            "canForce": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -23794,6 +23830,9 @@
               }
             },
             "canWait": {
+              "type": "boolean"
+            },
+            "canForce": {
               "type": "boolean"
             }
           },

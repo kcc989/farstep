@@ -30,6 +30,7 @@ import {
 } from "@farstep/contract/ReviewAgent";
 import {
   EMPTY_MERGES,
+  forceProblem,
   type MergeRecord,
   type QueuedMerge,
   recordLabel,
@@ -2787,6 +2788,8 @@ const mergeButton = (
   summary: ThreadSummary,
   reviewing: boolean | null,
   place: "rail" | "chip",
+  /** Something holds the merge that a person can force. */
+  held = false,
 ) =>
   reviewing === null
     ? null
@@ -2800,6 +2803,7 @@ const mergeButton = (
           ...mergeWords(changesOf(summary)),
           reviewing,
           chip: place === "chip",
+          force: held && forceProblem(summary) === null,
         },
       });
 
@@ -3092,7 +3096,9 @@ const standingLine = (
         }),
       ),
       isOpen
-        ? h.div.class("pull-merge").children(mergeButton(h, summary, reviewing, "rail"))
+        ? h.div
+            .class("pull-merge")
+            .children(mergeButton(h, summary, reviewing, "rail", now.tone !== "ready"))
         : null,
     );
 };

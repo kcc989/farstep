@@ -75,6 +75,8 @@ const FLOWS = {
   "merge-beside": { scene: "chat", shows: "Waiting to merge", size: "1440x1000" },
   // The menu beside that button has the merge that does not wait for the review.
   "merge-now": { scene: "chat", shows: "Waiting to merge", size: "1440x1000" },
+  // A person forces the merge of a change whose checks failed, and is asked once more first.
+  "merge-force": { scene: "change", shows: "Merges it now", size: "1440x1000" },
   "model-menu": { scene: "thread", shows: "Extra high" },
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },

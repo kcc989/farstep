@@ -263,7 +263,7 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    `Merge a change. Call it as soon as the owner wants the merge ("merge it when it passes"), also while checks still run: the merge queue waits for them, and brings in the base itself, so do not push again for that. When neither the owner's words, the merge rule nor a grant allows it, the owner gets a card. A conflict or a failed check that comes up there goes to the change's thread, and the change merges after the repair with no new question. A repair that the owner asks for first goes to that thread before this call. It is refused when a check failed or a review finding of high severity is open. It waits for reviews only when the owner's words say so; for a change that is in the queue already, call it with \`stop\` and then again. When the owner wants to wait after all, call it at once with \`stop\`.`,
+    `Merge a change. Call it as soon as the owner wants the merge ("merge it when it passes"), also while checks still run: the merge queue waits for them, and brings in the base itself, so do not push again for that. When neither the owner's words, the merge rule nor a grant allows it, the owner gets a card. A conflict or a failed check that comes up there goes to the change's thread, and the change merges after the repair with no new question. A repair that the owner asks for first goes to that thread before this call. It is refused when a check failed or a review finding of high severity is open. It waits for reviews only when the owner's words say so; for a change that is in the queue already, call it with \`stop\` and then again. When the owner wants to wait after all, call it at once with \`stop\`. It never merges before the checks end. Only a person can force that, and only for a change stored in Farstep: when they want it, tell them to choose "Force merge" in the menu beside Merge, in the thread's Change request tab.`,
     {
       change,
       stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
@@ -310,6 +310,8 @@ export const Args = Schema.Struct({
   text: Schema.optional(Schema.String),
   check: Schema.optional(Schema.String),
   stop: Schema.optional(Schema.Boolean),
+  /** No tool has it: an agent that tries it hears that only a person can. */
+  force: Schema.optional(Schema.Unknown),
 });
 
 type Args = typeof Args.Type;
@@ -1053,6 +1055,11 @@ export const call = (deps: Deps, name: string, args: Args) =>
       case REVIEW_TOOL:
         return yield* review(deps, target);
       case MERGE_TOOL:
+        if (args.force !== undefined && args.force !== false)
+          return fail(
+            "Not merged: only a person can force a merge, in the thread's Change request tab. Without `force`, the change merges when its checks pass.",
+          );
+
         return yield* args.stop === true ? stopMerge(deps, target) : merge(deps, target);
       case "ci_status":
         return yield* status(deps, target);

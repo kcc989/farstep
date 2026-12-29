@@ -1425,6 +1425,14 @@ pub struct HideAttachmentsPayload {
     pub hidden: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandThreadPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub force: Option<Option<bool>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MergeRuleMode {
     #[serde(rename = "ask")]
@@ -1565,6 +1573,8 @@ pub struct Merges {
     pub records: Vec<MergeRecord>,
     #[serde(rename = "canWait", default, skip_serializing_if = "Option::is_none")]
     pub can_wait: Option<bool>,
+    #[serde(rename = "canForce", default, skip_serializing_if = "Option::is_none")]
+    pub can_force: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5587,8 +5597,6 @@ impl Rpc for DeleteThread {
     type Payload = DeleteThreadPayload;
     type Success = ();
 }
-
-pub type LandThreadPayload = StopThreadPayload;
 
 /// The `LandThread` RPC.
 pub struct LandThread;

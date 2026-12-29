@@ -3487,7 +3487,7 @@ const devPageProject = (key: string) => {
 const merges = new Map<string, Merges>();
 
 const keepMerges = (key: string, given: Merges) => {
-  const next: Merges = { ...given, canWait: true };
+  const next: Merges = { ...given, canWait: true, canForce: true };
 
   merges.set(key, next);
 
@@ -5086,9 +5086,9 @@ const handlers = Api.toLayer({
       threads.delete(threadId);
       shares.delete(threadId);
     }),
-  LandThread: ({ threadId }) =>
+  LandThread: ({ threadId, force }) =>
     Effect.gen(function* () {
-      yield* queueMerge(threadId, true);
+      yield* queueMerge(threadId, true, force === true ? "Merges it now" : undefined);
 
       if (threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
 

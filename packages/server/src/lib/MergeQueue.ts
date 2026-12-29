@@ -1,6 +1,7 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import {
   DEFAULT_MERGE_RULES,
+  forceProblem,
   grantHolds,
   HeldMerge,
   isBroken,
@@ -896,6 +897,7 @@ export const make = (deps: Deps) => {
         held: yield* held,
         records: (yield* records).slice(0, RECORDS_KEPT),
         canWait: true,
+        canForce: true,
       };
 
       return merges;
@@ -1130,11 +1132,15 @@ export const make = (deps: Deps) => {
     /**
      * A person pressed Merge where they see the change's checks and reviews. What is wrong with it
      * by then does not stop the merge: failed checks, an open finding, or a host that refused.
-     * Else it waits like all others. A string is why there is nothing to merge.
+     * Else it waits like all others. With `force` nothing that the person sees stops it: also not
+     * checks and reviews that still run. A string is why it does not merge.
      */
-    press: (threadId: ThreadId, by: Author | null) =>
+    press: (threadId: ThreadId, by: Author | null, force = false) =>
       Effect.gen(function* () {
         const thread = yield* deps.thread(threadId);
+        const refusal = force && thread !== null ? forceProblem(thread) : null;
+
+        if (refusal !== null) return refusal;
 
         const changes =
           thread === null || thread.state === "Resolved" ? [] : deps.changesOf(thread);
@@ -1143,6 +1149,27 @@ export const make = (deps: Deps) => {
 
         for (const change of changes) {
           const { repository, head } = change;
+
+          if (force) {
+            const id = idOf(threadId, repository);
+            const before = yield* itemAt(id);
+
+            yield* add(thread, change, MergeAllowed.cases.Person.make({ by }), {
+              asIs: true,
+              renews: true,
+            });
+
+            const item = yield* itemAt(id);
+
+            // Its thread can hold a ticket that waits for checks: that one ends, and a new one starts.
+            if (item !== null && item.state !== "waiting" && before?.asIs !== true) {
+              yield* save({ ...item, state: "waiting", note: "Merges it now", ticket: null });
+              yield* deps.look(threadId);
+            }
+
+            continue;
+          }
+
           const kept = yield* kv.get(Held, heldKey(idOf(threadId, repository)));
 
           const said = yield* deps.reviews(threadId, repository);
@@ -1425,8 +1452,14 @@ export const make = (deps: Deps) => {
           const change = changeOf(thread, id.slice(thread.id.length + 1));
 
           if (change === undefined) yield* dropYes(id);
-          else if (change.head !== yes.latest)
+          else if (change.head !== yes.latest) {
             yield* kv.put(Yes, key, { ...yes, latest: change.head, movedAt: deps.now() });
+
+            const item = yield* itemAt(id);
+
+            // Nobody saw this work when they merged it as it was: it has to pass.
+            if (item?.asIs === true && !covers(yes, change)) yield* save({ ...item, asIs: false });
+          }
         }
 
         yield* consider(thread);

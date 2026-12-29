@@ -3741,6 +3741,21 @@ textarea:focus,
   color: var(--ink-2);
 }
 
+/* The question before a merge that waits for nothing. */
+.merge-force {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.merge-force-text {
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+}
+
 .merge-chip > .save-notice {
   overflow: hidden;
   padding: 0 14px;
