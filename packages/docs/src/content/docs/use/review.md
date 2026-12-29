@@ -9,7 +9,7 @@ A thread can change more than one repository of its project. It then has one cha
 
 ## See the whole change
 
-Open the tab **Pull requests** of the thread, or **Change request** for code that is stored in Farstep. The card at the top says if the change is ready or what stops it, and has **Merge**, the checks and the reviews. A check that runs shows for how long. Below the card are the description, the commits and the changed files. Press a file to read its diff.
+Open the tab **Pull requests** of the thread, or **Change request** for code that is stored in Farstep. The card at the top says if the change is ready or what stops it, and has **Merge**, the checks and the reviews. A check that runs shows for how long. Below the card are the description, the commits and the changed files. Press **Review changes** or a file to open the diff.
 
 ## Read the diff
 

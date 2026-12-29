@@ -154,7 +154,7 @@ The tab Pull requests shows each change that the thread works on, then a card fo
 with their own runs (`pullsPage` in `ThreadPage.ts`, `ui/pulls.rs`). A press on a run shows it in the
 reviewer's chat. A change has, from top to bottom: its title, state, branch and size; the card with what
 stops the merge, Merge, the checks and the reviews; its description, commits and files (`ChangeDetails.ts`).
-A press on a file opens its diff. With several repositories, one card at the top merges all of them.
+A press on a file opens the diff of the change, at its top. With several repositories, one card at the top merges all of them.
 
 `GetThreadDiff` with `about` gives the files without their lines, the description and the commits. The last
 two come from the Git host, or for a stored change from what the thread kept with its diff. The apps read
