@@ -30,6 +30,7 @@ import {
   SendDocumentComments,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { Sought } from "../client/Passage.ts";
 import { DocumentEditor, DocumentEvent } from "./DocumentEditor.ts";
 import { FocusText } from "./Focus.ts";
 
@@ -43,6 +44,8 @@ const Message = UiSchema.TaggedEnum({
   Placed: { ids: Schema.Array(Schema.String) },
   Asked: { quote: Schema.String, nth: Schema.Number },
   Picked: { id: Schema.String },
+  Sought: { found: Schema.Boolean },
+  ClickedGone: {},
   Typed: { markdown: Schema.String },
   /** `over`: the person saw that there is a newer version. */
   ClickedSave: { over: Schema.Boolean },
@@ -159,6 +162,7 @@ const eventMessage = (event: DocumentEvent) =>
     Placed: ({ ids }) => Message.Placed({ ids }),
     Asked: ({ quote, nth }) => Message.Asked({ quote, nth }),
     Picked: ({ id }) => Message.Picked({ id }),
+    Sought: ({ found }) => Message.Sought({ found }),
     Saves: () => Message.ClickedSave({ over: false }),
   });
 
@@ -270,6 +274,8 @@ const DocumentBodyBase = Html.component({
     view: ArtifactView,
     /** Goes up when an agent of the chat beside it answered a comment. */
     revision: Schema.Number,
+    /** The passage that the person came for, from a comment in the chat. */
+    sought: Schema.optional(Sought),
   }),
   model: Schema.Struct({
     draft: Schema.NullOr(DocumentDraft),
@@ -277,6 +283,8 @@ const DocumentBodyBase = Html.component({
     /** The comments whose passage is in the text, in its order. */
     placed: Schema.Array(Schema.String),
     picked: Schema.NullOr(Schema.String),
+    /** The passage that the person came for is not in the text now. */
+    gone: Schema.Boolean,
     writing: Schema.NullOr(Writing),
     /** The list is open in a narrow panel. */
     list: Schema.Boolean,
@@ -296,6 +304,7 @@ const DocumentBodyBase = Html.component({
     resets: 0,
     placed: [],
     picked: null,
+    gone: false,
     writing: null,
     list: false,
     hidden: readHidden(placeOf($.props.view)),
@@ -311,6 +320,8 @@ const DocumentBodyBase = Html.component({
         hidden: false,
       }).run(keepHidden($.props.view, false)),
     Picked: ($, { id }) => $.evolve({ picked: id }),
+    Sought: ($, { found }) => $.evolve({ gone: !found }),
+    ClickedGone: ($) => $.evolve({ gone: false }),
     Typed: ($, { markdown }) => {
       const { view } = $.props;
       const open = draftOf($.model.draft, view);
@@ -499,6 +510,8 @@ const DocumentBodyBase = Html.component({
             asked === null || asked.quote === "" || model.hidden
               ? null
               : { quote: asked.quote, nth: asked.nth },
+          // An older version can be on show until the newest one is there.
+          sought: latest ? h.props.sought : undefined,
         }).pipe(Mount.map(eventMessage)),
       );
 
@@ -580,6 +593,22 @@ const DocumentBodyBase = Html.component({
             .attr("hidden", "")
             .onMount(Appeared().pipe(Mount.map(() => Message.SawReplies()))),
       bar,
+      model.gone && h.props.sought !== undefined
+        ? h.div
+            .key("gone")
+            .class("doc-bar")
+            .attr("role", "status")
+            .children(
+              h.span
+                .class("doc-bar-text")
+                .children("The text of this comment is not in the document now."),
+              h.button
+                .class("button button-quiet")
+                .attr("type", "button")
+                .on("click", Message.ClickedGone())
+                .children("Close"),
+            )
+        : null,
       model.error === null
         ? null
         : h.p.key("error").class("doc-error").attr("role", "alert").children(model.error),

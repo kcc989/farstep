@@ -21,6 +21,7 @@ import {
   SetArtifactTab,
   AskForFix,
 } from "../client/Rpc.ts";
+import { Sought } from "../client/Passage.ts";
 import { pickedTheme } from "../client/Theme.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
@@ -63,6 +64,8 @@ const Message = UiSchema.TaggedEnum({
   /** Make the page of a change again, at its newest commit. */
   /** The person saved an edit of the document: show the newest version from now on. */
   SavedDocument: {},
+  /** The person came for a passage: the same holds. */
+  CameForPassage: {},
 });
 
 const Events = UiSchema.TaggedEnum({
@@ -350,6 +353,12 @@ const frame = (
       }).pipe(Mount.map(eventMessage)),
     );
 
+const Appeared = Mount.make(
+  "ArtifactPassageAppeared",
+  {},
+  (_element: HTMLSpanElement) => Effect.void,
+);
+
 export const ArtifactPanel = Html.component({
   name: "ArtifactPanel",
   props: Schema.Struct({
@@ -365,6 +374,8 @@ export const ArtifactPanel = Html.component({
     full: Schema.optional(Schema.Boolean),
     /** Goes up when an agent of the chat beside it changed the page's data. */
     dataRevision: Schema.optional(Schema.Number),
+    /** The passage of a document to go to, in its newest version. */
+    sought: Schema.optional(Sought),
   }),
   model: Schema.Struct({
     tabFailed: Schema.Boolean,
@@ -406,7 +417,7 @@ export const ArtifactPanel = Html.component({
 })
   .make({
     init: ($) => ({
-      version: $.props.version,
+      version: $.props.sought === undefined ? $.props.version : null,
       mode: "preview" as const,
       copied: false,
       tools: false,
@@ -484,6 +495,7 @@ export const ArtifactPanel = Html.component({
           ),
         ),
       SavedDocument: ($) => $.evolve({ version: null }),
+      CameForPassage: ($) => $.evolve({ version: null }),
       Forgot: ($, { name }) =>
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
     },
@@ -495,6 +507,12 @@ export const ArtifactPanel = Html.component({
           h.props.tab === true && "artifact-in-tab",
         )
         .children(
+          h.props.sought === undefined
+            ? null
+            : h.span
+                .key(`sought-${h.props.sought.at}`)
+                .attr("hidden", "")
+                .onMount(Appeared().pipe(Mount.map(() => Message.CameForPassage()))),
           AsyncResult.match(h.queries.artifact, {
             onInitial: () => h.div.class("artifact-loading").children("Loading artifact"),
             onFailure: () =>
@@ -587,7 +605,7 @@ export const ArtifactPanel = Html.component({
                 ? DocumentBody(h, {
                     fallback: untilLoaded(h),
                     key: `document-${view.summary.id}`,
-                    props: { view, revision: h.props.dataRevision ?? 0 },
+                    props: { view, revision: h.props.dataRevision ?? 0, sought: h.props.sought },
                     onEmit: { Saved: () => Message.SavedDocument() },
                   })
                 : model.mode === "preview"

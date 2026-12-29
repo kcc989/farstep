@@ -24,6 +24,7 @@ import {
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
+import { said } from "./SentComments.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
@@ -147,6 +148,7 @@ import {
 } from "./PendingChat.ts";
 import { ScreenPanel } from "./Screen.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { type Passage, Sought } from "../client/Passage.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
@@ -346,6 +348,13 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedSignIn: {},
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
+  /** A comment in the chat: its document opens at the passage. */
+  OpenedPassage: {
+    artifactId: Schema.String,
+    version: Schema.Number,
+    quote: Schema.String,
+    nth: Schema.Number,
+  },
   ClosedArtifact: {},
   ToggledArtifactFull: {},
   /** Null: the only change of the thread, or its branch. */
@@ -2270,6 +2279,15 @@ const originCard = (
     prose(h, id, text),
   );
 
+/** Opens the document that sent comments are on. */
+const openCommented = (
+  { id, version }: { readonly id: string; readonly version: number },
+  passage: Passage | null,
+) =>
+  passage === null
+    ? ThreadPageMessage.OpenedArtifact({ artifactId: id, version })
+    : ThreadPageMessage.OpenedPassage({ artifactId: id, version, ...passage });
+
 /** Below a message that the project chat passed on: where it is from. It opens to the chat's note. */
 const forwardedLine = (h: H, id: string, forwarded: Forwarded | null | undefined) =>
   forwarded === null || forwarded === undefined
@@ -3998,7 +4016,7 @@ const transcript = (
               authorLine(h, block.entry.author, ui.me),
               answeredLine(h, block.entry.replyTo),
               messageAttachments(h, projectId, block.entry.attachments),
-              block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
+              said(h, block.entry.id, block.entry, openCommented),
               forwardedLine(h, block.entry.id, block.entry.forwarded),
               block.entry.unanswered === true && index === shown.length - 1
                 ? unansweredLine(h)
@@ -4308,7 +4326,7 @@ const waitingMessages = (
             authorLine(h, message.author, me),
             answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
-            message.text.trim() === "" ? null : bubble(h, message.requestId, message.text),
+            said(h, message.requestId, message, openCommented),
           ),
         h.div
           .class("waiting-actions")
@@ -4530,7 +4548,7 @@ const chatTranscript = (
             authorLine(h, item.author, ui.me),
             answeredLine(h, item.replyTo),
             messageAttachments(h, projectId, item.attachments),
-            item.text.trim() === "" ? null : bubble(h, item.id, item.text),
+            said(h, item.id, item, openCommented),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
             reactionChips(h, item.id, item.reactions, ui.me),
           );
@@ -4828,12 +4846,16 @@ export const ThreadPageNoDeps = Html.component({
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
     /** The artifact open in the panel beside the chat, or null. */
+    /** How many comments the person pressed, so that the same one works again. */
+    passages: Schema.Number,
     artifact: Schema.NullOr(
       Schema.Struct({
         artifactId: Schema.String,
         version: Schema.Number,
         /** In place of the chat, and of another chat beside it. */
         full: Schema.Boolean,
+        /** The passage of a document that it opened for. */
+        sought: Schema.optional(Sought),
       }),
     ),
     /** The review pane (the branch's diff) is open beside the chat. */
@@ -5013,6 +5035,7 @@ export const ThreadPageNoDeps = Html.component({
     panelFull: false,
     menu: null,
     copied: null,
+    passages: 0,
     artifact: null,
     review: changesIn(hashOf(props)) !== null,
     reviewOf: changesIn(hashOf(props))?.repository ?? null,
@@ -5644,6 +5667,22 @@ export const ThreadPageNoDeps = Html.component({
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
       $.evolve({ artifact: { artifactId, version, full: false }, review: false }),
+    OpenedPassage: ($, { artifactId, version, quote, nth }) => {
+      const open = $.model.artifact;
+      const at = $.model.passages + 1;
+
+      return $.evolve({
+        passages: at,
+        artifact: {
+          artifactId,
+          // The panel stays when it has the document already: the person can be writing in it.
+          version: open?.artifactId === artifactId ? open.version : version,
+          full: false,
+          sought: { quote, nth, at },
+        },
+        review: false,
+      });
+    },
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
     ToggledArtifactFull: ($) =>
       $.evolve({ artifact: (open) => (open === null ? null : { ...open, full: !open.full }) }),
@@ -6461,6 +6500,7 @@ export const ThreadPageNoDeps = Html.component({
                         standalone: false,
                         full: model.artifact.full,
                         dataRevision: dataChanges(value.entries),
+                        sought: model.artifact.sought,
                       },
                       onEmit: {
                         Closed: () => ThreadPageMessage.ClosedArtifact(),

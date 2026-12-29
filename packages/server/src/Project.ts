@@ -84,6 +84,7 @@ import {
   type Forwarded,
   type Notification,
   type ReplyTo,
+  type SentComments,
   changesOf,
   sameRepo,
   shellCommand,
@@ -4284,6 +4285,7 @@ This project is shared, so it has no general memory: use only the project scope,
           sender?: { readonly author: Author; readonly space: string },
           source: MessageSource = "person",
           replyTo?: ReplyTo,
+          sent?: SentComments,
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -4314,6 +4316,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 undefined,
                 false,
                 replyTo,
+                sent,
               );
 
             // A command with "!" is no answer.

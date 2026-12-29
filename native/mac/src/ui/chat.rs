@@ -19,7 +19,7 @@ use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
     AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction, ReplyTo,
-    ThreadState, ThreadSummary, WorkerReport,
+    SentComments, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -40,7 +40,7 @@ struct Link {
 /// The project chat as people read it (`chatItemsOf`).
 enum Item {
     /// The last part: the message that it answers.
-    User(At, String, Vec<Attachment>, Option<ReplyTo>),
+    User(At, String, Vec<Attachment>, Option<ReplyTo>, Option<Box<SentComments>>),
     Agent(At, String, Vec<Attachment>, Vec<Link>),
     FromThread {
         at: At,
@@ -109,8 +109,9 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     ask::Answer::Words(of, text) => Item::Said(of.to_owned(), text.to_owned()),
                 }))
             }
-            Entry::User { text, attachments, reply_to, .. } => {
-                items.push(Item::User(at, text.clone(), attachments.clone().unwrap_or_default(), reply_to.clone()))
+            Entry::User { text, attachments, reply_to, comments, .. } => {
+                let files = attachments.clone().unwrap_or_default();
+                items.push(Item::User(at, text.clone(), files, reply_to.clone(), comments.clone().map(Box::new)))
             }
             Entry::Assistant { text, attachments, .. } => {
                 // A turn can start a thread with no words: its row stays when the next turn speaks.
@@ -431,8 +432,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let count = items.len();
     items.extend(waiting);
     let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
-        Item::User(at, text, attachments, reply_to) => {
-            let body = user_message(s, p, &text, &attachments, reply_to.as_ref());
+        Item::User(at, text, attachments, reply_to, comments) => {
+            let body = user_message(s, p, &text, &attachments, reply_to.as_ref(), comments.as_deref());
             let own = Some(Answering::again(reply_to.as_ref()));
             message(s, p, &at, reactions_of(&at.id), &text, Some(Answering::to(&at.id, &text, &attachments)), own, body)
         }
