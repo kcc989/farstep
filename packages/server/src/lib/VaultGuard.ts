@@ -35,6 +35,13 @@ const SETTINGS_PARTS = new Set(["metadata", "settings"]);
 /** Its sign-in and its key, in the account's Secrets Store. */
 const STATE_SECRETS = new Set(["alchemystatestoretoken", "alchemystatestoreencryptionkey"]);
 
+/** The variables of a Worker in the settings of its upload. */
+const decodeVariables = Schema.decodeUnknownOption(
+  Schema.Struct({
+    bindings: Schema.Array(Schema.Struct({ type: Schema.String, name: Schema.String })),
+  }),
+);
+
 /** Resources with an id in their address, whose name only Cloudflare can tell. */
 const BY_ID =
   /^\/client\/v4\/accounts\/[^/]+\/(?:workers\/workers|workers\/domains|containers\/applications|secrets_store\/stores\/[^/]+\/secrets)\/[^/]+/;
@@ -119,17 +126,33 @@ const stringsIn = (text: string) => {
   }
 };
 
+/**
+ * How often a Worker's own variables have the name of a state secret. A project's state store has
+ * such a variable. The name is only the Worker's: which secret it reads is in `secret_name`.
+ */
+const variablesNamedAsSecrets = (value: Schema.Json) => {
+  const { bindings } = Option.getOrElse(decodeVariables(value), () => ({ bindings: [] }));
+
+  return bindings.filter(
+    ({ type, name }) => type === "secrets_store_secret" && STATE_SECRETS.has(name.toLowerCase()),
+  ).length;
+};
+
 interface Settings {
   readonly strings: ReadonlyArray<string>;
+  /** The settings name one of the secrets of Farstep's state. */
+  readonly stateSecret: boolean;
   /** Storage of Durable Objects, which has only an id here. */
   readonly namespaces: ReadonlyArray<string>;
   /** Namespaces of Artifacts, where Farstep's own have no stage in their name. */
   readonly artifacts: ReadonlyArray<string>;
 }
 
-const NOTHING: Settings = { strings: [], namespaces: [], artifacts: [] };
+const NOTHING: Settings = { strings: [], stateSecret: false, namespaces: [], artifacts: [] };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+const isStateSecret = (text: string) => STATE_SECRETS.has(text.toLowerCase());
 
 interface Binding {
   readonly type: "storage" | "artifacts";
@@ -165,7 +188,7 @@ const bindingsIn = (value: Schema.Json, storage = false): ReadonlyArray<Binding>
 };
 
 /** What settings name. Null when they cannot be read, or when a key is given twice. */
-const readSettings = (text: string): Settings | null => {
+const readSettings = (text: string, worker: boolean): Settings | null => {
   const strings = stringsIn(text);
   const value = Option.getOrUndefined(decodeJson(text));
 
@@ -179,10 +202,21 @@ const readSettings = (text: string): Settings | null => {
   const named = (type: Binding["type"]) =>
     bindings.filter((binding) => binding.type === type).map(({ name }) => name);
 
-  return { strings, namespaces: named("storage"), artifacts: named("artifacts") };
+  const allowed = worker ? variablesNamedAsSecrets(value) : 0;
+
+  return {
+    strings,
+    // As read, where each text is once and has no escapes: a name must not hide a second one.
+    stateSecret: textsIn(JSON.stringify(value)).filter(isStateSecret).length > allowed,
+    namespaces: named("storage"),
+    artifacts: named("artifacts"),
+  };
 };
 
-/** The settings of a request. Null when they cannot be read. `code`: it can be a bare script. */
+/**
+ * The settings of a request. Null when they cannot be read. `code`: it is the upload of a Worker,
+ * which can be a bare script.
+ */
 const settingsOf = async ({ headers, body }: Asked, code: boolean): Promise<Settings | null> => {
   if (body === null || body.byteLength === 0) return NOTHING;
 
@@ -193,7 +227,8 @@ const settingsOf = async ({ headers, body }: Asked, code: boolean): Promise<Sett
 
   if (code && CODE.test(type)) return NOTHING;
 
-  if (!/^multipart\/form-data/i.test(type)) return readSettings(new TextDecoder().decode(body));
+  if (!/^multipart\/form-data/i.test(type))
+    return readSettings(new TextDecoder().decode(body), code);
 
   const form = await new Response(body, { headers: { "content-type": type } })
     .formData()
@@ -206,7 +241,7 @@ const settingsOf = async ({ headers, body }: Asked, code: boolean): Promise<Sett
   for (const [name, part] of form.entries()) {
     if (!SETTINGS_PARTS.has(name.toLowerCase())) continue;
 
-    const settings = readSettings(await new Response(part).text());
+    const settings = readSettings(await new Response(part).text(), code);
 
     if (settings === null) return null;
 
@@ -215,6 +250,7 @@ const settingsOf = async ({ headers, body }: Asked, code: boolean): Promise<Sett
 
   return {
     strings: found.flatMap(({ strings }) => strings),
+    stateSecret: found.some(({ stateSecret }) => stateSecret),
     namespaces: found.flatMap(({ namespaces }) => namespaces),
     artifacts: found.flatMap(({ artifacts }) => artifacts),
   };
@@ -291,10 +327,11 @@ export const refusal = async (
 
     if (settings === null) return "the settings in the request cannot be read";
 
-    const { strings, namespaces, artifacts } = settings;
+    const { strings, stateSecret, namespaces, artifacts } = settings;
 
     if (
-      strings.some((text) => isOwn(text) || STATE_SECRETS.has(text.toLowerCase())) ||
+      stateSecret ||
+      strings.some(isOwn) ||
       artifacts.some((name) => name.toLowerCase().startsWith(prefix))
     )
       return OWN;

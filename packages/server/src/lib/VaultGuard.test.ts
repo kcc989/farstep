@@ -74,6 +74,8 @@ describe("what a deploy step may ask Cloudflare for", () => {
       bindings: [
         { type: "r2_bucket", name: "FILES", bucket_name: "shop-files" },
         { type: "plain_text", name: "APP", text: "https://farstep.example.com" },
+        // As in the state store that Alchemy makes for a project.
+        { type: "secrets_store_secret", name: "AlchemyStateStoreToken", secret_name: "shop_token" },
       ],
     });
 
@@ -95,6 +97,8 @@ describe("what a deploy step may ask Cloudflare for", () => {
     JSON.stringify({
       bindings: [{ type: "secrets_store_secret", secret_name: "AlchemyStateStoreToken" }],
     }),
+    // A variable may have that name, but this must not hide which secret it reads.
+    `{"bindings":[{"type":"secrets_store_secret","name":"\\u0041lchemyStateStoreToken","secret_name":"\\u0041lchemyStateStoreToken"}]}`,
     "not json",
   ])("refuses an upload with the settings %s", async (metadata) => {
     expect(await ask("PUT", `${ACCOUNT}/workers/scripts/shop`, upload(metadata))).not.toBeNull();
