@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ContainerProxy, Sandbox, type DirectoryBackup } from "@cloudflare/sandbox";
 import {
   Action,
@@ -87,14 +88,44 @@ export class CiSandbox extends Sandbox<Env> {
   override interceptHttps = true;
   override envVars = { NODE_EXTRA_CA_CERTS: EGRESS_CA };
 
+  /** When each part of the step began or ended, for the line at the end of its log. */
+  readonly #at: { -readonly [Part in keyof Checks.StepMarks]: Checks.StepMarks[Part] } = {};
+
   /** Called before the first command. Without it every request of the sandbox is refused. */
   async assign(assignment: Assignment) {
+    this.#at.asked = Date.now();
     await this.setOutboundHandler("farstep", assignment);
   }
 
+  marks(): Checks.StepMarks {
+    return this.#at;
+  }
+
+  override async onStart() {
+    this.#at.ready ??= Date.now();
+    await super.onStart();
+  }
+
+  override startProcess(...args: Parameters<Sandbox["startProcess"]>) {
+    this.#at.command = Date.now();
+
+    return super.startProcess(...args);
+  }
+
+  override async destroy() {
+    this.#at.ended ??= Date.now();
+    await super.destroy();
+  }
+
   /** Through the R2 binding. The SDK's other way needs R2 keys in the Worker. */
-  override createBackup(options: Parameters<Sandbox["createBackup"]>[0]) {
-    return super.createBackup({ ...options, localBucket: true });
+  override async createBackup(options: Parameters<Sandbox["createBackup"]>[0]) {
+    this.#at.ended = Date.now();
+
+    const backup = await super.createBackup({ ...options, localBucket: true });
+
+    this.#at.saved = Date.now();
+
+    return backup;
   }
 
   /** A workspace from the cache does not say how it was saved: always as above. */
@@ -118,6 +149,21 @@ CiSandbox.outboundHandlers = {
 
     return env.API.fetch(new Request(request, { headers, redirect: "manual" }));
   },
+};
+
+/** The sandbox that the step under way opened. The SDK gives a step no way to name it. */
+const underWay = new AsyncLocalStorage<{ sandbox: DurableObjectStub<CiSandbox> | null }>();
+
+/** The log of a step that ran, with the time of each part under it. */
+const withTimes = async (log: string) => {
+  const marks = await underWay
+    .getStore()
+    ?.sandbox?.marks()
+    .catch(() => null);
+
+  const line = marks == null ? "" : Checks.timesLine(marks);
+
+  return line === "" ? log : `${log.trimEnd()}\n\n${line}`;
 };
 
 /**
@@ -148,6 +194,10 @@ const assigned = (namespace: Env["SANDBOX"], run: string) => {
 
         // Calls on one stub arrive in order. If this one fails, the sandbox has no network.
         stub.assign({ run, step: kinds.get(id.toString()) ?? "check" }).catch(() => undefined);
+
+        const step = underWay.getStore();
+
+        if (step !== undefined) step.sandbox = stub;
 
         return stub;
       },
@@ -237,7 +287,7 @@ const farstepSource: SourceControlAdapter<Env> = {
         );
 
         return {
-          succeed: (outcome) =>
+          succeed: async (outcome) =>
             report(
               env,
               request,
@@ -247,13 +297,13 @@ const farstepSource: SourceControlAdapter<Env> = {
                 exitCode: 0,
                 log: outcome.cacheHit
                   ? "Nothing this step reads has changed. The workspace of an earlier pipeline was used."
-                  : outcome.logs.stdout,
+                  : await withTimes(outcome.logs.stdout),
               }),
             ),
-          fail: (outcome) => {
+          fail: async (outcome) => {
             const code = exitCode(outcome.error);
 
-            return report(
+            await report(
               env,
               request,
               Checks.Report.cases.StepEnded.make({
@@ -261,10 +311,11 @@ const farstepSource: SourceControlAdapter<Env> = {
                 success: false,
                 exitCode: code,
                 // With an exit code the error only repeats the output.
-                log:
+                log: await withTimes(
                   code === null
                     ? [outcome.logs.stdout, outcome.error ?? ""].join("\n").trim()
                     : outcome.logs.stdout,
+                ),
               }),
             );
           },
@@ -469,7 +520,7 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
         ) =>
           step.do(name, config, async (context) => {
             try {
-              return await callback(context);
+              return await underWay.run({ sandbox: null }, () => callback(context));
             } catch (cause) {
               if (EXIT.test(messageOf(cause))) throw new NonRetryableError(messageOf(cause));
 

@@ -371,6 +371,34 @@ const DOMAIN_LINE = new RegExp(
   "gm",
 );
 
+/** When the parts of a step began or ended. A part that did not happen is missing. */
+export interface StepMarks {
+  /** Farstep asked for the machine. */
+  readonly asked?: number;
+  /** The machine runs. */
+  readonly ready?: number;
+  /** The files are there and the command starts. */
+  readonly command?: number;
+  readonly ended?: number;
+  /** The files are stored for the steps after it. */
+  readonly saved?: number;
+}
+
+/** Where the time of a step went, in one line under its log. */
+export const timesLine = ({ asked, ready, command, ended, saved }: StepMarks) => {
+  const part = (name: string, from: number | undefined, to: number | undefined) =>
+    from === undefined || to === undefined ? [] : [`${name} ${((to - from) / 1000).toFixed(1)} s`];
+
+  const parts = [
+    ...part("start machine", asked, ready),
+    ...part("load files", ready, command),
+    ...part("command", command, ended),
+    ...part("save files", ended, saved),
+  ];
+
+  return parts.length === 0 ? "" : `[Farstep] ${parts.join(", ")}`;
+};
+
 /** Where a deploy is live, read from what its command printed. A custom domain goes first. */
 export const deployedTo = (log: string): ReadonlyArray<string> => {
   const plain = log.replace(ANSI, "");
