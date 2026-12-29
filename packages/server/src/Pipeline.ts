@@ -81,6 +81,12 @@ const Deployed = Schema.Array(
 
 const DEPLOYED_KEPT = 100;
 
+/** The live addresses that Cloudflare gave last. */
+const Live = Schema.Struct({ at: Schema.Number, addresses: Schema.Array(Schema.String) });
+
+/** A person can move a domain on Cloudflare at any time. */
+const LIVE_MS = 10 * 60 * 1000;
+
 /** The actions that passed, the newest last. */
 const PassedActions = Schema.Array(Checks.PassedAction);
 
@@ -598,6 +604,33 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             .get(Deployed, "deployed")
             .pipe(Effect.map(Option.getOrElse((): typeof Deployed.Type => []))),
 
+        /** Where the Workers of this repository answer, as Cloudflare says it. */
+        live: () =>
+          Effect.gen(function* () {
+            const known = Option.getOrNull(yield* kv.get(Live, "live"));
+
+            if (known !== null && known.at > Date.now() - LIVE_MS) return known.addresses;
+
+            const rows = Option.getOrElse(
+              yield* kv.get(Deployed, "deployed"),
+              (): typeof Deployed.Type => [],
+            );
+
+            const found = yield* vault
+              .live({ workers: [...new Set(rows.map((item) => item.worker))] })
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("ci: live addresses not read", cause).pipe(Effect.as(null)),
+                ),
+              );
+
+            if (found === null) return known?.addresses ?? [];
+
+            yield* kv.put(Live, "live", { at: Date.now(), addresses: found });
+
+            return found;
+          }),
+
         /** The preview of a change; null: it has none. */
         previewOf: (line: string) =>
           Effect.gen(function* () {
@@ -692,6 +725,9 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                       },
                     });
                   }
+
+                  // The deploy can have made or moved an address.
+                  if (pipeline.steps[index]?.kind === "deploy") yield* kv.remove("live");
 
                   const addresses =
                     success && pipeline.steps[index]?.kind === "deploy"

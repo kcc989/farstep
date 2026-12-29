@@ -280,7 +280,7 @@ export const TOOLS = [
   ),
   tool(
     "ci_log",
-    "Read the end of one check's log.",
+    "Read the end of one check's log. For what ran after a merge, such as a deploy to production, use deploy_read.",
     { change, check: { type: "string", description: "The check's name, as ci_status shows it." } },
     ["check"],
     true,
@@ -960,7 +960,7 @@ const status = (deps: Deps, target: Target) =>
 
 const LOG_LIMIT = 30_000;
 
-const tail = (text: string) =>
+export const tail = (text: string) =>
   text.length > LOG_LIMIT ? `(the end of the log)\n${text.slice(-LOG_LIMIT)}` : text;
 
 const log = (deps: Deps, target: Target, name: string) =>

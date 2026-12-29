@@ -52,9 +52,15 @@ If your app needs a key, add a test key in **Project settings > Environment** in
 
 To add test data, look for the variable `FARSTEP_PREVIEW`. It is `true` in the deploy command and in the Worker of a preview, and it does not exist in production.
 
-## Errors of the deployed app
+## Production deploys
 
-Agents can read the errors of a preview and of production, with the commit that had them. Production keeps them only if its Wrangler file turns on `observability`. A Cloudflare token from before this feature cannot read logs: make a new one in **Settings > Tools > Cloudflare**. If the installer made the token, the next `npx farstep update` makes the new one.
+Agents read the logs of production deploys, so you do not have to paste them. When the cause of a failed deploy is gone, such as a missing permission of the token, write "deploy it again", or let the agent ask you with a card.
+
+Agents can also open your live site, at its workers.dev address or its custom domain. They can only look: requests that change something are refused, unless you add the host under [Network access](/agents/environments/#network-access) or the access is **Full**.
+
+## Errors and CPU time of the deployed app
+
+Agents can read the errors of a preview and of production, with the commit that had them, and the CPU time of each Worker. Production keeps them only if its Wrangler file turns on `observability`. A Cloudflare token from before this feature cannot read logs: make a new one in **Settings > Tools > Cloudflare**. If the installer made the token, the next `npx farstep update` makes the new one.
 
 ## Who can use the token
 

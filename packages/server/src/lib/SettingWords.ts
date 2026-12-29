@@ -31,7 +31,7 @@ export const localTime = (at: number, timeZone: string | null) =>
     hourCycle: "h23",
   }).format(at);
 
-const SYSTEM = `An agent wants to change how a project of its owner merges changes, reviews them or learns from its threads, or which model and reasoning level its agents use. You decide if the owner asked for exactly this in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES lets agents do something that nobody wanted.
+const SYSTEM = `An agent wants to change how a project of its owner merges changes, reviews them or learns from its threads, or which model and reasoning level its agents use, or it wants to run a failed deploy to production again. You decide if the owner asked for exactly this in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES lets agents do something that nobody wanted.
 
 The input is JSON:
 - "now": the time now. "timeZone": the owner's time zone, or null when it is not known. All times in the input are in that zone, or in UTC when it is null.
@@ -49,6 +49,7 @@ YES, for example:
 - "Run the security reviewer on each change", for that reviewer turned on.
 - "Use Opus for the security review", for that reviewer on a model of that name.
 - "Set the default model to Sonnet", for the threads, the project chat or both on a model of that name. "Use high reasoning by default", for threads that think at "high".
+- "I corrected the token, deploy it again" or "retry the deploy", for a failed deploy that runs again.
 - "Yes" to an agent's question that named this change.
 
 NO, for example:

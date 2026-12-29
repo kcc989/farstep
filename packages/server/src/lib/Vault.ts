@@ -11,6 +11,8 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { accountsOf, checkWorkers, CloudflareError } from "./CloudflareAccount.ts";
 import * as AppErrors from "./AppErrors.ts";
+import * as AppUsage from "./AppUsage.ts";
+import * as LiveSites from "./LiveSites.ts";
 import * as Costs from "./CloudflareCost.ts";
 import * as Crypto from "./Crypto.ts";
 import { namesOf } from "./VaultGuard.ts";
@@ -178,8 +180,11 @@ export const make = (store: Store, settings: Settings) => {
     return settings.deployToken === "" ? null : settings.deployToken;
   });
 
-  /** The errors of the Workers named, for the project that deployed them. */
-  const errors = (query: AppErrors.ErrorQuery) =>
+  /** Ask Cloudflare about Workers, for the project that deployed them. */
+  const about = <A>(
+    workers: ReadonlyArray<string>,
+    ask: (token: string, accountId: string) => Effect.Effect<ReadonlyArray<A>, CloudflareError>,
+  ) =>
     Effect.gen(function* () {
       const { account } = yield* status;
 
@@ -193,13 +198,20 @@ export const make = (store: Store, settings: Settings) => {
         return yield* new CloudflareError({ message: "No Cloudflare account is connected." });
 
       // Farstep's own logs have what its people wrote.
-      if (query.workers.some(namesOf(settings)))
+      if (workers.some(namesOf(settings)))
         return yield* new CloudflareError({ message: "That is a Worker of Farstep itself." });
 
-      return query.workers.length === 0
-        ? []
-        : yield* AppErrors.read(token, account.id, query, Date.now());
+      return workers.length === 0 ? [] : yield* ask(token, account.id);
     });
+
+  const errors = (query: AppErrors.ErrorQuery) =>
+    about(query.workers, (token, accountId) => AppErrors.read(token, accountId, query, Date.now()));
+
+  const appUsage = (query: AppErrors.ErrorQuery) =>
+    about(query.workers, (token, accountId) => AppUsage.read(token, accountId, query, Date.now()));
+
+  const live = (query: LiveSites.LiveQuery) =>
+    about(query.workers, (token, accountId) => LiveSites.read(token, accountId, query));
 
   const read = (token: string) =>
     Costs.read(
@@ -317,6 +329,8 @@ export const make = (store: Store, settings: Settings) => {
     status,
     deployToken,
     errors,
+    usage: appUsage,
+    live,
     cost,
     connect,
     disconnect,
