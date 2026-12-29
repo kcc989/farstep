@@ -1,4 +1,4 @@
-// A model with a script, for Claude Code in a workspace. The checks `background`, `context`, `threads` and `types` of
+// A model with a script, for Claude Code in a workspace. The checks `background`, `context`, `journey`, `threads` and `types` of
 // scripts/acceptance.ts give it to Node in NODE_OPTIONS, because a project chat runs no setup script. So
 // it runs in the process that keeps Claude Code open, and comes back with a workspace that stopped.
 // "LEAVE <seconds>" leaves a command in the background, and "HOLD <seconds>" waits for one. "SAY <word>" gets the answer ANSWER-<word>.
@@ -6,6 +6,7 @@
 // "TYPES" writes TypeScript files with an error, and says of which ones the agent heard and how much memory was left.
 // "HAND parts" starts five threads: one gets an error of the model, two wait, and two fill their context.
 // "HAND <number>" starts that many threads, which all wait.
+// "JOURNEY" starts one thread that asks for a color, makes a change with it and reports; then the chat asks for the merge.
 "use strict";
 
 const http = process.getBuiltinModule("node:http");
@@ -148,9 +149,90 @@ const types = (messages) => {
   return [text(`TYPED ${heard.join(" ")} ${/MEMORY total=\d[^.]*/.exec(said)?.[0]}`)];
 };
 
+/** Checks that read what the thread wrote, and a deploy that says it at its address. */
+const JOURNEY_ACTIONS = `export default {
+  checks: { on: "push", run: async (ci) => { await ci.runner({ name: "test", command: "grep -qxE 'red|blue' color.txt" }); } },
+  deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "echo https://$(cat color.txt)-journey.example.workers.dev", deploy: true }); } },
+};
+`;
+
+const file = (path, content) => tool("Write", { file_path: `${process.cwd()}/${path}`, content });
+
+const saidIn = (blocks) => blocks.map((block) => block.text ?? "").join("\n");
+
+const usedIn = (blocks) =>
+  blocks.flatMap((block) => (block.type === "tool_use" ? [block.name] : []));
+
+/** The next step of "JOURNEY", in the thread or in the project chat; null when nobody asked for it. */
+const journey = (messages) => {
+  const all = messages.flatMap(({ content }) =>
+    Array.isArray(content) ? content : [text(content)],
+  );
+
+  if (!saidIn(all).includes("JOURNEY")) return null;
+
+  if (saidIn(all).includes("JOURNEY-THREAD")) {
+    const asked = all.findIndex((block) => block.name === "mcp__project__ask_owner");
+
+    if (asked === -1)
+      return [
+        tool("mcp__project__ask_owner", {
+          question: "Which color must the app have?",
+          options: [{ label: "Use blue", recommended: true }, { label: "Use red" }],
+        }),
+      ];
+
+    const used = usedIn(all.slice(asked + 1));
+
+    if (used.includes("mcp__project__work_report")) return [text("REPORTED")];
+
+    if (used.includes("Bash"))
+      return [report({ outcome: "done", summary: "The app has its color." })];
+
+    const color = /Use (red|blue)/.exec(saidIn(all.slice(asked + 1)))?.[1];
+
+    if (color === undefined) return [text("ASKED")];
+
+    return [
+      file("color.txt", `${color}\n`),
+      file(".farstep/ci.ts", JOURNEY_ACTIONS),
+      bash("git add -A && git commit -qm 'Give the app a color' && git log --oneline -1", false),
+    ];
+  }
+
+  const used = usedIn(all);
+
+  if (used.length === 0)
+    return [
+      tool("mcp__project__start_thread", { title: "Give the app a color", note: "JOURNEY-THREAD" }),
+    ];
+
+  // The news of the finished change. The one before it says that the thread waits for an answer.
+  const news = all.findLastIndex((block) => block.text?.includes("Its checks passed."));
+
+  if (news === -1) return [text("NOTED")];
+
+  const since = usedIn(all.slice(news));
+
+  // Claude Code does not have this tool from the start.
+  if (since.length === 0)
+    return [tool("ToolSearch", { query: "select:mcp__project__change_merge" })];
+
+  if (!since.includes("mcp__project__change_merge"))
+    return [
+      tool("mcp__project__change_merge", { change: /\((thr_\w+)\)/.exec(all[news].text)?.[1] }),
+    ];
+
+  return [text("NOTED")];
+};
+
 /** What the model says to all that came after its last words. */
 const answer = (asked) => {
   const { messages } = asked;
+  const walked = journey(messages);
+
+  if (walked !== null) return walked;
+
   const typed = types(messages);
 
   if (typed !== null) return typed;
