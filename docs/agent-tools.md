@@ -57,8 +57,10 @@ use the caller's own change. The same tools work on both hosts.
 - GitHub requests go out through the thread's `Egress`, so the chat's GitHub controls and the
   environment's network access apply. Only repositories of the project can be named. Job logs
   are read by the Api Worker, with the App's token.
-- No tool shows the value of a variable or a secret. `secret_request` asks the owner to add
-  one in Settings.
+- No tool shows the value of a variable or a secret. `secret_request` shows a prompt
+  in the chat. The app sends the key with `GiveSecret` straight to the environment, not as an answer, and
+  the agent only reads that the secret is there. Words typed on such a card are dropped, because an
+  older app has a text field there (`lib/SelfWake.ts`).
 
 ## How agents change the way agents work
 

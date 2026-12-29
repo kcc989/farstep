@@ -2,7 +2,7 @@
 
 ```sh
 bun scripts/local-server.ts          # start it, print the address and the token, stop with Ctrl+C
-bun scripts/local-server.ts check    # start it, send one message, want the answer, stop it
+bun scripts/local-server.ts check    # start it, send a message, give a key, stop it
 ```
 
 It needs no account, no key and no network, and it costs nothing. It starts in about 15 seconds. Each
@@ -12,6 +12,11 @@ start is a new, empty Farstep. A change of the code loads again by itself. The l
 `check` runs `scripts/acceptance.ts smoke`, the check that also follows a deploy
 ([deploy-check.md](deploy-check.md)). CI runs it for each pull request, and a deploy waits for it. The
 unit tests never start the Workers and Durable Objects, so they also pass when no agent can answer.
+
+Then it runs `acceptance.ts secret`. The model asks for a key, and the check gives it as the apps do. After
+that it looks for the key in the chat, in the inbox and its history, in all that the model was sent (`MODEL-WAS-SENT` in the log), in
+the rest of the log and in each file of the storage. It must be in none of them. It does the same with a key
+that is typed as an answer, as an older app can.
 
 ## What is real
 

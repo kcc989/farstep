@@ -9,6 +9,7 @@ import {
 import { ProjectId } from "@farstep/contract/Ids";
 import { DEFAULT_POLICY } from "@farstep/contract/Network";
 import { Project } from "@farstep/contract/Project";
+import { headersOf, hostsOf, valueProblem } from "@farstep/contract/Secrets";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -17,6 +18,7 @@ import { Html } from "effect/ui/html";
 import { isLoading } from "../client/Loading.ts";
 import { GetProject, ListEnvironments, SaveEnvironment, UpdateProject } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { newSecret, secretDraft, SecretDraft, secretFields, secretOf } from "../ui/SecretForm.ts";
 import { segments, settingsRow, toggle } from "../ui/Settings.ts";
 import { PreviewKeys } from "./Preview.ts";
 
@@ -68,22 +70,6 @@ const networkOf = (environment: Environment | null): Network => {
   return { network, packageManagers, webPages, allowedHosts };
 };
 
-const SecretDraft = Schema.Struct({
-  name: Schema.String,
-  host: Schema.String,
-  header: Schema.String,
-  template: Schema.String,
-  value: Schema.String,
-});
-
-const emptySecret: typeof SecretDraft.Type = {
-  name: "",
-  host: "",
-  header: "authorization",
-  template: "Bearer {secret}",
-  value: "",
-};
-
 const Draft = Schema.Struct({
   /** The parts of the setup that go back to the defaults on Save. */
   back: Schema.Array(Setup),
@@ -94,11 +80,15 @@ const Draft = Schema.Struct({
   host: Schema.String,
   github: Schema.Boolean,
   secrets: Schema.Array(NetworkSecret),
-  /** New values by secret name. Names left out keep their stored value. */
+  /** New values by key (`headersOf`). Keys left out keep their stored value. */
   values: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
-  /** null: no editor open; "": a new secret; otherwise the name being replaced. */
+  /** null: no editor open; "": a new secret; otherwise the name of the one being changed. */
   editing: Schema.NullOr(Schema.String),
   secret: SecretDraft,
+  /** The GitHub token being typed. */
+  token: Schema.String,
+  /** What is wrong in the open editor. */
+  problem: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
 });
 
@@ -113,7 +103,9 @@ const draftOf = (environment: Environment | null): Draft => ({
   secrets: environment?.secrets.filter((secret) => !isGithub(secret)) ?? [],
   values: [],
   editing: null,
-  secret: emptySecret,
+  secret: newSecret,
+  token: "",
+  problem: null,
   notice: null,
 });
 
@@ -124,12 +116,10 @@ const Message = UiSchema.TaggedEnum({
   ChangedHost: { value: Schema.String },
   SubmittedHost: {},
   ClickedAddSecret: {},
-  ClickedReplace: { name: Schema.String },
+  ClickedEditSecret: { name: Schema.String },
   ClickedRemoveSecret: { name: Schema.String },
-  ChangedSecret: {
-    field: Schema.Literals(["name", "host", "header", "template", "value"]),
-    value: Schema.String,
-  },
+  ChangedSecret: { draft: SecretDraft },
+  ChangedToken: { value: Schema.String },
   SubmittedSecret: {},
   ClosedSecret: {},
   ClickedDiscard: {},
@@ -292,41 +282,33 @@ const networkEditor = (h: H, network: Network, host: string) => {
 };
 
 const secretEditor = (h: H, draft: Draft) => {
-  const replacing = draft.editing !== null && draft.editing !== "";
-
-  const input = (
-    name: "name" | "host" | "header" | "template" | "value",
-    label: string,
-    placeholder: string,
-    options?: { readonly secret?: boolean; readonly mono?: boolean },
-  ) =>
-    h.label.class("field").children(
-      h.span.class("field-label small").children(label),
-      h.input
-        .class(options?.mono === false ? undefined : "mono")
-        .attr("type", options?.secret === true ? "password" : "text")
-        .attr("autocomplete", "off")
-        .attr("placeholder", placeholder)
-        .value(draft.secret[name])
-        .on("input", ({ value }) => Message.ChangedSecret({ field: name, value })),
-    );
+  const { editing, problem, secret, token } = draft;
 
   return h.form
+    .key("editor")
     .class("secret-editor")
     .on("submit", Message.SubmittedSecret(), { preventDefault: true })
     .children(
-      replacing
-        ? h.div.class("secret-editor-title mono").children(draft.editing)
-        : h.div
-            .class("secret-editor-grid")
-            .children(
-              input("name", "Name", "NPM_TOKEN"),
-              input("host", "Host", "registry.npmjs.org"),
-              input("header", "Header", "authorization"),
-              input("template", "Value template", "Bearer {secret}"),
-            ),
-      input("value", replacing ? "New value" : "Value", "Paste the secret", { secret: true }),
+      editing === "" ? null : h.div.class("secret-editor-title mono").children(editing),
+      editing === GITHUB
+        ? h.label.class("field").children(
+            h.span.class("field-label small").children("Token"),
+            h.input
+              .class("mono")
+              .attr("type", "password")
+              .attr("autocomplete", "off")
+              .attr("placeholder", "Paste the token")
+              .value(token)
+              .on("input", ({ value }) => Message.ChangedToken({ value })),
+          )
+        : secretFields(h, secret, (next) => Message.ChangedSecret({ draft: next }), {
+            named: editing === "",
+            stored: editing !== "",
+          }),
       h.div.class("button-row end").children(
+        problem === null
+          ? null
+          : h.span.class("secret-problem bad").attr("role", "alert").children(problem),
         h.button
           .class("button button-quiet")
           .attr("type", "button")
@@ -335,7 +317,7 @@ const secretEditor = (h: H, draft: Draft) => {
         h.button
           .class("button button-primary")
           .attr("type", "submit")
-          .children(replacing ? "Replace" : "Add secret"),
+          .children(editing === "" ? "Add" : "Done"),
       ),
     );
 };
@@ -344,7 +326,7 @@ const secretRow = (
   h: H,
   options: {
     readonly name: string;
-    readonly host: string;
+    readonly hosts: ReadonlyArray<string>;
     readonly set: boolean;
     readonly pending: boolean;
     readonly removable: boolean;
@@ -354,27 +336,43 @@ const secretRow = (
     .key(options.name)
     .class("secret-row")
     .children(
-      h.span.class("secret-name mono").children(options.name),
-      h.span.class("secret-host mono").children(options.host),
+      h.div
+        .class("secret-what")
+        .children(
+          h.span.class("secret-name mono").children(options.name),
+          h.div
+            .class("secret-hosts")
+            .children(
+              options.hosts.map((host) =>
+                h.span.key(host).class("secret-host mono").children(host),
+              ),
+            ),
+        ),
       h.span
         .class("secret-value mono", !options.set && "unset")
         .children(options.pending ? "new value" : options.set ? "••••••••" : "Not set"),
       h.div.class("secret-actions").children(
         h.button
-          .class("button button-quiet button-small")
-          .on("click", Message.ClickedReplace({ name: options.name }))
-          .children(options.set ? "Replace" : "Add"),
+          .class("icon-button")
+          .attr("type", "button")
+          .attr("aria-label", `Edit ${options.name}`)
+          .attr("title", options.set ? "Edit" : "Add")
+          .on("click", Message.ClickedEditSecret({ name: options.name }))
+          .children(icon(h, options.set ? "pen" : "plus", 15)),
         options.removable
           ? h.button
-              .class("button button-quiet button-small")
+              .class("icon-button")
+              .attr("type", "button")
+              .attr("aria-label", `Remove ${options.name}`)
+              .attr("title", "Remove")
               .on("click", Message.ClickedRemoveSecret({ name: options.name }))
-              .children("Remove")
+              .children(icon(h, "trash", 15))
           : null,
       ),
     );
 
-const withValue = (draft: Draft, name: string, value: string) => [
-  ...draft.values.filter((item) => item.name !== name),
+const withValue = (values: Draft["values"], name: string, value: string) => [
+  ...values.filter((item) => item.name !== name),
   { name, value },
 ];
 
@@ -393,66 +391,75 @@ const EnvironmentEditor = Html.component({
       ChangedHost: ($, { value }) => $.evolve({ host: value }),
       SubmittedHost: ($) =>
         $.evolve({ network: networkWithHost($.model, $.props.environment), host: "" }),
-      ClickedAddSecret: ($) => $.evolve({ editing: "", secret: emptySecret }),
-      ClickedReplace: ($, { name }) =>
-        $.evolve({ editing: name, secret: { ...emptySecret, name } }),
-      ClickedRemoveSecret: ($, { name }) =>
-        $.evolve({
+      ClickedAddSecret: ($) =>
+        $.evolve({ editing: "", secret: newSecret, token: "", problem: null }),
+      ClickedEditSecret: ($, { name }) => {
+        const saved = $.model.secrets.find((secret) => secret.name === name);
+
+        return $.evolve({
+          editing: name,
+          secret: saved === undefined ? newSecret : secretDraft(saved),
+          token: "",
+          problem: null,
+        });
+      },
+      ClickedRemoveSecret: ($, { name }) => {
+        const gone = $.model.secrets.filter((secret) => secret.name === name).flatMap(headersOf);
+
+        return $.evolve({
+          editing: (editing) => (editing === name ? null : editing),
           secrets: (secrets) => secrets.filter((secret) => secret.name !== name),
-          values: (values) => values.filter((item) => item.name !== name),
-        }),
-      ChangedSecret: ($, { field, value }) =>
-        $.evolve({ secret: (secret) => ({ ...secret, [field]: value }) }),
+          values: (values) => values.filter((item) => !gone.some(({ key }) => key === item.name)),
+        });
+      },
+      ChangedSecret: ($, { draft }) => $.evolve({ secret: draft, problem: null }),
+      ChangedToken: ($, { value }) => $.evolve({ token: value, problem: null }),
       SubmittedSecret: ($) => {
-        const { editing, secret } = $.model;
-        const value = secret.value.trim();
+        const { editing, secret, token } = $.model;
+        const closed = { editing: null, secret: newSecret, token: "", problem: null, notice: null };
 
         if (editing === null) return $.model;
 
         if (editing === GITHUB) {
-          if (value === "") return $.model;
+          const problem = valueProblem(token);
 
-          return $.evolve({
-            github: true,
-            values: withValue($.model, GITHUB, value),
-            editing: null,
-            secret: emptySecret,
-          });
+          return problem === null
+            ? $.evolve({
+                ...closed,
+                github: true,
+                values: withValue($.model.values, GITHUB, token.trim()),
+              })
+            : $.evolve({ problem });
         }
 
-        if (editing !== "") {
-          if (value === "") return $.model;
+        // Its value is stored, or it waits for Save in `values`.
+        const before = $.model.secrets.find((item) => item.name === editing) ?? null;
+        const made = secretOf(secret, before);
 
-          return $.evolve({
-            values: withValue($.model, editing, value),
-            editing: null,
-            secret: emptySecret,
-          });
-        }
+        if ("problem" in made) return $.evolve({ problem: made.problem });
 
-        const name = secret.name.trim().toUpperCase();
-        const host = secret.host.trim().toLowerCase();
+        const { name } = made.secret;
 
-        if (!/^[A-Z][A-Z0-9_]*$/.test(name) || host === "" || value === "")
-          return $.evolve({ notice: "A secret needs a NAME, a host and a value." });
+        if (
+          editing === "" &&
+          ($.model.secrets.some((item) => item.name === name) || isGithub(made.secret))
+        )
+          return $.evolve({ problem: `${name} is there already. Edit it, or give another name.` });
 
         return $.evolve({
-          secrets: (secrets) => [
-            ...secrets.filter((item) => item.name !== name),
-            {
-              name,
-              host,
-              header: secret.header.trim() || "authorization",
-              template: secret.template.trim() || "{secret}",
-            },
-          ],
-          values: withValue($.model, name, value),
-          editing: null,
-          secret: emptySecret,
-          notice: null,
+          ...closed,
+          secrets: (secrets) =>
+            before === null
+              ? [...secrets, made.secret]
+              : secrets.map((item) => (item.name === name ? made.secret : item)),
+          values: (values) =>
+            Object.entries(made.values).reduce(
+              (all, [key, value]) => withValue(all, key, value),
+              values,
+            ),
         });
       },
-      ClosedSecret: ($) => $.evolve({ editing: null, secret: emptySecret }),
+      ClosedSecret: ($) => $.evolve({ editing: null, secret: newSecret, token: "", problem: null }),
       ClickedDiscard: ($) => $.set(draftOf($.props.environment)),
       ClickedSave: ($) => {
         const values: Record<string, string> = {};
@@ -568,10 +575,12 @@ const EnvironmentEditor = Html.component({
             .class("setting-head")
             .children(
               h.div.children(
-                h.h2.class("setting-title").children("Secrets"),
+                h.h2.class("setting-title").children("Network secrets"),
                 h.p
                   .class("setting-sub")
-                  .children("Keys that Farstep adds to requests to one host."),
+                  .children(
+                    "Requests to the websites you add go through a proxy that adds the secret.",
+                  ),
               ),
               h.button
                 .class("button")
@@ -590,7 +599,7 @@ const EnvironmentEditor = Html.component({
           h.div.class("secret-list").children(
             secretRow(h, {
               name: GITHUB,
-              host: "github.com, api.github.com",
+              hosts: ["github.com", "api.github.com"],
               set: model.github,
               pending: pending(GITHUB),
               removable: false,
@@ -599,9 +608,9 @@ const EnvironmentEditor = Html.component({
             model.secrets.flatMap((secret) => [
               secretRow(h, {
                 name: secret.name,
-                host: secret.host,
+                hosts: hostsOf(secret),
                 set: true,
-                pending: pending(secret.name),
+                pending: headersOf(secret).some(({ key }) => pending(key)),
                 removable: true,
               }),
               model.editing === secret.name ? secretEditor(h, model) : null,
@@ -623,7 +632,7 @@ const EnvironmentEditor = Html.component({
                 h.p
                   .class("setting-sub")
                   .children(
-                    "One NAME=value on each line. Agents can read them, so put a key in Secrets.",
+                    "One NAME=value on each line. Agents can read them, so put a key in Network secrets.",
                   ),
               ),
             ),

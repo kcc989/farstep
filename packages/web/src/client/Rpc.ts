@@ -615,6 +615,14 @@ export class SaveEnvironment extends UiRpc.CommandService<SaveEnvironment>()(
   { group: Api, client: ApiClient, tag: "SaveEnvironment", invalidates: () => [EnvironmentsTag] },
 ) {}
 
+/** The value goes to the server and stays in no cache here. */
+export class GiveSecret extends UiRpc.CommandService<GiveSecret>()("farstep/GiveSecret", {
+  group: Api,
+  client: ApiClient,
+  tag: "GiveSecret",
+  invalidates: () => [EnvironmentsTag, ThreadsTag],
+}) {}
+
 export class MemoryHistory extends UiRpc.QueryService<MemoryHistory>()("farstep/MemoryHistory", {
   group: Api,
   client: ApiClient,

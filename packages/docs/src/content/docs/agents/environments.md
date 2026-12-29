@@ -46,17 +46,30 @@ Agents can read these values, so do not put keys here. Use a network secret.
 
 ## Network secrets
 
-A network secret lets an agent call a service without seeing the key. The key never enters the container. A proxy adds it to a request after the request leaves the container, and only for the host you name. Only you can add one: open **Project settings > Environment** and press **Add secret**.
+A network secret lets an agent call a service without seeing the key. The key never enters the container. A proxy adds it to a request after the request leaves the container, and only for the websites you name.
 
-| Field              | Example           |
-| ------------------ | ----------------- |
-| **Name**           | `STRIPE_KEY`      |
-| **Host**           | `api.stripe.com`  |
-| **Header**         | `authorization`   |
-| **Value template** | `Bearer {secret}` |
-| **Value**          | The key itself    |
+There are two ways to add one:
 
-The agent sends its request to `https://api.stripe.com` with no key, and the proxy adds the header. Tell the agent in the project's instructions that the host needs no key. You can replace a secret later, but nobody can read it back, you included.
+- **In the chat.** When an agent needs a key, a prompt opens. Paste the key and press **Save key**. It goes straight to the environment, encrypted. The agent only reads that the key is there. **Change where it goes** shows the website and the header first.
+- **In the settings.** Open **Project settings > Environment** and press **Add secret**.
+
+Never write a key as a message: agents read your messages.
+
+| Field                | Example          | What it does                                                                           |
+| -------------------- | ---------------- | -------------------------------------------------------------------------------------- |
+| **Name**             | `STRIPE_KEY`     | What you and the agent call it                                                         |
+| **Secret type**      | Bearer           | The form of the header: a bearer key, a user name and password, or headers of your own |
+| **Allowed websites** | `api.stripe.com` | Only these get the key. `*.example.com` is for all subdomains                          |
+| **Path prefixes**    | `/v1/`           | Only addresses under these paths get the key. Leave it empty for the whole website     |
+| **Key**              | The key itself   | Nobody can read it again                                                               |
+
+With **Custom header**, each header has its name, such as `X-API-Key`, the words before the key, such as `Bearer`, and the key.
+
+**See what a request looks like** shows an example of what leaves Farstep.
+
+The agent sends its request to `https://api.stripe.com` with no key, and the proxy adds the header. Nobody can read a key back, you included. To send a stored key to a new website, paste it again.
+
+A service that repeats your key in its answer shows it to the agent. Most do not.
 
 ## Network access
 

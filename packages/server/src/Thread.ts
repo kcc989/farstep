@@ -25,7 +25,7 @@ import {
   type BrowserPoint,
 } from "@farstep/contract/Browser";
 import { ModelChoice, type Provider } from "@farstep/contract/Credential";
-import { DEFAULT_SIZE, WorkspaceSize } from "@farstep/contract/Environment";
+import { DEFAULT_SIZE, type NetworkSecret, WorkspaceSize } from "@farstep/contract/Environment";
 import type { FolderAnswer, ThreadFolder } from "@farstep/contract/Folder";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { CommitAuthor, DEFAULT_COMMIT } from "@farstep/contract/Preferences";
@@ -168,7 +168,7 @@ import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
 import * as McpServer from "./lib/McpServer.ts";
 import { FETCH_TOOL, isCallOf, PROJECT_SERVER, QUIET_TOOL } from "./lib/ProjectMcp.ts";
-import { REACT_TOOL, type SecretAsked } from "./lib/OwnerTools.ts";
+import { REACT_TOOL } from "./lib/OwnerTools.ts";
 import * as Reactions from "./lib/Reactions.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
 import * as SelfWake from "./lib/SelfWake.ts";
@@ -7978,14 +7978,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* dropBox;
           }),
 
-        /** The owner answered an MCP server's request for input. */
+        /** The owner answered an MCP server's request for input. False: nobody may keep the words. */
         answerMcp: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
           Effect.gen(function* () {
-            if (SelfWake.isQuestion(inputId)) yield* selfWake.answer(inputId, answers);
-            else yield* mcp.answer(inputId, answers);
+            const isKept = SelfWake.isQuestion(inputId)
+              ? yield* selfWake.answer(inputId, answers)
+              : yield* mcp.answer(inputId, answers).pipe(Effect.as(true));
 
             yield* settleAsk;
+
+            return isKept;
           }),
+
+        /** The secret that an open question asks for, by name and host. */
+        askedSecret: (inputId: string) =>
+          selfWake.questions.pipe(
+            Effect.map((open) => open.find((item) => item.inputId === inputId)?.secret ?? null),
+          ),
+
+        /** The person gave the secret of this question. Its value is never sent here. */
+        secretGiven: (inputId: string, name: string, hosts: ReadonlyArray<string>) =>
+          closeAsks([{ id: inputId, ...Settled.secretThere(name, hosts) }]),
 
         mcpApp: (appId: string) => mcp.app(appId),
 
@@ -9572,7 +9585,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Wake this thread when the owner can be asked to merge these. A string: ask them now. */
         askLater: (changes: ReadonlyArray<SelfWake.Asking>) => selfWake.askLater(changes),
 
-        askOwner: (question: string, options: ReadonlyArray<AskChoice>, secret?: SecretAsked) =>
+        askOwner: (question: string, options: ReadonlyArray<AskChoice>, secret?: NetworkSecret) =>
           selfWake.ask(question, options, secret),
 
         /** Turn auto-fix on or off for the thread's pull request. */

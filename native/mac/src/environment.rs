@@ -7,9 +7,11 @@ use rune::TextEdit;
 
 use crate::app::{Route, State, save_form};
 use crate::generated::contract::{
-    Environment, NetworkAccess, NetworkSecret, SaveEnvironment, SaveEnvironmentPayload, UpdateProject,
-    UpdateProjectPayload, WorkspaceSize,
+    ApiFailure, CheckSecrets, CheckSecretsPayload, Environment, NetworkAccess, NetworkSecret, SaveEnvironment,
+    SaveEnvironmentPayload, UpdateProject, UpdateProjectPayload, WorkspaceSize,
 };
+use crate::rpc::RpcError;
+use crate::secrets::{SecretForm, headers_of, needs_new_deployment, value_problem};
 
 /// The GitHub token is one secret to the owner, two to the proxy: git over HTTPS and the REST API.
 pub const GITHUB: &str = "GITHUB_TOKEN";
@@ -36,20 +38,10 @@ pub struct Form {
     /// The host being typed.
     pub host: TextEdit,
     pub secrets: Vec<NetworkSecret>,
-    /// New values by secret name. A secret that is not here keeps its stored value.
+    /// New values by key (`headers_of`). A key that is not here keeps its stored value.
     pub values: BTreeMap<String, String>,
-    pub editor: Option<SecretEditor>,
-}
-
-/// The form for a new secret, or for a new value of the one that it names.
-pub struct SecretEditor {
-    pub replaces: Option<String>,
-    pub name: TextEdit,
-    pub host: TextEdit,
-    pub header: TextEdit,
-    pub template: TextEdit,
-    pub value: TextEdit,
-    pub problem: Option<&'static str>,
+    /// The form for a new secret, or for the one that it names.
+    pub editor: Option<SecretForm>,
 }
 
 impl Default for Form {
@@ -99,22 +91,26 @@ impl Form {
         }
     }
 
-    pub fn edit_secret(&mut self, replaces: Option<String>) {
-        self.editor = Some(SecretEditor {
-            replaces,
-            name: TextEdit::default(),
-            host: TextEdit::default(),
-            header: TextEdit::new("authorization".to_owned()),
-            template: TextEdit::new("Bearer {secret}".to_owned()),
-            value: TextEdit::default(),
-            problem: None,
-        });
+    /// Opens the form for this secret, or for a new one.
+    pub fn edit_secret(&mut self, name: Option<&str>) {
+        let form = match name {
+            Some(name) => match self.secrets.iter().find(|secret| secret.name == name) {
+                Some(secret) if name != GITHUB => SecretForm::of(secret),
+                _ => SecretForm { editing: Some(name.to_owned()), ..SecretForm::default() },
+            },
+            None => SecretForm::default(),
+        };
+        self.editor = Some(form);
     }
 
     pub fn remove_secret(&mut self, name: &str) {
+        for secret in self.secrets.iter().filter(|secret| secret.name == name) {
+            for one in headers_of(secret) {
+                self.values.remove(&one.key);
+            }
+        }
         self.secrets.retain(|secret| secret.name != name);
-        self.values.remove(name);
-        if self.editor.as_ref().is_some_and(|editor| editor.replaces.as_deref() == Some(name)) {
+        if self.editor.as_ref().is_some_and(|editor| editor.editing.as_deref() == Some(name)) {
             self.editor = None;
         }
     }
@@ -122,37 +118,38 @@ impl Form {
     /// Takes over what the secret's form holds. The server gets it on Save.
     pub fn submit_secret(&mut self) {
         let Some(editor) = &mut self.editor else { return };
-        let value = editor.value.text.trim().to_owned();
-        if let Some(name) = editor.replaces.clone() {
-            if value.is_empty() {
-                editor.problem = Some("Paste the new value.");
+        if editor.editing.as_deref() == Some(GITHUB) {
+            let token = editor.headers[0].value.text.trim().to_owned();
+            if let Some(problem) = value_problem(&token) {
+                editor.problem = Some(problem.into());
                 return;
             }
-            if name == GITHUB {
-                self.secrets.retain(|secret| !secret.name.starts_with(GITHUB));
-                self.secrets.splice(0..0, github_secrets());
-                self.values.insert(GITHUB_API.to_owned(), value.clone());
-            }
-            self.values.insert(name, value);
+            self.secrets.retain(|secret| !secret.name.starts_with(GITHUB));
+            self.secrets.splice(0..0, github_secrets());
+            self.values.insert(GITHUB_API.to_owned(), token.clone());
+            self.values.insert(GITHUB.to_owned(), token);
             self.editor = None;
             return;
         }
-        let name = editor.name.text.trim().to_uppercase();
-        let host = editor.host.text.trim().to_lowercase();
-        let named = name.starts_with(|c: char| c.is_ascii_uppercase())
-            && name.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
-        if !named || host.is_empty() || value.is_empty() {
-            editor.problem = Some("A secret needs a NAME, a host and a value.");
+        // Its value is stored, or it waits for Save in `values`.
+        let before = self.secrets.iter().position(|secret| Some(&secret.name) == editor.editing.as_ref());
+        let (secret, values) = match editor.made(before.map(|at| &self.secrets[at])) {
+            Ok(made) => made,
+            Err(problem) => {
+                editor.problem = Some(problem);
+                return;
+            }
+        };
+        let name = &secret.name;
+        if before.is_none() && (name.starts_with(GITHUB) || self.secrets.iter().any(|other| other.name == *name)) {
+            editor.problem = Some(format!("{name} is there already. Edit it, or give another name."));
             return;
         }
-        let or = |text: &TextEdit, empty: &str| match text.text.trim() {
-            "" => empty.to_owned(),
-            text => text.to_owned(),
-        };
-        let (header, template) = (or(&editor.header, "authorization"), or(&editor.template, "{secret}"));
-        self.secrets.retain(|secret| secret.name != name);
-        self.secrets.push(NetworkSecret { name: name.clone(), host, header, template });
-        self.values.insert(name, value);
+        match before {
+            Some(at) => self.secrets[at] = secret,
+            None => self.secrets.push(secret),
+        }
+        self.values.extend(values);
         self.editor = None;
     }
 }
@@ -163,6 +160,9 @@ fn github_secrets() -> [NetworkSecret; 2] {
         host: host.to_owned(),
         header: "authorization".to_owned(),
         template: template.to_owned(),
+        other_hosts: None,
+        paths: None,
+        more_headers: None,
     };
     [
         secret(GITHUB, "github.com", "Basic {basic:x-access-token}"),
@@ -193,6 +193,13 @@ pub fn save(s: &mut State) {
         secret_values: form.values.clone(),
     };
     save_form(s, move |client| {
+        // An older deployment would drop these parts, and does not know this call.
+        if payload.secrets.iter().any(needs_new_deployment) {
+            let secrets = payload.secrets.clone();
+            if let Some(message) = client.call::<CheckSecrets>(&CheckSecretsPayload { secrets })? {
+                return Err(RpcError::Api(ApiFailure::Invalid { message }));
+            }
+        }
         let saved = client.call::<SaveEnvironment>(&payload)?;
         if payload.id.is_some() {
             return Ok(());

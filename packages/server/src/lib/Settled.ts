@@ -2,6 +2,7 @@ import { type Environment, parseEnv } from "@farstep/contract/Environment";
 import { GRANT_TOOL, GrantRequest, type MergeGrant } from "@farstep/contract/Merge";
 import { MESSAGE_PROJECT, RUN_DEPLOY } from "@farstep/contract/Controls";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
+import { hostsOf } from "@farstep/contract/Secrets";
 import { changesOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -240,6 +241,13 @@ const ofDeploy = (input: string, { deploy }: Now): End | null => {
       };
 };
 
+/** A secret that an agent asked for is in the environment. The agent gets no more than this. */
+export const secretThere = (name: string, hosts: ReadonlyArray<string>): End => ({
+  done: true,
+  how: "The secret is there now.",
+  tell: `The owner added the secret ${name} for ${hosts.join(", ")}. Send requests there with no key: Farstep adds it. Go on with the task.`,
+});
+
 const PROJECT = "mcp__project__";
 
 const endOf = (open: Open, now: Now): End | null => {
@@ -254,16 +262,13 @@ const endOf = (open: Open, now: Now): End | null => {
     );
   }
 
-  if (secret !== null)
-    return now.environment?.secrets.some(
-      (item) => item.name === secret.name && item.host === secret.host,
-    ) === true
-      ? {
-          done: true,
-          how: "The secret is there now.",
-          tell: `The owner added the secret ${secret.name} for ${secret.host}. Send requests there with no key: Farstep adds it. Go on with the task.`,
-        }
-      : null;
+  if (secret !== null) {
+    const found = now.environment?.secrets.find(
+      (item) => item.name === secret.name && hostsOf(item).includes(secret.host),
+    );
+
+    return found === undefined ? null : secretThere(found.name, hostsOf(found));
+  }
 
   switch (tool) {
     case `${PROJECT}${OwnerTools.NETWORK_TOOL}`:

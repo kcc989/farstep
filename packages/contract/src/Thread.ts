@@ -2,6 +2,7 @@ import { AgentEditRef } from "./AgentEdit.ts";
 import { AskCard, AskChoice } from "./Ask.ts";
 import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
+import { NetworkSecret } from "./Environment.ts";
 import { ThreadFolder } from "./Folder.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import { ProjectIcon, ProjectRef, ThreadState } from "./Project.ts";
@@ -636,6 +637,8 @@ export const McpInputRequest = Schema.Struct({
   schema: Schema.NullOr(Schema.String),
   /** The answers of `ask_owner`, with what each one leads to. The schema has their labels too. */
   choices: Schema.optionalKey(Schema.Array(AskChoice)),
+  /** `secret_request` asks for this key. The answer is GiveSecret, never a text: agents read those. */
+  secret: Schema.optionalKey(NetworkSecret),
 });
 
 export type McpInputRequest = typeof McpInputRequest.Type;
