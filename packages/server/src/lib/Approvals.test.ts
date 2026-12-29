@@ -1,4 +1,8 @@
-import { DEFAULT_CONTROLS, type EffectiveControls } from "@farstep/contract/Controls";
+import {
+  DEFAULT_CONTROLS,
+  type EffectiveControls,
+  WORKFLOW_PUSH,
+} from "@farstep/contract/Controls";
 import { ThreadId } from "@farstep/contract/Ids";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
@@ -100,7 +104,18 @@ const setup = (
     current = next;
   };
 
-  return { answer, approvals, asked, during, done, judged, page, setControls, turns };
+  return {
+    answer,
+    approvals,
+    asked,
+    during,
+    done,
+    grants: () => grants,
+    judged,
+    page,
+    setControls,
+    turns,
+  };
 };
 
 const KEY = "mcp__linear__create_issue";
@@ -299,6 +314,16 @@ describe("a merge that the person allowed", () => {
     expect(chat.turns).toHaveLength(1);
     expect(await run(chat.approvals.take(card, "once"))).toBe("gone");
   });
+});
+
+it("remembers a no to changed workflow files, so that auto mode decides on none after it", async () => {
+  const chat = setup({});
+  const input = '{"commit":"a"}';
+
+  await run(chat.approvals.approve(WORKFLOW_PUSH, input));
+  await chat.answer("deny");
+
+  expect(chat.grants().denied).toEqual([{ tool: WORKFLOW_PUSH, input }]);
 });
 
 const mergeOf = (threadId: ThreadId) => ({

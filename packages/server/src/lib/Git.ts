@@ -62,7 +62,7 @@ type Kind = "commit" | "tree" | "blob";
 
 const PACK_TYPE: Record<Kind, number> = { commit: 1, tree: 2, blob: 3 };
 
-type Bytes = Uint8Array<ArrayBuffer>;
+export type Bytes = Uint8Array<ArrayBuffer>;
 
 interface GitObject {
   readonly kind: Kind;
@@ -97,6 +97,28 @@ const makeObject = (kind: Kind, body: Bytes) =>
   sha1(concat([encode(`${kind} ${body.length}\0`), body])).pipe(
     Effect.map((digest): GitObject => ({ kind, body, hash: hex(digest) })),
   );
+
+/** The hash that git gives an object: it names this content, and no other. */
+export const hashOf = (kind: Kind, body: Bytes) =>
+  makeObject(kind, body).pipe(Effect.map(({ hash }) => hash));
+
+/** What a tree object holds. Null when it cannot be read. */
+export const entriesOf = (body: Uint8Array): ReadonlyArray<TreeEntry> | null => {
+  const entries: Array<TreeEntry> = [];
+
+  for (let at = 0; at < body.length;) {
+    const end = body.indexOf(0, at);
+    const [, mode, name] = /^(\d+) (.+)$/s.exec(decoder.decode(body.subarray(at, end))) ?? [];
+    const hash = body.subarray(end + 1, end + 21);
+
+    if (end === -1 || mode === undefined || name === undefined || hash.length < 20) return null;
+
+    entries.push({ name, mode, hash: hex(hash) });
+    at = end + 21;
+  }
+
+  return entries;
+};
 
 /** Git orders tree entries by name, with a tree's name compared as `name/`. */
 const sortKey = (entry: TreeEntry) => (entry.mode === TREE_MODE ? `${entry.name}/` : entry.name);

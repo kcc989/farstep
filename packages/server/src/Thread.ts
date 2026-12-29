@@ -13,6 +13,7 @@ import {
   linearAccess,
   PROXY_KEYS,
   resolveControls,
+  ruleFor,
   serverOn,
   skillOn,
   type EffectiveControls,
@@ -129,6 +130,7 @@ import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as AgyHook from "./lib/AgyHook.ts";
 import * as BackgroundWork from "./lib/BackgroundWork.ts";
+import * as ApprovalCards from "./lib/ApprovalCards.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as Asks from "./lib/Asks.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
@@ -188,6 +190,7 @@ import {
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
+import * as WorkflowPush from "./lib/WorkflowPush.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
@@ -1044,6 +1047,14 @@ const controlsPrompt = (controls: EffectiveControls) => {
     : `# Controls\nThe owner set these limits. Work within them; never try to get around them.\n${lines.map((line) => `- ${line}`).join("\n")}`;
 };
 
+const UNREAD_WORKFLOWS = {
+  opinion: {
+    kind: "unsure",
+    reason: "Farstep could not read the change, so it could not check it.",
+  },
+  paths: [],
+} as const;
+
 /** How the agent reaches GitHub, and what this chat lets it do there. */
 const githubPrompt = (controls: EffectiveControls) => {
   const access = githubAccess(controls);
@@ -1054,7 +1065,7 @@ const githubPrompt = (controls: EffectiveControls) => {
   return [
     "# GitHub",
     "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews. They reach the repositories of this project, and public data of others.",
-    "A push that changes a file in `.github/workflows` needs the owner's yes, because workflows run with the repository's secrets, so your own `git push` of one is refused. Commit it and call `change_open`: it asks the owner. When they said yes, call it again and change nothing in between.",
+    "A push that changes a file in `.github/workflows` is checked first, because workflows run with the repository's secrets, so your own `git push` of one is refused. Commit it and call `change_open`: it pushes a change with no risk at once, and asks the owner about another one. When they said yes, call it again and change nothing in between.",
     access.write === "allow"
       ? ""
       : "GitHub is read-only for this chat: do not comment, review, open issues or pull requests yourself; tell the owner what you would do and ask.",
@@ -3413,9 +3424,111 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       }
 
       /**
+       * The workflow files that a commit in the workspace changes, proved by the hash of the commit.
+       * Null: they cannot be read.
+       */
+      const changedWorkflows = (
+        place: WorkTree.Place,
+        { base, branch }: ThreadChange,
+        head: string,
+      ) =>
+        Effect.gen(function* () {
+          const { slug: repository } = place.repo;
+          const host = hostOf("system", place.repo);
+
+          const hashesOf = (path: string) =>
+            host
+              .folder(repository, path, WorkTree.WORKFLOWS)
+              .pipe(Effect.map((rows) => new Map(rows.map((row) => [row.path, row.hash]))));
+
+          const [trees, main, own] = yield* Effect.all(
+            [
+              shIn(WorkTree.workflowTrees(place, branch, head)),
+              hashesOf(base),
+              // Empty when the branch is not on the host yet.
+              hashesOf(branch),
+            ],
+            { concurrency: 3 },
+          );
+
+          const files = yield* WorkflowPush.filesAt(head, trees.output);
+
+          if (files === null) return null;
+
+          const paths = WorkflowPush.changedFrom(own.size === 0 ? [main] : [main, own], files);
+
+          const hashes = paths.flatMap((path) => files.get(path) ?? []);
+
+          const read =
+            hashes.length === 0
+              ? []
+              : yield* shIn(WorkTree.blobs(place, branch, hashes, WorkflowPush.TEXT_LIMIT)).pipe(
+                  Effect.flatMap(({ output }) => WorkflowPush.textsOf(hashes, output)),
+                );
+
+          if (read === null) return null;
+
+          return yield* Effect.forEach(
+            paths,
+            (path) =>
+              Effect.gen(function* () {
+                const ref = own.has(path) ? branch : main.has(path) ? base : null;
+                const before = ref === null ? null : yield* host.text(repository, ref, path);
+                const hash = files.get(path);
+                const after = hash === undefined ? null : (read[hashes.indexOf(hash)] ?? null);
+
+                return { path, before, after };
+              }),
+            { concurrency: 4 },
+          );
+        });
+
+      /** What auto mode thinks of the workflow files that this commit changes. Never fails. */
+      const judgeWorkflows = (place: WorkTree.Place, change: ThreadChange, head: string) =>
+        Effect.gen(function* () {
+          const files = yield* changedWorkflows(place, change, head);
+
+          if (files === null) return UNREAD_WORKFLOWS;
+
+          // Only newer work of the default branch, which may run already.
+          if (files.length === 0) return { opinion: { kind: "run" }, paths: [] } as const;
+
+          const { grants } = yield* meta;
+
+          const opinion = yield* WorkflowPush.judge(
+            yield* checkModel,
+            yield* evidenceFor({ allowed: [], denied: grants?.denied ?? [] }),
+            place.repo.slug,
+            files,
+          );
+
+          return { opinion, paths: files.map(({ path }) => path) };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("The changed workflow files could not be checked", cause).pipe(
+              Effect.as(UNREAD_WORKFLOWS),
+            ),
+          ),
+        );
+
+      /** Whether auto mode may decide on a push of workflow files, or only the owner. */
+      const mayJudgeWorkflows = meta.pipe(
+        Effect.map((current) => {
+          const rule = ruleFor(controlsOf(current), WORKFLOW_PUSH);
+
+          return (
+            rule !== "ask" &&
+            rule !== "deny" &&
+            !(current.grants?.denied ?? []).some(({ tool }) => tool === WORKFLOW_PUSH)
+          );
+        }),
+      );
+
+      /**
        * Push the branch. GitHub refuses changed workflow files, because a workflow runs with the
-       * repository's secrets as soon as it is pushed. Then the owner is asked, once for each
-       * commit, and with their yes exactly that commit goes out.
+       * repository's secrets as soon as it is pushed. Then auto mode reads the change. When it sees a
+       * risk or is not sure, the owner is asked, once for each commit. With a yes of either one,
+       * exactly that commit goes out.
        */
       const pushWork = (place: WorkTree.Place, branch: string) =>
         Effect.gen(function* () {
@@ -3434,10 +3547,56 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const askedKey = `workflow-asked:${repository.toLowerCase()}`;
           const asked = Option.getOrNull(yield* kv.get(Schema.String, askedKey));
 
+          const about = { repository, branch, commit: head, file };
+          const input = JSON.stringify(about);
+
+          // The owner has the question about this commit, or answered it: that answer counts.
+          const judged =
+            asked === head ||
+            (yield* approvals.hasYes(WORKFLOW_PUSH, input)) ||
+            !(yield* mayJudgeWorkflows)
+              ? null
+              : yield* judgeWorkflows(place, work.change, head);
+
+          const opinion = judged?.opinion ?? null;
+
+          if (judged !== null && opinion?.kind === "run") {
+            const pushed = yield* push({ repository, head });
+
+            if (pushed?.problem === null) {
+              const older = yield* approvals.open;
+
+              yield* approvals.close(
+                older.flatMap((item) =>
+                  item.tool === WORKFLOW_PUSH && ApprovalCards.isPushTo(repository, item.input)
+                    ? [
+                        {
+                          id: item.approvalId,
+                          done: false,
+                          how: "A newer commit needs no question.",
+                          tell: null,
+                        },
+                      ]
+                    : [],
+                ),
+              );
+
+              if (judged.paths.length > 0)
+                yield* noted(
+                  `The change to ${judged.paths.join(", ")} was pushed without a question: auto mode read it and saw no risk.`,
+                );
+            }
+
+            return pushed;
+          }
+
           const verdict = yield* approvals.approve(
             WORKFLOW_PUSH,
-            JSON.stringify({ repository, branch, commit: head, file }),
+            input,
             asked !== head,
+            opinion !== null && "reason" in opinion
+              ? ApprovalCards.workflowPushCard(about, opinion.reason)
+              : undefined,
           );
 
           // A push that fails after a yes may ask again.
@@ -5767,6 +5926,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Calls that `permit` let through and that did not reach `mcpBridge` yet. */
       const permitted = Approvals.permits();
 
+      /** What auto mode knows of this chat now, with the owner's answers about earlier calls. */
+      const evidenceFor = (answers: Pick<AutoMode.Evidence, "allowed" | "denied">, app?: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          // Read only what is new: a long chat has thousands of entries.
+          for (;;) {
+            const page = yield* entriesAfter(chatRecord.upTo, 500);
+
+            if (page.length === 0) break;
+
+            chatRecord = AutoMode.recorded(chatRecord, page);
+          }
+
+          // What woke the agent is not in the transcript in full. An answer on a card is, as the
+          // person's own words.
+          const { turn } = current;
+
+          const woken =
+            turn === null ||
+            ["person", "answer"].includes(sourceOf(turn)) ||
+            turn.forwarded !== undefined
+              ? []
+              : [{ from: sourceOf(turn), text: turn.text }];
+
+          return {
+            repositories: (current.context?.repositories ?? []).map(
+              (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
+            ),
+            folder: current.summary.folder?.path,
+            said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
+            actions: chatRecord.actions,
+            ...answers,
+          };
+        });
+
       const approvals = Approvals.make({
         kv,
         controls: meta.pipe(Effect.map(controlsOf)),
@@ -5778,42 +5973,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         judge: (tool, input, answers, app) =>
           Effect.gen(function* () {
             const run = yield* checkModel;
-            const current = yield* meta;
 
-            // Read only what is new: a long chat has thousands of entries.
-            for (;;) {
-              const page = yield* entriesAfter(chatRecord.upTo, 500);
-
-              if (page.length === 0) break;
-
-              chatRecord = AutoMode.recorded(chatRecord, page);
-            }
-
-            // What woke the agent is not in the transcript in full. An answer on a card is, as the
-            // person's own words.
-            const { turn } = current;
-
-            const woken =
-              turn === null ||
-              ["person", "answer"].includes(sourceOf(turn)) ||
-              turn.forwarded !== undefined
-                ? []
-                : [{ from: sourceOf(turn), text: turn.text }];
-
-            return yield* AutoMode.judge(
-              run,
-              {
-                repositories: (current.context?.repositories ?? []).map(
-                  (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
-                ),
-                folder: current.summary.folder?.path,
-                said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
-                actions: chatRecord.actions,
-                ...answers,
-              },
-              tool,
-              input,
-            );
+            return yield* AutoMode.judge(run, yield* evidenceFor(answers, app), tool, input);
           }),
         enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });

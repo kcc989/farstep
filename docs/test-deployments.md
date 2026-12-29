@@ -94,6 +94,16 @@ it opens the claim link, connects a model, adds a passkey, gets an answer, signs
 again. It needs a deployment with no owner, so it runs alone: `{"checks":[{"name":"first-run"}]}`.
 The pictures of each screen are in the artifact `test-results` of the run.
 
+## The eval of auto mode
+
+The check `guard-eval` runs `scripts/guard-eval.ts` on the models of Workers AI, for a person or an
+agent with no Cloudflare token. `only` is the set. It deploys no Farstep, only a small Worker with the
+AI binding, so it runs alone and takes about two minutes:
+
+```json
+{ "hours": 1, "checks": [{ "name": "guard-eval", "only": "workflow" }] }
+```
+
 ## Agent work
 
 The check `work` gives Farstep's agents real development tasks and keeps what they did. It passes
