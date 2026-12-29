@@ -2726,6 +2726,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
           pipeline: (repository, id) =>
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
+          pipelines: (repository) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.list())),
           pipelineLog: (repository, id, step) =>
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.log(id, step))),
           startPipeline: (repository, branch, sha, holder) =>
@@ -2750,7 +2752,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ...(yield* placeFor(info, found.repo, branch, copied ? holder : null)),
               });
             }),
-          watch: (name) => stub.watchCi(name),
+          merges: project.merges(),
+          watch: (name, deploy) => stub.watchCi(name, deploy),
         };
 
         const placeOfDeploys = Effect.flatMap(cloudflareVault, (tokens) => tokens.status).pipe(

@@ -1000,7 +1000,7 @@ export const make = (deps: Deps) => {
   /** The default branch passed at this merge: older failures of the repository are fixed. */
   const passed = (record: MergeRecord) =>
     Effect.gen(function* () {
-      yield* saveRecord({ ...record, after: "passed", problem: null });
+      yield* saveRecord({ ...record, after: "passed", endedAt: deps.now(), problem: null });
 
       for (const older of yield* records)
         if (older.repository === record.repository && older.at < record.at && isBroken(older))

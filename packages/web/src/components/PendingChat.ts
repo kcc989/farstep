@@ -35,18 +35,25 @@ export const pendingBlock = <M>(h: Html.H<M>, pending: PendingMessage) =>
     );
 
 /** How long the turn has run. Hidden from screen readers, which would read it out each second. */
-export const workingTime = <M>(h: Html.H<M>, since: number) =>
+export const workingTime = <M>(h: Html.H<M>, since: number, usualMs?: number) =>
   h.span
-    .key(String(since))
+    .key(`${since}-${usualMs ?? ""}`)
     .class("working-time")
     .attr("aria-hidden", "true")
     .attr("data-since", String(since))
+    .attr("data-usual", usualMs === undefined ? "" : String(usualMs))
     .onMount(Ticking());
 
 /**
  * What the agent does now, and how long it has worked. `since` is when the turn started.
  */
-export const activityLine = <M>(h: Html.H<M>, text: string, since: number | null = null) =>
+export const activityLine = <M>(
+  h: Html.H<M>,
+  text: string,
+  since: number | null = null,
+  /** How long this step took before: the line then says when it will end. */
+  usualMs?: number,
+) =>
   h.div
     .key("activity")
     .class("block")
@@ -57,7 +64,7 @@ export const activityLine = <M>(h: Html.H<M>, text: string, since: number | null
         .children(
           workingDots(h),
           h.span.class("shimmer").children(text),
-          since === null ? null : workingTime(h, since),
+          since === null ? null : workingTime(h, since, usualMs),
         ),
     );
 

@@ -3047,11 +3047,23 @@ button.model-picker {
 }
 
 .rail-thread-change {
+  display: flex;
   overflow: hidden;
   color: var(--ink-3);
   font-size: var(--text-meta);
-  text-overflow: ellipsis;
+  gap: 4px;
   white-space: nowrap;
+}
+
+.rail-thread-step {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* A long step is cut, and its time never. */
+.rail-thread-time {
+  flex: none;
 }
 
 .rail-thread-title {

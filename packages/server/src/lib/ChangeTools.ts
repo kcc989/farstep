@@ -9,6 +9,7 @@ import {
 import {
   changesOf,
   type ChangeDiff,
+  changeKey,
   sameRepo,
   type ThreadChange,
   type ThreadSummary,
@@ -22,7 +23,7 @@ import {
   type Review as AgentReview,
   type ReviewAgent,
 } from "@farstep/contract/ReviewAgent";
-import { MergeAllowed } from "@farstep/contract/Merge";
+import { MergeAllowed, type Merges } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -31,6 +32,8 @@ import * as Schema from "effect/Schema";
 import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
+import * as Checks from "./Checks.ts";
+import * as DeployWait from "./DeployWait.ts";
 import { type Host, HostRefused, type Pull, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
 import type { MergeAsked } from "./MergeQueue.ts";
@@ -52,10 +55,10 @@ export interface Result {
   readonly structured?: {
     readonly state: CiState;
     /** A check, a review or the thread of the change still works. */
-    readonly running: boolean;
+    readonly running?: boolean;
     /** The change is merged or closed. */
-    readonly over: boolean;
-  };
+    readonly over?: boolean;
+  } & Partial<Omit<DeployWait.Deploy, "state">>;
 }
 
 export const ok = (text: string): Result => ({ text, isError: false });
@@ -181,6 +184,8 @@ export interface Deps {
   ) => Effect.Effect<ReadonlyArray<AgentReview>, never, RuntimeContext>;
   /** The project's review agents that are on. */
   readonly reviewAgents: Effect.Effect<ReadonlyArray<ReviewAgent>, never, RuntimeContext>;
+  /** The last merges of the project. */
+  readonly merges: Effect.Effect<Pick<Merges, "records">, never, RuntimeContext>;
   readonly requestReview: (threadId: string) => Effect.Effect<Requested, never, RuntimeContext>;
   readonly checks: (
     repository: string,
@@ -190,6 +195,10 @@ export interface Deps {
     repository: string,
     id: string,
   ) => Effect.Effect<Pipeline | null, never, RuntimeContext>;
+  /** The last pipelines of a repository. */
+  readonly pipelines: (
+    repository: string,
+  ) => Effect.Effect<ReadonlyArray<Pipeline>, never, RuntimeContext>;
   readonly pipelineLog: (
     repository: string,
     id: string,
@@ -203,8 +212,17 @@ export interface Deps {
     owner: string,
   ) => Effect.Effect<Pipeline, never, RuntimeContext>;
   /** Wake the caller when the checks of a change end. A string is why not. */
-  readonly watch: (change: string) => Effect.Effect<string | null, never, RuntimeContext>;
+  readonly watch: (
+    change: string,
+    deploy: boolean,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
 }
+
+const forDeploy = {
+  type: "boolean",
+  description:
+    "True: the deploy of the default branch after the change merged, in place of the checks before it.",
+};
 
 const change = {
   type: "string",
@@ -316,8 +334,8 @@ export const TOOLS = [
   ),
   tool(
     "ci_status",
-    "Read the checks of a change's newest commit: the checks of its Git host, or the Farstep pipeline.",
-    { change },
+    "Read the checks of a change's newest commit: the checks of its Git host, or the Farstep pipeline. With `deploy`: what runs on the default branch after the change merged.",
+    { change, deploy: forDeploy },
     [],
     true,
   ),
@@ -337,14 +355,15 @@ export const TOOLS = [
   ),
   tool(
     "ci_wait",
-    "Wake this thread with the result when the checks of a change end. Call it, then end your turn: never poll or sleep for CI.",
-    { change },
+    "Wake this thread with the result when the checks of a change end, or with `deploy`, when the deploy after its merge ends. Call it, then end your turn: never poll or sleep for CI. For work that goes on after the deploy of your own change, call it with `deploy` before you report: the thread waits for the merge and the deploy, and then goes on by itself.",
+    { change, deploy: forDeploy },
     [],
     false,
   ),
 ];
 
 export const Args = Schema.Struct({
+  deploy: Schema.optional(Schema.Boolean),
   change: Schema.optional(Schema.String),
   changes: Schema.optional(Schema.Array(Schema.String)),
   offset: Schema.optional(Schema.Number),
@@ -1239,6 +1258,112 @@ const status = (deps: Deps, target: Target) =>
     return result;
   });
 
+const stateOf = (target: Target) =>
+  target.host === null
+    ? Effect.succeed(target.change.state)
+    : target.host
+        .pull(target.slug, target.number)
+        .pipe(Effect.map(({ state }) => (state === "draft" ? "open" : state)));
+
+/** The checks of a merge's commit, or of the first newer one whose run was not cancelled for another. */
+const deployCi = (host: Host, slug: string, commit: string, newer: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    let ci = yield* hostCi(host, slug, commit);
+
+    for (const next of newer) {
+      if (!DeployWait.isReplaced(ci)) break;
+
+      ci = yield* hostCi(host, slug, next);
+    }
+
+    return ci;
+  });
+
+/** What runs on the default branch after a change merged. */
+const deployStatus = (deps: Deps, target: Target) =>
+  Effect.gen(function* () {
+    const pull = target.host === null ? null : yield* target.host.pull(target.slug, target.number);
+    const state = pull?.state ?? (target.host === null ? target.change.state : "open");
+    const none = { startedAt: null, usualMs: null, waits: false };
+
+    if (state === "closed")
+      return {
+        ...ok("The change was closed without a merge, so nothing of it is deployed."),
+        structured: { ...none, state: "none" as const },
+      };
+
+    if (state !== "merged")
+      return {
+        ...ok("The change is not merged yet, so nothing of it is deployed."),
+        structured: { ...none, state: "pending" as const },
+      };
+
+    const repository = repositoryOf(target);
+    const { records } = yield* deps.merges;
+
+    const record = records.find(
+      (item) =>
+        sameRepo(item.repository, repository) &&
+        (pull === null
+          ? item.threadId === target.thread?.id &&
+            (item.change === undefined ||
+              target.host !== null ||
+              item.change === changeKey(target.change))
+          : item.commit === pull.mergeCommit),
+    );
+
+    const commit = pull?.mergeCommit ?? record?.commit ?? null;
+
+    const ci =
+      target.host === null || commit === null
+        ? null
+        : yield* deployCi(target.host, target.slug, commit, DeployWait.newer(records, record));
+
+    // Farstep can deploy a repository of a Git host too. One that it does not run has no pipeline.
+    const [newest, runs] =
+      commit === null
+        ? [null, null]
+        : yield* Effect.all([deps.checks(repository, commit), deps.pipelines(repository)], {
+            concurrency: 2,
+          }).pipe(Effect.catchCause(() => Effect.succeed([null, null] as const)));
+
+    const run = commit === null || runs === null ? null : DeployWait.runFor(runs, commit);
+
+    // Checks that somebody started by hand on this commit deploy nothing: they do not count.
+    const pipeline =
+      run === null
+        ? newest?.pipelineId == null
+          ? newest
+          : null
+        : run.id === newest?.pipelineId
+          ? newest
+          : Checks.summaryOf(run);
+
+    const deploy = DeployWait.of({ repository, host: ci, pipeline, record, records });
+
+    const checks = [...(ci?.checks ?? []), ...(pipeline?.checks ?? [])];
+
+    return {
+      ...ok(
+        [
+          `The default branch of ${repository}${commit === null ? "" : ` at ${commit.slice(0, 7)}`}, after the merge of this change: ${deploy.waits ? APPROVAL : STATE_WORDS[deploy.state]}.`,
+          ...checks.map((check) => `- ${check.name}: ${check.state}`),
+          ...(run === null || run.sha === commit
+            ? []
+            : [
+                `A newer merge took its place: the deploy of ${run.sha.slice(0, 7)} has this change too.`,
+              ]),
+          ...(run?.addresses === undefined ? [] : [`Live at ${run.addresses.join(", ")}`]),
+          ...(deploy.state === "failure" && record?.problem ? [record.problem] : []),
+          ...(deploy.state === "failure" && pipeline?.pipelineId
+            ? [`The run is ${pipeline.pipelineId} of ${repository}.`]
+            : []),
+        ].join("\n"),
+      ),
+      structured: { ...deploy },
+    };
+  });
+
 const LOG_LIMIT = 30_000;
 
 export const tail = (text: string) =>
@@ -1358,16 +1483,21 @@ export const call = (deps: Deps, name: string, args: Args) =>
 
         return yield* args.stop === true ? stopMerge(deps, target) : merge(deps, target);
       case "ci_status":
-        return yield* status(deps, target);
+        return yield* args.deploy === true ? deployStatus(deps, target) : status(deps, target);
       case "ci_log":
         return yield* log(deps, target, args.check ?? "");
       case "ci_start":
         return yield* start(deps, target);
       default: {
-        const problem = yield* deps.watch(refOf(target));
+        const later = args.deploy === true;
+        const problem = yield* deps.watch(refOf(target), later);
 
         return problem === null
-          ? ok("You will be woken with the result. End your turn now; do not poll.")
+          ? ok(
+              later && (yield* stateOf(target)) === "open"
+                ? "The change is not merged yet. You will be woken when the deploy after its merge ends. Report your work as done now, so that the owner can merge it, and say what you do after the deploy."
+                : "You will be woken with the result. End your turn now; do not poll.",
+            )
           : fail(problem);
       }
     }

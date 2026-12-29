@@ -40,7 +40,7 @@ You can write to any thread directly. You do not have to go through the project 
 
 Farstep keeps the conversation, the queue and the state of each thread on the server. A thread commits and pushes its work after each turn.
 
-If a container stops in the middle of a task, the thread starts a new one, gets its files back and continues. The conversation shows "The workspace restarted, and the agent went on with its work."
+If a container stops in the middle of a task, the thread starts a new one, gets its files back and continues. The conversation shows "The workspace restarted, and the agent went on with its work", with the reason and the age of the files. Farstep saves the files after each turn, and every 10 minutes during a long one.
 
 If a turn fails, the thread says what happened and what you can do. Open **Details** for the technical text. Press **Try again** to give the same message to the agent again.
 

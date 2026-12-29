@@ -282,9 +282,15 @@ describe("a turn whose container restarted", () => {
   it("gets its whole message again when it has a context of its own", () => {
     const text = "<recent-conversation>…</recent-conversation>\n\nStart the search work.";
 
-    expect(textAfterRestart({ text, newContext: true }, "s1")).toContain(text);
-    expect(textAfterRestart({ text, newContext: false }, "s1")).not.toContain(text);
-    expect(textAfterRestart({ text, newContext: true }, null)).toBe(text);
+    expect(textAfterRestart({ text, newContext: true }, "s1", true)).toContain(text);
+    expect(textAfterRestart({ text, newContext: false }, "s1", true)).not.toContain(text);
+    expect(textAfterRestart({ text, newContext: true }, null, true)).toBe(text);
+  });
+
+  it("gets its whole message again when the save is older than the message", () => {
+    expect(textAfterRestart({ text: "Fix the export.", newContext: false }, "s1", false)).toContain(
+      "Fix the export.",
+    );
   });
 });
 
