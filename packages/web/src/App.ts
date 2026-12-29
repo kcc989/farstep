@@ -10,6 +10,7 @@ import { SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts"
 import {
   LoadSignIn,
   MagicLink,
+  AccessSignIn,
   PasskeySignIn,
   ProviderSignIn,
   SignInLink,
@@ -60,6 +61,7 @@ const AppMessage = UiSchema.TaggedEnum({
   UsedLink: { error: Schema.NullOr(Schema.String) },
   LoadedSignIn: { config: AuthConfig },
   ClickedPasskey: {},
+  ClickedAccess: {},
   ChangedEmail: { value: Schema.String },
   SubmittedEmail: {},
   ClickedProvider: { provider: OAuthProvider },
@@ -301,6 +303,12 @@ export const App = Html.component({
             Command.map((error) => AppMessage.SignInFinished({ error, sent: false })),
           ),
         ),
+      ClickedAccess: ($) =>
+        $.evolve({ notice: null }).run(
+          AccessSignIn.make().pipe(
+            Command.map((error) => AppMessage.SignInFinished({ error, sent: false })),
+          ),
+        ),
       ChangedEmail: ($, { value }) => $.evolve({ email: value }),
       SubmittedEmail: ($) =>
         $.model.email.trim() === ""
@@ -323,7 +331,7 @@ export const App = Html.component({
       SignInFinished: ($, { error, sent }) => {
         if (error !== null) return $.evolve({ notice: error });
 
-        // A magic link waits for the email; a passkey signed this device in.
+        // A magic link waits for the email; the others signed this device in.
         return sent
           ? $.evolve({
               notice: `If ${$.model.email.trim()} belongs to someone here, a sign-in link is on its way. It works for 15 minutes.`,
@@ -511,19 +519,26 @@ export const App = Html.component({
       if (model.session === "needs-token") {
         const offered = model.signIn;
 
-        const addresses = offered?.addresses ?? [];
+        // The other address sent the browser here for a sign-in, and there is none here either. A
+        // link back would send it round in a circle.
+        const carrying = AppRoute.guards.SignInOn(model.route);
+        const addresses = carrying ? [] : (offered?.addresses ?? []);
 
         // Never leave a person with no way in: say why, and open the token form.
         const nothing =
           offered !== null &&
           !offered.passkey &&
+          offered.access !== true &&
           !offered.magicLink &&
           offered.providers.length === 0;
 
         const tokenForm = model.tokenForm || nothing;
 
         const busy =
-          h.isRunning(PasskeySignIn) || h.isRunning(MagicLink) || h.isRunning(ProviderSignIn);
+          h.isRunning(PasskeySignIn) ||
+          h.isRunning(AccessSignIn) ||
+          h.isRunning(MagicLink) ||
+          h.isRunning(ProviderSignIn);
 
         return h.div.class("gate").children(
           h.div.class("gate-card form signin-card").children(
@@ -541,9 +556,29 @@ export const App = Html.component({
                       : "This web address is new to Farstep, so passkeys do not work here yet. Use the address below, or sign in here once with a device token.",
                   )
               : null,
-            offered === null || offered.passkey
+            carrying &&
+              !nothing &&
+              model.notice === null &&
+              offered !== null &&
+              offered.access !== true
+              ? h.p
+                  .class("signin-notice")
+                  .attr("role", "status")
+                  .children(
+                    "This browser is not signed in at this address either. Sign in here, or make a device token on a device that is signed in.",
+                  )
+              : null,
+            offered?.access === true
               ? h.button
                   .class("button button-primary signin-wide")
+                  .attr("type", "button")
+                  .disabled(busy)
+                  .on("click", AppMessage.ClickedAccess())
+                  .children("Continue with Cloudflare")
+              : null,
+            offered === null || offered.passkey
+              ? h.button
+                  .class("button signin-wide", offered?.access !== true && "button-primary")
                   .attr("type", "button")
                   .disabled(busy)
                   .on("click", AppMessage.ClickedPasskey())
@@ -878,6 +913,7 @@ export const App = Html.component({
       StartSession.layer,
       UseLink.layer,
       LoadSignIn.layer,
+      AccessSignIn.layer,
       PasskeySignIn.layer,
       MagicLink.layer,
       ProviderSignIn.layer,
