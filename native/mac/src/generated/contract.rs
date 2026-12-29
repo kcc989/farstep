@@ -1122,6 +1122,27 @@ pub enum McpInputRequestMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SecretHeader {
+    pub header: String,
+    pub template: String,
+    pub key: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NetworkSecret {
+    pub name: String,
+    pub host: String,
+    pub header: String,
+    pub template: String,
+    #[serde(rename = "otherHosts", default, skip_serializing_if = "Option::is_none")]
+    pub other_hosts: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paths: Option<Vec<String>>,
+    #[serde(rename = "moreHeaders", default, skip_serializing_if = "Option::is_none")]
+    pub more_headers: Option<Vec<SecretHeader>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct McpInputRequest {
     pub key: String,
     pub mode: McpInputRequestMode,
@@ -1132,6 +1153,8 @@ pub struct McpInputRequest {
     pub schema: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub choices: Option<Vec<AskChoice>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret: Option<NetworkSecret>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4348,14 +4371,6 @@ pub enum NetworkAccess {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct NetworkSecret {
-    pub name: String,
-    pub host: String,
-    pub header: String,
-    pub template: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Environment {
     pub id: String,
     pub name: String,
@@ -4400,6 +4415,21 @@ pub struct SaveEnvironmentPayload {
     pub secrets: Vec<NetworkSecret>,
     #[serde(rename = "secretValues")]
     pub secret_values: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CheckSecretsPayload {
+    pub secrets: Vec<NetworkSecret>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GiveSecretPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(rename = "inputId")]
+    pub input_id: String,
+    pub secret: NetworkSecret,
+    pub values: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6918,6 +6948,24 @@ impl Rpc for SaveEnvironment {
     const TAG: &'static str = "SaveEnvironment";
     type Payload = SaveEnvironmentPayload;
     type Success = Environment;
+}
+
+/// The `CheckSecrets` RPC.
+pub struct CheckSecrets;
+
+impl Rpc for CheckSecrets {
+    const TAG: &'static str = "CheckSecrets";
+    type Payload = CheckSecretsPayload;
+    type Success = Option<String>;
+}
+
+/// The `GiveSecret` RPC.
+pub struct GiveSecret;
+
+impl Rpc for GiveSecret {
+    const TAG: &'static str = "GiveSecret";
+    type Payload = GiveSecretPayload;
+    type Success = ();
 }
 
 /// The `GetSetupCache` RPC.

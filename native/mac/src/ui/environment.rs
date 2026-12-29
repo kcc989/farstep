@@ -1,19 +1,23 @@
 //! Settings, Project, Environment (`Environment.ts`): the secrets that Farstep adds to requests, and
 //! the setup that an agent changed after a yes on a card.
 
+use std::rc::Rc;
+
 use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
-use super::flat::{self, bad, field, input, share};
+use super::flat::{self, bad, input, share};
 use super::parts::{
-    button, elevate, icon, label, list_box, quiet_button, save_actions, segmented, setting_head, window_head,
-    window_page,
+    button, elevate, icon, icon_button, label, list_box, quiet_button, save_actions, segmented, setting_head,
+    window_head, window_page,
 };
+use super::secrets::{Place, fields};
 use crate::app::{FormSave, State};
-use crate::environment::{DEFAULT_SIZE, GITHUB, SecretEditor, SetupPart, save};
+use crate::environment::{DEFAULT_SIZE, GITHUB, SetupPart, save};
 use crate::generated::contract::{Environment, NetworkAccess, WorkspaceSize};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::secrets::{SecretForm, headers_of, hosts_of};
 use crate::theme::{mono, sans};
 
 /// `SIZE_LABEL`.
@@ -88,15 +92,21 @@ pub fn view(s: &State, p: &Palette) -> El {
     let secrets = &form.secrets;
     let github = secrets.iter().any(|secret| secret.name.starts_with(GITHUB));
     let own = secrets.iter().filter(|secret| !secret.name.starts_with(GITHUB));
-    let listed = std::iter::once((GITHUB, "github.com, api.github.com", github, false))
-        .chain(own.map(|secret| (secret.name.as_str(), secret.host.as_str(), true, true)));
+    let listed =
+        std::iter::once((GITHUB, vec!["github.com", "api.github.com"], github, false, vec![GITHUB.to_owned()])).chain(
+            own.map(|secret| {
+                let keys = headers_of(secret).into_iter().map(|one| one.key).collect();
+                (secret.name.as_str(), hosts_of(secret), true, true, keys)
+            }),
+        );
     let mut rows = Vec::new();
-    for (name, host, set, removable) in listed {
-        rows.push(secret_row(p, name, host, set, form.values.contains_key(name), removable));
-        let open = form.editor.as_ref().filter(|editor| editor.replaces.as_deref() == Some(name));
+    for (name, hosts, set, removable, keys) in listed {
+        let pending = keys.iter().any(|key| form.values.contains_key(key));
+        rows.push(secret_row(p, name, &hosts, set, pending, removable));
+        let open = form.editor.as_ref().filter(|editor| editor.editing.as_deref() == Some(name));
         rows.extend(open.map(|editor| secret_editor(p, editor)));
     }
-    let new = form.editor.as_ref().filter(|editor| editor.replaces.is_none());
+    let new = form.editor.as_ref().filter(|editor| editor.editing.is_none());
     let mut items = vec![
         col()
             .w_full()
@@ -107,7 +117,11 @@ pub fn view(s: &State, p: &Palette) -> El {
                     .items_end()
                     .justify_between()
                     .gap(16.0)
-                    .child(setting_head(p, "Secrets", "Keys that Farstep adds to requests to one host."))
+                    .child(setting_head(
+                        p,
+                        "Network secrets",
+                        "Requests to the websites you add go through a proxy that adds the secret.",
+                    ))
                     .child(
                         button(p, "Add secret", false, 36.0)
                             .key("secret-new")
@@ -159,7 +173,7 @@ fn variables(s: &State, p: &Palette) -> El {
         .child(setting_head(
             p,
             "Variables",
-            "One NAME=value on each line. Agents can read them, so put a key in Secrets.",
+            "One NAME=value on each line. Agents can read them, so put a key in Network secrets.",
         ))
         .child(text)
         .children(refused.map(|why| bad(p, why).key("env-refused")))
@@ -239,70 +253,56 @@ fn host_chip(p: &Palette, host: &str) -> El {
 }
 
 /// Opens the secret's form with the caret in its first field.
-fn open_editor(s: &mut State, tx: &mut Tx, replaces: Option<String>) {
-    tx.focus(if replaces.is_some() { "secret-value" } else { "secret-name" }, false);
-    s.environment.edit_secret(replaces);
-}
-
-/// The secret's form, which is on screen only while there is one.
-fn editor(s: &mut State) -> &mut SecretEditor {
-    if s.environment.editor.is_none() {
-        s.environment.edit_secret(None);
-    }
-    s.environment.editor.as_mut().expect("it was just made")
+fn open_editor(s: &mut State, tx: &mut Tx, name: Option<&str>) {
+    let first = match name {
+        None => "secret-name",
+        Some(GITHUB) => "secret-value-first",
+        Some(_) => "secret-host",
+    };
+    tx.focus(first, false);
+    s.environment.edit_secret(name);
 }
 
 /// `.secret-editor`.
-fn secret_editor(p: &Palette, now: &SecretEditor) -> El {
-    let submit = |s: &mut State, _: &mut Tx| s.environment.submit_secret();
-    let pair = |left: El, right: El| row().w_full().gap(12.0).child(share(left)).child(share(right));
-    let head = match &now.replaces {
-        Some(name) => vec![label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c())],
-        None => {
-            let name = input(p, "secret-name", "Name", &now.name, true, "NPM_TOKEN")
-                .on_edit(|s: &mut State| &mut editor(s).name)
-                .on_submit(submit);
-            let host = input(p, "secret-host", "Host", &now.host, true, "registry.npmjs.org")
-                .on_edit(|s: &mut State| &mut editor(s).host)
-                .on_submit(submit);
-            let header = input(p, "secret-header", "Header", &now.header, true, "authorization")
-                .on_edit(|s: &mut State| &mut editor(s).header)
-                .on_submit(submit);
-            let template = input(p, "secret-template", "Value template", &now.template, true, "Bearer {secret}")
-                .on_edit(|s: &mut State| &mut editor(s).template)
-                .on_submit(submit);
-            vec![
-                pair(field(p, "Name", name), field(p, "Host", host)),
-                pair(field(p, "Header", header), field(p, "Value template", template)),
-            ]
-        }
+fn secret_editor(p: &Palette, now: &SecretForm) -> El {
+    let place = Place {
+        key: "secret".into(),
+        // It is on screen only while there is one.
+        form: Rc::new(|s| s.environment.editor.get_or_insert_with(SecretForm::default)),
+        submit: Rc::new(|s| s.environment.submit_secret()),
     };
-    let (title, done) = if now.replaces.is_some() { ("New value", "Replace") } else { ("Value", "Add secret") };
-    let value = input(p, "secret-value", title, &now.value, true, "Paste the secret")
-        .secure()
-        .on_edit(|s: &mut State| &mut editor(s).value)
-        .on_submit(submit);
+    let new = now.editing.is_none();
+    let head = now.editing.as_ref().map(|name| label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c()));
+    let body = if now.editing.as_deref() == Some(GITHUB) {
+        super::secrets::value(p, &place, 0, &now.headers[0], "Token", false)
+    } else {
+        fields(p, &place, now, new)
+    };
     let foot = row()
         .w_full()
         .gap(8.0)
         .justify_end()
         .items_center()
-        .children(now.problem.map(|why| row().grow(1.0).flex_basis(0.0).min_w(0.0).child(bad(p, why))))
+        .children(now.problem.clone().map(|why| row().grow(1.0).flex_basis(0.0).min_w(0.0).child(bad(p, why))))
         .child(quiet_button(p, "Cancel").key("secret-cancel").on_press(|s: &mut State| s.environment.editor = None))
-        .child(button(p, done, true, 36.0).key("secret-save").on_press(|s: &mut State| s.environment.submit_secret()));
+        .child(
+            button(p, if new { "Add" } else { "Done" }, true, 36.0)
+                .key("secret-save")
+                .on_press(|s: &mut State| s.environment.submit_secret()),
+        );
     col()
         .key("secret-editor")
         .w_full()
         .padding(16.0)
-        .gap(12.0)
+        .gap(16.0)
         .fill(p.sunken.c())
         .children(head)
-        .child(field(p, title, value))
+        .child(body)
         .child(foot)
 }
 
-/// `.secret-row`: name, hosts, a masked value and the actions.
-fn secret_row(p: &Palette, name: &str, host: &str, set: bool, pending: bool, removable: bool) -> El {
+/// `.secret-row`: name, websites, a masked value and the actions.
+fn secret_row(p: &Palette, name: &str, hosts: &[&str], set: bool, pending: bool, removable: bool) -> El {
     let small = mono(tokens::TYPE_CODE, 18.75, 400.0);
     let value = if pending {
         label("new value", small, p.ink3.c())
@@ -311,19 +311,37 @@ fn secret_row(p: &Palette, name: &str, host: &str, set: bool, pending: bool, rem
     } else {
         label("Not set", small, p.signal.c())
     };
-    let mut actions = row().gap(0.0).items_center().child({
-        let name = name.to_owned();
-        quiet_button(p, if set { "Replace" } else { "Add" })
-            .key(format!("secret-replace-{name}"))
-            .on_press(move |s: &mut State, tx: &mut Tx| open_editor(s, tx, Some(name.clone())))
-    });
-    if removable {
-        let name = name.to_owned();
-        let remove = quiet_button(p, "Remove")
+    let (edit, gone) = (name.to_owned(), name.to_owned());
+    let edit = icon_button(p, if set { &icons::PEN } else { &icons::PLUS })
+        .key(format!("secret-edit-{name}"))
+        .label(format!("Edit {name}"))
+        .help(if set { "Edit" } else { "Add" })
+        .on_press(move |s: &mut State, tx: &mut Tx| open_editor(s, tx, Some(&edit)));
+    let remove = removable.then(|| {
+        icon_button(p, &icons::TRASH)
             .key(format!("secret-remove-{name}"))
-            .on_press(move |s: &mut State| s.environment.remove_secret(&name));
-        actions = actions.child(remove);
-    }
+            .label(format!("Remove {name}"))
+            .help("Remove")
+            .on_press(move |s: &mut State| s.environment.remove_secret(&gone))
+    });
+    let chips = hosts.iter().map(|host| {
+        row()
+            .py(3.0)
+            .px(9.0)
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.sunken.c())
+            .border(1.0, p.line.c())
+            .child(label(*host, small, p.ink2.c()).truncate())
+    });
+    let what = row()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .gap(8.0)
+        .flex_wrap()
+        .items_center()
+        .child(label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c()).mr(4.0))
+        .children(chips);
     row()
         .key(name.to_owned())
         .w_full()
@@ -334,14 +352,7 @@ fn secret_row(p: &Palette, name: &str, host: &str, set: bool, pending: bool, rem
         .pl(16.0)
         .gap(12.0)
         .items_center()
-        .child(
-            label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c())
-                .grow(1.0)
-                .flex_basis(0.0)
-                .min_w(120.0)
-                .truncate(),
-        )
-        .child(label(host, small, p.ink3.c()).grow(1.4).flex_basis(0.0).min_w(120.0).truncate())
+        .child(what)
         .child(row().w(96.0).child(value))
-        .child(actions)
+        .child(row().w(74.0).gap(2.0).justify_end().items_center().child(edit).children(remove))
 }

@@ -719,6 +719,7 @@ fn side_at_rest(s: &State) -> bool {
         && s.thread_name.is_none()
         && s.editing.is_none()
         && s.own_answer.as_ref().is_none_or(|(_, text)| text.text.trim().is_empty())
+        && !s.prompts.values().any(|prompt| prompt.saving || prompt.form.has_value())
         && matches!(s.voice, Voice::Idle)
         && s.connect.is_empty()
         && s.browser_sign_in.is_none()

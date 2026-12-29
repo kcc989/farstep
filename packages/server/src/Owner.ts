@@ -15,6 +15,7 @@ import {
   StoredPreferences,
 } from "@farstep/contract/Preferences";
 import { Environment } from "@farstep/contract/Environment";
+import { headersOf } from "@farstep/contract/Secrets";
 import { GitHubAppInfo, GitHubInstallation, type GitHubStatus } from "@farstep/contract/GitHub";
 import { GitHostInfo } from "@farstep/contract/GitHosts";
 import { LinearWorkspace } from "@farstep/contract/Linear";
@@ -187,6 +188,30 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       const gitHosts = kv
         .get(Schema.Array(GitHostRecord), "git-hosts")
         .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<GitHostRecord> => [])));
+
+      /** Sealed values take the place of the stored ones by key. One that no secret names goes. */
+      const keepEnvironment = (
+        environment: Environment,
+        sealed: Readonly<Record<string, string>>,
+      ) =>
+        Effect.gen(function* () {
+          const at = `envsecret:${environment.id}`;
+
+          const stored = yield* kv
+            .get(SealedValues, at)
+            .pipe(Effect.map(Option.getOrElse(() => ({}))));
+
+          const keys = new Set(environment.secrets.flatMap(headersOf).map(({ key }) => key));
+
+          yield* kv.put(Environment, `env:${environment.id}`, environment);
+          yield* kv.put(
+            SealedValues,
+            at,
+            Object.fromEntries(
+              Object.entries({ ...stored, ...sealed }).filter(([key]) => keys.has(key)),
+            ),
+          );
+        });
 
       const removeId = (key: string, id: string) =>
         ids(key).pipe(
@@ -805,8 +830,15 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         environment: (id: EnvironmentId) =>
           kv.get(Environment, `env:${id}`).pipe(Effect.map(Option.getOrNull)),
 
-        /** Save `next` in the place of `before`. False: `before` is not what is stored any more. */
-        replaceEnvironment: (before: Environment | null, next: Environment) =>
+        /**
+         * Save `next` in the place of `before`. False: `before` is not what is stored any more.
+         * `sealed` is as in `saveEnvironment`.
+         */
+        replaceEnvironment: (
+          before: Environment | null,
+          next: Environment,
+          sealed: Readonly<Record<string, string>> = {},
+        ) =>
           Effect.gen(function* () {
             if (before !== null) {
               const now = yield* kv.get(Environment, `env:${before.id}`);
@@ -814,31 +846,14 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
               if (JSON.stringify(Option.getOrNull(now)) !== JSON.stringify(before)) return false;
             }
 
-            yield* kv.put(Environment, `env:${next.id}`, next);
+            yield* keepEnvironment(next, sealed);
 
             return true;
           }),
 
         /** Save an environment. Sealed values replace the stored ones by name; others are kept. */
         saveEnvironment: (environment: Environment, sealed: Readonly<Record<string, string>>) =>
-          Effect.gen(function* () {
-            yield* kv.put(Environment, `env:${environment.id}`, environment);
-
-            const current = yield* kv
-              .get(SealedValues, `envsecret:${environment.id}`)
-              .pipe(Effect.map(Option.getOrElse(() => ({}))));
-
-            const names = new Set(environment.secrets.map((secret) => secret.name));
-            const merged: Record<string, string> = {};
-
-            for (const [name, value] of Object.entries({ ...current, ...sealed })) {
-              if (names.has(name)) merged[name] = value;
-            }
-
-            yield* kv.put(SealedValues, `envsecret:${environment.id}`, merged);
-
-            return environment;
-          }),
+          keepEnvironment(environment, sealed).pipe(Effect.as(environment)),
 
         /** The Settings layer of agent controls: defaults for every project and chat. */
         controls: () =>

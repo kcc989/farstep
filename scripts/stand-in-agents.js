@@ -5,7 +5,8 @@
 // (scripts/local-server.ts) uses it too.
 //
 // "HOLD <seconds>" waits for a command. "SAY <word>" gets the answer ANSWER-<word>, and the
-// output of the command gets GOT-RESULT. The message of the check `smoke` gets the text it asks for.
+// output of the command gets GOT-RESULT. "ASK-KEY <name> <host>" makes it call secret_request, and
+// KEY-IS-THERE is its answer to the news that the key is there. The message of the check `smoke` gets the text it asks for.
 
 const PORT = 8787;
 
@@ -38,6 +39,14 @@ const openrouter = (asked) => {
   const heard = heardIn(asked.messages, "assistant");
   const exact = /Reply with this exact text and nothing else: ([\w-]+)/.exec(heard)?.[1];
   const does = hasShell ? answer(heard) : { text: exact ?? "Stand-in" };
+  const wanted = /ASK-KEY (\w+) ([\w.-]+)/.exec(heard);
+
+  const asks = asked.tools?.find((tool) => tool.function?.name.endsWith("secret_request"))?.function
+    .name;
+
+  if (/The owner added the secret/.test(heard)) does.text = "KEY-IS-THERE";
+
+  if (/Farstep did not pass it on/.test(heard)) does.text = "WORDS-DROPPED";
 
   const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
 
@@ -59,15 +68,22 @@ const openrouter = (asked) => {
       ],
     });
 
+  const isAsking = wanted !== null && asks !== undefined && does.text !== "KEY-IS-THERE";
+
   const call = {
     index: 0,
     id: `call_${crypto.randomUUID()}`,
     type: "function",
-    function: { name: "bash", arguments: JSON.stringify({ command: does.command }) },
+    function: isAsking
+      ? {
+          name: asks,
+          arguments: JSON.stringify({ name: wanted[1], host: wanted[2], reason: "For the check." }),
+        }
+      : { name: "bash", arguments: JSON.stringify({ command: does.command }) },
   };
 
   const events =
-    does.command === undefined
+    does.command === undefined && !isAsking
       ? [chunk({ role: "assistant", content: does.text }, null), chunk({}, "stop")]
       : [chunk({ role: "assistant", tool_calls: [call] }, null), chunk({}, "tool_calls")];
 
@@ -178,7 +194,16 @@ export const answerHere = (key = null) => {
     if (key !== null && request.headers.get("authorization") !== `Bearer ${key}`)
       return send(input, init);
 
-    if (request.url === `${OPENROUTER}chat/completions`) return openrouter(await request.json());
+    if (request.url === `${OPENROUTER}chat/completions`) {
+      const asked = await request.json();
+
+      // On this machine only: the check `secret` reads in the log all that a model was sent.
+      if (key !== null)
+        for (const message of asked.messages)
+          console.log(`MODEL-WAS-SENT ${JSON.stringify(message)}`);
+
+      return openrouter(asked);
+    }
 
     if (key !== null && request.url === `${OPENROUTER}key`) return Response.json({ data: {} });
 

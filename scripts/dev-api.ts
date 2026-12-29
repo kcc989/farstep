@@ -87,7 +87,8 @@ import {
   knownModels,
   type ModelSettings,
 } from "@farstep/contract/Credential";
-import { type Environment, parseEnv } from "@farstep/contract/Environment";
+import { type Environment, type NetworkSecret, parseEnv } from "@farstep/contract/Environment";
+import { secretProblem } from "@farstep/contract/Secrets";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
 import type { ThreadFolder } from "@farstep/contract/Folder";
 import {
@@ -332,6 +333,21 @@ const environments: Array<Environment> = [
         host: "github.com",
         header: "authorization",
         template: "Basic {basic:x-access-token}",
+      },
+      {
+        name: "HUGGING_FACE_TOKEN",
+        host: "huggingface.co",
+        otherHosts: ["*.hf.co"],
+        header: "Authorization",
+        template: "Bearer {secret}",
+      },
+      {
+        name: "SEARCH_KEY",
+        host: "api.search.example",
+        paths: ["/v1/"],
+        header: "X-API-Key",
+        template: "{secret}",
+        moreHeaders: [{ header: "X-App-Id", template: "{secret}", key: "SEARCH_KEY/2" }],
       },
     ],
   },
@@ -1820,6 +1836,57 @@ addThread(
             required: ["answer"],
           }),
           choices: EXPORT_CHOICES,
+        },
+      ],
+    }),
+  ],
+);
+
+/** A thread whose agent asked for a key. */
+const KEY_ASKED: NetworkSecret = {
+  name: "HUBSPOT_SERVICE_KEY",
+  host: "api.hubapi.com",
+  header: "Authorization",
+  template: "Bearer {secret}",
+};
+
+const KEY_QUESTION =
+  "Add the key HUBSPOT_SERVICE_KEY for api.hubapi.com.\n\nUse the service key of a HubSpot developer test account, never of a real customer. With it, the threads can show that the patterns work in real HubSpot.";
+
+addThread(
+  summary("thr_key", "Try the patterns in HubSpot", "WaitingOnYou", 4, {
+    waitingReason: KEY_QUESTION,
+    ask: Asks.ofQuestion({
+      inputId: "ask:key",
+      question: KEY_QUESTION,
+      options: ["I added it", "Go on without it"],
+      secret: KEY_ASKED,
+    }),
+  }),
+  [
+    Entry.cases.User.make({
+      id: "k1",
+      at: now - 6 * MINUTE,
+      text: "Check that the patterns work in real HubSpot.",
+    }),
+    Entry.cases.McpInput.make({
+      id: "k2",
+      at: now - 5 * MINUTE,
+      inputId: "ask:key",
+      server: "Farstep",
+      tool: "ask_owner",
+      requests: [
+        {
+          key: "answer",
+          mode: "form",
+          message: KEY_QUESTION,
+          url: null,
+          schema: null,
+          choices: [
+            { label: "I added it", says: "" },
+            { label: "Go on without it", says: "" },
+          ],
+          secret: KEY_ASKED,
         },
       ],
     }),
@@ -6492,6 +6559,24 @@ const handlers = Api.toLayer({
       else environments.push(environment);
 
       return environment;
+    }),
+  CheckSecrets: ({ secrets }) =>
+    Effect.succeed(secrets.map(secretProblem).find((problem) => problem !== null) ?? null),
+  GiveSecret: ({ inputId, secret, threadId }) =>
+    Effect.gen(function* () {
+      const [environment] = environments;
+
+      if (environment !== undefined)
+        environments.splice(0, 1, {
+          ...environment,
+          secrets: [...environment.secrets.filter((item) => item.name !== secret.name), secret],
+        });
+
+      yield* append(
+        threadId,
+        Entry.cases.McpInputDone.make({ id: id("e"), at: Date.now(), inputId, action: "accept" }),
+      );
+      yield* setState(threadId, "Working");
     }),
   GetSetupCache: () =>
     Effect.succeed({ builtAt: Date.now() - 3 * 60 * MINUTE, bytes: 184_000_000 }),

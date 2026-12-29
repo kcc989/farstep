@@ -1,4 +1,5 @@
 import { AskChoice } from "@farstep/contract/Ask";
+import type { NetworkSecret } from "@farstep/contract/Environment";
 import type { MessageSource } from "@farstep/contract/Run";
 import { Entry, type McpInputAnswer } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -107,6 +108,9 @@ const AWAITED = "await:";
 
 /** Whether an McpInput entry is a question of Farstep's own. */
 export const isQuestion = (inputId: string) => inputId.startsWith(QUESTION);
+
+const OWN_WORDS = (name: string) =>
+  `The owner wrote something on the card for ${name}. Farstep did not pass it on, because it could be the key. The secret is not set. Ask the owner what they want, or ask again with secret_request.`;
 
 const notice = (text: string) => Entry.cases.Notice.make({ id: "", at: 0, text });
 
@@ -361,7 +365,7 @@ export const make = (deps: Deps) => {
   );
 
   /** Show the owner a card: choices to press, or a field to fill in. */
-  const ask = (question: string, choices: ReadonlyArray<AskChoice>, secret?: SecretAsked) =>
+  const ask = (question: string, choices: ReadonlyArray<AskChoice>, secret?: NetworkSecret) =>
     Effect.gen(function* () {
       const options = choices.map((item) => item.label);
 
@@ -372,7 +376,13 @@ export const make = (deps: Deps) => {
 
       const asked = { inputId, question, options, choices };
 
-      yield* kv.put(Question, inputId, secret === undefined ? asked : { ...asked, secret });
+      yield* kv.put(
+        Question,
+        inputId,
+        secret === undefined
+          ? asked
+          : { ...asked, secret: { name: secret.name, host: secret.host } },
+      );
       yield* deps.append(
         Entry.cases.McpInput.make({
           id: "",
@@ -397,6 +407,7 @@ export const make = (deps: Deps) => {
                 required: ["answer"],
               }),
               choices,
+              ...(secret === undefined ? undefined : { secret }),
             },
           ],
         }),
@@ -422,14 +433,26 @@ export const make = (deps: Deps) => {
 
       const given = answers["answer"] ?? { action: "cancel" as const };
       const said = given.action === "accept" ? String(given.content?.["answer"] ?? "") : "";
+      const { options = [], question, secret } = stored.value;
+
+      // An older app has a text field on this card too, and a person can paste the key there. The
+      // chat and the agent must not get it, so the words are dropped here.
+      if (secret !== undefined && said !== "" && !options.includes(said))
+        return yield* deps.enqueue(
+          "answer",
+          inputId,
+          OWN_WORDS(secret.name),
+          yield* close(inputId, "cancel"),
+        );
+
       const done = yield* close(inputId, given.action, said);
 
       yield* deps.enqueue(
         "answer",
         inputId,
         said === ""
-          ? `The owner did not answer your question "${stored.value.question}". Go on with your best judgment, or stop if you cannot.`
-          : `The owner answered your question "${stored.value.question}":\n\n${said}`,
+          ? `The owner did not answer your question "${question}". Go on with your best judgment, or stop if you cannot.`
+          : `The owner answered your question "${question}":\n\n${said}`,
         done,
       );
     }).pipe(Effect.orDie);
@@ -444,10 +467,15 @@ export const make = (deps: Deps) => {
   /** Close these questions with no answer. The agent gets a turn only for one that tells it something. */
   const settle = (over: ReadonlyArray<Over>) =>
     Effect.gen(function* () {
-      for (const { id, tell } of over) {
-        if (Option.isNone(yield* kv.get(Question, id))) continue;
+      for (const { done, id, tell } of over) {
+        const item = yield* kv.get(Question, id);
 
-        const closed = yield* close(id, "cancel");
+        if (Option.isNone(item)) continue;
+
+        const closed = yield* close(
+          id,
+          done && item.value.secret !== undefined ? "accept" : "cancel",
+        );
 
         yield* tell === null ? deps.append(closed) : deps.enqueue("answer", id, tell, closed);
       }

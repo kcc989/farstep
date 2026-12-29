@@ -22,6 +22,7 @@ import * as Session from "../client/Session.ts";
 import { answeredCard, choiceRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { Dropdown } from "./Dropdown.ts";
+import { SecretPrompt } from "./SecretPrompt.ts";
 
 /* ---------- Elicitation form ---------- */
 
@@ -377,6 +378,20 @@ export const McpInputCard = Html.component({
       const props = h.props;
       const closed = props.done !== null || model.sent;
       const question = props.requests[0];
+
+      if (isQuestion(props.tool) && question?.secret !== undefined)
+        return SecretPrompt(h, {
+          key: "secret",
+          props: {
+            threadId: props.threadId,
+            inputId: props.inputId,
+            message: question.message,
+            secret: question.secret,
+            done: props.done !== null,
+            // An answer in words is the one to go on without it.
+            hasKey: props.done === "accept" && props.said === null,
+          },
+        });
 
       if (isQuestion(props.tool) && question !== undefined) {
         const head = h.p.class("ask-question").children(question.message);

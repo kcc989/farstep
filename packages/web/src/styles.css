@@ -4071,7 +4071,7 @@ textarea:focus,
   padding: 8px 10px 8px 16px;
   border-top: 1px solid var(--line);
   gap: 12px;
-  grid-template-columns: minmax(120px, 1fr) minmax(120px, 1.4fr) 96px auto;
+  grid-template-columns: minmax(0, 1fr) 96px auto;
 }
 
 .secret-row:first-child {
@@ -4085,9 +4085,29 @@ textarea:focus,
   text-overflow: ellipsis;
 }
 
+.secret-what {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.secret-hosts {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
 .secret-host {
   overflow: hidden;
-  color: var(--ink-3);
+  max-width: 100%;
+  padding: 3px 9px;
+  border-radius: var(--pill);
+  background: var(--sunken);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -4127,10 +4147,124 @@ textarea:focus,
   background: var(--raised);
 }
 
-.secret-editor-grid {
+.secret-fields,
+.secret-part {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.secret-part {
+  gap: 8px;
+}
+
+.secret-part > .field-hint {
+  margin: -4px 0 0;
+}
+
+.secret-pair {
   display: grid;
   gap: 12px;
   grid-template-columns: 1fr 1fr;
+}
+
+.secret-header {
+  display: grid;
+  align-items: end;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr 1fr auto;
+}
+
+.secret-header .icon-button {
+  height: 38px;
+}
+
+.secret-header .icon-button:disabled {
+  display: none;
+}
+
+.secret-add {
+  align-self: flex-start;
+}
+
+.secret-example {
+  display: flex;
+  align-items: center;
+  align-self: flex-start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+  font: inherit;
+  font-size: var(--text-control);
+  gap: 6px;
+}
+
+.secret-example:hover {
+  color: var(--ink);
+}
+
+.secret-curl {
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  margin: 0;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.secret-problem {
+  flex: 1;
+  font-size: var(--text-control);
+}
+
+/* The prompt for a key, in a chat. */
+.secret-prompt {
+  padding-bottom: 14px;
+  gap: 12px;
+}
+
+.secret-reason,
+.secret-safe {
+  color: var(--ink-2);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.secret-safe {
+  display: flex;
+  align-items: flex-start;
+  color: var(--ink-3);
+  font-size: var(--text-control);
+  gap: 8px;
+}
+
+.secret-safe svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.secret-actions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.secret-space {
+  flex: 1;
+}
+
+.secret-ended {
+  display: flex;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  gap: 6px;
 }
 
 .secret-editor-title {
@@ -7741,8 +7875,17 @@ input.search-input:focus {
   }
 
   .field-pair,
-  .secret-editor-grid {
+  .secret-pair {
     grid-template-columns: 1fr;
+  }
+
+  .secret-header {
+    grid-template-columns: 1fr 1fr auto;
+  }
+
+  .secret-header .field:nth-of-type(3) {
+    grid-column: 1 / 3;
+    grid-row: 2;
   }
 
   .settings-page .page-head {
@@ -7753,7 +7896,6 @@ input.search-input:focus {
     grid-template-columns: 1fr auto;
   }
 
-  .secret-host,
   .secret-value {
     display: none;
   }

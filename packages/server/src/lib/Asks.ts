@@ -131,6 +131,8 @@ export const ofQuestion = (question: {
   readonly question: string;
   readonly options?: ReadonlyArray<string>;
   readonly choices?: ReadonlyArray<AskChoice>;
+  /** The key that it asks for. Only the thread has the prompt for it. */
+  readonly secret?: unknown;
 }): ThreadAsk => {
   const { choices, options = [] } = question;
 
@@ -149,6 +151,9 @@ export const ofQuestion = (question: {
     whole: fits && question.question.length <= TEXT_LIMIT,
     opens: options.length > 0 && !fits ? "See the answers" : "Write an answer",
   };
+
+  if (question.secret !== undefined)
+    return { ...ask, options: [], whole: false, opens: "Paste the key" };
 
   return fits && choices !== undefined ? { ...ask, choices } : ask;
 };

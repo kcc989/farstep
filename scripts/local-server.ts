@@ -2,13 +2,22 @@
  * The real Farstep server on this machine, with no cloud, no key and no cost (docs/local-server.md).
  *
  *   bun scripts/local-server.ts          start it, and leave it until Ctrl+C
- *   bun scripts/local-server.ts check    start it, run the check `smoke`, and stop it
+ *   bun scripts/local-server.ts check    start it, run the checks `smoke` and `secret`, and stop it
  *
  * The Workers, Durable Objects and the web app are the code of this folder, in Cloudflare's own
  * runtime (`alchemy dev`). A model with a script answers for OpenRouter. Each start is a new, empty
  * Farstep.
  */
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { putStandIn } from "./stand-in.ts";
@@ -133,7 +142,11 @@ const started = async () => {
   throw new Error("The server did not start.");
 };
 
-const run = async (api: string, args: ReadonlyArray<string>) => {
+const run = async (
+  api: string,
+  args: ReadonlyArray<string>,
+  more: Readonly<Record<string, string>> = {},
+) => {
   const child = Bun.spawn(["bun", "scripts/acceptance.ts", ...args], {
     stdio: ["ignore", "inherit", "inherit"],
     env: {
@@ -143,10 +156,49 @@ const run = async (api: string, args: ReadonlyArray<string>) => {
       FARSTEP_MODEL_KEY: MODEL_KEY,
       FARSTEP_MODELS: MODEL,
       FARSTEP_SMOKE_PROVIDERS: "",
+      ...more,
     },
   });
 
   if ((await child.exited) !== 0) throw new Error(`Failed: ${args.join(" ")}`);
+};
+
+const holds = (path: string, words: string) => readFileSync(path).includes(words);
+
+/**
+ * A key that a person gave to an agent's question is nowhere to read: not in what the model was sent,
+ * not in the log, and not in a file of the server's storage, where it is only encrypted.
+ */
+const checkSecret = async (api: string) => {
+  const key = `canary${crypto.randomUUID().replaceAll("-", "")}`;
+  const typed = `typed${crypto.randomUUID().replaceAll("-", "")}`;
+
+  await run(api, ["secret"], { FARSTEP_KEY_GIVEN: key, FARSTEP_KEY_TYPED: typed });
+
+  const files = readdirSync(".alchemy/local", { recursive: true, encoding: "utf8" })
+    .map((name) => join(".alchemy/local", name))
+    .filter((path) => statSync(path).isFile());
+
+  // The search can see what it looks at: the name of the key is in the storage, and the news of it in the log.
+  if (!files.some((path) => holds(path, "FARSTEP_CHECK_KEY")))
+    throw new Error("secret: the storage was not found, so the check says nothing");
+
+  if (
+    !readFileSync(LOG, "utf8")
+      .split("\n")
+      .some(
+        (line) =>
+          line.includes("MODEL-WAS-SENT") &&
+          line.includes("The owner added the secret FARSTEP_CHECK_KEY"),
+      )
+  )
+    throw new Error("secret: what the model was sent is not in the log, so the check says nothing");
+
+  for (const words of [key, typed])
+    for (const path of [LOG, ...files])
+      if (holds(path, words)) throw new Error(`secret: the key can be read in ${path}`);
+
+  console.log(`secret: the key is not in the log, the model's messages or ${files.length} files`);
 };
 
 try {
@@ -163,6 +215,7 @@ try {
 
   if (command === "check") {
     await run(api, ["smoke"]);
+    await checkSecret(api);
     await stop(0);
   }
 

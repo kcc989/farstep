@@ -246,9 +246,10 @@ fn closed<'a>(s: &State, entries: &'a [Entry], entry: &Entry) -> Option<&'a str>
     }
 }
 
-/// A question about another project has buttons and no numbers.
+/// A question about another project has buttons and no numbers, and so has the prompt for a key.
 fn has_numbers(entry: &Entry) -> bool {
-    !matches!(entry, Entry::Approval { card: Some(card), .. } if card.project.is_some())
+    crate::secrets::asked(entry).is_none()
+        && !matches!(entry, Entry::Approval { card: Some(card), .. } if card.project.is_some())
 }
 
 /// A number key picks a row of the oldest card that waits.
@@ -801,6 +802,11 @@ fn approval(
 fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, said: Option<&str>) -> Option<El> {
     let Entry::McpInput { input_id, requests, .. } = entry else { return None };
     let request = requests.first()?;
+    if let Some((_, secret)) = crate::secrets::asked(entry) {
+        // An answer in words is the one to go on without it.
+        let saved = ended.map(|how| how == "Answered" && said.is_none());
+        return Some(super::secrets::prompt(s, p, input_id, &request.message, secret, saved));
+    }
     let choices = choices_of(request);
     let asked = Asked { text: &request.message, ran: None, thread: None };
     if let Some(said) = said {

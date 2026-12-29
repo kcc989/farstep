@@ -1636,6 +1636,80 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "secret": {
+      // An agent asks for a key and a person gives it (scripts/local-server.ts, which then looks for the
+      // key in the log and the storage). Needs the stand-in model.
+      const key = process.env["FARSTEP_KEY_GIVEN"] ?? "";
+      const typed = process.env["FARSTEP_KEY_TYPED"] ?? "";
+
+      const project = yield* client.CreateProject({
+        name: "Key check",
+        instructions: "",
+        repositories: [],
+      });
+
+      const threadId = project.orchestratorId;
+
+      const ask = (name: string) =>
+        Effect.gen(function* () {
+          const isAsked = (entry: Entry) =>
+            Entry.guards.McpInput(entry) && entry.requests[0]?.secret?.name === name;
+
+          yield* send(threadId, `ASK-KEY ${name} api.example.com`);
+
+          const entry = yield* nextEntry(threadId, 0, MINUTE, isAsked);
+          const found = Entry.guards.McpInput(entry.entry) ? entry.entry : null;
+          const secret = found?.requests[0]?.secret;
+
+          return found === null || secret === undefined
+            ? yield* Effect.fail(new Error("secret: the question has no prompt"))
+            : { inputId: found.inputId, secret };
+        });
+
+      const says = (answer: string) =>
+        nextEntry(
+          threadId,
+          0,
+          MINUTE,
+          (entry) => Entry.guards.Assistant(entry) && entry.text.includes(answer),
+        );
+
+      const first = yield* ask("FARSTEP_CHECK_KEY");
+
+      yield* client.GiveSecret({
+        threadId,
+        ...first,
+        values: { [first.secret.name]: key },
+      });
+      yield* says("KEY-IS-THERE");
+
+      // An older app has a text field on the card, and the person pastes the key there.
+      const second = yield* ask("FARSTEP_TYPED_KEY");
+
+      yield* client.AnswerMcpInput({
+        threadId,
+        inputId: second.inputId,
+        answers: { answer: { action: "accept", content: { answer: typed } } },
+      });
+      yield* says("WORDS-DROPPED");
+
+      const seen = JSON.stringify([
+        yield* transcript(threadId),
+        yield* client.ListThreads({ projectId: project.id }),
+        yield* client.ListEnvironments(),
+      ]);
+
+      if (key === "" || typed === "" || seen.includes(key) || seen.includes(typed))
+        return yield* Effect.fail(new Error("secret: the key can be read in the chat"));
+
+      if (!seen.includes('"name":"FARSTEP_CHECK_KEY","host":"api.example.com"'))
+        return yield* Effect.fail(new Error("secret: the key was not saved"));
+
+      console.log("secret: the key is saved, and the chat does not have it");
+
+      return;
+    }
+
     case "seed": {
       // The projects that the settings of a test deployment ask for (scripts/test-deploy.ts).
       const projects = Schema.decodeUnknownSync(Schema.Array(SeedProject))(JSON.parse(repo));
@@ -3801,7 +3875,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));
