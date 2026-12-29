@@ -81,6 +81,9 @@ const Deployed = Schema.Array(
 
 const DEPLOYED_KEPT = 100;
 
+/** The actions that passed, the newest last. */
+const PassedActions = Schema.Array(Checks.PassedAction);
+
 /** Between two looks of a removal: longer than a request of a cancelled step can take. */
 const REMOVE_AGAIN_MS = 3 * 60 * 1000;
 
@@ -313,6 +316,17 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
           ),
         );
 
+      /** The actions of a project that passed not long ago, on any branch. */
+      const passedIn = (projectId: string) =>
+        kv.get(PassedActions, "passed").pipe(
+          Effect.map(Option.getOrElse((): typeof PassedActions.Type => [])),
+          Effect.map((rows) =>
+            rows.filter(
+              (item) => item.projectId === projectId && item.at > Date.now() - Checks.PASSED_MS,
+            ),
+          ),
+        );
+
       const launch = (stored: Stored) =>
         Effect.gen(function* () {
           const { pipeline } = stored;
@@ -341,6 +355,15 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
               preview: stored.previewOf !== undefined,
               trigger: pipeline.trigger,
               action: pipeline.action ?? null,
+              ...(pipeline.trigger === "merge"
+                ? {
+                    passed: (yield* passedIn(stored.projectId)).map(({ tree, sha, action }) => ({
+                      tree,
+                      sha,
+                      action,
+                    })),
+                  }
+                : undefined),
             })
             .pipe(
               Effect.catchCause((cause) =>
@@ -672,6 +695,69 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                       ...pipeline,
                       ...(addresses.length === 0 ? undefined : { addresses }),
                       steps: Checks.endStep(pipeline.steps, { name, success, exitCode }, now),
+                    },
+                  });
+                }),
+              ActionPassed: ({ action, tree }) =>
+                Effect.gen(function* () {
+                  const { projectId } = stored;
+
+                  const before = yield* kv
+                    .get(PassedActions, "passed")
+                    .pipe(Effect.map(Option.getOrElse((): typeof PassedActions.Type => [])));
+
+                  const steps = Checks.stepsOf(pipeline.steps, action).map(
+                    ({ name, kind, command }) => ({ name, kind, command }),
+                  );
+
+                  yield* kv.put(
+                    PassedActions,
+                    "passed",
+                    [
+                      ...before.filter(
+                        (item) =>
+                          item.tree !== tree ||
+                          item.action !== action ||
+                          item.projectId !== projectId,
+                      ),
+                      { tree, sha: pipeline.sha, action, projectId, at: now, steps },
+                    ].slice(-Checks.PASSED_KEPT),
+                  );
+                }),
+              ActionReused: ({ action, tree }) =>
+                Effect.gen(function* () {
+                  const found = (yield* passedIn(stored.projectId)).find(
+                    (item) => item.tree === tree && item.action === action,
+                  );
+
+                  // The install tests nothing, and a deploy can run its own under the same name.
+                  const steps = (found?.steps ?? []).filter(
+                    (step) =>
+                      step.kind === "check" &&
+                      !pipeline.steps.some((other) => other.name === step.name),
+                  );
+
+                  for (const index of steps.keys())
+                    yield* kv.put(
+                      PipelineLog,
+                      `log:${id}:${pipeline.steps.length + index}`,
+                      Checks.keepLog(Checks.reusedLog(found?.sha ?? "")),
+                    );
+
+                  yield* save({
+                    ...stored,
+                    pipeline: {
+                      ...pipeline,
+                      steps: [
+                        ...pipeline.steps,
+                        ...steps.map((step) => ({
+                          ...step,
+                          state: "success" as const,
+                          startedAt: now,
+                          endedAt: now,
+                          exitCode: 0,
+                        })),
+                      ],
                     },
                   });
                 }),

@@ -18,10 +18,11 @@ import {
 import { NonRetryableError } from "cloudflare:workflows";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { EGRESS_CA } from "../lib/Box.ts";
+import { EGRESS_CA, quote } from "../lib/Box.ts";
 import * as ActionCalls from "../lib/ActionCalls.ts";
 import * as Checks from "../lib/Checks.ts";
 import { workerName, workerOf } from "./CiFile.ts";
+import * as Files from "./Files.ts";
 import { githubFiles, isGithub, type Source, sourceOf, storeOf } from "./Source.ts";
 import {
   CIWorkflow,
@@ -83,6 +84,14 @@ const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : 
 
 /* ---------- the sandbox ---------- */
 
+/** How long the files of a step may take to move. */
+const MOVE_MS = 10 * 60 * 1000;
+
+/** A saved workspace, or one that `from` still saves. */
+interface Workspace extends DirectoryBackup {
+  readonly from?: string;
+}
+
 export class CiSandbox extends Sandbox<Env> {
   override enableInternet = false;
   override interceptHttps = true;
@@ -91,9 +100,19 @@ export class CiSandbox extends Sandbox<Env> {
   /** When each part of the step began or ended, for the line at the end of its log. */
   readonly #at: { -readonly [Part in keyof Checks.StepMarks]: Checks.StepMarks[Part] } = {};
 
+  /** The save of the workspace, while it runs and after it. */
+  #saving: Promise<void> | null = null;
+
+  /** A later pipeline can use the workspace, so the step ends only when it is saved. */
+  #kept = false;
+
+  /** Nothing uses the workspace any more. */
+  #dropped = false;
+
   /** Called before the first command. Without it every request of the sandbox is refused. */
-  async assign(assignment: Assignment) {
+  async assign(assignment: Assignment, kept: boolean) {
     this.#at.asked = Date.now();
+    this.#kept = kept;
     await this.setOutboundHandler("farstep", assignment);
   }
 
@@ -112,30 +131,149 @@ export class CiSandbox extends Sandbox<Env> {
     return super.startProcess(...args);
   }
 
+  /** The SDK ends the sandbox right after its step. The save then still needs it. */
   override async destroy() {
     this.#at.ended ??= Date.now();
+
+    const saving = this.#saving;
+
+    if (saving === null || this.#dropped) return super.destroy();
+
+    this.ctx.waitUntil(saving.catch(() => undefined).then(() => super.destroy()));
+  }
+
+  /** The pipeline ended: a save that still runs is for nothing. */
+  async drop() {
+    if (this.#kept || this.#dropped || this.#at.saved !== undefined) return;
+
+    this.#dropped = true;
     await super.destroy();
   }
 
-  /** Through the R2 binding. The SDK's other way needs R2 keys in the Worker. */
+  /** Wait for the save of this step's workspace. */
+  async saved() {
+    await this.#saving;
+  }
+
+  /**
+   * Starts the save and does not wait for it: most steps have no step after them, and the ones that
+   * have one wait in `restoreBackup`. See Files.ts for the way the bytes take.
+   */
   override async createBackup(options: Parameters<Sandbox["createBackup"]>[0]) {
     this.#at.ended = Date.now();
 
-    const backup = await super.createBackup({ ...options, localBucket: true });
+    const id = crypto.randomUUID();
+    const saving = this.#saveTwice(id, options);
 
-    this.#at.saved = Date.now();
+    this.#saving = saving;
+    // A step that needs the files gets the reason from `saved`. Without one, nobody misses them.
+    saving.catch(() => undefined);
+
+    if (this.#kept) await saving;
+
+    const backup: Workspace = { id, dir: options.dir, from: this.ctx.id.toString() };
 
     return backup;
   }
 
-  /** A workspace from the cache does not say how it was saved: always as above. */
-  override restoreBackup(backup: DirectoryBackup) {
-    return super.restoreBackup({ ...backup, localBucket: true });
+  /** Nobody can run the command again only for its files, so the save has a second try. */
+  async #saveTwice(id: string, options: Parameters<Sandbox["createBackup"]>[0]) {
+    try {
+      await this.#save(id, options);
+    } catch (cause) {
+      if (this.#dropped) throw cause;
+
+      await this.#save(id, options);
+    }
+
+    this.#at.saved = Date.now();
+  }
+
+  async #save(id: string, options: Parameters<Sandbox["createBackup"]>[0]) {
+    const bucket = this.env.BACKUP_BUCKET;
+    const sizeBytes = Number((await this.#script(Files.packScript(id, options.dir))).trim());
+    const upload = await bucket.createMultipartUpload(Files.archiveKey(id));
+
+    try {
+      const sent = await this.#moving({ id, upload: upload.uploadId }, () =>
+        this.#script(Files.saveScript(id)),
+      );
+
+      const { size } = await upload.complete(Files.sentParts(sent));
+
+      if (size !== sizeBytes) throw new Error(`saved ${size} of ${sizeBytes} bytes`);
+    } catch (cause) {
+      await upload.abort().catch(() => undefined);
+
+      throw cause;
+    }
+
+    // Last: who finds it knows that the archive is whole.
+    await bucket.put(
+      Files.metaKey(id),
+      JSON.stringify({
+        id,
+        dir: options.dir,
+        name: options.name ?? null,
+        sizeBytes,
+        ttl: options.ttl ?? WORKSPACE_SECONDS,
+        createdAt: new Date().toISOString(),
+      }),
+    );
+  }
+
+  override async restoreBackup(backup: Workspace) {
+    const bucket = this.env.BACKUP_BUCKET;
+    const { id, dir, from } = backup;
+
+    // One from the cache is saved already, and does not say where it came from.
+    if (from !== undefined && (await bucket.head(Files.metaKey(id))) === null)
+      await this.env.SANDBOX.get(this.env.SANDBOX.idFromString(from)).saved();
+
+    const archive = await bucket.head(Files.archiveKey(id));
+
+    if (archive === null || (await bucket.head(Files.metaKey(id))) === null)
+      throw new Error("the files of the step before are not there any more");
+
+    await this.#moving({ id, upload: null }, () =>
+      this.#script(Files.loadScript(id, dir, archive.size)),
+    );
+
+    return { success: true, dir, id };
+  }
+
+  /** The container reaches this one archive, and only until `use` ends. */
+  async #moving<A>(move: Files.Move, use: () => Promise<A>) {
+    await this.setOutboundByHost(Files.FILES_HOST, "files", move);
+
+    try {
+      return await use();
+    } finally {
+      await this.removeOutboundByHost(Files.FILES_HOST).catch(() => undefined);
+    }
+  }
+
+  async #script(text: string) {
+    const { exitCode, stdout, stderr } = await this.exec(`bash -c ${quote(text)}`, {
+      cwd: "/",
+      timeout: MOVE_MS,
+    });
+
+    if (exitCode !== 0)
+      throw new Error(`the files of the step did not move: ${(stderr || stdout).slice(-500)}`);
+
+    return stdout;
   }
 }
 
 // Set here, not as a static field: the setter of the base class registers it.
 CiSandbox.outboundHandlers = {
+  files: (request: Request, env: Env, context: { readonly params?: unknown }) =>
+    Files.answer(
+      env.BACKUP_BUCKET,
+      Schema.decodeUnknownOption(Files.Move)(context.params),
+      request,
+    ),
   farstep: (request: Request, env: Env, context: { readonly params?: unknown }) => {
     const assignment = Schema.decodeUnknownOption(Assignment)(context.params);
 
@@ -152,7 +290,11 @@ CiSandbox.outboundHandlers = {
 };
 
 /** The sandbox that the step under way opened. The SDK gives a step no way to name it. */
-const underWay = new AsyncLocalStorage<{ sandbox: DurableObjectStub<CiSandbox> | null }>();
+const underWay = new AsyncLocalStorage<{
+  sandbox: DurableObjectStub<CiSandbox> | null;
+  /** The step has a cache. */
+  readonly kept: boolean;
+}>();
 
 /** The log of a step that ran, with the time of each part under it. */
 const withTimes = async (log: string) => {
@@ -171,7 +313,11 @@ const withTimes = async (log: string) => {
  * before the SDK's first call. The SDK names a sandbox after its step, and a step's
  * name starts with its kind.
  */
-const assigned = (namespace: Env["SANDBOX"], run: string) => {
+const assigned = (
+  namespace: Env["SANDBOX"],
+  run: string,
+  opened: Array<DurableObjectStub<CiSandbox>>,
+) => {
   const kinds = new Map<string, Assignment["step"]>();
 
   // The SDK opens a sandbox with these two and uses nothing else of the binding.
@@ -191,17 +337,61 @@ const assigned = (namespace: Env["SANDBOX"], run: string) => {
     get: {
       value: (id: DurableObjectId) => {
         const stub = namespace.get(id);
+        const step = underWay.getStore();
 
         // Calls on one stub arrive in order. If this one fails, the sandbox has no network.
-        stub.assign({ run, step: kinds.get(id.toString()) ?? "check" }).catch(() => undefined);
+        stub
+          .assign({ run, step: kinds.get(id.toString()) ?? "check" }, step?.kept === true)
+          .catch(() => undefined);
 
-        const step = underWay.getStore();
+        opened.push(stub);
 
         if (step !== undefined) step.sandbox = stub;
 
         return stub;
       },
     },
+  });
+
+  return wrapped;
+};
+
+/** Where the SDK keeps which workspace a cached step left. */
+const CACHE = "cache/";
+
+const scoped = (scope: string, key: string) =>
+  `${CACHE}${encodeURIComponent(scope)}/${key.slice(CACHE.length)}`;
+
+/**
+ * The bucket as one pipeline sees it. The SDK's cache keys name no branch here (see `start`), and
+ * this puts one in: a pipeline writes only the cache of its own branch, and reads also the one of
+ * the default branch, so a new change starts with the packages that are installed there. The
+ * default branch reads only its own: the code of a change could hide something in a workspace, and
+ * production deploys from the default branch.
+ */
+const withCacheOf = (bucket: R2Bucket, request: Checks.RunRequest) => {
+  const main = `branch:${request.defaultBranch}`;
+  const fork = request.fork ?? null;
+
+  const own = fork === null ? `branch:${request.branch}` : `fork:${fork}:${request.branch}`;
+
+  // The SDK's cache uses these three and nothing else of the binding.
+  const wrapped: R2Bucket = Object.create(bucket, {
+    get: {
+      value: async (key: string) => {
+        if (!key.startsWith(CACHE)) return bucket.get(key);
+
+        return (
+          (await bucket.get(scoped(own, key))) ??
+          (own === main ? null : await bucket.get(scoped(main, key)))
+        );
+      },
+    },
+    put: {
+      value: (key: string, value: string) =>
+        bucket.put(key.startsWith(CACHE) ? scoped(own, key) : key, value),
+    },
+    head: { value: (key: string) => bucket.head(key) },
   });
 
   return wrapped;
@@ -268,7 +458,10 @@ const farstepSource: SourceControlAdapter<Env> = {
         // The SDK picks the files that match `paths` from the list itself.
         return isGithub(request)
           ? githubFiles(env, request, source.sha)
-          : artifacts.listTreeBlobs({ ...source, providerData: { namespace: OWNER } }, paths);
+          : artifacts.listTreeBlobs(
+              { ...source, repo: storeOf(request), providerData: { namespace: OWNER } },
+              paths,
+            );
       },
       getStepCredentialEnv: () => Promise.resolve({}),
       startStepNotification: async (input) => {
@@ -349,18 +542,21 @@ type SentActions = ReadonlyArray<{
   readonly on: ReadonlyArray<string>;
 }> | null;
 
+interface PipelineCalls {
+  /** The file's actions; null for a file that is one function. */
+  readonly listed: (actions: SentActions) => Promise<void>;
+  readonly begin: (action: string | null) => Promise<RemoteRunner>;
+  /** The action ended, and its code did not look at the branch or the commit. */
+  readonly passed: (action: string) => Promise<void>;
+  /** The action does not run, because it passed on this code. */
+  readonly reused: (action: string) => Promise<void>;
+}
+
 /** How the CI file starts its actions, one after the other. */
 class RemotePipeline extends RpcTarget {
-  readonly #calls: {
-    /** The file's actions; null for a file that is one function. */
-    readonly listed: (actions: SentActions) => Promise<void>;
-    readonly begin: (action: string | null) => Promise<RemoteRunner>;
-  };
+  readonly #calls: PipelineCalls;
 
-  constructor(calls: {
-    readonly listed: (actions: SentActions) => Promise<void>;
-    readonly begin: (action: string | null) => Promise<RemoteRunner>;
-  }) {
+  constructor(calls: PipelineCalls) {
     super();
     this.#calls = calls;
   }
@@ -372,6 +568,14 @@ class RemotePipeline extends RpcTarget {
   begin(action: string | null) {
     return this.#calls.begin(action);
   }
+
+  passed(action: string) {
+    return this.#calls.passed(action);
+  }
+
+  reused(action: string) {
+    return this.#calls.reused(action);
+  }
 }
 
 interface CiFileEntry extends Rpc.WorkerEntrypointBranded {
@@ -379,7 +583,13 @@ interface CiFileEntry extends Rpc.WorkerEntrypointBranded {
   listeners(): Promise<ActionCalls.EventActions>;
   /** Run one of them. The answer is what it asks for. */
   react(name: string, happened: ActionCalls.Happened): Promise<ReadonlyArray<ActionCalls.Call>>;
-  run(facts: Facts, asked: string | null, pipeline: RemotePipeline): Promise<void>;
+  run(
+    facts: Facts,
+    asked: string | null,
+    pipeline: RemotePipeline,
+    /** The actions that passed on this code before the merge. */
+    passed: ReadonlyArray<string>,
+  ): Promise<void>;
 }
 
 /** What the CI file is told about the commit. */
@@ -401,18 +611,43 @@ interface Job extends Facts {
   readonly accountId: string | null;
   /** The one action to run; null: those that listen to the event. */
   readonly action: string | null;
+  /** The hash of all files of the commit, when it is known. */
+  readonly tree: string | null;
+  /** The actions that passed on this code before the merge. */
+  readonly passed: ReadonlyArray<string>;
 }
 
-/** The steps one pipeline started. */
-const makeSteps = (job: Job) => {
+interface StartOptions {
+  readonly setup?: boolean;
+  readonly action?: string | null;
+  /** From a clean checkout, not from the workspace of a step. */
+  readonly clean?: boolean;
+}
+
+/** The steps one pipeline started. `again` shows a step that is the same as an earlier one. */
+const makeSteps = (
+  job: Job,
+  /** Gets the label of each step with a cache. */
+  kept: Set<string>,
+  again: (label: string, command: string, like: string) => Promise<void>,
+) => {
   const names = new Set<string>();
   const running: Array<Promise<CiRunnerResult>> = [];
+
+  /** The cached steps from a clean checkout, by all that decides what they leave. */
+  const cached = new Map<
+    string,
+    { readonly name: string; readonly result: Promise<CiRunnerResult> }
+  >();
+
+  /** Actions with a failed step, or one that can do something else on another branch. */
+  const tied = new Set<string | null>();
   let deploys = false;
 
   const start = (
     from: Runner,
     options: Checks.StepOptions,
-    { setup = false, action = null }: { setup?: boolean; action?: string | null } = {},
+    { setup = false, action = null, clean = false }: StartOptions = {},
   ) => {
     const own = options.name.trim();
 
@@ -430,6 +665,8 @@ const makeSteps = (job: Job) => {
 
     if (options.deploy === true) deploys = true;
 
+    if (!Checks.sameEverywhere(options)) tied.add(action);
+
     const kind = setup
       ? "setup"
       : options.deploy === true
@@ -440,24 +677,50 @@ const makeSteps = (job: Job) => {
 
     const asked = options.config?.timeout ?? Checks.STEP_MS;
 
-    const step = from({
-      name: Checks.stepLabel(kind, name),
-      command: Checks.stepCommand(options, job),
-      ...(options.cwd === undefined ? undefined : { cwd: options.cwd }),
-      ...(options.cache === undefined
-        ? undefined
-        : { cache: { inputs: [...options.cache.inputs] } }),
-      config: {
-        timeout: Math.min(Math.max(asked, 30_000), Checks.STEP_LIMIT_MS),
-        // For a sandbox that did not start. A command that failed is not run again.
-        retries: { limit: 2, delay: 10_000, backoff: "linear" },
-        snapshotRetentionSeconds: WORKSPACE_SECONDS,
-      },
-    });
+    const label = Checks.stepLabel(kind, name);
+
+    if (options.cache !== undefined) kept.add(label);
+
+    const command = Checks.stepCommand(options, job);
+
+    // Two actions often have the same install: the second one takes what the first one left.
+    const same =
+      clean && options.cache !== undefined && options.deploy !== true
+        ? JSON.stringify([command, options.cwd ?? "", options.cache.inputs])
+        : null;
+
+    const before = same === null ? undefined : cached.get(same);
+
+    const run = () =>
+      from({
+        name: label,
+        command,
+        ...(options.cwd === undefined ? undefined : { cwd: options.cwd }),
+        ...(options.cache === undefined
+          ? undefined
+          : { cache: { inputs: [...options.cache.inputs] } }),
+        config: {
+          timeout: Math.min(Math.max(asked, 30_000), Checks.STEP_LIMIT_MS),
+          // For a sandbox that did not start. A command that failed is not run again.
+          retries: { limit: 2, delay: 10_000, backoff: "linear" },
+          snapshotRetentionSeconds: WORKSPACE_SECONDS,
+        },
+      });
+
+    const step =
+      before === undefined
+        ? run()
+        : before.result.then(async (result) => {
+            await again(label, command, before.name);
+
+            return result;
+          });
+
+    if (same !== null && before === undefined) cached.set(same, { name, result: step });
 
     running.push(step);
     // Also counted when the CI file does not wait for it.
-    step.catch(() => undefined);
+    step.catch(() => tied.add(action));
 
     return step;
   };
@@ -466,6 +729,10 @@ const makeSteps = (job: Job) => {
     start,
     /** Whether a deploy step started. */
     deployed: () => deploys,
+    /** Something in the action can do something else on another branch. */
+    tie: (action: string | null) => tied.add(action),
+    /** Whether an action that ended says the same for each commit with these files. */
+    counts: (action: string | null) => !tied.has(action),
     /** Wait for every step; true when one failed. */
     settle: async () =>
       (await Promise.allSettled(running)).some((result) => result.status === "rejected"),
@@ -478,7 +745,13 @@ const decodeActions = Schema.decodeUnknownSync(Schema.NullOr(Schema.Array(Action
 
 const decodeOptions = Schema.decodeUnknownSync(Checks.StepOptions);
 
-const remoteRunner = (steps: Steps, from: Runner, job: Job, action: string | null): RemoteRunner =>
+const remoteRunner = (
+  steps: Steps,
+  from: Runner,
+  job: Job,
+  action: string | null,
+  clean = true,
+): RemoteRunner =>
   new RemoteRunner(async (raw) => {
     const options = decodeOptions(raw);
 
@@ -488,15 +761,23 @@ const remoteRunner = (steps: Steps, from: Runner, job: Job, action: string | nul
 
     const elsewhere = (job.fork || job.branch !== job.defaultBranch) && !job.preview;
 
-    if (options.deploy === true && (elsewhere || onlyChecks))
-      return remoteRunner(steps, from, job, action);
+    if (options.deploy === true && (elsewhere || onlyChecks)) {
+      steps.tie(action);
 
-    const result = await steps.start(from, options, { action });
+      return remoteRunner(steps, from, job, action, clean);
+    }
 
-    return remoteRunner(steps, (next) => result.runner(next), job, action);
+    const result = await steps.start(from, options, { action, clean });
+
+    return remoteRunner(steps, (next) => result.runner(next), job, action, false);
   });
 
 export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
+  /** The labels of the steps with a cache. */
+  readonly #kept = new Set<string>();
+
+  readonly #opened: Array<DurableObjectStub<CiSandbox>> = [];
+
   /** The SDK asks the class for this. */
   static getProvider() {
     return farstepSource;
@@ -507,7 +788,11 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
     const request = requestOf(event.payload.providerData);
 
     Object.defineProperty(this, "env", {
-      value: { ...env, SANDBOX: assigned(env.SANDBOX, runHeader(request.run)) },
+      value: {
+        ...env,
+        SANDBOX: assigned(env.SANDBOX, runHeader(request.run), this.#opened),
+        BACKUP_BUCKET: withCacheOf(env.BACKUP_BUCKET, request),
+      },
     });
 
     // The SDK runs a failed step again. For a command that failed, that only costs time.
@@ -520,7 +805,9 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
         ) =>
           step.do(name, config, async (context) => {
             try {
-              return await underWay.run({ sandbox: null }, () => callback(context));
+              return await underWay.run({ sandbox: null, kept: this.#kept.has(name) }, () =>
+                callback(context),
+              );
             } catch (cause) {
               if (EXIT.test(messageOf(cause))) throw new NonRetryableError(messageOf(cause));
 
@@ -551,14 +838,60 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       event: request.trigger ?? "push",
     };
 
+    const source = sourceOf(env, request);
+
+    // Without it nothing is skipped, so a failure here must not end the pipeline.
+    const tree = await step.do("read the tree", {}, () => source.tree(facts.sha).catch(() => null));
+
     const job: Job = {
       ...facts,
       accountId: request.accountId ?? null,
       action: request.action ?? null,
+      tree,
+      passed: (facts.event === "merge" ? (request.passed ?? []) : []).flatMap((item) =>
+        item.tree === tree ? [item.action] : [],
+      ),
     };
 
-    const source = sourceOf(env, request);
-    const steps = makeSteps(job);
+    const steps = makeSteps(job, this.#kept, async (label, command, like) => {
+      const shown = Checks.readLabel(label);
+
+      if (shown === null) return;
+
+      await step.do(label, {}, async () => {
+        await report(
+          env,
+          request,
+          Checks.Report.cases.StepStarted.make({
+            ...shown,
+            command: Checks.shownCommand(command),
+          }),
+        );
+        await report(
+          env,
+          request,
+          Checks.Report.cases.StepEnded.make({
+            name: shown.name,
+            success: true,
+            exitCode: 0,
+            log: `Not run again: "${like}" did the same in this pipeline, and its files are used.`,
+          }),
+        );
+
+        return true;
+      });
+    });
+
+    /** Keep that an action passed on these files, for the merge. */
+    const passed = async (action: string, key: string | null) => {
+      if ((await steps.settle()) || !steps.counts(key) || tree === null) return;
+
+      await report(env, request, Checks.Report.cases.ActionPassed.make({ action, tree }));
+    };
+
+    const reused = (action: string) =>
+      report(env, request, Checks.Report.cases.ActionReused.make({ action, tree: tree ?? "" }));
+
     let error: string | null = null;
 
     /** What the repository can do is what its default branch says. */
@@ -570,16 +903,26 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
     try {
       const file = await step.do("read the CI file", {}, () => source.text(facts.sha, CI_FILE));
 
-      if (file !== null) await this.#byFile(file, steps, ci.runner, facts, job, listed);
+      if (file !== null)
+        await this.#byFile(file, steps, ci.runner, facts, job, {
+          listed: (actions) => listed(decodeActions(actions)),
+          passed: (action) => passed(action, action),
+          reused,
+        });
       else {
         await listed(null);
-        await this.#byDefault(job, source, step, steps, ci.runner);
+        await this.#byDefault(job, source, step, steps, ci.runner, {
+          passed: () => passed(CHECKS_ACTION.name, null),
+          reused: () => reused(CHECKS_ACTION.name),
+        });
       }
     } catch (cause) {
       error = messageOf(cause);
     }
 
     const failed = await steps.settle();
+
+    await Promise.allSettled(this.#opened.map((sandbox) => sandbox.drop()));
 
     // A failed step tells its own story in its log.
     const note = failed
@@ -604,13 +947,13 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
     runner: Runner,
     facts: Facts,
     job: Job,
-    listed: (actions: ReadonlyArray<Action> | null) => Promise<void>,
+    calls: Omit<PipelineCalls, "begin">,
   ) {
     const code = workerOf(file);
     const worker = this.env.LOADER.get(await workerName(file), () => code);
 
     const pipeline = new RemotePipeline({
-      listed: (actions) => listed(decodeActions(actions)),
+      ...calls,
       begin: async (action) => {
         // In the order of the file: a deploy after the checks needs no more than that.
         if (await steps.settle()) throw new Error("an earlier action failed");
@@ -619,11 +962,18 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       },
     });
 
-    await worker.getEntrypoint<CiFileEntry>().run(facts, job.action, pipeline);
+    await worker.getEntrypoint<CiFileEntry>().run(facts, job.action, pipeline, job.passed);
   }
 
   /** No CI file: install, then the known scripts of package.json side by side, then after a merge the deploy. */
-  async #byDefault(job: Job, source: Source, step: WorkflowStep, steps: Steps, runner: Runner) {
+  async #byDefault(
+    job: Job,
+    source: Source,
+    step: WorkflowStep,
+    steps: Steps,
+    runner: Runner,
+    checked: { readonly passed: () => Promise<void>; readonly reused: () => Promise<void> },
+  ) {
     const deploys =
       job.accountId !== null &&
       (job.preview || job.event === "merge" || job.action === DEPLOY_ACTION.name);
@@ -657,14 +1007,22 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
 
     if (plan === null || (job.action === PREVIEW_ONLY && plan.deploy === null)) return;
 
+    const again = job.action === null && job.passed.includes(CHECKS_ACTION.name);
+
+    if (again) {
+      await checked.reused();
+
+      if (plan.deploy === null) return;
+    }
+
     const installed =
       plan.install === null ? null : await steps.start(runner, plan.install, { setup: true });
 
     const ready: Runner = installed === null ? runner : (next) => installed.runner(next);
 
-    // For a preview alone, only what the deploy sends.
+    // For a deploy alone, only what it sends.
     const checks =
-      job.action === PREVIEW_ONLY
+      again || job.action === PREVIEW_ONLY
         ? plan.checks.filter((check) => check.name === "build")
         : plan.checks;
 
@@ -675,7 +1033,11 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       })),
     );
 
-    if (plan.deploy === null || done.some((item) => item.status === "rejected")) return;
+    if (done.some((item) => item.status === "rejected")) return;
+
+    if (!again && job.action !== PREVIEW_ONLY) await checked.passed();
+
+    if (plan.deploy === null) return;
 
     // The deploy sends what the build made.
     const built = done.find((item) => item.status === "fulfilled" && item.value.name === "build");
@@ -702,10 +1064,11 @@ const start = async (env: Env, request: Checks.RunRequest): Promise<Checks.Start
     providerData: request,
     event: { type: "push" },
     owner: OWNER,
-    repo: storeOf(request),
+    // These two only go into the SDK's cache keys. `withCacheOf` keeps the branches apart.
+    repo: request.run.store,
+    ref: "refs/heads/any",
     sha,
     trigger: "push",
-    ref: `refs/heads/${request.branch}`,
     branch: request.branch,
   };
 

@@ -2302,6 +2302,14 @@ export default {
       ]);
     },
   },
+  more: {
+    on: "push",
+    run: async (ci) => {
+      const installed = await install(ci);
+      const first = await installed.runner({ name: "first", command: "echo made > made.txt" });
+      await first.runner({ name: "second", command: "cat made.txt && test -d node_modules/next" });
+    },
+  },
 };
 `;
 
@@ -3139,6 +3147,18 @@ process.exit(1);
         "Live at https://acceptance.example.workers.dev",
       );
 
+      // The merged commit has the files that the change's checks passed on: only the deploy runs.
+      const merged = (yield* client.ListPipelines(at)).find(
+        (item) => item.trigger === "merge" && item.steps.some((step) => step.kind === "deploy"),
+      );
+
+      const reusedAt = merged?.steps.findIndex((step) => step.name === "checks / test") ?? -1;
+
+      const reused =
+        merged === undefined || reusedAt === -1
+          ? ""
+          : (yield* client.GetPipelineLog({ ...at, pipelineId: merged.id, step: reusedAt })).text;
+
       // A second repository: a thread that works in both has a change to each, and one that
       // works in the first has one. The second one's copy is made at its first push.
       const second = `${name}-two`;
@@ -3174,6 +3194,7 @@ process.exit(1);
         changeToEach:
           two.map((change) => change.repository).join() === `${name},${second}` &&
           two.every((change) => change.commits === 1 && change.state === "open"),
+        notCheckedTwice: reused.startsWith("Not run again"),
         noChangeWithoutWork: one.map((change) => change.repository).join() === name,
         bothMerged:
           bothIn !== undefined &&
