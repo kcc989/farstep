@@ -4196,9 +4196,10 @@ This project is shared, so it has no general memory: use only the project scope,
             return { count: count + closed, sent };
           }),
 
-        pressMerge: (threadId: ThreadId, by: Author | null) =>
+        /** Only the API calls this, for a person who is signed in. `force` waits for nothing. */
+        pressMerge: (threadId: ThreadId, by: Author | null, force = false) =>
           Effect.gen(function* () {
-            const problem = yield* merges.press(threadId, by);
+            const problem = yield* merges.press(threadId, by, force);
 
             if (problem === null) yield* answerCards(threadId, null, { asSeen: true });
 

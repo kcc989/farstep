@@ -5837,7 +5837,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const { stub: thread, summary } = yield* threadOf(payload.threadId);
               const stub = yield* projectOf(summary.projectId);
-              const problem = yield* stub.pressMerge(summary.id, (yield* teamAuthor) ?? null);
+
+              const problem = yield* stub.pressMerge(
+                summary.id,
+                (yield* teamAuthor) ?? null,
+                payload.force === true,
+              );
 
               if (problem !== null) return yield* new Invalid({ message: problem });
 

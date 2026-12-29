@@ -9,7 +9,7 @@ the others go one at a time for each repository.
 
 Only a person loosens the rule or gives a grant. The server enforces this:
 
-- `SaveMergeRule`, `GrantMerges`, `QueueMerge` and `AnswerBrokenMerge` are calls of the API, which
+- `SaveMergeRule`, `GrantMerges`, `QueueMerge`, `LandThread` and `AnswerBrokenMerge` are calls of the API, which
   needs a person's sign-in. No agent, automation or page has a tool for them.
 - An agent asks with `merge_grant` for a grant, and with `settings_update` for a change of the rule
   or the merge method. The owner's own words ("free to merge for the next 6 hours") are enough, see
@@ -232,6 +232,22 @@ its checks failed already, a review has an open finding, or the host refused the
 not stop the merge: the ticket is `asIs`. It waits for no checks, and lets the host merge it later when the host's own rules allow. After a repair the change is new,
 so it has to pass as usual. **Merge** in the inbox and the Threads panel (`QueueMerge`) never does
 this, because the row does not show what is wrong.
+
+### Force merge
+
+A change that Farstep stores has no Git host where a person could merge past the checks. So the menu
+beside **Merge** in the tab Change request has **Force merge** (`force` of `LandThread`), while
+something holds the merge. It asks once more, and then:
+
+- The ticket is `asIs`, whatever the checks and reviews say, also while they run. When the change waits
+  in the queue or its thread holds a ticket already, that ticket ends and a new one starts.
+- It is for the commit that is there. New work of the thread has to pass as usual. A conflict still goes
+  to the thread, and its repair has to pass too.
+- It is refused while the agent works, because nobody saw the end of that work, and for a pull request
+  on a Git host, which has its own rules and its own way past them (`forceProblem`).
+- Only a person can do it. No tool, no words in a chat, no rule and no grant lead to it, and `change_merge`
+  refuses `force`.
+- An older deployment would wait for the checks. `canForce` in `GetMerges` says that this one does not.
 
 A pull request with no checks waits two minutes after its last push, because checks can show up late.
 

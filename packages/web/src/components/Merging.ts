@@ -155,21 +155,36 @@ export const MergeSettings = Html.component({
   })
   .pipe(Component.provide([GetMerges.layer, SaveMergeRule.layer]));
 
-const NOW = "now";
+const FORCE = "Force merge";
 
-const NowMessage = UiSchema.TaggedEnum({ Toggled: { open: Schema.Boolean }, Picked: {} });
+/** now: it does not wait for the review. force: it waits for nothing. */
+const OtherWay = Schema.Literals(["now", "force"]);
 
-const NowEvents = UiSchema.TaggedEnum({ Picked: {} });
+type OtherWay = typeof OtherWay.Type;
+
+const WAY_TITLES: Readonly<Record<OtherWay, string>> = {
+  now: "Does not wait for the review",
+  force: "Does not wait for checks or reviews",
+};
+
+const NowMessage = UiSchema.TaggedEnum({
+  Toggled: { open: Schema.Boolean },
+  Picked: { way: OtherWay },
+});
+
+const NowEvents = UiSchema.TaggedEnum({ Picked: { way: OtherWay } });
 
 /**
- * The small menu beside the merge button while a review runs: a merge that does not wait for it.
- * It stands in a `merge-split`, after the button.
+ * The small menu beside the merge button: a merge that does not wait for the review that runs, and
+ * one that waits for nothing. It stands in a `merge-split`, after the button.
  */
 export const MergeNow = Html.component({
   name: "MergeNow",
   props: Schema.Struct({
-    /** "Merge now", or "Merge all now". */
-    label: Schema.String,
+    /** "Merge now", or "Merge all now". Null: no review runs. */
+    label: Schema.NullOr(Schema.String),
+    /** A person can force the merge here. */
+    force: Schema.optional(Schema.Boolean),
     disabled: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({ open: Schema.Boolean }),
@@ -179,13 +194,20 @@ export const MergeNow = Html.component({
   init: () => ({ open: false }),
   update: {
     Toggled: ($, { open }) => $.evolve({ open }),
-    Picked: ($) => $.evolve({ open: false }).emit(NowEvents.Picked()),
+    Picked: ($, { way }) => $.evolve({ open: false }).emit(NowEvents.Picked({ way })),
   },
-  view: (h, model) =>
-    Menu(h, {
+  view: (h, model) => {
+    const { force = false, label } = h.props;
+
+    const items: ReadonlyArray<{ readonly value: OtherWay; readonly label: string }> = [
+      ...(label === null ? [] : [{ value: "now" as const, label }]),
+      ...(force ? [{ value: "force" as const, label: FORCE }] : []),
+    ];
+
+    return Menu(h, {
       props: {
         open: model.open,
-        items: [{ value: NOW, label: h.props.label }],
+        items,
         disabled: h.props.disabled ?? false,
         align: "end",
         sideOffset: 6,
@@ -194,7 +216,7 @@ export const MergeNow = Html.component({
       onEmit: {
         RequestedOpen: () => NowMessage.Toggled({ open: true }),
         RequestedClose: () => NowMessage.Toggled({ open: false }),
-        Picked: () => NowMessage.Picked(),
+        Picked: ({ value }) => NowMessage.Picked({ way: value === "force" ? "force" : "now" }),
         Highlighted: () => undefined,
         RequestedQuery: () => undefined,
         Settled: () => undefined,
@@ -217,23 +239,29 @@ export const MergeNow = Html.component({
                 .attr("aria-label", "More ways to merge")
                 .children(
                   menu.mounted
-                    ? menu
-                        .item({ element: h.div, value: NOW })
-                        .class("model-menu-row dropdown-row")
-                        .attr("title", "Does not wait for the review")
-                        .children(h.span.class("model-menu-name").children(h.props.label))
+                    ? items.map((item) =>
+                        menu
+                          .item({ element: h.div, value: item.value })
+                          .key(item.value)
+                          .class("model-menu-row dropdown-row")
+                          .attr("title", WAY_TITLES[item.value])
+                          .children(h.span.class("model-menu-name").children(item.label)),
+                      )
                     : null,
                 ),
             ),
         ),
-    }),
+    });
+  },
 });
 
 export const AFTER_REVIEW_TITLE =
   "It merges by itself when the review finds no serious problem and the checks pass";
 
 const MergeMessage = UiSchema.TaggedEnum({
-  Clicked: { what: Schema.Literals(["now", "verified", "out"]) },
+  Clicked: { what: Schema.Literals(["now", "verified", "out", "force"]) },
+  /** A forced merge asks once more first. */
+  Forcing: { on: Schema.Boolean },
   Saved: { error: Schema.NullOr(Schema.String) },
 });
 
@@ -250,8 +278,10 @@ export const MergeButton = Html.component({
     reviewing: Schema.Boolean,
     /** Over the message box. The chip of the change beside it says how its merge goes. */
     chip: Schema.optional(Schema.Boolean),
+    /** Something holds the merge, and a person can force it (`forceProblem`). */
+    force: Schema.optional(Schema.Boolean),
   }),
-  model: Schema.Struct({ error: Schema.NullOr(Schema.String) }),
+  model: Schema.Struct({ error: Schema.NullOr(Schema.String), forcing: Schema.Boolean }),
   message: MergeMessage,
   queries: {
     merges: {
@@ -261,8 +291,9 @@ export const MergeButton = Html.component({
   },
 })
   .make({
-    init: () => ({ error: null }),
+    init: () => ({ error: null, forcing: false }),
     update: {
+      Forcing: ($, { on }) => $.evolve({ error: null, forcing: on }),
       Clicked: ($, { what }) => {
         const threadId = ThreadId.make($.props.threadId);
 
@@ -271,11 +302,15 @@ export const MergeButton = Html.component({
           onFailure: (error: Error) => MergeMessage.Saved({ error: mergeFailure(error) }),
         };
 
-        const next = $.evolve({ error: null });
+        const next = $.evolve({ error: null, forcing: false });
 
         switch (what) {
           case "now":
             return next.run(LandThread.make({ threadId }).pipe(Command.match(answered)));
+          case "force":
+            return next.run(
+              LandThread.make({ threadId, force: true }).pipe(Command.match(answered)),
+            );
           case "verified":
             return next.run(
               QueueMerge.make({ threadId, on: true, afterReviews: true }).pipe(
@@ -289,7 +324,7 @@ export const MergeButton = Html.component({
       Saved: ($, { error }) => $.evolve({ error }),
     },
     view: (h, model) => {
-      const { label, reviewing, state, threadId, title } = h.props;
+      const { force = false, label, reviewing, state, threadId, title } = h.props;
       const { held, queue } = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
       const item = queue.find((queued) => queued.threadId === threadId);
 
@@ -302,7 +337,7 @@ export const MergeButton = Html.component({
       const canPress = chip ? item === undefined && isReady : item !== undefined || isReady;
 
       // What went wrong stays, also when the merge goes on and there is nothing to press.
-      if (!canPress && model.error === null) return h.span.class("merge-none");
+      if (!canPress && !force && model.error === null) return h.span.class("merge-none");
 
       const busy = h.isRunning(QueueMerge) || h.isRunning(LandThread);
 
@@ -315,6 +350,28 @@ export const MergeButton = Html.component({
           .on("click", MergeMessage.Clicked({ what }))
           .children(text);
 
+      if (force && model.forcing)
+        return h.span.class("merge-force").children(
+          h.span
+            .class("merge-force-text")
+            .attr("role", "alert")
+            .children("Merge it as it is, without waiting for checks or reviews?"),
+          h.button
+            .class("button button-danger")
+            .attr("type", "button")
+            .disabled(busy)
+            .on("click", MergeMessage.Clicked({ what: "force" }))
+            .children(FORCE),
+          h.button
+            .class("button button-quiet")
+            .attr("type", "button")
+            .on("click", MergeMessage.Forcing({ on: false }))
+            .children("Cancel"),
+        );
+
+      // A change that merges already waits for no review.
+      const canSkipReview = reviewing && (item === undefined || item.state === "waiting");
+
       const main =
         item !== undefined
           ? act("out", "Take out of the queue", "It stays open, and you can merge it later")
@@ -326,15 +383,27 @@ export const MergeButton = Html.component({
         item === undefined || chip
           ? null
           : h.span.class("change-base").attr("role", "status").children(item.note),
-        // A change that merges already waits for no review.
         !canPress
-          ? null
-          : reviewing && (item === undefined || item.state === "waiting")
+          ? force
+            ? h.button
+                .class("button")
+                .attr("type", "button")
+                .attr("title", WAY_TITLES.force)
+                .disabled(busy)
+                .on("click", MergeMessage.Forcing({ on: true }))
+                .children(FORCE)
+            : null
+          : canSkipReview || force
             ? h.span.class("merge-split").children(
                 main,
                 MergeNow(h, {
-                  props: { label: `${label} now`, disabled: busy },
-                  onEmit: { Picked: () => MergeMessage.Clicked({ what: "now" }) },
+                  props: { label: canSkipReview ? `${label} now` : null, force, disabled: busy },
+                  onEmit: {
+                    Picked: ({ way }) =>
+                      way === "force"
+                        ? MergeMessage.Forcing({ on: true })
+                        : MergeMessage.Clicked({ what: "now" }),
+                  },
                 }),
               )
             : main,
