@@ -103,6 +103,9 @@ A yes and the queue are one thing, wherever the person says it:
 - `change_merge` for a change that a person put in the queue already asks nothing.
 - A card ends with no answer when its change is merged or closed in another place, such as on GitHub
   (see [Inbox](architecture.md#inbox)). `change_merge` with `stop` ends the open cards too.
+- A card also ends when the owner writes to the thread of the change, there or through the project chat
+  (`repliedTo` in `Project.ts`). That is no "no": "merge it" in the thread still merges. A question that the project
+  chat passes on, and a command with `!`, leave the card open.
 
 `bun scripts/merge-eval.ts` tests how well the models read such words ([merge-eval.md](merge-eval.md)).
 
