@@ -86,7 +86,12 @@ export interface Deps {
     input: string,
     /** Only words after this time count. */
     since: number,
-  ) => Effect.Effect<Words | null, never, RuntimeContext>;
+  ) => Effect.Effect<
+    /** `heardAt`: when the chats were read. What the owner does after that is newer. */
+    (Words & { readonly heardAt: number }) | null,
+    never,
+    RuntimeContext
+  >;
   /**
    * What is substantially different since the owner's last yes to this merge, and when that work
    * came. Null: there was no yes, or it still holds.
@@ -127,6 +132,8 @@ export interface Deps {
     allowed: MergeAllowed,
     /** It waits for its reviews too, not only for its checks. */
     afterReviews: boolean,
+    /** When the words that allow it were read. */
+    heardAt?: number,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /**
    * Take a thread's changes out of the merge queue. Gives how many were in it. `sent`: the merge
@@ -280,7 +287,7 @@ export const TOOLS = [
   ),
   tool(
     "ci_log",
-    "Read the end of one check's log.",
+    "Read the end of one check's log. For what ran after a merge, such as a deploy to production, use deploy_read.",
     { change, check: { type: "string", description: "The check's name, as ci_status shows it." } },
     ["check"],
     true,
@@ -502,14 +509,21 @@ const STATE_WORDS: Readonly<Record<CiState, string>> = {
 
 const APPROVAL = "nothing runs, and a deploy waits for an approval that a person gives there";
 
-export const describeCi = (target: Target, ci: Ci) =>
-  [
-    `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${ci.state === "pending" && ci.waits === true ? APPROVAL : STATE_WORDS[ci.state]}.`,
+/** The deploy of the preview stopped at something that a preview cannot do. */
+const isCutShort = (check: CheckRow) => check.preview === true && check.state === "neutral";
+
+export const describeCi = (target: Target, ci: Ci) => {
+  const cutShort = ci.state === "success" && ci.checks.some(isCutShort);
+
+  return [
+    `Checks of ${refOf(target)} at ${ci.sha.slice(0, 7)}: ${ci.state === "pending" && ci.waits === true ? APPROVAL : STATE_WORDS[ci.state]}${cutShort ? ", but the preview did not deploy. So nothing shows that the deploy after the merge works, and what comes after the deploy in that step did not run. Say so when you report. preview_read says why" : ""}.`,
     ...ci.checks.map(
-      (check) => `- ${check.name}: ${isWaiting(check) ? "waits for an approval" : check.state}`,
+      (check) =>
+        `- ${check.name}: ${isWaiting(check) ? "waits for an approval" : isCutShort(check) ? "did not finish" : check.state}`,
     ),
     ...(ci.problem === null ? [] : [ci.problem]),
   ].join("\n");
+};
 
 const list = (deps: Deps) =>
   Effect.gen(function* () {
@@ -809,6 +823,7 @@ const merge = (deps: Deps, target: Target) =>
           repository,
           MergeAllowed.cases.Approval.make({ head: ci.sha, patch: patchOf(target) }),
           false,
+          newer.heardAt,
         );
 
         if (problem !== null) return fail(`Not merged: ${problem}`);
@@ -928,6 +943,7 @@ const merge = (deps: Deps, target: Target) =>
           patch: patchOf(target),
         }),
         afterReviews,
+        words?.heardAt,
       );
 
       if (problem !== null) return fail(`Not merged: ${problem}`);
@@ -960,7 +976,7 @@ const status = (deps: Deps, target: Target) =>
 
 const LOG_LIMIT = 30_000;
 
-const tail = (text: string) =>
+export const tail = (text: string) =>
   text.length > LOG_LIMIT ? `(the end of the log)\n${text.slice(-LOG_LIMIT)}` : text;
 
 const log = (deps: Deps, target: Target, name: string) =>

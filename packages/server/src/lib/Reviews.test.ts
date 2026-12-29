@@ -81,6 +81,10 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
   let thread = summaryOf(author, "worker");
   let files: ReadonlyArray<string> | null = null;
   let between: ReadonlyArray<string> | null = null;
+  /** What else happens while two commits are compared, once. */
+  const during: Array<() => Promise<void>> = [];
+  /** How many of the next calls to the thread fail. */
+  let lost = 0;
   /** The two commits of each comparison. */
   const compared: Array<string> = [];
   const erased: Array<string> = [];
@@ -134,15 +138,21 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
 
         return sending;
       }),
-    ask: (_id, _request, text) => Effect.sync(() => void asked.push(text)),
+    ask: (_id, _request, text) =>
+      Effect.suspend(() =>
+        lost > 0
+          ? ((lost -= 1), Effect.die("no answer"))
+          : Effect.sync(() => void asked.push(text)),
+      ),
     waitForOwner: (_id, reason) => Effect.sync(() => void waits.push(reason)),
     noProblems: () => Effect.void,
     tell: (_id, text) => Effect.sync(() => void told.push(text)),
     askedOf: () => Effect.succeed({ task: "Import notes from CSV.", later, shots }),
     filesOf: () => Effect.sync(() => files),
     changedBetween: (_id, _repository, from, to) =>
-      Effect.sync(() => {
+      Effect.promise(async () => {
         compared.push(`${from[0]}${to[0]}`);
+        await during.pop()?.();
 
         return between;
       }),
@@ -288,6 +298,8 @@ const project = async (agent = REVIEW_PRESETS[0] ?? VERIFIER) => {
     showPicture,
     needProof,
     hurried,
+    during,
+    lose: (calls: number) => void (lost = calls),
     finished,
   };
 };
@@ -759,6 +771,68 @@ it("sends a failure to the thread at once, while the run goes on and the thread 
   expect(await flow.answer(resultOf(own("own-1"), own("own-2")))).toContain("own-3");
   await flow.answer(resultOf(own("own-1"), own("own-2"), own("own-3")));
   expect((await flow.list())[0]).toMatchObject({ state: "done", rounds: 0 });
+});
+
+it("takes a result only for the commit that the run is about", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  await flow.push(at("b"), "p2");
+
+  // The verifier made its result for the commit before, and the new run began meanwhile.
+  const late = await run(flow.reviews.submit("thr_reviewer1", resultOf(own("own-1")), at("a")));
+
+  expect(late).toContain(at("b"));
+  expect(
+    await run(flow.reviews.failed("thr_reviewer1", own("own-1", { result: "failed" }), at("a"))),
+  ).toContain(at("b"));
+  expect((await flow.list())[0]).toMatchObject({ state: "running", head: at("b") });
+  expect(flow.asked).toEqual([]);
+
+  // The end of the old turn does not end the new run. Its own end does.
+  const idle = summaryOf(ThreadId.make("thr_reviewer1"), "reviewer");
+
+  await run(flow.reviews.reviewerChanged({ ...idle, state: "Working" }, 1));
+  await run(flow.reviews.reviewerChanged(idle, 1));
+  await run(flow.reviews.reviewerChanged({ ...idle, state: "Working" }, null));
+  await run(flow.reviews.reviewerChanged(idle, null));
+  expect((await flow.list())[0]).toMatchObject({ state: "running" });
+  await run(flow.reviews.reviewerChanged({ ...idle, state: "Working" }, 2));
+  await run(flow.reviews.reviewerChanged(idle, 2));
+  expect((await flow.list())[0]).toMatchObject({ state: "failed" });
+});
+
+it("sends what a review found again when the thread did not get it", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  flow.lose(1);
+  await run(flow.reviews.failed("thr_reviewer1", own("own-1", { result: "failed" })));
+  expect(flow.asked).toEqual([]);
+  expect(flow.retries.at(-1)).toBeLessThanOrEqual(60_000);
+  await run(flow.reviews.advance(author));
+  await run(flow.reviews.advance(author));
+  expect(flow.asked).toHaveLength(1);
+
+  const reader = await project();
+
+  await reader.push(at("a"), "p1");
+  reader.lose(1);
+  await reader.answer({ summary: "", findings: [HIGH] });
+  await run(reader.reviews.advance(author));
+  expect(reader.asked).toHaveLength(1);
+});
+
+it("keeps what happened to a review while two commits were compared", async () => {
+  const flow = await project(VERIFIER);
+
+  await flow.push(at("a"), "p1");
+  await flow.answer(resultOf(own("own-1")));
+  flow.bring(["docs/a.md"]);
+  // A person wants a new run, and the old result must not take its place.
+  flow.during.push(async () => void (await run(flow.reviews.startNow(author, VERIFIER.id))));
+  await flow.push(at("b"), "p2");
+  expect((await flow.list())[0]).toMatchObject({ state: "running" });
 });
 
 it("plays all again after a first run that only got to a failure", async () => {

@@ -2,6 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   copyFileSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   utimesSync,
@@ -9,7 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import * as Fault from "../lib/Fault.ts";
 import { HUNG_TEXT, KILLED_TEXT } from "../lib/Stalled.ts";
 import { eventsOfLine, exitMessage, parseTurnRead } from "./Cli.ts";
@@ -121,3 +122,21 @@ it("ends a turn whose log did not change for the idle time, with all it started"
   expect(alive(pid)).toBe(false);
   expect(alive(Number(sleeper.stdout.trim()))).toBe(false);
 });
+
+it("ends what a turn left running when a person stops the thread after it", async () => {
+  const cli = hungTurn("left");
+  const build = leftBuild();
+
+  // The turn is over, and its CLI stays open for the build.
+  await vi.waitFor(() => readFileSync(join(dir, "turn-left.pid")));
+  writeFileSync(join(dir, "turn-left.exit"), "0\n");
+  mkdirSync(join(dir, "chat"), { recursive: true });
+  writeFileSync(join(dir, "chat", "pid"), `${cli.pid}\n`);
+
+  spawnSync(join(dir, "stop-turn"), ["left"], { env });
+  expect(alive(build)).toBe(true);
+
+  spawnSync(join(dir, "stop-turn"), ["--open"], { env });
+  expect(alive(build)).toBe(false);
+  expect(alive(cli.pid ?? 0)).toBe(false);
+}, 20_000);

@@ -246,7 +246,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         mcpAbout: (connectionIds: ReadonlyArray<string>) => mcp.about(connectionIds),
 
-        mcpRejected: (id: string) => mcp.rejected(id),
+        mcpRejected: (id: string, sent: Parameters<typeof mcp.rejected>[1]) =>
+          mcp.rejected(id, sent),
 
         mcpWantsMore: (id: string, scopes: ReadonlyArray<string>) => mcp.wantsMore(id, scopes),
 
@@ -803,6 +804,20 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
 
         environment: (id: EnvironmentId) =>
           kv.get(Environment, `env:${id}`).pipe(Effect.map(Option.getOrNull)),
+
+        /** Save `next` in the place of `before`. False: `before` is not what is stored any more. */
+        replaceEnvironment: (before: Environment | null, next: Environment) =>
+          Effect.gen(function* () {
+            if (before !== null) {
+              const now = yield* kv.get(Environment, `env:${before.id}`);
+
+              if (JSON.stringify(Option.getOrNull(now)) !== JSON.stringify(before)) return false;
+            }
+
+            yield* kv.put(Environment, `env:${next.id}`, next);
+
+            return true;
+          }),
 
         /** Save an environment. Sealed values replace the stored ones by name; others are kept. */
         saveEnvironment: (environment: Environment, sealed: Readonly<Record<string, string>>) =>

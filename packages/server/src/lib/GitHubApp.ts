@@ -591,6 +591,8 @@ export interface PullEvent {
   readonly branch: string;
   readonly sha: string;
   readonly open: boolean;
+  /** When it happened, on GitHub's clock: deliveries can come in another order. */
+  readonly at: number;
 }
 
 const PullEventBody = Schema.Struct({
@@ -601,6 +603,7 @@ const PullEventBody = Schema.Struct({
       sha: Schema.String,
       repo: Schema.NullOr(Schema.Struct({ full_name: Schema.String })),
     }),
+    updated_at: Schema.optionalKey(Schema.String),
   }),
   repository: Schema.Struct({ full_name: Schema.String }),
 });
@@ -622,7 +625,15 @@ export const pullEventOf = (event: string, body: string): PullEvent | null => {
 
   const { ref, sha } = found.pull_request.head;
 
-  return { slug, branch: ref, sha, open: found.action !== "closed" };
+  const at = Date.parse(found.pull_request.updated_at ?? "");
+
+  return {
+    slug,
+    branch: ref,
+    sha,
+    open: found.action !== "closed",
+    at: Number.isNaN(at) ? Date.now() : at,
+  };
 };
 
 /** The merge a webhook delivery tells of, or null. */

@@ -483,6 +483,32 @@ export const workflowPushCard = (push: WorkflowPush, reason: string): AskCard =>
   return { ...card, facts: [fact("Why you are asked", reason), ...card.facts] };
 };
 
+/** A failed deploy of the default branch. `step`: where it failed; null: before any step. */
+export interface FailedDeploy {
+  readonly repository: string;
+  readonly commit: string;
+  readonly step: string | null;
+}
+
+/** The card for running a failed deploy again. */
+export const deployCard = (
+  { commit, repository, step }: FailedDeploy,
+  reason: string,
+): AskCard => ({
+  question: `Run the failed deploy of ${short(repository)} again?`,
+  link: null,
+  facts: [
+    fact(AGENT_SAYS, reason),
+    ...(commit === "" ? [] : [fact("Commit", commit.slice(0, 7))]),
+    ...(step === null ? [] : [fact("Failed at", step)]),
+  ],
+  code: null,
+  covered: true,
+  once: choice("Run it again", "The same commit deploys to production. When it works, it is live."),
+  always: null,
+  deny: choice("Don't run it", "Production stays as it is."),
+});
+
 const workflowCard = (fields: Fields): AskCard => ({
   question: "Push changed GitHub workflow files?",
   link: null,

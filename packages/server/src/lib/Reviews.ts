@@ -129,6 +129,10 @@ export type Requested =
   | { readonly starts: "now" | "later" }
   | { readonly starts: "no"; readonly why: string };
 
+/** A new round started while the result of the one before was on its way. */
+const otherCommit = (given: string, wanted: string) =>
+  `This result is about ${given}, and the review is about ${wanted} now. Stop here: the message about the new commit comes next.`;
+
 const no = (why: string): Requested => ({ starts: "no", why });
 
 const Agents = Schema.Array(ReviewAgent);
@@ -145,6 +149,19 @@ const reviewOfKey = (id: string) => `review-of:${id}`;
 
 /** An agent asked for a review of this thread's change, which starts when no turn runs. */
 const wantedKey = (thread: string) => `review-wanted:${thread}`;
+
+/** What a thread has to hear of its reviews, until it has it. */
+const askKey = (thread: string, request = "") => `review-ask:${thread}:${request}`;
+
+const Ask = Schema.Struct({
+  request: Schema.String,
+  text: Schema.String,
+  notice: Schema.String,
+  soon: Schema.Boolean,
+});
+
+/** After a call to a thread that failed. */
+const ASK_AGAIN_MS = 30_000;
 
 /** The comment with the result of a review, on its pull request. */
 export const commentKey = (id: string) => `review-comment:${id}`;
@@ -703,22 +720,33 @@ export const make = (deps: Deps) => {
         ) {
           const runs = isRunning(stored, Date.now());
 
+          const between =
+            runs || ReviewAgents.mayKeep(stored, change)
+              ? yield* deps.changedBetween(
+                  threadId,
+                  slug,
+                  runs ? stored.head : ReviewAgents.ranAt(stored),
+                  change.head,
+                )
+              : null;
+
+          // The call took time: a person can have asked for a new run, a check can have failed, or
+          // the thread has a newer commit. Then all of this is looked at again.
+          const now = yield* reviewOf(threadId, agent.id, slug);
+          const latest = yield* deps.thread(threadId);
+
+          if (now === null || latest === null) return;
+
           if (
-            (runs || ReviewAgents.mayKeep(stored, change)) &&
-            ReviewAgents.nothingNew(
-              yield* deps.changedBetween(
-                threadId,
-                slug,
-                runs ? stored.head : ReviewAgents.ranAt(stored),
-                change.head,
-              ),
-            )
-          ) {
+            JSON.stringify(now) !== JSON.stringify(stored) ||
+            ReviewAgents.changesToReview(latest).find((item) => item.repository === slug)?.head !==
+              change.head
+          )
+            return yield* deps.later(threadId);
+
+          if (ReviewAgents.nothingNew(between)) {
             // A run on the commit before is as good for this one. Its result is kept when it ends.
             if (runs) continue;
-
-            // The call took time: the review can be gone.
-            if ((yield* reviewOf(threadId, agent.id, slug)) === null) return;
 
             const kept = ReviewAgents.keepResult(stored, change);
 
@@ -740,6 +768,30 @@ export const make = (deps: Deps) => {
         }
       }
     });
+
+  /** Kept in the same step as the marks that say it was sent. The thread takes each request once. */
+  const keepAsk = (threadId: ThreadId, ask: typeof Ask.Type) =>
+    kv.put(Ask, askKey(threadId, ask.request), ask);
+
+  /** Give the thread what it has to hear. What does not get there is sent again later. */
+  const sendAsks = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      for (const [key, ask] of yield* kv.list(Ask, askKey(threadId))) {
+        const author = yield* deps.thread(threadId);
+
+        // Nobody works on the change any more.
+        if (author !== null && author.state !== "Resolved")
+          yield* deps.ask(threadId, ask.request, ask.text, ask.notice, ask.soon);
+
+        yield* kv.remove(key);
+      }
+    }).pipe(
+      Effect.catchCause((cause) =>
+        Effect.logWarning("findings not sent", cause).pipe(
+          Effect.andThen(deps.retry({ id: `ask:${threadId}`, threadId }, ASK_AGAIN_MS)),
+        ),
+      ),
+    );
 
   /**
    * Send what failed in a run to the thread that made the change, at once: also while other
@@ -782,18 +834,18 @@ export const make = (deps: Deps) => {
         told: [...told, ...failed.map((item) => item.id)],
       });
 
-      yield* deps.ask(
-        stored.threadId,
-        `review:${stored.id}:${stored.starts}:failed:${told.length}`,
-        ReviewAgents.askText(
+      yield* keepAsk(stored.threadId, {
+        request: `review:${stored.id}:${stored.starts}:failed:${told.length}`,
+        text: ReviewAgents.askText(
           [{ ...stored, proof: failed }],
           change.branch,
           changes.length === 1,
           needsOf(author),
         ),
-        `${foundNotice(stored.agentName, failed.length)}${stored.state === "running" ? " The other checks go on." : ""}`,
-        true,
-      );
+        notice: `${foundNotice(stored.agentName, failed.length)}${stored.state === "running" ? " The other checks go on." : ""}`,
+        soon: true,
+      });
+      yield* sendAsks(stored.threadId);
     });
 
   /** Take the next step of every agent on each of one thread's changes. */
@@ -803,6 +855,8 @@ export const make = (deps: Deps) => {
       const first = yield* deps.thread(threadId);
 
       if (first === null) return;
+
+      yield* sendAsks(threadId);
 
       const merged = mergedIn(first);
 
@@ -889,18 +943,18 @@ export const make = (deps: Deps) => {
         const shown = asks.map(ReviewAgents.seen);
         const count = shown.reduce((sum, stored) => sum + openProblems(stored), 0);
 
-        yield* deps.ask(
-          threadId,
-          `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
-          ReviewAgents.askText(
+        yield* keepAsk(threadId, {
+          request: `review:${asks.map((stored) => `${stored.agentId}.${stored.starts}${changes.length > 1 ? `.${stored.repository}` : ""}`).join(":")}`,
+          text: ReviewAgents.askText(
             shown,
             changes[0]?.branch ?? "",
             changes.length === 1,
             needsOf(author),
           ),
-          foundNotice(asks.map((stored) => stored.agentName).join(" and "), count),
-          false,
-        );
+          notice: foundNotice(asks.map((stored) => stored.agentName).join(" and "), count),
+          soon: false,
+        });
+        yield* sendAsks(threadId);
 
         return;
       }
@@ -911,7 +965,7 @@ export const make = (deps: Deps) => {
         });
         yield* deps.waitForOwner(
           threadId,
-          `${over.map((stored) => stored.agentName).join(" and ")}: problems are still open after ${MAX_REVIEW_ROUNDS} rounds. Look at them on the change, then merge it as it is or tell your agent what to do.`,
+          `${over.map((stored) => stored.agentName).join(" and ")}: problems are still open after ${MAX_REVIEW_ROUNDS} attempts at repairing them. Look at them on the change, then merge it as it is or tell your agent what to do.`,
         );
       }
     });
@@ -1237,12 +1291,14 @@ export const make = (deps: Deps) => {
         return publicOf(after);
       }),
 
-    /** A reviewer's result. A string is why it was not taken. */
-    submit: (reviewer: string, result: ReviewAgents.Result) =>
+    /** A reviewer's result, for the commit `head`. A string is why it was not taken. */
+    submit: (reviewer: string, result: ReviewAgents.Result, head?: string) =>
       Effect.gen(function* () {
         const stored = yield* ofReviewer(reviewer);
 
         if (stored === null) return "This thread has no review to report on.";
+
+        if (head !== undefined && head !== stored.head) return otherCommit(head, stored.head);
 
         if (stored.submitted) return "The result of this review is saved already.";
 
@@ -1289,11 +1345,13 @@ export const make = (deps: Deps) => {
       }),
 
     /** The verifier saw a scenario fail, and goes on with the others. A string is why it was not taken. */
-    failed: (reviewer: string, proof: Proof) =>
+    failed: (reviewer: string, proof: Proof, head?: string) =>
       Effect.gen(function* () {
         const stored = yield* ofReviewer(reviewer);
 
         if (stored === null) return "This thread has no review to report on.";
+
+        if (head !== undefined && head !== stored.head) return otherCommit(head, stored.head);
 
         if (stored.submitted) return "The result of this review is saved already.";
 
@@ -1353,8 +1411,11 @@ export const make = (deps: Deps) => {
         ),
       ),
 
-    /** A reviewer's thread changed: a turn that ends with no result ends the review. */
-    reviewerChanged: (next: ThreadSummary) =>
+    /**
+     * A reviewer's thread changed: a turn that ends with no result ends the review. `round` is the
+     * newest round that the thread got a message for (`ReviewAgents.roundOf`), and null when it has more to do.
+     */
+    reviewerChanged: (next: ThreadSummary, round?: number | null) =>
       Effect.gen(function* () {
         const previous = yield* kv
           .get(ThreadSummary, reviewerKey(next.id))
@@ -1371,6 +1432,9 @@ export const make = (deps: Deps) => {
         // `submit` ended it. Looked at once more, in case the server stopped just after that.
         if (stored.state !== "running")
           return stored.submitted ? yield* deps.later(stored.threadId) : undefined;
+
+        // The end of an older round, which a new one replaced: that one has not begun yet.
+        if (round !== undefined && round !== stored.starts) return;
 
         if (!stored.submitted && previous?.state !== "Working") return;
 
@@ -1426,6 +1490,10 @@ export const make = (deps: Deps) => {
             (stored) =>
               Effect.gen(function* () {
                 yield* kv.remove(reviewKey(stored.id));
+
+                for (const [key] of yield* kv.list(Ask, askKey(stored.threadId)))
+                  yield* kv.remove(key);
+
                 yield* kv.remove(commentKey(stored.id));
                 yield* kv.remove(reviewOfKey(stored.reviewerId));
                 yield* kv.remove(reviewerKey(stored.reviewerId));

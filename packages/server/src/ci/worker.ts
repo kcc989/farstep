@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import { EGRESS_CA, quote } from "../lib/Box.ts";
 import * as ActionCalls from "../lib/ActionCalls.ts";
 import * as Checks from "../lib/Checks.ts";
+import * as DeployRisks from "../lib/DeployRisks.ts";
 import * as Globs from "../lib/Globs.ts";
 import { workerName, workerOf } from "./CiFile.ts";
 import * as Files from "./Files.ts";
@@ -953,6 +954,26 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
       job.fork || job.branch !== job.defaultBranch
         ? Promise.resolve()
         : report(env, request, Checks.Report.cases.Listed.make({ actions }));
+
+    if (facts.preview)
+      await step
+        .do("read the Wrangler files", {}, async () => {
+          const paths = DeployRisks.configsIn((await source.paths(facts.sha)) ?? []);
+          const plans: Array<DeployRisks.Plan> = [];
+
+          for (const path of paths) {
+            const text = await source.text(facts.sha, path);
+
+            if (text !== null) plans.push(...DeployRisks.plansOf(path, text));
+          }
+
+          if (plans.length > 0)
+            await report(env, request, Checks.Report.cases.Planned.make({ plans }));
+
+          return true;
+        })
+        // The checks are worth more than this comparison.
+        .catch(() => false);
 
     try {
       const file = await step.do("read the CI file", {}, () => source.text(facts.sha, CI_FILE));

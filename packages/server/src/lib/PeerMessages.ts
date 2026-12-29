@@ -29,6 +29,12 @@ export interface Side {
   readonly owes: boolean;
 }
 
+/** The place of one message in the hour, and when the message that it answers came. */
+export interface Claim {
+  readonly at: number;
+  readonly owed: number | null;
+}
+
 export interface Deps {
   /** The project that sends. */
   readonly self: Project;
@@ -54,14 +60,27 @@ export interface Deps {
     text: string,
     isAnswer: boolean,
   ) => Effect.Effect<boolean, never, RuntimeContext>;
-  readonly sent: (
-    to: Project,
+  /**
+   * Take a place for this message, and with `isAnswer` the one answer that the other side waits
+   * for ("gone": another message took it). In one step, so two calls never use the same.
+   */
+  readonly claim: (
+    to: string,
     text: string,
     isAnswer: boolean,
+  ) => Effect.Effect<Claim | "gone" | "again" | "full", never, RuntimeContext>;
+  /** The message did not go. */
+  readonly giveBack: (
+    to: string,
+    text: string,
+    claim: Claim,
   ) => Effect.Effect<void, never, RuntimeContext>;
+  readonly sent: (to: Project, text: string) => Effect.Effect<void, never, RuntimeContext>;
 }
 
 const no = (message: string) => ({ ok: false, message: `Not sent: ${message}` });
+
+const FULL = "this project sent too many messages in the last hour.";
 
 const SENT = {
   ok: true,
@@ -122,15 +141,17 @@ export const send = (deps: Deps, wanted: string, given: string) =>
     // An agent that calls the tool again with the same words: the message goes once.
     if (room === "again") return SENT;
 
-    if (room === "full") return no("this project sent too many messages in the last hour.");
+    if (room === "full") return no(FULL);
 
     const [mine, theirs] = yield* Effect.all([
       deps.side(self.id, target.id),
       deps.side(target.id, self.id),
     ]);
 
+    const answer = mine.owes ? yield* deps.claim(target.id, text, true) : "gone";
+
     // Turning messages off in one of the two takes the lasting yes back for both.
-    if (!mine.owes && !(mine.always && theirs.always)) {
+    if (answer === "gone" && !(mine.always && theirs.always)) {
       const verdict = yield* deps.approve(
         JSON.stringify({ project: target.id, text }),
         messageCard(refOf(target), text),
@@ -139,10 +160,25 @@ export const send = (deps: Deps, wanted: string, given: string) =>
       if (!verdict.ok) return no(verdict.message);
     }
 
-    if (!(yield* deps.deliver(target, text, mine.owes)))
-      return no(`"${target.name}" takes no messages now.`);
+    const claim = answer === "gone" ? yield* deps.claim(target.id, text, false) : answer;
 
-    yield* deps.sent(target, text, mine.owes);
+    if (claim === "again") return SENT;
+
+    if (claim === "full" || claim === "gone") return no(FULL);
+
+    const giveBack = deps.giveBack(target.id, text, claim);
+
+    const isThere = yield* deps
+      .deliver(target, text, claim.owed !== null)
+      .pipe(Effect.onError(() => giveBack));
+
+    if (!isThere) {
+      yield* giveBack;
+
+      return no(`"${target.name}" takes no messages now.`);
+    }
+
+    yield* deps.sent(target, text);
 
     return SENT;
   });
