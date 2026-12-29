@@ -1326,6 +1326,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn whose agent heard that its questions are still open. */
       let askedAbout: string | null = null;
 
+      /** The messages that `send` takes now: a repeat of the call must not take them too. */
+      const taking = new Set<string>();
+
+      const takeOnce = <E, R>(requestId: string, take: Effect.Effect<void, E, R>) =>
+        Effect.suspend(() => {
+          if (taking.has(requestId)) return Effect.void;
+
+          taking.add(requestId);
+
+          return take.pipe(Effect.ensuring(Effect.sync(() => taking.delete(requestId))));
+        });
+
       /** The turn that a used-up plan ended, and why the thread waits then. */
       let limited: { readonly requestId: string; readonly reason: string } | null = null;
 
@@ -7527,6 +7539,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
+      /** The thread is at work again after it was resolved, with the messages that wait in it. */
+      const openAgain = (next: ThreadState) =>
+        Effect.gen(function* () {
+          yield* setState(next);
+          yield* autoFixArm.run;
+
+          if ((yield* meta).queue.length > 0) yield* kick;
+        });
+
+      /** Starts a message that is in the queue. A person who writes in a resolved thread opens it. */
+      const startSent = (source: MessageSource) =>
+        Effect.gen(function* () {
+          const { summary } = yield* meta;
+
+          if (summary.state === "Resolved" && (source === "person" || source === "app"))
+            yield* openAgain("Idle");
+          else yield* kick;
+        });
+
       landArm.look = (after) =>
         landing
           // `progress`: a look that plans the next one is not a failed try, so no backoff.
@@ -7594,9 +7625,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
 
-            if (seen === true) return;
+            if (seen === true) {
+              // A restart can have come after the message was saved and before it started.
+              if ((yield* meta).queue.some((item) => item.requestId === requestId))
+                yield* startSent(source);
 
-            yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
+              return;
+            }
 
             const round = source === "review" ? ReviewAgents.roundOf(requestId) : null;
 
@@ -7622,7 +7657,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const waiting =
               shown === undefined && (before.turn !== null || before.queue.length > 0);
 
-            if (!waiting) {
+            // A restart cut an earlier try off after this step, and the app sent it again.
+            const inChat = (yield* entriesAfter(Math.max(0, before.seq - 20))).some(
+              (entry) => Entry.guards.User(entry) && entry.requestId === requestId,
+            );
+
+            if (!waiting && !inChat) {
               yield* append(
                 shown ??
                   Entry.cases.User.make({
@@ -7648,6 +7688,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...rest
             } = current;
 
+            // With the message, not before it: a restart in between would lose the message.
+            yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
             yield* saveMeta({
               ...rest,
               context,
@@ -7668,7 +7710,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (before.context === null && current.summary.kind === "worker") yield* kickCopy;
 
-            yield* kick;
+            yield* startSent(source);
             yield* Effect.logInfo(`thread ${current.summary.id}: turn scheduled for ${requestId}`);
 
             // The person is back in the thread. Only now: these call the project, and a restart
@@ -7684,7 +7726,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 false,
               );
             // The running agent must not take the message between the two steps.
-          }).pipe(instead ? Semaphore.withPermit(offering) : (same) => same),
+          }).pipe(
+            (take) => takeOnce(requestId, take),
+            instead ? Semaphore.withPermit(offering) : (same) => same,
+          ),
 
         /**
          * A message that people wrote to each other in a shared project's chat. The agent gets
@@ -8686,8 +8731,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.gen(function* () {
             const { summary } = yield* meta;
 
-            yield* setState(forMerge ? PullNews.restOf(summary) : "Idle");
-            yield* autoFixArm.run;
+            yield* openAgain(forMerge ? PullNews.restOf(summary) : "Idle");
           }),
 
         /** A new title or pin; the project's list follows through the upcall. */

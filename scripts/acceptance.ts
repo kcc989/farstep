@@ -1636,6 +1636,49 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "resolved": {
+      // A person writes in a resolved thread: it opens, and the agent answers. Needs the stand-in model.
+      const project = yield* client.CreateProject({
+        name: "Resolved check",
+        instructions: "",
+        repositories: [],
+      });
+
+      const threadId = project.orchestratorId;
+
+      yield* client.ResolveThread({ threadId, resolved: true });
+
+      // An app that hears nothing sends the same message again: the thread takes it once.
+      const again = client.SendMessage({
+        threadId,
+        text: "Reply with this exact text and nothing else: OPEN-AGAIN",
+        requestId: crypto.randomUUID(),
+      });
+
+      yield* Effect.all([again, again], { concurrency: 2, discard: true });
+      yield* nextEntry(
+        threadId,
+        0,
+        MINUTE,
+        (entry) => Entry.guards.Assistant(entry) && entry.text.includes("OPEN-AGAIN"),
+      );
+      yield* again;
+      yield* Effect.sleep("2 seconds");
+
+      const said = yield* transcript(threadId);
+
+      if (
+        said.filter((entry) => Entry.guards.User(entry)).length !== 1 ||
+        said.filter((entry) => Entry.guards.Assistant(entry)).length !== 1
+      )
+        return yield* Effect.fail(new Error("resolved: the message was taken more than once"));
+
+      yield* client.DeleteProject({ projectId: project.id });
+      console.log("resolved: a message opens a resolved thread, and the agent answers");
+
+      return;
+    }
+
     case "secret": {
       // An agent asks for a key and a person gives it (scripts/local-server.ts, which then looks for the
       // key in the log and the storage). Needs the stand-in model.
@@ -3897,7 +3940,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, resolved, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

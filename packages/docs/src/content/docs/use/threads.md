@@ -99,7 +99,7 @@ Threads can also message each other when one depends on another's work. You see 
 
 ## Finish
 
-Press **Resolve** when you are done with a thread. A merge resolves its thread for you. You can reopen a resolved thread and write to it again.
+Press **Resolve** when you are done with a thread. A merge resolves its thread for you. To go on with a resolved thread, write to it: your message opens it again.
 
 The project chat can also stop, resolve, reopen and rename threads. Tell it, for example, "Stop the dark mode thread" or "Resolve the threads that are done".
 
