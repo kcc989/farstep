@@ -265,7 +265,9 @@ keep logs. Production does when its Wrangler file has `observability`.
 
 Checks belong to a commit. `GetChecks` and `ListChecks` give a `CheckSummary`
 for a repository name and a sha (`none`, `pending`, `success`, `failure`, and
-one row for each step). `ListPipelines`, `GetPipeline` and `GetPipelineLog`
+one row for each step). A row with `preview` deploys the change's preview. It tests nothing, so the
+apps do not count it as a running check, and the change is ready for review while it is the only step
+left (`onlyPreviewLeft`). A merge still waits for its end. `ListPipelines`, `GetPipeline` and `GetPipelineLog`
 give the pipelines and logs.
 
 ## Limits
