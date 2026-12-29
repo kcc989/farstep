@@ -14,7 +14,7 @@ start is a new, empty Farstep. A change of the code loads again by itself. The l
 unit tests never start the Workers and Durable Objects, so they also pass when no agent can answer.
 
 Then it runs `acceptance.ts secret`. The model asks for a key, and the check gives it as the apps do. After
-that it looks for the key in the chat, in all that the model was sent (`MODEL-WAS-SENT` in the log), in
+that it looks for the key in the chat, in the inbox and its history, in all that the model was sent (`MODEL-WAS-SENT` in the log), in
 the rest of the log and in each file of the storage. It must be in none of them. It does the same with a key
 that is typed as an answer, as an older app can.
 

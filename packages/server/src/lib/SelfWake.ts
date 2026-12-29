@@ -523,12 +523,15 @@ export const make = (deps: Deps) => {
       .pipe(Effect.as(Entry.cases.McpInputDone.make(said === "" ? done : { ...done, said })));
   };
 
-  /** The owner answered a card. */
+  /**
+   * The owner answered a card. False: the words count for nothing, and can be a key, so the caller must
+   * not keep them either. That is also so when the card closed before they came.
+   */
   const answer = (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
     Effect.gen(function* () {
       const stored = yield* kv.get(Question, inputId);
 
-      if (Option.isNone(stored)) return;
+      if (Option.isNone(stored)) return false;
 
       const given = answers["answer"] ?? { action: "cancel" as const };
       const said = given.action === "accept" ? String(given.content?.["answer"] ?? "") : "";
@@ -536,13 +539,16 @@ export const make = (deps: Deps) => {
 
       // An older app has a text field on this card too, and a person can paste the key there. The
       // chat and the agent must not get it, so the words are dropped here.
-      if (secret !== undefined && said !== "" && !options.includes(said))
-        return yield* deps.enqueue(
+      if (secret !== undefined && said !== "" && !options.includes(said)) {
+        yield* deps.enqueue(
           "answer",
           inputId,
           OWN_WORDS(secret.name),
           yield* close(inputId, "cancel"),
         );
+
+        return false;
+      }
 
       const done = yield* close(inputId, given.action, said);
 
@@ -554,6 +560,8 @@ export const make = (deps: Deps) => {
           : `The owner answered your question "${question}":\n\n${said}`,
         done,
       );
+
+      return true;
     }).pipe(Effect.orDie);
 
   /** The owner wrote: open cards are answered by that message, and the wake count starts again. */

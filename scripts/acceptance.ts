@@ -1661,9 +1661,20 @@ const program = Effect.gen(function* () {
           const found = Entry.guards.McpInput(entry.entry) ? entry.entry : null;
           const secret = found?.requests[0]?.secret;
 
-          return found === null || secret === undefined
-            ? yield* Effect.fail(new Error("secret: the question has no prompt"))
-            : { inputId: found.inputId, secret };
+          if (found === null || secret === undefined)
+            return yield* Effect.fail(new Error("secret: the question has no prompt"));
+
+          // An open app reads the inbox, and only an item that it listed goes to the history.
+          const until = Date.now() + MINUTE;
+
+          while (!JSON.stringify(yield* client.GetInbox()).includes(found.inputId)) {
+            if (Date.now() > until)
+              return yield* Effect.fail(new Error("secret: the inbox does not have the question"));
+
+            yield* Effect.sleep("200 millis");
+          }
+
+          return { inputId: found.inputId, secret };
         });
 
       const says = (answer: string) =>
@@ -1686,21 +1697,32 @@ const program = Effect.gen(function* () {
       // An older app has a text field on the card, and the person pastes the key there.
       const second = yield* ask("FARSTEP_TYPED_KEY");
 
-      yield* client.AnswerMcpInput({
+      const type = client.AnswerMcpInput({
         threadId,
         inputId: second.inputId,
         answers: { answer: { action: "accept", content: { answer: typed } } },
       });
+
+      yield* type;
       yield* says("WORDS-DROPPED");
+      // Once more, to a card that is closed.
+      yield* type;
 
       const seen = JSON.stringify([
         yield* transcript(threadId),
         yield* client.ListThreads({ projectId: project.id }),
         yield* client.ListEnvironments(),
+        yield* client.GetInbox(),
+        yield* client.ListInboxHistory(),
       ]);
 
       if (key === "" || typed === "" || seen.includes(key) || seen.includes(typed))
-        return yield* Effect.fail(new Error("secret: the key can be read in the chat"));
+        return yield* Effect.fail(
+          new Error("secret: the key can be read in the chat or the inbox"),
+        );
+
+      if (!seen.includes('"how":"You answered it."'))
+        return yield* Effect.fail(new Error("secret: the history of the inbox was not looked at"));
 
       if (!seen.includes('"name":"FARSTEP_CHECK_KEY","host":"api.example.com"'))
         return yield* Effect.fail(new Error("secret: the key was not saved"));

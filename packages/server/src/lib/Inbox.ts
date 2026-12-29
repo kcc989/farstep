@@ -552,6 +552,8 @@ export const inputAct = (
   threadId: string,
   askId: string,
   answers: Readonly<Record<string, McpInputAnswer>>,
+  /** False: the words can be a key, so the history does not get them. */
+  isKept: boolean,
 ): Act => {
   const given = Object.values(answers);
   const answer = answers["answer"]?.content?.["answer"];
@@ -562,7 +564,7 @@ export const inputAct = (
     how: given.some(({ action }) => action === "accept") ? "You answered it." : "You declined it.",
   };
 
-  return answer === undefined ? act : { ...act, answer: String(answer) };
+  return answer === undefined || !isKept ? act : { ...act, answer: String(answer) };
 };
 
 const ANSWER_LIMIT = 200;

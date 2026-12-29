@@ -7978,13 +7978,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* dropBox;
           }),
 
-        /** The owner answered an MCP server's request for input. */
+        /** The owner answered an MCP server's request for input. False: nobody may keep the words. */
         answerMcp: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
           Effect.gen(function* () {
-            if (SelfWake.isQuestion(inputId)) yield* selfWake.answer(inputId, answers);
-            else yield* mcp.answer(inputId, answers);
+            const isKept = SelfWake.isQuestion(inputId)
+              ? yield* selfWake.answer(inputId, answers)
+              : yield* mcp.answer(inputId, answers).pipe(Effect.as(true));
 
             yield* settleAsk;
+
+            return isKept;
           }),
 
         /** The secret that an open question asks for, by name and host. */

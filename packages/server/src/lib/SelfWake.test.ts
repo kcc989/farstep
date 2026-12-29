@@ -234,13 +234,17 @@ it("drops a key that an older app sends as an answer, and still hears a choice",
     const entry = appended.at(-1);
     const inputId = entry !== undefined && Entry.guards.McpInput(entry) ? entry.inputId : "";
 
-    await run(wake.answer(inputId, { answer: { action: "accept", content: { answer: words } } }));
+    const send = () =>
+      run(wake.answer(inputId, { answer: { action: "accept", content: { answer: words } } }));
+
+    return { first: await send(), again: await send() };
   };
 
-  await reply("sk-pasted-by-hand");
+  // Not kept, and not when it comes once more to the closed card: the inbox has a history.
+  expect(await reply("sk-pasted-by-hand")).toEqual({ first: false, again: false });
   expect(heard).toHaveLength(1);
   expect(JSON.stringify([heard, shown, appended, ...stored])).not.toContain("sk-pasted-by-hand");
 
-  await reply(choice);
+  expect(await reply(choice)).toEqual({ first: true, again: false });
   expect(heard.at(-1)).toContain(choice);
 });

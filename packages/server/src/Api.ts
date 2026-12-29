@@ -8187,8 +8187,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           AnswerMcpInput: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) => stub.answerMcp(payload.inputId, payload.answers)),
-              Effect.tap(() =>
-                acted(Inbox.inputAct(payload.threadId, payload.inputId, payload.answers)),
+              Effect.flatMap((isKept) =>
+                acted(Inbox.inputAct(payload.threadId, payload.inputId, payload.answers, isKept)),
               ),
               Effect.catchTag("McpThreadError", (cause) =>
                 Effect.fail(new Invalid({ message: cause.message })),

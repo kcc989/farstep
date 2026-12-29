@@ -6875,7 +6875,7 @@ const handlers = Api.toLayer({
       devLinear = DEV_LINEAR;
     }),
   AnswerMcpInput: ({ threadId, inputId, answers }) => {
-    acted(Inbox.inputAct(threadId, inputId, answers));
+    acted(Inbox.inputAct(threadId, inputId, answers, true));
 
     const done = Entry.cases.McpInputDone.make({
       id: id("e"),
