@@ -664,7 +664,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
             .help("The checks, the reviews and the merge")
             .on_press(move |s: &mut State| on_side(s, right, show_pulls))
     });
-    let diff = crate::review::can_open(thread).then(|| {
+    let diff = crate::review::can_open(s, thread).then(|| {
         let tab = tab("changes", "Changes", icon(&icons::CODE_BLOCK, 15.0, ink), changes);
         let (project_id, id) = (thread.project_id.clone(), thread.id.clone());
         // From a reviewer's tab: the change that it reads.
@@ -1447,8 +1447,8 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .child(fact("Model", model))
         .child(fact("Credential", credential))
         .children(
-            (own && thread.folder.is_none())
-                .then(|| fact("Branch", thread.branch.clone().unwrap_or_else(|| "Not pushed yet".into()))),
+            (own && crate::review::on_branch(s, thread))
+                .then(|| fact("Branch", thread.branch.clone().unwrap_or_default())),
         )
         .child(match &thread.folder {
             Some(folder) => fact("Folder", format!("{} on {}", folder.name, folder.mac)),
