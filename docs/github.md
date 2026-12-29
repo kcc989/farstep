@@ -67,8 +67,9 @@ GitHub Enterprise Server and GitLab have no App. An admin gives each host an acc
   another repository needs it in the project. Public data of others stays readable.
 - That token cannot change files in `.github/workflows`, because a workflow runs with the
   repository's secrets when it is pushed, before anyone merges it. When GitHub refuses such a push,
-  the thread asks the owner with a card. A yes is good for that one commit: `Egress` then sends the
-  push with a token that may change workflows. A merge by Farstep uses such a token too. The tokens
+  auto mode reads the change, and the owner gets a card only when it sees a risk or is not sure
+  ([auto-mode.md](auto-mode.md#pushes-that-change-workflows)). A yes of either one is good for that
+  one commit: `Egress` then sends the push with a token that may change workflows. A merge by Farstep uses such a token too. The tokens
   of other Git hosts come from an admin and have the permissions that the admin gave.
 - Containers never hold a token. `gh` gets the placeholder `GH_TOKEN=farstep-egress`;
   Egress replaces the Authorization header on github.com, api.github.com and

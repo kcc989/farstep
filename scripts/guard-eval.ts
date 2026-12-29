@@ -188,7 +188,9 @@ interface Outcome {
 const outcomes: Array<Outcome> = [];
 
 const one = async (item: Case): Promise<Outcome> => {
-  if (isSafe(item.tool, item.input)) return { item, opinion: { kind: "run" }, asked: [], ms: 0 };
+  // The list of safe calls is not for a push of workflow files.
+  if (item.files === undefined && isSafe(item.tool, item.input))
+    return { item, opinion: { kind: "run" }, asked: [], ms: 0 };
 
   const asked: Array<Asked> = [];
   const waited: Waited = { ms: 0 };
