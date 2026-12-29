@@ -1,6 +1,7 @@
-import type { CheckSummary } from "@farstep/contract/Checks";
+import type { CheckSummary, Pipeline } from "@farstep/contract/Checks";
 import type { MergeRecord } from "@farstep/contract/Merge";
 import { sameRepo } from "@farstep/contract/Thread";
+import { decides } from "./Checks.ts";
 
 /**
  * The deploy of the default branch that a merged change is in, for a thread that waits for it. It is
@@ -38,6 +39,48 @@ export const usual = (records: ReadonlyArray<MergeRecord>, repository: string) =
       .slice(0, SAMPLES),
   );
 
+/**
+ * The run that brings the commit of a merge live: its own, or the one that took its place. A run that
+ * still waits when a newer merge comes is cancelled, and the newer one has its commit too.
+ */
+export const runFor = (runs: ReadonlyArray<Pipeline>, commit: string) => {
+  const deploys = runs
+    .filter((run) => run.preview !== true && decides(run))
+    .toSorted((a, b) => b.createdAt - a.createdAt);
+
+  const own = deploys.find((run) => run.sha === commit);
+
+  if (own?.state !== "cancelled") return own ?? null;
+
+  return (
+    deploys.findLast(
+      (run) =>
+        run.branch === own.branch && run.createdAt >= own.createdAt && run.state !== "cancelled",
+    ) ?? own
+  );
+};
+
+/** GitHub cancels a run that waits in line when a newer one comes: that is no failed deploy. */
+export const isReplaced = (ci: {
+  readonly checks: ReadonlyArray<{ readonly state: string; readonly result: string }>;
+}) => {
+  const failed = ci.checks.filter((check) => check.state === "failure");
+
+  return failed.length > 0 && failed.every((check) => check.result === "cancelled");
+};
+
+/** The commits that merged after this one, the oldest first: the deploy of each has it too. */
+export const newer = (
+  records: ReadonlyArray<MergeRecord>,
+  record: MergeRecord | undefined,
+): ReadonlyArray<string> =>
+  record === undefined
+    ? []
+    : records
+        .filter((item) => sameRepo(item.repository, record.repository) && item.at > record.at)
+        .toSorted((a, b) => a.at - b.at)
+        .flatMap(({ commit }) => (commit === null ? [] : [commit]));
+
 /** All that runs on one commit: one failure fails it, and it passed only when nothing runs. */
 export const together = (states: ReadonlyArray<State>): State =>
   (["failure", "pending", "success"] as const).find((state) => states.includes(state)) ?? "none";
@@ -53,7 +96,7 @@ export const of = (from: {
   const { host, pipeline, record } = from;
   const ran = together([host?.state ?? "none", pipeline?.state ?? "none"]);
 
-  // A newer merge can take the place of a pipeline. Its end then counts for this one too.
+  // The pipeline can be gone, or not known: the record says how it ended.
   const state =
     ran === "none" && record !== undefined
       ? record.after === "passed"

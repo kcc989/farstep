@@ -153,6 +153,8 @@ Artifacts directly, so Farstep does not see it. Run an action by hand after it.
 A newer push to a branch cancels the older pipelines of that branch. On the
 default branch, pipelines take turns, so an older deploy never ends after a
 newer one. A queued merge or an action started by hand is not cancelled by a plain push.
+A newer merge does cancel a queued one. A thread that waits for the deploy of the older merge then
+waits for the newer deploy, which has both (`lib/DeployWait.ts`).
 
 ## What agents hear
 

@@ -2654,6 +2654,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
             }),
           pipeline: (repository, id) =>
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.get(id))),
+          pipelines: (repository) =>
+            pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.list())),
           pipelineLog: (repository, id, step) =>
             pipelinesOf(repository).pipe(Effect.flatMap((found) => found.stub.log(id, step))),
           startPipeline: (repository, branch, sha, holder) =>

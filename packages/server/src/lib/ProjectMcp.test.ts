@@ -257,6 +257,7 @@ const setup = (
       }),
     checks: (repository, sha) => Effect.succeed(noChecks(repository, sha)),
     pipeline: () => unused,
+    pipelines: () => unused,
     pipelineLog: () => unused,
     startPipeline: () => unused,
     watch: () => Effect.succeed(null),

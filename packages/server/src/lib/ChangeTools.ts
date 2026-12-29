@@ -169,6 +169,10 @@ export interface Deps {
     repository: string,
     id: string,
   ) => Effect.Effect<Pipeline | null, never, RuntimeContext>;
+  /** The last pipelines of a repository. */
+  readonly pipelines: (
+    repository: string,
+  ) => Effect.Effect<ReadonlyArray<Pipeline>, never, RuntimeContext>;
   readonly pipelineLog: (
     repository: string,
     id: string,
@@ -990,6 +994,20 @@ const stateOf = (target: Target) =>
         .pull(target.slug, target.number)
         .pipe(Effect.map(({ state }) => (state === "draft" ? "open" : state)));
 
+/** The checks of a merge's commit, or of the first newer one whose run was not cancelled for another. */
+const deployCi = (host: Host, slug: string, commit: string, newer: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    let ci = yield* hostCi(host, slug, commit);
+
+    for (const next of newer) {
+      if (!DeployWait.isReplaced(ci)) break;
+
+      ci = yield* hostCi(host, slug, next);
+    }
+
+    return ci;
+  });
+
 /** What runs on the default branch after a change merged. */
 const deployStatus = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
@@ -1028,25 +1046,27 @@ const deployStatus = (deps: Deps, target: Target) =>
     const ci =
       target.host === null || commit === null
         ? null
-        : yield* hostCi(target.host, target.slug, commit);
+        : yield* deployCi(target.host, target.slug, commit, DeployWait.newer(records, record));
 
     // Farstep can deploy a repository of a Git host too. One that it does not run has no pipeline.
-    const newest =
+    const [newest, runs] =
       commit === null
-        ? null
-        : yield* deps
-            .checks(repository, commit)
-            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+        ? [null, null]
+        : yield* Effect.all([deps.checks(repository, commit), deps.pipelines(repository)], {
+            concurrency: 2,
+          }).pipe(Effect.catchCause(() => Effect.succeed([null, null] as const)));
 
-    const live =
-      newest === null || newest.pipelineId === null
-        ? null
-        : yield* deps
-            .pipeline(repository, newest.pipelineId)
-            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+    const run = commit === null || runs === null ? null : DeployWait.runFor(runs, commit);
 
-    // Checks that somebody started by hand on this commit deploy nothing: the merge record counts.
-    const pipeline = live !== null && !Checks.decides(live) ? null : newest;
+    // Checks that somebody started by hand on this commit deploy nothing: they do not count.
+    const pipeline =
+      run === null
+        ? newest?.pipelineId == null
+          ? newest
+          : null
+        : run.id === newest?.pipelineId
+          ? newest
+          : Checks.summaryOf(run);
 
     const deploy = DeployWait.of({ repository, host: ci, pipeline, record, records });
 
@@ -1057,7 +1077,12 @@ const deployStatus = (deps: Deps, target: Target) =>
         [
           `The default branch of ${repository}${commit === null ? "" : ` at ${commit.slice(0, 7)}`}, after the merge of this change: ${deploy.waits ? APPROVAL : STATE_WORDS[deploy.state]}.`,
           ...checks.map((check) => `- ${check.name}: ${check.state}`),
-          ...(live?.addresses === undefined ? [] : [`Live at ${live.addresses.join(", ")}`]),
+          ...(run === null || run.sha === commit
+            ? []
+            : [
+                `A newer merge took its place: the deploy of ${run.sha.slice(0, 7)} has this change too.`,
+              ]),
+          ...(run?.addresses === undefined ? [] : [`Live at ${run.addresses.join(", ")}`]),
           ...(deploy.state === "failure" && record?.problem ? [record.problem] : []),
           ...(deploy.state === "failure" && pipeline?.pipelineId
             ? [`The run is ${pipeline.pipelineId} of ${repository}.`]
