@@ -277,11 +277,13 @@ import Users from "./Users.ts";
 import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import {
   AUTH_PATH,
+  type AccessLogin,
   type AuthConfig,
   type Invite,
   type Member,
   WEB_ORIGIN_HEADER,
 } from "@farstep/contract/User";
+import * as AccessSignIn from "./lib/AccessSignIn.ts";
 import * as Auth from "./lib/Auth.ts";
 import { isAgentNote } from "./lib/AgentNotes.ts";
 import { isReserved } from "./lib/Source.ts";
@@ -494,6 +496,13 @@ const refuseReadOnly = ({ kind }: ThreadSummary) =>
 
 /** Where a sign-in goes: the origin of another address of this deployment. */
 const CarryBody = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
+
+/** The person that Cloudflare Access let through with this request, or null. */
+const accessLoginOf = (request: HttpServerRequest.HttpServerRequest) => {
+  const jwt = request.headers[AccessSignIn.ACCESS_HEADER] ?? "";
+
+  return jwt === "" ? Effect.succeed(null) : Effect.promise(() => AccessSignIn.verify(jwt));
+};
 
 /** A short name for a new device: the one the client sent, else the browser's. */
 const deviceNameOf = (body: string, request: HttpServerRequest.HttpServerRequest) => {
@@ -8784,7 +8793,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       // What the sign-in page offers.
       if (url.pathname === "/auth-config" && request.method === "GET") {
-        const offered = yield* people().config(site);
+        const offered = yield* people().config(site, yield* accessLoginOf(request));
 
         const body: AuthConfig = {
           ...offered,
@@ -8815,6 +8824,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         return token === null
           ? HttpServerResponse.text("Not signed in\n", { status: 401 })
+          : yield* HttpServerResponse.json({ token });
+      }
+
+      // The login of Cloudflare Access becomes a device token, for a person who linked it. The
+      // content type stops another site from sending this: a form cannot set it.
+      if (url.pathname === "/access-exchange" && request.method === "POST") {
+        const body = yield* request.text.pipe(Effect.orElseSucceed(() => ""));
+
+        const login = (request.headers["content-type"] ?? "").startsWith("application/json")
+          ? yield* accessLoginOf(request)
+          : null;
+
+        const token =
+          login === null
+            ? null
+            : yield* people().accessSignIn(login, deviceNameOf(body, request), site);
+
+        return token === null
+          ? HttpServerResponse.text("This Cloudflare login does not sign in anyone here.\n", {
+              status: 401,
+            })
           : yield* HttpServerResponse.json({ token });
       }
 
@@ -8917,6 +8947,36 @@ export default class Api extends Cloudflare.Worker<Api>()(
               : (yield* HttpServerResponse.json({ code })).pipe(
                   HttpServerResponse.setHeader("cache-control", "no-store"),
                 ),
+          );
+        }
+
+        // The Cloudflare Access login of this browser as a way to sign in: read, turn on, turn off.
+        if (url.pathname === "/access-login") {
+          const { userId } = yield* currentCaller;
+          const login = yield* accessLoginOf(request);
+
+          if (request.method === "POST") {
+            if (login === null)
+              return withCors(
+                HttpServerResponse.text("This browser did not come through Cloudflare Access.\n", {
+                  status: 400,
+                }),
+              );
+
+            yield* people().linkAccess(userId, login);
+          }
+
+          if (request.method === "DELETE") yield* people().unlinkAccess(userId);
+
+          const body: AccessLogin = {
+            current: login?.email ?? null,
+            linked: yield* people().accessLinked(userId),
+          };
+
+          return withCors(
+            (yield* HttpServerResponse.json(body)).pipe(
+              HttpServerResponse.setHeader("cache-control", "no-store"),
+            ),
           );
         }
 
