@@ -965,7 +965,7 @@ export const make = (deps: Deps) => {
         });
         yield* deps.waitForOwner(
           threadId,
-          `${over.map((stored) => stored.agentName).join(" and ")}: problems are still open after ${MAX_REVIEW_ROUNDS} rounds. Look at them on the change, then merge it as it is or tell your agent what to do.`,
+          `${over.map((stored) => stored.agentName).join(" and ")}: problems are still open after ${MAX_REVIEW_ROUNDS} attempts at repairing them. Look at them on the change, then merge it as it is or tell your agent what to do.`,
         );
       }
     });

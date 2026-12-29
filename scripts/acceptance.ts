@@ -16,6 +16,7 @@
  *   … bun scripts/acceptance.ts background
  *   … bun scripts/acceptance.ts busy   (a test deployment made for this check only)
  *   … bun scripts/acceptance.ts context   (a test deployment only: deletes the accounts)
+ *   … bun scripts/acceptance.ts journey
  *   … bun scripts/acceptance.ts threads
  *   … bun scripts/acceptance.ts types
  *   … bun scripts/acceptance.ts signin
@@ -1259,6 +1260,150 @@ const program = Effect.gen(function* () {
       console.log(JSON.stringify(checks));
 
       if (!Object.values(checks).every(Boolean)) process.exitCode = 1;
+
+      return;
+    }
+
+    case "journey": {
+      // What the owner does with each piece of work: ask for it in the project chat, answer the
+      // thread's question, say yes to the merge, and hear that it is live. Real Claude Code in real
+      // workspaces, with a model that follows a script. It runs for each pull request that changes
+      // the server (.github/workflows/diag.yml), so it stays short.
+      const project = yield* standInProject("journey");
+      const chat = project.orchestratorId;
+      const from = Date.now();
+      const checks: Record<string, boolean> = {};
+
+      yield* client.CreateCodeRepo({
+        projectId: project.id,
+        name: `journey-${Date.now().toString(36)}`,
+      });
+
+      const all = client.ListThreads({ projectId: project.id });
+
+      /** Waits for one step. A step that does not come ends the check: the next ones need it. */
+      const step = <A, E, R>(
+        name: string,
+        look: Effect.Effect<A | undefined, E, R>,
+        limitMs: number,
+      ) =>
+        Effect.gen(function* () {
+          const started = Date.now();
+
+          for (;;) {
+            const found = yield* look;
+
+            checks[name] = found !== undefined;
+
+            if (found !== undefined) {
+              console.log(`journey: ${name} after ${Math.round((Date.now() - from) / 1000)}s`);
+
+              return found;
+            }
+
+            if (Date.now() - started > limitMs)
+              return yield* Effect.fail(new Error(`journey: "${name}" did not happen.`));
+
+            yield* Effect.sleep("2 seconds");
+          }
+        });
+
+      const worker = Effect.map(all, (threads) => threads.find(({ kind }) => kind === "worker"));
+
+      const mergedNow = Effect.map(
+        worker,
+        (thread) =>
+          thread !== undefined && changesOf(thread).some((change) => change.state === "merged"),
+      );
+
+      const walk = Effect.gen(function* () {
+        yield* send(chat, "Give the app a color. JOURNEY");
+
+        const thread = yield* step("startsThread", worker, 3 * MINUTE);
+
+        const question = yield* step(
+          "asksOwner",
+          Effect.map(worker, (now) => (now?.ask?.kind === "question" ? now.ask : undefined)),
+          4 * MINUTE,
+        );
+
+        checks["questionInInbox"] = (yield* client.GetInbox()).items.some(
+          (item) => item.threadId === thread.id && item.ask?.id === question.id,
+        );
+
+        // Not the answer that the agent recommends, so the change shows whose answer it used.
+        yield* client.AnswerMcpInput({
+          threadId: thread.id,
+          inputId: question.id,
+          answers: { answer: { action: "accept", content: { answer: "Use red" } } },
+        });
+
+        yield* step(
+          "opensChange",
+          Effect.map(worker, (now) =>
+            now?.report?.outcome === "done" && changesOf(now).some(({ state }) => state === "open")
+              ? now
+              : undefined,
+          ),
+          3 * MINUTE,
+        );
+
+        checks["questionClosed"] = (yield* worker)?.ask?.id !== question.id;
+
+        const card = yield* step(
+          "asksForMerge",
+          Effect.map(all, (threads) => {
+            const ask = threads.find(({ id }) => id === chat)?.ask;
+
+            return ask?.kind === "approval" ? ask : undefined;
+          }),
+          4 * MINUTE,
+        );
+
+        checks["waitsForYes"] = !(yield* mergedNow);
+
+        yield* client.AnswerApproval({ threadId: chat, approvalId: card.id, decision: "once" });
+
+        yield* step(
+          "merges",
+          Effect.map(mergedNow, (merged) => merged || undefined),
+          4 * MINUTE,
+        );
+
+        yield* step(
+          "deploys",
+          Effect.map(transcript(chat), (entries) =>
+            entries.find(
+              (entry) =>
+                Entry.guards.Notice(entry) &&
+                entry.text.includes("Live at https://red-journey.example.workers.dev"),
+            ),
+          ),
+          4 * MINUTE,
+        );
+      });
+
+      const problem = yield* walk.pipe(
+        Effect.as(null),
+        Effect.catch((error) => Effect.succeed(String(error))),
+      );
+
+      const pass = problem === null && Object.values(checks).every(Boolean);
+
+      console.log(JSON.stringify({ ...checks, problem, pass }));
+
+      if (!pass) {
+        for (const thread of yield* all) {
+          console.log(`${thread.kind} "${thread.title}": ${thread.state}`);
+
+          for (const entry of yield* transcript(thread.id))
+            console.log(`  ${JSON.stringify(entry).slice(0, 600)}`);
+        }
+
+        process.exitCode = 1;
+      }
+
+      yield* client.DeleteProject({ projectId: project.id }).pipe(Effect.ignore);
 
       return;
     }
@@ -2743,68 +2888,87 @@ git push -q origin HEAD:main`,
       const log = (yield* client.GetPipelineLog({ ...at, pipelineId: started.id, step: 0 })).text;
       const line = (start: string) => log.split("\n").find((text) => text.startsWith(start)) ?? "";
       const other = `/accounts/${accountId}/workers/scripts/farstep-probe-none/settings`;
-      const withFake = yield* Effect.promise(() => askCloudflare(other, {}, fake));
 
-      const withPlaceholder = yield* Effect.promise(() =>
-        askCloudflare(other, {}, "farstep-egress"),
-      );
+      // `Bun.fetch` goes past the test guard, which puts its own `fetch` in place. The guard would
+      // answer in place of Cloudflare, and neither of these is a real token.
+      const answerTo = (bearer: string) =>
+        Effect.promise(async () => {
+          const response = await Bun.fetch(`https://api.cloudflare.com/client/v4${other}`, {
+            headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json" },
+          });
 
-      // A change of the same repository: its deploy step is a preview, and the gate in the Vault
-      // refuses what is not the preview's own. The step is then not run, and not a failure.
-      const change = yield* client.ProbeWork({
-        projectId: project.id,
-        threadId: null,
-        title: "Preview",
-        files: {
-          ".farstep/ci.ts": `export default {
+          return { status: response.status, text: await response.text() };
+        });
+
+      const withFake = yield* answerTo(fake);
+      const withPlaceholder = yield* answerTo("farstep-egress");
+
+      // Changes of the same repository. Their deploy step is a preview.
+      const change = (title: string, path: string, method: string) =>
+        Effect.gen(function* () {
+          const work = yield* client.ProbeWork({
+            projectId: project.id,
+            threadId: null,
+            title,
+            files: {
+              ".farstep/ci.ts": `export default {
   deploy: { on: "merge", run: async (ci) => { await ci.runner({ name: "ship", command: "node preview.mjs", deploy: true }); } },
 };
 `,
-          "preview.mjs": `const base = "https://api.cloudflare.com/client/v4/accounts/" + process.env.CLOUDFLARE_ACCOUNT_ID;
-const response = await fetch(base + "/tokens", { method: "POST", body: "{}", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } });
+              "wrangler.jsonc": JSON.stringify({ name: "shop", migrations: [{ tag: "v1" }] }),
+              "preview.mjs": `const base = "https://api.cloudflare.com/client/v4/accounts/" + process.env.CLOUDFLARE_ACCOUNT_ID;
+const response = await fetch(base + "${path}", { method: "${method}", headers: { authorization: "Bearer " + process.env.CLOUDFLARE_API_TOKEN } });
 console.log("preview", process.env.FARSTEP_PREVIEW, response.status, await response.text());
 process.exit(1);
 `,
-        },
-      });
+            },
+          });
 
-      console.log(JSON.stringify(change));
+          const pipeline = yield* askUntil(
+            client
+              .ListPipelines(at)
+              .pipe(Effect.map((list) => list.find((item) => item.branch === work.change?.branch))),
+            (item) => item !== undefined && item.endedAt !== null,
+            4 * MINUTE,
+          );
 
-      const previewed = () =>
-        client
-          .ListPipelines(at)
-          .pipe(Effect.map((list) => list.find((item) => item.branch === change.change?.branch)));
+          const logs =
+            pipeline === undefined
+              ? []
+              : yield* Effect.forEach(pipeline.steps, (_, step) =>
+                  client
+                    .GetPipelineLog({ ...at, pipelineId: pipeline.id, step })
+                    .pipe(Effect.map(({ text }) => text)),
+                );
 
-      let preview = yield* previewed();
+          const card = yield* client.GetPreview({ threadId: work.threadId });
 
-      const since = Date.now();
+          console.log(logs.join("\n---\n").replaceAll(fake, "***"));
+          console.log(JSON.stringify({ title, work, pipeline, card }));
 
-      while (
-        (preview === undefined || preview.endedAt === null) &&
-        Date.now() - since < 4 * MINUTE
-      ) {
-        yield* Effect.sleep("3 seconds");
-        preview = yield* previewed();
-      }
+          return { pipeline, logs, card };
+        });
 
-      const previewLog =
-        preview === undefined
-          ? ""
-          : (yield* client.GetPipelineLog({ ...at, pipelineId: preview.id, step: 0 })).text;
-
-      const card = yield* client.GetPreview({ threadId: change.threadId });
-
-      console.log(previewLog.replaceAll(fake, "***"));
-      console.log(JSON.stringify({ preview, card }));
+      // The gate in the Vault refuses what is not the preview's own: the step is then not run, and
+      // not a failure. A permission that the token lacks fails the change before its merge.
+      const [barred, lacking] = yield* Effect.all(
+        [change("Preview", "/tokens", "POST"), change("Permission", "/hyperdrive/configs", "GET")],
+        { concurrency: 2 },
+      );
 
       const checks = {
         previewRan:
-          previewLog.includes("preview true 403 ") && previewLog.includes("farstep preview:"),
+          barred.logs[0]?.includes("preview true 403 ") === true &&
+          barred.logs[0].includes("farstep preview:"),
         previewNotAFailure:
-          preview?.state === "success" &&
-          preview.steps[0]?.kind === "preview" &&
-          preview.steps[0].state === "skipped" &&
-          card?.note?.startsWith("No preview: ") === true,
+          barred.pipeline?.state === "success" &&
+          barred.pipeline.steps[0]?.kind === "preview" &&
+          barred.pipeline.steps[0].state === "skipped" &&
+          barred.card?.note?.startsWith("No preview: ") === true,
+        permissionFound:
+          lacking.pipeline?.state === "failure" &&
+          lacking.pipeline.steps[1]?.name === "Deploy risks" &&
+          lacking.logs[1]?.includes("Hyperdrive: Edit") === true,
         placed: placed.includes("deploys"),
         deployed: deploy.exitCode === 0,
         secretStays: vaultSecrets.includes(SECRETS.deploys),
@@ -3637,7 +3801,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

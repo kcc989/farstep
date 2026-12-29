@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Checks from "./lib/Checks.ts";
 import * as CiClient from "./lib/CiClient.ts";
+import * as DeployRisks from "./lib/DeployRisks.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as PreviewGate from "./lib/PreviewGate.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
@@ -36,6 +37,8 @@ const Stored = Schema.Struct({
   accountId: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /** The change whose preview its deploy steps deploy; missing: none. */
   previewOf: Schema.optionalKey(Schema.String),
+  /** What the Wrangler files of the change want from production. */
+  plans: Schema.optionalKey(Schema.Array(DeployRisks.Plan)),
   /** It ended, and the project does not know yet. */
   untold: Schema.optionalKey(Schema.Boolean),
   /** The Workflow that runs it. */
@@ -63,6 +66,9 @@ const StoredPreview = Schema.Struct({
     addresses: Schema.Array(Schema.String),
     left: Schema.Array(Schema.String),
     refused: Schema.NullOr(Schema.String),
+    /** Its Durable Objects, and permissions that the token lacks. */
+    uploads: Schema.optionalKey(Schema.Array(DeployRisks.Upload)),
+    missing: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
   /** The change ended: when the removal may run next. Null: the change is open. */
   removeAt: Schema.NullOr(Schema.Number),
@@ -313,7 +319,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
       const tell = (stored: Stored) =>
         Effect.gen(function* () {
           const { pipeline } = stored;
-          const failed = pipeline.steps.findIndex((step) => step.state === "failure");
+          const failed = Checks.failedAt(pipeline.steps);
 
           const log =
             failed === -1
@@ -458,6 +464,57 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
           return { ...Checks.summaryOf(stored.pipeline), repository };
         });
 
+      const deployed = kv
+        .get(Deployed, "deployed")
+        .pipe(Effect.map(Option.getOrElse((): typeof Deployed.Type => [])));
+
+      /** Add the check of what the deploy after the merge would do, when a change has something to compare. */
+      const addRisks = (stored: Stored) =>
+        Effect.gen(function* () {
+          const { id } = stored.pipeline;
+
+          if (stored.previewOf === undefined) return;
+
+          const pending = (yield* previewAt(stored.previewOf))?.pending;
+          // Only what this repository deployed: the change could name any Worker of the account.
+          const own = new Set((yield* deployed).map(({ worker }) => worker));
+          const plans = (stored.plans ?? []).filter(({ worker }) => own.has(worker));
+          const uploads = (pending?.uploads ?? []).filter(({ worker }) => own.has(worker));
+          const workers = [...new Set([...plans, ...uploads].map(({ worker }) => worker))];
+
+          const inProduction =
+            workers.length === 0 ? [] : ((yield* vault.production(workers)) ?? []);
+
+          const found = DeployRisks.judge({
+            plans,
+            uploads,
+            missing: pending?.missing ?? [],
+            live: inProduction,
+          });
+
+          const now = yield* load(id);
+
+          if (found === null || now === null || !live(now.pipeline.state)) return;
+
+          const { steps } = now.pipeline;
+          const { name } = DeployRisks.STEP;
+          const at = Date.now();
+
+          yield* kv.put(PipelineLog, `log:${id}:${steps.length}`, Checks.keepLog(found.log));
+
+          yield* save({
+            ...now,
+            pipeline: {
+              ...now.pipeline,
+              steps: Checks.endStep(
+                Checks.startStep(steps, DeployRisks.STEP, at),
+                { name, success: found.success, exitCode: null },
+                at,
+              ),
+            },
+          });
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning("ci: risks not read", cause)));
+
       /** The live pipeline a call from the Ci Worker names, when it has the right key. */
       const opened = (id: string, key: string) =>
         load(id).pipe(
@@ -571,11 +628,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
           }),
 
         /** A preview step uploaded a Worker, or was refused something. */
-        notePreview: (
-          id: string,
-          key: string,
-          said: { readonly uploaded: PreviewGate.Uploaded | null; readonly refused: string | null },
-        ) =>
+        notePreview: (id: string, key: string, said: Omit<PreviewGate.Passed, "response">) =>
           Effect.gen(function* () {
             const line = (yield* opened(id, key))?.previewOf;
             const preview = line === undefined ? null : yield* previewAt(line);
@@ -584,6 +637,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             const { pending } = preview;
             const address = said.uploaded?.address ?? null;
+            const objects = said.uploaded?.objects ?? null;
 
             yield* savePreview(line, {
               ...preview,
@@ -593,6 +647,16 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                 ],
                 left: [...new Set([...pending.left, ...(said.uploaded?.left ?? [])])],
                 refused: said.refused ?? pending.refused,
+                uploads: [
+                  ...(pending.uploads ?? []).filter((item) => item.worker !== objects?.worker),
+                  ...(objects === null ? [] : [objects]),
+                ],
+                missing: [
+                  ...new Set([
+                    ...(pending.missing ?? []),
+                    ...(said.missing === null ? [] : [said.missing]),
+                  ]),
+                ],
               },
             });
           }),
@@ -615,9 +679,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             const { sha } = stored.pipeline;
 
-            const before = yield* kv
-              .get(Deployed, "deployed")
-              .pipe(Effect.map(Option.getOrElse((): typeof Deployed.Type => [])));
+            const before = yield* deployed;
 
             yield* kv.put(
               Deployed,
@@ -629,10 +691,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             );
           }),
 
-        deployed: () =>
-          kv
-            .get(Deployed, "deployed")
-            .pipe(Effect.map(Option.getOrElse((): typeof Deployed.Type => []))),
+        deployed: () => deployed,
 
         /** Where the Workers of this repository answer, as Cloudflare says it. */
         live: () =>
@@ -768,7 +827,7 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                     const ended = Checks.endStep(pipeline.steps, { name, success, exitCode }, now);
 
                     // What a preview cannot do is not a fault of the change.
-                    const barred = !success && refused !== null;
+                    const barred = !success && refused !== null && Checks.endedByRefusal(log);
 
                     return yield* save({
                       ...stored,
@@ -865,16 +924,24 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
                     },
                   });
                 }),
+              Planned: ({ plans }) => save({ ...stored, plans }),
               Ended: ({ error }) =>
-                close(
-                  id,
-                  Checks.endState(pipeline.steps, error),
-                  error ??
-                    pipeline.note ??
-                    (pipeline.steps.length === 0 && pipeline.action !== PREVIEW_ONLY
-                      ? Checks.NO_CHECKS_NOTE
-                      : null),
-                ).pipe(Effect.andThen(state.storage.setAlarm(now))),
+                Effect.gen(function* () {
+                  yield* addRisks(stored);
+
+                  const { steps } = (yield* load(id))?.pipeline ?? pipeline;
+
+                  yield* close(
+                    id,
+                    Checks.endState(steps, error),
+                    error ??
+                      pipeline.note ??
+                      (steps.length === 0 && pipeline.action !== PREVIEW_ONLY
+                        ? Checks.NO_CHECKS_NOTE
+                        : null),
+                  );
+                  yield* state.storage.setAlarm(now);
+                }),
             });
 
             return true;
