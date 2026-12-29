@@ -248,7 +248,7 @@ const project = () => {
       await run(queue.advance);
     },
     ownChecks: (next: After) => (own = next),
-    press: (id: string) => run(queue.press(ThreadId.make(id), null)),
+    press: (id: string, force = false) => run(queue.press(ThreadId.make(id), null, force)),
     checks: (next: After) => (after = next),
     fixTip: () => (tip = true),
     /** Whether a thread takes a ticket: not while a turn runs in it. */
@@ -655,6 +655,35 @@ it("lets a person merge a change with a problem that they saw, and no other", as
   await refused.press("a");
   await run(refused.queue.advance);
   expect(refused.tickets.at(-1)?.ticket.asIs).toBe(true);
+});
+
+it("forces a merge that waits for checks, and only the commit that the person saw", async () => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  flow.ownChecks({ state: "pending", text: "" });
+  flow.review(true);
+  await flow.press("a");
+  await run(flow.queue.advance);
+  expect(flow.tickets.at(-1)?.ticket.asIs).toBe(false);
+
+  expect(await flow.press("a", true)).toBeNull();
+  // The ticket that waits for the checks holds no more.
+  expect(await flow.may()).not.toBeNull();
+  await run(flow.queue.advance);
+  expect(flow.tickets).toHaveLength(2);
+  expect(flow.tickets.at(-1)?.ticket).toMatchObject({ head: "h1", asIs: true });
+  expect(await flow.may(true)).toBeNull();
+
+  // A turn came between, with new work.
+  flow.write("two", null);
+  await flow.finish("a", "h2");
+  await flow.end(MergeResult.cases.Moved.make({}));
+  expect(flow.tickets.at(-1)?.ticket).toMatchObject({ head: "h2", asIs: false });
+
+  await flow.stop("b", "h3", "Working");
+  expect(await flow.press("b", true)).toContain("works on this change");
+  expect(await waiting(flow)).not.toContain("b");
 });
 
 const waiting = async (flow: ReturnType<typeof project>) =>

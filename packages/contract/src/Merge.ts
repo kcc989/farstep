@@ -247,6 +247,25 @@ export const recordOf = (
   );
 };
 
+/**
+ * Why a person cannot force the merge of a thread's changes now, or null. A forced merge waits for
+ * no checks and no reviews. It is only for changes stored in Farstep: a Git host has its own rules
+ * and its own way past them.
+ */
+export const forceProblem = (thread: ThreadSummary): string | null => {
+  const open = changesOf(thread).filter((change) => change.state === "open");
+
+  if (open.length === 0 || thread.state === "Resolved") return "That thread has nothing to merge.";
+
+  if (open.some((change) => change.url !== null))
+    return "Farstep can force only the merge of a change that it stores. Force this one on its Git host.";
+
+  // Nobody saw the end of work that still goes on.
+  return thread.state === "Working"
+    ? "The agent works on this change. Stop it first, or wait until it is done."
+    : null;
+};
+
 const AFTER: Record<MergeRecord["after"], string> = {
   pending: ", checks run",
   passed: ", checks passed",
@@ -275,6 +294,8 @@ export const Merges = Schema.Struct({
    * Mac app can meet.
    */
   canWait: Schema.optionalKey(Schema.Boolean),
+  /** `LandThread` knows `force`. Missing on an older deployment, which would wait for the checks. */
+  canForce: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Merges = typeof Merges.Type;

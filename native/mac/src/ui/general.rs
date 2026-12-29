@@ -3,7 +3,7 @@
 
 use rune::{El, Tx, col, row, text_input};
 
-use super::controls::{effort_id, effort_items, effort_of};
+use super::controls::{effort_id, effort_items, effort_of, switch};
 use super::flat;
 use super::look::look_button;
 use super::parts::{
@@ -15,7 +15,7 @@ use crate::app::{State, effort_label, model_name, models_changed, save_project};
 use crate::generated::contract::{CredentialStatus, Effort, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::Layer;
+use crate::layer::{Layer, flip_messages, has_messages};
 use crate::models::level_of;
 use crate::select::Options;
 use crate::theme::{mono, sans};
@@ -134,9 +134,20 @@ pub fn view(s: &State, p: &Palette) -> El {
         });
 
     let mut parts = vec![name_field, instructions, repositories, models(s, p)];
+    parts.extend(messages(s, p));
     parts.extend(super::merging::setting(s, p));
     parts.extend(super::in_force::parts(s, p));
     window_page(head, parts)
+}
+
+/// The switch for messages with other projects. It is saved at once, like the icon.
+fn messages(s: &State, p: &Palette) -> Option<El> {
+    let project = s.data.project.as_ref().filter(|project| has_messages(project))?;
+    let title = "Let this project and other projects message each other";
+    let sub = "You see the first message to a project before it goes. Off also clears what you always allow.";
+    let on = project.project_messages.flatten() != Some(false);
+    let press = switch(p, on).key("project-messages").label(title).on_press(flip_messages);
+    Some(flat::line(p, None, title, sub, [press]))
 }
 
 /// The models of the project chat and of the threads, and the effort of the threads.

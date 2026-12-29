@@ -326,6 +326,13 @@ pub struct Project {
     pub deploys: Option<Option<bool>>,
     #[serde(rename = "mergeMethod", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub merge_method: Option<Option<MergeMethod>>,
+    #[serde(
+        rename = "projectMessages",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub project_messages: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tabs: Option<Option<Vec<ProjectTab>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -397,6 +404,13 @@ pub struct UpdateProjectPayload {
     pub deploys: Option<Option<bool>>,
     #[serde(rename = "mergeMethod", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub merge_method: Option<Option<MergeMethod>>,
+    #[serde(
+        rename = "projectMessages",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub project_messages: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -687,6 +701,14 @@ pub struct AskCardThread {
     pub title: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRef {
+    pub id: String,
+    pub name: String,
+    pub icon: ProjectIcon,
+    pub hue: ProjectHue,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AskFactTone {
     #[serde(rename = "plain")]
@@ -720,6 +742,8 @@ pub struct AskCard {
     pub link: Option<AskCardLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<AskCardThread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectRef>,
     pub facts: Vec<AskFact>,
     #[serde(default)]
     pub code: Option<String>,
@@ -1209,6 +1233,8 @@ pub enum Entry {
         title: String,
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectRef>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },
     #[serde(rename = "StateChanged")]
@@ -1425,6 +1451,14 @@ pub struct HideAttachmentsPayload {
     pub hidden: bool,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LandThreadPayload {
+    #[serde(rename = "threadId")]
+    pub thread_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub force: Option<Option<bool>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum MergeRuleMode {
     #[serde(rename = "ask")]
@@ -1565,6 +1599,8 @@ pub struct Merges {
     pub records: Vec<MergeRecord>,
     #[serde(rename = "canWait", default, skip_serializing_if = "Option::is_none")]
     pub can_wait: Option<bool>,
+    #[serde(rename = "canForce", default, skip_serializing_if = "Option::is_none")]
+    pub can_force: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -5587,8 +5623,6 @@ impl Rpc for DeleteThread {
     type Payload = DeleteThreadPayload;
     type Success = ();
 }
-
-pub type LandThreadPayload = StopThreadPayload;
 
 /// The `LandThread` RPC.
 pub struct LandThread;

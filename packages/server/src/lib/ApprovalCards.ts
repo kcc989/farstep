@@ -12,6 +12,7 @@ import {
   type ReviewAgent,
   reviewLabel,
 } from "@farstep/contract/ReviewAgent";
+import type { ProjectRef } from "@farstep/contract/Project";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type { CiState } from "./GitHubCi.ts";
@@ -687,6 +688,22 @@ export const extensionRemovalCard = (source: string, reason: string): AskCard =>
   ),
   always: null,
   deny: choice("Keep it", "The agent goes on without this change."),
+});
+
+/** The question before the first message to another project, with the whole message. */
+export const messageCard = (project: ProjectRef, text: string): AskCard => ({
+  question: `Allow messages between this project and ${project.name}?`,
+  link: null,
+  project,
+  facts: [
+    fact("Message", text),
+    fact(null, "What the agents share stays in both projects, even if you delete one."),
+  ],
+  code: null,
+  covered: true,
+  once: choice("Allow once", "This message goes, and one answer to it can come back."),
+  always: choice("Always allow", "The two projects can message each other from now on."),
+  deny: choice("Deny", "Nothing is sent."),
 });
 
 /** The apps add until when, in the person's own time. */

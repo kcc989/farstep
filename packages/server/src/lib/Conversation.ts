@@ -51,7 +51,7 @@ export const said = (entry: Entry) =>
     Report: (value) =>
       `Report of thread ${value.threadId}: ${Speaker.quoted(cut(value.report.summary))}`,
     Message: (value) =>
-      `Message ${value.direction === "in" ? "from" : "to"} thread "${value.title}": ${foreign(cut(value.text), value.direction === "in")}`,
+      `Message ${value.direction === "in" ? "from" : "to"} ${value.project === undefined ? "thread" : "the project"} "${value.title}": ${foreign(cut(value.text), value.direction === "in")}`,
     Routed: (value) => `Agent ${value.action} the thread "${value.title}" (id ${value.threadId}).`,
     Artifact: (value) => `Agent saved the artifact "${value.title}" (${value.artifactId}).`,
     Notice: () => "",

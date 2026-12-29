@@ -6,7 +6,7 @@ use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, t
 use super::ask;
 use super::cards;
 use super::composer::composer;
-use super::look::project_icon;
+use super::look::{project_icon, project_link};
 use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
@@ -29,7 +29,7 @@ use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
     ThreadState, ThreadSummary,
 };
-use crate::generated::contract::{Forwarded, ReplyTo, SentComments};
+use crate::generated::contract::{Forwarded, ProjectRef, ReplyTo, SentComments};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
@@ -67,6 +67,8 @@ enum Block<'a> {
         thread_id: &'a str,
         title: &'a str,
         text: &'a str,
+        /// The other project, in place of a thread of this one.
+        project: Option<&'a ProjectRef>,
     },
     /// A page got a tab in the side panel, or lost it.
     Tab {
@@ -166,10 +168,10 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                     _ => blocks.push((id, Block::Steps(call.into_iter().collect()))),
                 }
             }
-            Entry::Message { direction, thread_id, title, text, .. } => blocks.push((
-                id,
-                Block::Message { incoming: *direction == EntryMessageDirection::In, thread_id, title, text },
-            )),
+            Entry::Message { direction, thread_id, title, text, project, .. } => {
+                let incoming = *direction == EntryMessageDirection::In;
+                blocks.push((id, Block::Message { incoming, thread_id, title, text, project: project.as_ref() }))
+            }
             Entry::Artifact { artifact_id, tab: Some(change), .. } => {
                 blocks.push((id, Block::Tab { artifact_id, change }));
             }
@@ -990,7 +992,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             }
             Block::Steps(calls) => steps::view(s, p, id, &calls, &facts),
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
-            Block::Message { incoming, thread_id, title, text } => {
+            Block::Message { incoming, thread_id, title, text, project } => {
                 let meta = sans(tokens::TYPE_META, 18.75, 400.0);
                 let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(
                     title_of(thread_id).unwrap_or(title),
@@ -1015,13 +1017,19 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                                 p.ink3.c(),
                             ))
                             .child(label(if incoming { "From" } else { "To" }, meta, p.ink3.c()))
-                            .child(link(
-                                routed,
-                                Route::Thread(
-                                    s.route.project_id().unwrap_or_default().to_owned(),
-                                    thread_id.to_owned(),
+                            .child(match project {
+                                Some(project) => {
+                                    let key = s.at(&format!("project-of-{id}"));
+                                    project_link(p, key, project, tokens::TYPE_META, 18.75)
+                                }
+                                None => link(
+                                    routed,
+                                    Route::Thread(
+                                        s.route.project_id().unwrap_or_default().to_owned(),
+                                        thread_id.to_owned(),
+                                    ),
                                 ),
-                            )),
+                            }),
                     )
                     .child(message_prose(s, text, p))
             }

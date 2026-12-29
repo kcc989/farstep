@@ -15,6 +15,8 @@ pub struct Panel {
     pub notice: Option<String>,
     /// A change runs: the buttons wait.
     pub busy: bool,
+    /// The thread whose merge a person wants to force: its card asks once more.
+    pub forcing: Option<String>,
 }
 
 /// What a job brought back: the project's merges as they are now, or why the change failed.
@@ -129,8 +131,18 @@ pub fn rule_text(rule: &MergeRule) -> String {
 
 /// Merges a thread's changes, for a person who sees their checks and reviews.
 pub fn merge(s: &mut State, thread_id: String) {
+    land(s, thread_id, None);
+}
+
+/// Merges a thread's changes as they are. It waits for no checks and no reviews.
+pub fn force(s: &mut State, thread_id: String) {
+    s.merging.forcing = None;
+    land(s, thread_id, Some(Some(true)));
+}
+
+fn land(s: &mut State, thread_id: String, force: Option<Option<bool>>) {
     change(s, move |client, project_id| {
-        client.call::<LandThread>(&LandThreadPayload { thread_id }).map_err(|e| error_text(e, FAILED))?;
+        client.call::<LandThread>(&LandThreadPayload { thread_id, force }).map_err(|e| error_text(e, FAILED))?;
         client.call::<GetMerges>(&GetProjectPayload { project_id }).map_err(|e| error_text(e, FAILED))
     });
 }

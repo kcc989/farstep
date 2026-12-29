@@ -5,7 +5,7 @@ use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
 use super::ask;
 use super::composer::composer;
-use super::look::{glyph, project_icon};
+use super::look::{glyph, project_icon, project_link};
 use super::notice::Notice;
 use super::parts::{
     activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, sending_messages,
@@ -19,7 +19,7 @@ use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
     AgentEditRef, ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton,
-    Reaction, ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
+    ProjectRef, Reaction, ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -47,10 +47,14 @@ enum Item {
         thread_id: String,
         title: String,
         text: String,
+        /// The other project that wrote it, in place of a thread of this one.
+        project: Option<ProjectRef>,
         report: Option<WorkerReport>,
         /// What the thread showed in the turn it reports.
         attachments: Vec<Attachment>,
     },
+    /// A message that the agent sent to another project: the entry, the project and the text.
+    ToProject(String, ProjectRef, String),
     Threads(Vec<Link>),
     /// The entry it starts at, its text, what else it has, and how many times in a row it came.
     Notice(String, String, Option<AgentEditRef>, Option<Fault>, usize),
@@ -142,11 +146,12 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     thread_id: thread_id.clone(),
                     title: String::new(),
                     text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
+                    project: None,
                     report: Some(report.clone()),
                     attachments: attachments.clone().unwrap_or_default(),
                 });
             }
-            Entry::Message { direction, thread_id, title, text, .. } => match direction {
+            Entry::Message { direction, thread_id, title, text, project, .. } => match direction {
                 EntryMessageDirection::In => {
                     drop_row(&mut items, thread_id);
                     items.push(Item::FromThread {
@@ -154,13 +159,15 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                         thread_id: thread_id.clone(),
                         title: title.clone(),
                         text: text.clone(),
+                        project: project.clone(),
                         report: None,
                         attachments: Vec::new(),
                     });
                 }
-                EntryMessageDirection::Out => {
-                    hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() }, turn_from)
-                }
+                EntryMessageDirection::Out => match project {
+                    Some(project) => items.push(Item::ToProject(at.id, project.clone(), text.clone())),
+                    None => hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() }, turn_from),
+                },
             },
             Entry::Notice { text, edit, fault, .. } => {
                 if let Some(Item::Notice(_, said, was, wrong, times)) = items.last_mut() {
@@ -465,15 +472,19 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
             let answers = (!written).then(|| Answering::to(&at.id, &text, &attachments));
             message(s, p, &at, reactions_of(&at.id), &text, answers, None, body)
         }
-        Item::FromThread { at, thread_id, title, text, report, attachments } => {
+        Item::FromThread { at, thread_id, title, text, project, report, attachments } => {
             let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
                 "A thread".into()
             } else {
                 title
             });
+            let head = match &project {
+                Some(project) => project_line(s, p, &at.id, "From", project),
+                None => opens(from_thread_head(p, &title), &thread_id),
+            };
             let mut body = col()
                 .w_full()
-                .child(opens(from_thread_head(p, &title), &thread_id))
+                .child(head)
                 .child(el().h(4.0))
                 .child(message_prose(s, &text, p))
                 .children(shared_files(s, p, &attachments));
@@ -491,6 +502,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
                 body,
             )
         }
+        Item::ToProject(id, project, text) => sent_to_project(s, p, &id, &project, &text),
         Item::Threads(links) => col().children(links.iter().map(row_of)),
         Item::Ask(entry) => ask::view(s, p, &entries, &entry),
         Item::Said(of, text) => ask::said_view(s, p, &of, &text),
@@ -661,6 +673,38 @@ fn from_thread_head(p: &Palette, title: &str) -> El {
         .child(icon(&icons::THREAD, 14.0, p.ink3.c()))
         .child(el().w(7.0))
         .child(label(title, sans(14.0, 21.0, 400.0), p.ink3.c()))
+}
+
+/// `.project-line`: which other project a message came from or went to.
+fn project_line(s: &State, p: &Palette, id: &str, word: &str, project: &ProjectRef) -> El {
+    row()
+        .gap(5.0)
+        .items_center()
+        .child(label(word, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()))
+        .child(project_link(p, s.at(&format!("project-of-{id}")), project, tokens::TYPE_CONTROL, 19.5))
+}
+
+/// `sentToProject`: what this project's agent sent to another one. A press on the head hides the words.
+fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text: &str) -> El {
+    let key = format!("sent-{id}");
+    let open = !s.open_steps.contains(&key);
+    let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
+    let head = project_line(s, p, id, "Sent to", project)
+        .self_start()
+        .child(icon(glyph, 13.0, p.ink3.c()))
+        .key(s.at(&key))
+        .help(if open { "Hide the message" } else { "Show the message" })
+        .on_press(move |s: &mut State, tx: &mut Tx| {
+            // All of it at once, as in `steps::toggle`.
+            tx.instant();
+            if !s.open_steps.remove(&key) {
+                s.open_steps.insert(key.clone());
+            }
+        });
+    let words = open.then(|| {
+        label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wrap_anywhere().selectable(true).w_full()
+    });
+    col().w_full().gap(4.0).child(head).children(words)
 }
 
 /// `.from-thread-meta`: the pull request link and the test count under a report.

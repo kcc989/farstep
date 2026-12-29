@@ -4,14 +4,14 @@
 use rune::{El, Icon, col, el, row};
 
 use super::layer::sheet;
-use super::parts::icon;
-use crate::app::State;
+use super::parts::{icon, label, link};
+use crate::app::{Route, State};
 use crate::generated::color::Rgba;
-use crate::generated::contract::{Project, ProjectHue, ProjectIcon};
+use crate::generated::contract::{Project, ProjectHue, ProjectIcon, ProjectRef};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{is_chat, pick_hue, pick_icon};
-use crate::theme;
+use crate::theme::{self, sans};
 
 /// The hues a new project gets. Gray is only for an owner who asks for it.
 const STARTING_HUES: [ProjectHue; 6] =
@@ -82,6 +82,19 @@ const fn color(p: &Palette, hue: ProjectHue) -> Rgba {
 /// `.project-icon`
 pub fn project_icon(p: &Palette, project: &Project, size: f32) -> El {
     icon(glyph(icon_of(project)), size, color(p, hue_of(project)).c())
+}
+
+/// `projectLink`: another project by its icon and name, for a line of text. A press opens it.
+pub fn project_link(p: &Palette, key: String, project: &ProjectRef, size: f32, line: f32) -> El {
+    let to = row()
+        .key(key)
+        .gap(5.0)
+        .items_center()
+        .min_w(0.0)
+        .child(icon(glyph(project.icon), 15.0, color(p, project.hue).c()))
+        .child(label(&project.name, sans(size, line, 500.0), p.ink.c()).truncate().max_lines(1).min_w(0.0))
+        .help(format!("Open the project “{}”", project.name));
+    link(to, Route::Project(project.id.clone()))
 }
 
 /// The icon beside the name in Project settings, which opens the picker (`.look-button`).

@@ -193,6 +193,8 @@ const UpdateProject = Rpc.make("UpdateProject", {
     hue: Schema.optional(ProjectHue),
     deploys: Schema.optional(Schema.Boolean),
     mergeMethod: Schema.optional(MergeMethod),
+    /** False also forgets the projects that it may always message. */
+    projectMessages: Schema.optional(Schema.Boolean),
   },
   success: Project,
   error: ApiError,
@@ -616,10 +618,12 @@ const CancelPipeline = Rpc.make("CancelPipeline", {
 
 /**
  * Merge a worker's changes through the merge queue, for a person who sees their checks and
- * reviews: a problem that is there already does not stop it. Else it is as `QueueMerge`.
+ * reviews: a problem that is there already does not stop it. Else it is as `QueueMerge`. With `force`
+ * it waits for no checks and no reviews (`forceProblem` says when it cannot). An older deployment
+ * does not know that: see `canForce` of `Merges`.
  */
 const LandThread = Rpc.make("LandThread", {
-  payload: { threadId: ThreadId },
+  payload: { threadId: ThreadId, force: Schema.optional(Schema.Boolean) },
   success: Schema.Void,
   error: ApiError,
 });

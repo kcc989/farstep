@@ -35,6 +35,7 @@ import {
   FocusQuestion,
   inOneRow,
   pickedBy,
+  projectQuestion,
   threadLink,
 } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
@@ -730,6 +731,9 @@ const answersOf = (card: AskCard) => {
   return all.flatMap(([decision, choice]) => (choice === null ? [] : [{ decision, choice }]));
 };
 
+/** The buttons of a question about another project, from left to right. */
+const ANSWER_ORDER: ReadonlyArray<Decision> = ["deny", "once", "always"];
+
 const cardFor = (props: {
   readonly card: AskCard | null;
   readonly reason: string | null;
@@ -766,6 +770,8 @@ export const ApprovalCard = Html.component({
     card: Schema.NullOr(AskCard),
     /** The page of the thread that the card is about. */
     threadHref: Schema.NullOr(Schema.String),
+    /** The page of the project that the card is about. */
+    projectHref: Schema.NullOr(Schema.String),
     done: Schema.NullOr(Ended),
     /** For a withdrawn one: how it was settled in another place. */
     over: Schema.NullOr(Schema.String),
@@ -846,6 +852,36 @@ export const ApprovalCard = Html.component({
             ? h.p.class("ask-ended").children(props.over ?? decisionText[done])
             : null,
         );
+
+      const failed = model.failed
+        ? h.p
+            .class("ask-error bad")
+            .attr("role", "alert")
+            .children("Could not send the answer. Try again.")
+        : null;
+
+      if (card.project !== undefined && props.projectHref !== null)
+        return h.div
+          .class("ask ask-project")
+          .attr("role", "group")
+          .attr("aria-label", card.question)
+          .children(
+            ...projectQuestion(
+              h,
+              card,
+              card.project,
+              props.projectHref,
+              ANSWER_ORDER.flatMap((decision) => {
+                const index = answers.findIndex((answer) => answer.decision === decision);
+                const answer = answers[index];
+
+                return answer === undefined
+                  ? []
+                  : [{ choice: answer.choice, message: ApprovalMessage.Picked({ index }) }];
+              }),
+            ),
+            failed,
+          );
 
       const facts = [...card.facts, ...grantFacts(props.tool, props.input)];
       const inRow = inOneRow(facts);
@@ -928,12 +964,7 @@ export const ApprovalCard = Html.component({
               send: ApprovalMessage.SentOwn(),
             },
           ),
-          model.failed
-            ? h.p
-                .class("ask-error bad")
-                .attr("role", "alert")
-                .children("Could not send the answer. Try again.")
-            : null,
+          failed,
         );
     },
   })

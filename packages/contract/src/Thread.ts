@@ -4,7 +4,7 @@ import * as Schema from "effect/Schema";
 import { ModelChoice } from "./Credential.ts";
 import { ThreadFolder } from "./Folder.ts";
 import { ProjectId, ThreadId } from "./Ids.ts";
-import { ProjectIcon, ThreadState } from "./Project.ts";
+import { ProjectIcon, ProjectRef, ThreadState } from "./Project.ts";
 
 export { ThreadState };
 
@@ -764,7 +764,10 @@ export const Entry = Schema.TaggedUnion({
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
     reactions,
   },
-  /** A message between two threads of one project: "out" on the sender, "in" on the receiver. */
+  /**
+   * A message between two threads of one project, or between the chats of two projects: "out" on
+   * the sender, "in" on the receiver.
+   */
   Message: {
     id: Schema.String,
     at: Schema.Number,
@@ -772,6 +775,8 @@ export const Entry = Schema.TaggedUnion({
     threadId: ThreadId,
     title: Schema.String,
     text: Schema.String,
+    /** The other project. Missing: the thread is of this one. */
+    project: Schema.optionalKey(ProjectRef),
     reactions,
   },
   StateChanged: { id: Schema.String, at: Schema.Number, state: ThreadState },

@@ -70,6 +70,18 @@ Under these is **Unread messages**: answers that you have not seen and that need
 - **History** shows what you dismissed, what you answered or merged, and what ended without you. Open the thread from there, or answer or put back an item that is still open.
 - **Suggested by your agents** holds changes that agents propose to how they work. They do not count in the number.
 
+## Ask another project
+
+Each project has its own context. When you need something from another one, ask in the project chat, for example: "Ask my Newsletter project which day the January issue goes out." The answer comes back to your chat.
+
+You see the first message before it goes:
+
+- **Allow once** sends this message, and the other project can answer it.
+- **Always allow** lets the two projects message each other from then on.
+- **Deny** sends nothing.
+
+To turn this off for a project, open **Project settings > General** and turn off **Let this project and other projects message each other**. That also clears what you always allow. Shared projects cannot send or get such messages.
+
 ## Step in
 
 Write to a thread at any time. You do not need to stop it first: the agent reads your message after its current step and goes on with it. When a thread shows **Needs you**, it has one of these:

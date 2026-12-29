@@ -315,7 +315,7 @@ pub fn pick(s: &mut State, tx: &mut Tx, pick: Pick) {
         Pick::Land => {
             let Some(thread_id) = thread_on_show(s) else { return };
             report(s, "Could not start the merge. Try again.", move |client| {
-                client.call::<LandThread>(&LandThreadPayload { thread_id }).map(|_| None).map_err(|_| ())
+                client.call::<LandThread>(&LandThreadPayload { thread_id, force: None }).map(|_| None).map_err(|_| ())
             });
         }
         Pick::Context => {
