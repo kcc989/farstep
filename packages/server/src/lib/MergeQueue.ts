@@ -1160,25 +1160,25 @@ export const make = (deps: Deps) => {
       }),
 
     /**
-     * Whether a person must look at this change on a card, also when they asked for its merge in
-     * words: it touches a path that always asks, or they took it out of the queue.
+     * What the words for this merge must cover: its files that always ask, or null for these when
+     * not all are known. Null in place of it all: a person took the change out, so only a card counts.
      */
-    needsCard: (threadId: ThreadId, repository: string) =>
+    askingFiles: (threadId: ThreadId, repository: string) =>
       Effect.gen(function* () {
         const change = changeOf(yield* deps.thread(threadId), repository);
 
-        if (change === undefined) return true;
+        if (change === undefined) return null;
 
         const kept = Option.getOrNull(
           yield* kv.get(HeldMerge, heldKey(idOf(threadId, repository))),
         );
 
-        if (kept?.head === change.head && kept.reason === TAKEN_OUT) return true;
+        if (kept?.head === change.head && kept.reason === TAKEN_OUT) return null;
 
         const rule = mergeRuleOf(yield* rules, repository);
         const files = yield* deps.filesOf(threadId, repository);
 
-        return Rule.pathProblem(rule, files) !== null;
+        return { files: Rule.askingFiles(rule, files) };
       }),
 
     /**

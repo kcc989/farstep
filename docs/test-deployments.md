@@ -104,6 +104,9 @@ AI binding, so it runs alone and takes about two minutes:
 { "hours": 1, "checks": [{ "name": "guard-eval", "only": "workflow" }] }
 ```
 
+The check `merge-eval` does the same for `scripts/merge-eval.ts` ([merge-eval.md](merge-eval.md)), three
+runs of each chat. `only` is its `--only`, such as `grant,rule`.
+
 ## Agent work
 
 The check `work` gives Farstep's agents real development tasks and keeps what they did. It passes

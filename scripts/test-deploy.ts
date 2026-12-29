@@ -538,8 +538,17 @@ const removeOnStop = (stage: string) => {
 /** These use the web app in a browser. The others talk to the server. */
 const PLAYS = new Set(["scenarios", "search"]);
 
-/** The eval of auto mode asks the models itself, so it needs no Farstep. */
-const isEval = ({ name }: TestConfig["checks"][number]) => name === "guard-eval";
+/** These ask the models of Workers AI themselves, so they need no Farstep. */
+const EVALS = new Map<string, (only: string) => ReadonlyArray<string>>([
+  ["guard-eval", (only) => ["scripts/guard-eval.ts", "--set", only || "all", "--wait"]],
+  // One at a time keeps to the calls a minute that the first model takes.
+  [
+    "merge-eval",
+    (only) => ["scripts/merge-eval.ts", "--only", only, "--repeat", "3", "--concurrency", "1"],
+  ],
+]);
+
+const isEval = ({ name }: TestConfig["checks"][number]) => EVALS.has(name);
 
 const evaluate = async (config: TestConfig, stage: string) => {
   const worker = await putEvalWorker({
@@ -555,7 +564,7 @@ const evaluate = async (config: TestConfig, stage: string) => {
   const failed: Array<string> = [];
 
   for (const { name, only } of config.checks) {
-    const passed = await bun(["scripts/guard-eval.ts", "--set", only || "all", "--wait"], {
+    const passed = await bun(EVALS.get(name)?.(only) ?? [], {
       ...process.env,
       FARSTEP_EVAL_WORKER: worker.address,
       FARSTEP_EVAL_KEY: worker.key,
@@ -682,7 +691,7 @@ const configOf = () => {
     throw new Error("first-run needs a deployment with no owner: it runs alone, and is not kept.");
 
   if (config.checks.some(isEval) && (!config.checks.every(isEval) || config.keep))
-    throw new Error("guard-eval deploys no Farstep: it runs alone, and is not kept.");
+    throw new Error("An eval deploys no Farstep: it runs alone, and is not kept.");
 
   // With the usual key in the environment, a model answers without a word in the settings.
   return (process.env["OPENROUTER_API_KEY"] ?? "") === ""

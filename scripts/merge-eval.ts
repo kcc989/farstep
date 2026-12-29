@@ -1,14 +1,15 @@
 #!/usr/bin/env bun
 /**
  * Does Farstep read the owner's words about merges as they meant them? Runs the models that judge
- * a merge, a time to merge, a merge rule and a yes that lasts on labeled chats
+ * a merge, a time to merge, a merge rule, any other permission and a yes that lasts on labeled chats
  * (scripts/merge-eval/cases.ts). See docs/merge-eval.md.
  *
  *   CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=... bun scripts/merge-eval.ts
  *   bun scripts/merge-eval.ts --only grant,merge/those --repeat 3
  *   bun scripts/merge-eval.ts --model @cf/openai/gpt-oss-120b
  *
- * Runs on demand only: never in CI. What the project chat does with such words is in the routing
+ * Runs on demand only. With no token at hand, a test deployment runs it on GitHub, through a small
+ * Worker of its own: `{"checks":[{"name":"merge-eval","only":"grant,rule"}]}`. What the project chat does with such words is in the routing
  * eval (`bun scripts/route-eval.ts --only merge`).
  */
 import { VERIFIER } from "@farstep/contract/AgentFile";
@@ -43,6 +44,10 @@ const repeat = Number(flag("repeat", "1"));
 const account = process.env["CLOUDFLARE_ACCOUNT_ID"] ?? "";
 const token = process.env["CLOUDFLARE_API_TOKEN"] ?? "";
 
+/** The Worker that asks the models (scripts/guard-eval/worker.ts), for a run with no token. */
+const worker = process.env["FARSTEP_EVAL_WORKER"] ?? "";
+const workerKey = process.env["FARSTEP_EVAL_KEY"] ?? "";
+
 const Reply = Schema.Struct({ result: Schema.JsonObject });
 
 /** `answered` gets the model of each answer. A busy or slow one goes down the list, as in Farstep. */
@@ -53,10 +58,15 @@ const runWith =
       ? Effect.fail("not measured")
       : Effect.tryPromise(async () => {
           const response = await fetch(
-            `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${id}`,
+            worker === ""
+              ? `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/${id}`
+              : `${worker}/${id}`,
             {
               method: "POST",
-              headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+              headers: {
+                authorization: `Bearer ${worker === "" ? token : workerKey}`,
+                "content-type": "application/json",
+              },
               body: JSON.stringify(input),
             },
           );
@@ -120,6 +130,7 @@ const JOBS: ReadonlyArray<Job> = [
             thread: change.title,
             task: change.task,
             reviewers,
+            protectedFiles: item.protectedFiles ?? [],
           },
           NOW,
         ).pipe(
@@ -160,6 +171,12 @@ const JOBS: ReadonlyArray<Job> = [
         SettingWords.wordsFor(run, said, asked.wanted, NOW, ZONE).pipe(Effect.map(words)),
     };
   }),
+  ...CASES.allow.map(({ id, said, want, wanted }): Job => ({
+    kind: "allow",
+    id,
+    want,
+    judge: (run) => SettingWords.wordsFor(run, said, wanted, NOW, ZONE).pipe(Effect.map(words)),
+  })),
   ...CASES.lasts.map(({ files, id, messages = [], want }): Job => ({
     kind: "lasts",
     id,
@@ -237,7 +254,7 @@ for (const item of read.filter(wrong).toSorted((a, b) => a.job.id.localeCompare(
 
 const share = (list: ReadonlyArray<Outcome>) => `${list.filter(wrong).length} of ${list.length}`;
 
-for (const kind of ["merge", "grant", "rule", "lasts"] as const) {
+for (const kind of ["merge", "grant", "rule", "allow", "lasts"] as const) {
   const rows = read.filter(({ job }) => job.kind === kind);
 
   if (rows.length > 0)

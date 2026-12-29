@@ -73,6 +73,7 @@ const Check = Schema.Struct({
     "search",
     "fix",
     "guard-eval",
+    "merge-eval",
   ]),
   /** What the check gets as its argument, such as the tasks of `work`. */
   only: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),

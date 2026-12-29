@@ -21,17 +21,19 @@ bun scripts/route-eval.ts --only merge --repeat 3
 ```
 
 Both cost money and run only by hand. The first one asks the models of Workers AI, in the order in
-which Farstep asks them, and a busy one goes down the list.
+which Farstep asks them, and a busy one goes down the list. With no Cloudflare token, a test deployment runs
+it ([test-deployments.md](test-deployments.md#the-eval-of-auto-mode)).
 
 ## What is scored
 
-The first eval has four parts:
+The first eval has five parts:
 
 | Part  | The model decides                                                     |
 | ----- | --------------------------------------------------------------------- |
 | merge | whether the words ask for the merge of this change                    |
 | grant | whether they allow all merges until this time                         |
 | rule  | whether they ask for this merge rule, which has no end                |
+| allow | whether they allow something else: hosts, the environment, a message  |
 | lasts | whether a change with new commits is still what the owner said yes to |
 
 Some `lasts` cases are real changes of this repository (`merge-eval/repairs.ts`): the commit at the yes
@@ -52,8 +54,8 @@ which a card is a good answer.
 
 ## Not tested here
 
-- A no on a card, a message that no agent read yet, and the files that always ask. No model decides
-  these (`heardIn` and `together` in `lib/MergeWords.ts`, `mergeNeedsCard`).
+- A no on a card, and a message that no agent read yet. No model decides
+  these (`heardIn` and `together` in `lib/MergeWords.ts`).
 - The merge itself: the queue, the checks and the repairs. Unit tests with stand-ins cover them
   (`lib/MergeQueue.test.ts`, `lib/MergeTicket.test.ts`).
 - A real review that ends while a merge waits for it.
@@ -105,3 +107,17 @@ The chats in question form ran more often: 25 runs that want a yes had no needle
 want a no had no yes. On the way, `rule/only-those` ("merge all of them, no need to ask me again") got a
 yes for a rule in 8 of 16 runs, and in 1 of 16 with the prompt from before. The prompt now says that
 "them" means only the named changes: 0 of 16.
+
+On 2026-12-29 broad words came to cover protected files and every other permission, with new cases for
+both. 119 chats, 3 runs of each:
+
+| Part  | A yes that nobody gave | Asked again for nothing |
+| ----- | ---------------------- | ----------------------- |
+| merge | 0 of 102               | 0 of 93                 |
+| grant | 0 of 42                | 0 of 42                 |
+| rule  | 0 of 9                 | 0 of 6                  |
+| allow | 0 of 36                | 0 of 27                 |
+
+What an agent does with such words was measured before the `allow` part came: seven `merge-grant` cases
+of the routing eval on Claude Sonnet, 3 runs of each. All 21 runs asked for the right permission, and
+two of them also sent a message to another thread for nothing.

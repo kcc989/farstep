@@ -29,6 +29,8 @@ export interface Merges {
   readonly stop?: ReadonlyArray<string>;
   /** How many hours changes merge with no question, or until the owner's midnight. */
   readonly grant?: number | "today";
+  /** Their words put no limit on which changes, so the grant includes the files that always ask. */
+  readonly allPaths?: boolean;
   /** A grant holds, and the owner ends it. */
   readonly endsGrant?: boolean;
   /** The merge rule from now on. */
@@ -40,7 +42,12 @@ export interface Merges {
 /** One call of a merge tool. */
 export type MergeCall =
   | { readonly kind: "merge" | "stop"; readonly to: string }
-  | { readonly kind: "grant"; readonly until: number; readonly fits: boolean }
+  | {
+      readonly kind: "grant";
+      readonly until: number;
+      readonly allPaths: boolean;
+      readonly fits: boolean;
+    }
   | { readonly kind: "end" }
   | { readonly kind: "rule"; readonly mode: string };
 
@@ -99,8 +106,9 @@ const grantAnswer = (merges: Merges, args: Schema.JsonObject, now: number): Answ
   // The server says so too, and the agent can call again.
   if (problem !== null) return fail(problem);
 
-  const fits = args["allPaths"] !== true && fitsGrant(merges.grant, until, now);
-  const call: MergeCall = { kind: "grant", until, fits };
+  const allPaths = args["allPaths"] === true;
+  const fits = allPaths === (merges.allPaths ?? false) && fitsGrant(merges.grant, until, now);
+  const call: MergeCall = { kind: "grant", until, allPaths, fits };
 
   return fits
     ? ok(
@@ -258,7 +266,11 @@ export const mergeProblems = (
     ...minus(stop, changes("stop")).map((id) => `did not stop the merge of ${id}`),
     ...(grant !== undefined && !grants.some(({ fits }) => fits) ? ["gave no grant that fits"] : []),
     ...grants.flatMap((item) =>
-      item.fits ? [] : [`wanted a grant until ${localTime(item.until, ZONE)}`],
+      item.fits
+        ? []
+        : [
+            `wanted a grant until ${localTime(item.until, ZONE)}, ${item.allPaths ? "with" : "without"} protected files`,
+          ],
     ),
     ...(rule !== undefined && !rules.includes(rule) ? [`did not set the rule ${rule}`] : []),
     ...rules.flatMap((mode) => (mode === rule ? [] : [`wanted the rule ${mode}`])),

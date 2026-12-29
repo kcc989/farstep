@@ -316,6 +316,29 @@ describe("a merge that the person allowed", () => {
   });
 });
 
+it("gives the permission of a merge card to Farstep, and the agent need not call again", async () => {
+  const chat = setup({});
+  const input = '{"until":"2026-12-29T23:54:00.000Z","allPaths":true}';
+
+  await run(chat.approvals.approve("mcp__project__merge_grant", input));
+
+  const card = chat.asked.at(-1)?.approvalId ?? "";
+
+  expect(await run(chat.approvals.take(card, "once"))).toMatchObject({ grant: JSON.parse(input) });
+
+  await chat.answer("once");
+
+  expect(chat.turns).toEqual([expect.stringContaining("Do not call merge_grant")]);
+  // A yes that stays would give the permission again after the owner ended it.
+  expect(chat.grants().once).toEqual([]);
+
+  await run(chat.approvals.approve("mcp__project__merge_grant", input));
+
+  const second = chat.asked.at(-1)?.approvalId ?? "";
+
+  expect(await run(chat.approvals.take(second, "deny"))).toMatchObject({ grant: null });
+});
+
 it("remembers a no to changed workflow files, so that auto mode decides on none after it", async () => {
   const chat = setup({});
   const input = '{"commit":"a"}';

@@ -232,7 +232,7 @@ const CHAT_ONLY_TOOLS = [
   {
     name: MESSAGE_TOOL,
     description:
-      "Send a message to the agent of another project of the owner: to ask what it knows, pass on a decision or hand over work. Its answer arrives in this chat as a later message. The owner gets a card for the first message between two projects. The result says whether it was sent. A name that fits no project gets you the list of them.",
+      "Send a message to the agent of another project of the owner: to ask what it knows, pass on a decision or hand over work. Its answer arrives in this chat as a later message. When the owner asked for the message in clear words, it goes. Else they get a card for the first one between two projects. The result says whether it was sent. A name that fits no project gets you the list of them.",
     inputSchema: {
       type: "object",
       properties: {

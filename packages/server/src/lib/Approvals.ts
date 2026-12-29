@@ -12,6 +12,7 @@ import {
   type EffectiveControls,
 } from "@farstep/contract/Controls";
 import type { ThreadId } from "@farstep/contract/Ids";
+import { GRANT_TOOL, GrantRequest } from "@farstep/contract/Merge";
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -135,6 +136,11 @@ const READ_TOOLS: ReadonlyArray<string> = [
   ...ArtifactsMcp.READ_TOOLS,
   ...ProjectMcp.READ_TOOLS,
 ];
+
+/** The question for a time in which changes merge without one. */
+const MERGE_GRANT = `mcp__${ProjectMcp.PROJECT_SERVER}__${GRANT_TOOL}`;
+
+const GrantInput = Schema.fromJsonString(GrantRequest);
 
 /** Claude Code's name of the tool that runs a program (code mode). */
 const RUN_PROGRAM = "mcp__farstep__run_program";
@@ -788,10 +794,15 @@ export const make = (deps: Deps) => {
           decision === "always" && pending.tool === MESSAGE_PROJECT
             ? (pending.card?.project?.id ?? null)
             : null,
+        /** The time in which changes merge without a question, which a yes gives. */
+        grant:
+          decision !== "deny" && pending.tool === MERGE_GRANT
+            ? Option.getOrNull(Schema.decodeUnknownOption(GrantInput)(pending.input))
+            : null,
       };
     }).pipe(Effect.orDie);
 
-  /** `lost`: why a yes to a merge does not count, such as a new commit since the card. */
+  /** `lost`: why a yes does not count, such as a new commit since the card about a merge. */
   const answer = (approvalId: string, given: Decision, reason = "", lost: string | null = null) =>
     Effect.gen(function* () {
       const stored = yield* deps.kv.get(PendingApproval, key(approvalId));
@@ -848,6 +859,16 @@ export const make = (deps: Deps) => {
           done,
         );
       }
+
+      // Farstep saved it (`take`, then `grantMerges` in Api.ts): a yes must not wait for the agent.
+      if (pending.tool === MERGE_GRANT && decision !== "deny")
+        return yield* deps.enqueue(
+          `appr-${approvalId}`,
+          lost === null
+            ? "The owner said yes, and the permission to merge without a question holds now. Do not call merge_grant for it again. Go on with what is left of your task, or end your turn."
+            : `The owner said yes to the permission to merge without a question, but it was not saved: ${lost} Tell them so.`,
+          done,
+        );
 
       const grants = yield* deps.grants;
 

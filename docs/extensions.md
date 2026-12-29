@@ -20,8 +20,8 @@ Only an extension has screens: `.farstep/screens/*.html`. `extensions/media` in 
 
 - **The commit is what the yes is for.** The project keeps the text that was shown, and never reads the
   repository again. A newer commit is another question, with a link to what changed.
-- **Always a card for an install.** Words in the chat are not enough, because the owner has to see what comes
-  in. Clear words are enough to remove one.
+- **A card, or clear words.** "Install acme/limits" is enough. Then the agent says in its answer what the extension
+  brings. In all other cases the card shows it first. Clear words are enough to remove one too.
 - **The card names all that runs**: each agent and if it runs commands, each action with its events, and the
   hosts that they can reach. Code has no network. The commands of an agent have the network of the
   project's environment.

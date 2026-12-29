@@ -123,7 +123,7 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
     cannot touch (rule 13). No tool of an agent starts an update.
 17. A container cannot write under `.claude/` in the project's files, because hooks, plugins and
     settings there run in every thread. Agents change them only with `customize`
-    ([agent-tools.md](agent-tools.md)), which asks a person before each change that later agents read or run.
+    ([agent-tools.md](agent-tools.md)), which needs a person's press or clear words for each change that later agents read or run.
 18. A message in the person's name needs their eyes first. A button that an agent adds to the
     project chat waits for a yes, with its message in view, and `farstep.project.send` shows
     the text before each send. A message of an MCP App (`ui/message`) shows its text too, and

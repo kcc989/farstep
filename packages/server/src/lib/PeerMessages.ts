@@ -10,6 +10,7 @@ import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { messageCard } from "./ApprovalCards.ts";
+import type { Wanted } from "./SettingWords.ts";
 
 /**
  * Messages between the chats of two projects of one person (docs/project-messages.md). The person
@@ -77,6 +78,13 @@ export interface Deps {
   ) => Effect.Effect<void, never, RuntimeContext>;
   readonly sent: (to: Project, text: string) => Effect.Effect<void, never, RuntimeContext>;
 }
+
+/** What the owner's words must ask for, for a message with no card. */
+export const messageWanted = (project: string, text: string): Wanted => ({
+  what: "Send this one message to the agent of another project of the owner. It can send one answer",
+  before: null,
+  after: { project, message: text },
+});
 
 const no = (message: string) => ({ ok: false, message: `Not sent: ${message}` });
 

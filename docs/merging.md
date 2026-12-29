@@ -66,7 +66,6 @@ checks run: with the owner's words the queue waits for them, and a card waits un
 
 It is always a card when:
 
-- the change touches a path that always asks, or its files cannot all be read,
 - a person took this commit out of the merge queue, or no thread of the project made the change,
 - the owner said no on a card about it and nothing newer asks for the merge,
 - the owner wrote a message in one of these chats that its agent did not read yet,
@@ -77,6 +76,10 @@ passes"). Then the change waits for all its reviews, as after **Merge when verif
 person, or by a review agent that is off, is a condition that Farstep cannot see: that is a card.
 
 Both hold until the change is merged or is substantially different (see [A yes lasts](#a-yes-lasts)).
+
+The paths that always ask need words, not a card: "merge it" covers them for that change, and "merge
+whatever passes" for all. The model gets these files (`askingFiles` in `lib/MergeQueue.ts`), so that it can keep a
+limit such as "show me the migrations first".
 
 ### When a card comes
 
@@ -156,6 +159,14 @@ A yes and the queue are one thing, wherever the person says it:
 holds before and after the change, in the owner's time zone. The words must cover all of the change:
 a later end, a missing limit or a question that wants an answer ("can you merge on your own?") is a card. A
 polite request in the form of a question ("could you merge on your own for 2 hours?") counts.
+
+Words that put no limit on which changes merge ("whatever changes you want", "merge anything") also cover
+the paths that always ask (`allPaths`), with no card. The agent then says once which files that includes.
+A limit in the words holds ("anything but the migrations"), and words that only give a time ("you have an
+hour to merge on your own") leave these paths out.
+
+A yes on the card for a grant saves it at once (`AnswerApproval`), as a yes to a merge does. Before, the
+yes only let the agent call `merge_grant` again, and was lost when it did not.
 
 Words count once. The project keeps when each of these last changed (`steeredAt` in `Project.ts`),
 also by a button, and only words after that count. So an agent cannot use an old "for 6 hours" after

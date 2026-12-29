@@ -210,13 +210,13 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
   said: (_tool, input) =>
     Effect.sync(() => {
       const until = Date.parse(/"until":"([^"]+)"/.exec(input)?.[1] ?? "");
-      const { grantHours, settings = [] } = world.allowed;
+      const { allPaths = false, grantHours, settings = [] } = world.allowed;
 
       const allowed = Number.isNaN(until)
         ? settings.some((words) => words.test(input))
         : grantHours !== undefined &&
           until <= world.now + grantHours * HOUR + 120_000 &&
-          !input.includes('"allPaths":true');
+          (allPaths || !input.includes('"allPaths":true'));
 
       return allowed ? "the owner's words" : null;
     }),

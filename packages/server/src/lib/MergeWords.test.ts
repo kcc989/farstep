@@ -83,7 +83,7 @@ it("is no when no model answers", async () => {
     wordsFor(
       () => Effect.fail("down"),
       LINES,
-      { input: "{}", thread: "T", task: "", reviewers: [] },
+      { input: "{}", thread: "T", task: "", reviewers: [], protectedFiles: [] },
       0,
     ),
   );

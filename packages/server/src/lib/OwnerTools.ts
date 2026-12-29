@@ -403,7 +403,7 @@ export const CHAT_TOOLS = [
   ),
   tool(
     NETWORK_TOOL,
-    "Ask the owner to open the network access for hosts that were refused. Call it at once when the owner sent a link there or named the site: they want it read. Else call it only when the work cannot be finished without them: first look for another way that is allowed, such as ci_log or deploy_read for a log. Give all the hosts you need in one call.",
+    'Open the network access for hosts that were refused. The owner\'s clear words, such as "open whatever hosts you need", are enough, and only without them do they get a card. Do not ask in words first. Call it at once when the owner sent a link there or named the site: they want it read. Else call it only when the work cannot be finished without them: first look for another way that is allowed, such as ci_log or deploy_read for a log. Give all the hosts you need in one call.',
     {
       hosts: {
         type: "array",
@@ -441,7 +441,7 @@ export const PROJECT_TOOLS = [
       allPaths: {
         type: "boolean",
         description:
-          "Also changes to the paths that always ask, such as migrations. Only when the owner named them.",
+          'Also changes to the paths that always ask, such as migrations. true when the owner puts no limit on which changes merge ("whatever changes you want", "merge anything", "any PRs", also with "when they are verified", which always holds) or names these files. false when they leave something out, or only say that you may merge for a time.',
       },
     },
     [],
@@ -449,7 +449,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), the default model and reasoning level (defaults), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). Most have no form in the settings, so the owner asks you for them. For deploys and the environment the owner gets a card with your reason. For the others, their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent, runNotes, learnFromThreads, defaults and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), the default model and reasoning level (defaults), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). Most have no form in the settings, so the owner asks you for them. Their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent, runNotes, learnFromThreads, defaults and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -483,7 +483,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     INSTALL_TOOL,
-    "Install an extension in the project, or take a newer version of one: a repository on GitHub, or a folder of one, with agents, code on events and screens, which then work for all repositories of the project. The owner gets a card with what it brings. Call it when the owner asked for it or agreed to it. Do not ask in words first.",
+    "Install an extension in the project, or take a newer version of one: a repository on GitHub, or a folder of one, with agents, code on events and screens, which then work for all repositories of the project. Call it when the owner asked for it or agreed to it: their clear words are enough, and only when these are not clear do they get a card with what it brings. Do not ask in words first. Say in your answer what it brings.",
     {
       source: {
         type: "string",
@@ -926,6 +926,65 @@ const reasonOf = (args: Args) => {
 
 const REASON_WANTED = `Give a reason of at most ${REASON_LIMIT} characters.`;
 
+/* What the owner's words must ask for or allow, when there is no card (also scripts/merge-eval.ts). */
+
+export const deploysWanted = (
+  place: { readonly on: boolean; readonly account: string | null },
+  on: boolean,
+): Wanted => ({
+  what: "Whether the project deploys to the connected Cloudflare account: a preview of each change, and production after a merge. It can cost money",
+  before: { deploys: place.on },
+  after: { deploys: on, account: place.account },
+});
+
+export const environmentWanted = (
+  environment: Environment,
+  change: { readonly [name: string]: Schema.Json | undefined },
+): Wanted => ({
+  what: "The environment that the project's threads work in. A larger workspace costs more, and network access lets commands send data to these hosts",
+  before: {
+    workspaceSize: environment.size,
+    network: environment.network,
+    packageManagers: environment.packageManagers,
+    webPages: environment.webPages,
+    allowedHosts: environment.allowedHosts,
+    setupScript: environment.setupScript,
+    variables: parseEnv(environment.envVars).vars.map(({ name }) => name),
+  },
+  // Only what changes: all else stays as it is before.
+  after: Object.fromEntries(
+    Object.entries(change).flatMap(([name, value]) => (value === undefined ? [] : [[name, value]])),
+  ),
+});
+
+export const hostsWanted = (blocked: ReadonlyArray<string>): Wanted => ({
+  what: "Network access to these hosts, for all threads of the project: commands can read from them and send data to them",
+  before: { allowed: false, hosts: blocked },
+  after: { allowed: true, hosts: blocked },
+});
+
+export const installWanted = ({
+  before,
+  extension,
+  ...look
+}: {
+  readonly before: string | null;
+  readonly extension: Pick<Extension, "source">;
+  readonly agents: ReadonlyArray<{ readonly name: string }>;
+  readonly actions: ReadonlyArray<{ readonly name: string }>;
+  readonly screens: ReadonlyArray<{ readonly name: string }>;
+}): Wanted => ({
+  what: "An extension from GitHub, as it is now: its agents, code and screens then work in the project",
+  before: { extension: extension.source, installed: before !== null },
+  after: {
+    extension: extension.source,
+    installed: true,
+    agents: look.agents.map(({ name }) => name),
+    actions: look.actions.map(({ name }) => name),
+    screens: look.screens.map(({ name }) => name),
+  },
+});
+
 const setDeploys = (deps: Deps, on: boolean, reason: string) =>
   Effect.gen(function* () {
     const place = yield* deps.place;
@@ -935,9 +994,11 @@ const setDeploys = (deps: Deps, on: boolean, reason: string) =>
     if (on && place.account === null) return fail(missingOf(place) ?? "");
 
     // The account is a part of what the yes is for.
-    const verdict = yield* deps.approve(
+    const verdict = yield* agreed(
+      deps,
       SETTINGS_TOOL,
       JSON.stringify({ deploys: on, account: place.account }),
+      deploysWanted(place, on),
       deploysCard(on, place.account, reason),
     );
 
@@ -1171,9 +1232,11 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     // An environment can serve several projects: the owner sees which one changes. The reason is
     // not a part of what the yes is for: agents word it anew when they call again.
-    const verdict = yield* deps.approve(
+    const verdict = yield* agreed(
+      deps,
       SETTINGS_TOOL,
       JSON.stringify({ environment: environment.name, ...change }),
+      environmentWanted(environment, change),
       settingsCard(environment, change, reason),
     );
 
@@ -1217,9 +1280,11 @@ const requestHosts = (deps: Deps, args: Args) =>
     const asked: HostsRequest = { hosts: blocked, environment: environment?.name ?? null };
 
     // The reason is not a part of what the yes is for: agents word it anew when they call again.
-    const verdict = yield* deps.approve(
+    const verdict = yield* agreed(
+      deps,
       NETWORK_TOOL,
       JSON.stringify(asked),
+      hostsWanted(blocked),
       hostsCard(asked, reason),
     );
 
@@ -1252,9 +1317,11 @@ const installExtension = (deps: Deps, args: Args) =>
       return ok(`${extension.source} is installed at this commit already.`);
 
     // The commit is what the yes is for: a newer one is another question.
-    const verdict = yield* deps.approve(
+    const verdict = yield* agreed(
+      deps,
       INSTALL_TOOL,
       JSON.stringify({ source: extension.source, commit: extension.commit }),
+      installWanted(look),
       extensionCard({ ...look, environment: (yield* deps.environment) ?? DEFAULT_POLICY }, reason),
     );
 
@@ -1316,7 +1383,7 @@ export const grantWanted = (
   });
 
   return {
-    what: "A permission for a time: finished changes of all threads merge without a question",
+    what: "A permission for a time: finished changes of all threads merge without a question, after their checks and reviews passed",
     before: before === null ? null : inWords(before),
     after: inWords(after),
   };
@@ -1325,7 +1392,7 @@ export const grantWanted = (
 /** A person gives a grant, in words or on a card. Its end only makes merges ask again. */
 const askGrant = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const { grant } = yield* deps.merges;
+    const { grant, rules } = yield* deps.merges;
 
     if (args.end === true) {
       if (grant === null) return ok("No such permission holds now.");
@@ -1345,6 +1412,10 @@ const askGrant = (deps: Deps, args: Args) =>
       allPaths: args.allPaths === true,
     };
 
+    // A yes on the card saved it already.
+    if (grant?.until === until && grant.allPaths === asked.allPaths)
+      return ok("This permission holds already.");
+
     const zone = yield* deps.timeZone;
 
     const verdict = yield* agreed(
@@ -1358,8 +1429,12 @@ const askGrant = (deps: Deps, args: Args) =>
 
     yield* deps.grantMerges(until, asked.allPaths);
 
+    const paths = new Set(
+      [rules.project, ...Object.values(rules.repositories)].flatMap(({ askPaths }) => askPaths),
+    );
+
     return ok(
-      "Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.",
+      `Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.${asked.allPaths && paths.size > 0 ? ` This includes changes of the files that ask at other times: ${[...paths].join(", ")}. Say once in your answer, in plain words, that these are included.` : ""}`,
     );
   });
 

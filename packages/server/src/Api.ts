@@ -161,6 +161,8 @@ import { ProgramWorker } from "./Programs.ts";
 import { CiWorker } from "./Ci.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
 import { VaultWorker } from "./Vault.ts";
+import type * as SettingWords from "./lib/SettingWords.ts";
+import { ENVIRONMENT_TOPIC, topics } from "./lib/ProjectRules.ts";
 import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as PreviewAddress from "./lib/PreviewAddress.ts";
@@ -2652,6 +2654,42 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ),
           );
 
+        /**
+         * The words with which the owner allowed this, here or in the project chat, or null. What the
+         * owner changed themselves since then ends them.
+         */
+        const said = (
+          name: string,
+          input: string,
+          wanted: SettingWords.Wanted,
+          /** Words from before this do not count either. */
+          after = 0,
+        ) =>
+          Effect.gen(function* () {
+            const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${name}`;
+
+            const chats = new Map<string, MergeWords.Line["chat"]>([
+              [threadId, "other"],
+              [info.orchestratorId, "project"],
+            ]);
+
+            const steered = yield* project.steeredAt(input);
+            const since = Math.max(steered, after);
+            const lines = yield* saidIn(chats, tool, input, since);
+
+            if (lines === null) return null;
+
+            const timeZone = yield* project.timeZoneOf(threadId);
+            const words = yield* stub.settingWords(tool, input, wanted, lines, timeZone);
+
+            // The model took a while: the owner can have changed the setting or their mind.
+            return words === null ||
+              (yield* project.steeredAt(input)) !== steered ||
+              MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since))
+              ? null
+              : words;
+          });
+
         const change: ChangeTools.Deps = {
           caller: threadId,
           threads: project.threads(),
@@ -2663,7 +2701,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           reopenForMerge: (id) => project.reopenForMerge(ThreadId.make(id)),
           asked: (thread, repository, input, since) =>
             Effect.gen(function* () {
-              if (yield* project.mergeNeedsCard(thread.id, repository)) return null;
+              const asking = yield* project.mergeAskingFiles(thread.id, repository);
+
+              if (asking === null) return null;
 
               const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${ChangeTools.MERGE_TOOL}`;
 
@@ -2686,12 +2726,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 (yield* threads.getByName(thread.id).firstUserText()) ?? "",
                 lines,
                 (yield* reviewAgents).map((agent) => agent.name),
+                asking.files,
               );
 
               // The model took a while: the owner can have written "wait" or taken it out.
               return words === null ||
                 MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since)) ||
-                (yield* project.mergeNeedsCard(thread.id, repository))
+                (yield* project.mergeAskingFiles(thread.id, repository)) === null
                 ? null
                 : { ...words, heardAt };
             }),
@@ -2926,30 +2967,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           editEnvironment: (edit) => editEnvironment(info.id, edit),
           allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
-          said: (name, input, wanted) =>
-            Effect.gen(function* () {
-              const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${name}`;
-
-              const chats = new Map<string, MergeWords.Line["chat"]>([
-                [threadId, "other"],
-                [info.orchestratorId, "project"],
-              ]);
-
-              const since = yield* project.steeredAt(input);
-              const lines = yield* saidIn(chats, tool, input, since);
-
-              if (lines === null) return null;
-
-              const timeZone = yield* project.timeZoneOf(threadId);
-              const words = yield* stub.settingWords(tool, input, wanted, lines, timeZone);
-
-              // The model took a while: the owner can have changed the setting or their mind.
-              return words === null ||
-                (yield* project.steeredAt(input)) !== since ||
-                MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since))
-                ? null
-                : words;
-            }),
+          said,
           // The person said so a moment ago, in words or on a card, which does not say who.
           grantMerges: (until, allPaths) =>
             project.grantMerges({ until, allPaths, by: null, at: Date.now() }),
@@ -2994,6 +3012,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   info,
                   { id: threadId, title: self.title, worker: self.kind === "worker" },
                   asked,
+                  (input, wanted, since) =>
+                    said(AgentEdits.CUSTOMIZE_TOOL, input, wanted, since).pipe(
+                      Effect.map((words) => words !== null),
+                    ),
                 ),
               read: (target, everywhere) =>
                 Effect.flatMap(editScope(info, everywhere), (scope) =>
@@ -3115,7 +3137,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                       ),
                     ),
                   side: (id, about) => projects.getByName(id).peer(about),
-                  approve: (input, card) => approve("message_project", input, card),
+                  approve: (input, card) =>
+                    Effect.flatMap(
+                      said(
+                        "message_project",
+                        input,
+                        PeerMessages.messageWanted(card.project?.name ?? "", text),
+                      ),
+                      (words) =>
+                        words === null
+                          ? approve("message_project", input, card)
+                          : Effect.succeed({ ok: true as const }),
+                    ),
                   room: (id, words) => project.peerRoom(id, words),
                   deliver: (target, words, isAnswer) =>
                     projects
@@ -3129,7 +3162,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 to,
                 text,
               ),
-            answerChat: (said) => project.answerChat(threadId, said),
+            answerChat: (answer) => project.answerChat(threadId, answer),
             issues: project.issues(),
             createIssue: (draft) =>
               project
@@ -4353,6 +4386,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
       project: ProjectInfo,
       thread: { readonly id: string; readonly title: string; readonly worker: boolean },
       { target, after, reason, everywhere }: AgentEdits.Request,
+      /** Whether the owner asked for this change in words. Without it only their press counts. */
+      inWords?: (
+        input: string,
+        wanted: SettingWords.Wanted,
+        after: number,
+      ) => Effect.Effect<boolean, never, RuntimeContext>,
     ) =>
       Effect.gen(function* () {
         const scope = yield* editScope(project, everywhere);
@@ -4387,11 +4426,30 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (refused !== null) return refuse(refused);
 
-        const asks =
+        const byItself = yield* projects.getByName(project.id).byItself(thread.id);
+
+        const question =
           AgentEdits.asksOf(target, after, before, everywhere) ??
-          ((yield* projects.getByName(project.id).byItself(thread.id))
-            ? "An automation started this work, not a person."
-            : null);
+          (byItself ? "An automation started this work, not a person." : null);
+
+        const input = JSON.stringify({ target, patch, everywhere });
+
+        const allowed =
+          question !== null &&
+          // No person asked for this work now, so what they said in the chat is about other work.
+          !byItself &&
+          inWords !== undefined &&
+          (yield* inWords(
+            input,
+            AgentEdits.editWanted({ target, before, after, patch, everywhere, question }),
+            yield* stub.steeredAt(input),
+          ));
+
+        // The model took a while.
+        if (allowed && (yield* targetText(scope, target)) !== before)
+          return refuse("the text changed at the same moment. Read it again");
+
+        const asks = allowed ? null : question;
 
         const edit = AgentEdits.titled({
           id: newId("edt"),
@@ -4477,6 +4535,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const { before, after } = found.texts;
         const undo = action === "undo";
         const from = undo ? "applied" : "proposed";
+
+        // After an undo or a no, only newer words of the person make the same change.
+        if (action === "undo" || action === "dismiss")
+          yield* stub.steered(
+            target.startsWith(HOST_TARGET) ? ENVIRONMENT_TOPIC : topics.customize(target),
+          );
 
         const move = (to: AgentEdit["state"]) =>
           stub
@@ -7101,19 +7165,33 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (taken === "taken") return;
 
               const {
+                grant,
                 merges: asked,
                 peer,
                 refused,
-              } = taken === "gone" ? { merges: [], peer: null, refused: [] } : taken;
+              } = taken === "gone" ? { grant: null, merges: [], peer: null, refused: [] } : taken;
+
+              const now = Date.now();
+              const until = grant === null ? 0 : Date.parse(grant.until);
 
               // The queue takes the changes now, so every list shows them. That can answer the
               // card too. Else a string says why the yes does not count.
               const lost =
-                asked.length === 0
-                  ? null
-                  : yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
+                asked.length > 0
+                  ? yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
                       by: (yield* teamAuthor) ?? null,
-                    });
+                    })
+                  : grant === null
+                    ? null
+                    : grantProblem(until, now);
+
+              if (grant !== null && lost === null)
+                yield* (yield* projectOf(summary.projectId)).grantMerges({
+                  until,
+                  allPaths: grant.allPaths,
+                  by: (yield* teamAuthor) ?? null,
+                  at: now,
+                });
 
               // Both sides save it, so that either of them can take it back.
               if (peer !== null && peer !== summary.projectId) {
@@ -7959,7 +8037,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const sealed = yield* sealValues(payload.secretValues);
 
-              return yield* owner().saveEnvironment(
+              const saved = yield* owner().saveEnvironment(
                 {
                   id,
                   name: payload.name,
@@ -7975,6 +8053,21 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 },
                 sealed,
               );
+
+              // What the owner takes away here, older words must not open again.
+              yield* Effect.forEach(
+                yield* owner().projects(),
+                ({ id: projectId }) =>
+                  Effect.gen(function* () {
+                    const stub = projects.getByName(projectId);
+
+                    if ((yield* stub.get()).environmentId === id)
+                      yield* stub.steered(ENVIRONMENT_TOPIC);
+                  }),
+                { concurrency: 8, discard: true },
+              );
+
+              return saved;
             }),
 
           CheckSecrets: ({ secrets }) =>
