@@ -6436,21 +6436,6 @@ export const ThreadPageNoDeps = Html.component({
                             .class("transcript", orchestrator && "transcript-chat")
                             .onMount(GlideOnGrowth())
                             .children(
-                              // The error at the end of the chat says it already.
-                              summary === null ||
-                                past ||
-                                choosing ||
-                                !value.settled ||
-                                endsWithFault(value.entries)
-                                ? null
-                                : waitingBanner(
-                                    h,
-                                    summary,
-                                    credential !== undefined,
-                                    project?.sharing === undefined
-                                      ? null
-                                      : { admin: me?.role === "admin" },
-                                  ),
                               pending === null ? null : pendingBlock(h, pending),
                               pending === null || summary?.state === "Working"
                                 ? null
@@ -6520,6 +6505,22 @@ export const ThreadPageNoDeps = Html.component({
                                 summary?.waiting ?? [],
                                 me?.id ?? null,
                               ),
+                              // Under the last message, where the person looks for the answer.
+                              // An error at the end of the chat says it already.
+                              summary === null ||
+                                past ||
+                                choosing ||
+                                !value.settled ||
+                                endsWithFault(value.entries)
+                                ? null
+                                : waitingBanner(
+                                    h,
+                                    summary,
+                                    credential !== undefined,
+                                    project?.sharing === undefined
+                                      ? null
+                                      : { admin: me?.role === "admin" },
+                                  ),
                               ...sendingMessages(h, h.props.projectId, sending),
                             ),
                         ),

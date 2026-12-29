@@ -75,7 +75,11 @@ export class AdapterError extends Schema.TaggedError<AdapterError>()("AdapterErr
 /** The credential failed: the thread goes to WaitingOnYou with a re-auth link. */
 export class CredentialRejected extends Schema.TaggedError<CredentialRejected>()(
   "CredentialRejected",
-  { reason: Schema.String },
+  {
+    reason: Schema.String,
+    /** The provider refused it in the turn: `reason` has its words. Else they are Farstep's own. */
+    byProvider: Schema.optional(Schema.Boolean),
+  },
 ) {}
 
 export type AdapterFailure = AdapterError | CredentialRejected;

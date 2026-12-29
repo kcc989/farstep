@@ -1633,7 +1633,7 @@ addThread(
 
 addThread(
   summary("thr_auth", "Add Codex device sign-in", "WaitingOnYou", 8, {
-    waitingReason: "The Codex credential was rejected. Sign in again to continue.",
+    waitingReason: "Your ChatGPT sign-in no longer works. Sign in again, or choose another model.",
     reauthUrl: "/settings#credential-cred_codex",
   }),
   [
@@ -1641,6 +1641,16 @@ addThread(
       id: "a1",
       at: now - 30 * MINUTE,
       text: "Add the Codex device code flow.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "a2",
+      at: now - 28 * MINUTE,
+      text: "The device code flow works: the app shows a code, and you approve it on the ChatGPT site.",
+    }),
+    Entry.cases.User.make({
+      id: "a3",
+      at: now - 8 * MINUTE,
+      text: "What happens when the code is too old?",
     }),
   ],
 );

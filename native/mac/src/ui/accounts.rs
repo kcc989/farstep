@@ -6,7 +6,8 @@ use rune::{El, Icon, col, row};
 use super::flat::{bad, danger, input, item, line, note, primary, rows, section, share, soft_button, text_link, tile};
 use super::parts::{label, quiet_button, spinner};
 use crate::account::{Form, KeyFor, remove_credential, save_key, toggle};
-use crate::app::{Connect, State, cancel_connect, connect_card, connect_local, provider_name};
+use crate::app::{Connect, Route, State, cancel_connect, connect_card, connect_local, provider_name};
+use crate::beside::{go, on_side};
 use crate::generated::contract::{Credential, CredentialStatus, Provider};
 use crate::generated::tokens::Palette;
 use crate::theme::sans;
@@ -94,6 +95,27 @@ fn start(s: &mut State, account: &str, provider: Provider, renew: Option<String>
     } else {
         connect_local(s, provider, renew);
     }
+}
+
+/// Starts the sign-in that a thread waits for, in Settings. `url` is the thread's `reauth_url`, a
+/// path of the web app that ends with the credential's id.
+pub fn sign_in_again(s: &mut State, url: &str) {
+    let id = url.split_once("#credential-").map(|(_, id)| id.to_owned());
+    let mine = s.data.credentials.iter().find(|credential| Some(&credential.id) == id.as_ref()).cloned();
+    let Some(credential) = mine else {
+        // Not one of the person's own: a key of the organization.
+        let shared = s.data.project.as_ref().is_some_and(crate::plugins::shared);
+        go(s, if shared { Route::Team } else { Route::Models });
+        return;
+    };
+    go(s, Route::Models);
+    on_side(s, false, |s| {
+        let account = ACCOUNTS.iter().find(|account| account.providers.contains(&credential.provider));
+        // It can work again by now, after a sign-in on another device.
+        if let (Some(account), Some(_)) = (account, trouble(&credential, s.now)) {
+            start(s, account.name, credential.provider, Some(credential.id.clone()));
+        }
+    });
 }
 
 fn start_button(base: El, account: &'static str, provider: Provider, renew: Option<&Credential>) -> El {

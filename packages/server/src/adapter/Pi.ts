@@ -2046,7 +2046,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
           event.stopReason === "error" &&
           event.error !== null &&
           isAuthFailure(event.error)
-            ? Effect.fail(new CredentialRejected({ reason: event.error }))
+            ? Effect.fail(new CredentialRejected({ reason: event.error, byProvider: true }))
             : Effect.succeed(event),
         ),
       );

@@ -1324,7 +1324,7 @@ const cliAdapter =
                 AgentEvent.guards.TurnEnded(event) &&
                 event.error !== null &&
                 isAuthError(event.error)
-                  ? Effect.fail(new CredentialRejected({ reason: event.error }))
+                  ? Effect.fail(new CredentialRejected({ reason: event.error, byProvider: true }))
                   : Effect.succeed(event),
               ),
               Stream.takeUntil(AgentEvent.guards.TurnEnded),

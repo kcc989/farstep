@@ -1051,19 +1051,20 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let activity = (working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity));
     let loading = loading_line(s, p).filter(|_| !past);
     let banner = waiting_banner(s, p).filter(|_| !past && s.settled);
-    let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
     let sending = sending_messages(s, p);
-    let ahead =
-        kinds.len() + usize::from(activity.is_some()) + usize::from(loading.is_some()) + waiting_messages(s, p).len();
+    let ahead = kinds.len()
+        + usize::from(activity.is_some())
+        + usize::from(loading.is_some())
+        + waiting_messages(s, p).len()
+        + usize::from(banner.is_some());
     // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
-    let rows = banner
-        .map(|banner| ("banner".to_owned(), banner))
-        .into_iter()
-        .chain(transcript)
+    let rows = transcript
         .chain(activity.map(|line| ("activity".to_owned(), line)))
         .chain(loading.map(|line| ("loading".to_owned(), line)))
         .chain(waiting_messages(s, p))
+        // Under the last message, where the person looks for the answer.
+        .chain(banner.map(|banner| ("banner".to_owned(), banner)))
         .chain(sending)
         .enumerate()
         .map(|(index, (id, row))| {
@@ -1237,11 +1238,11 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
         .child(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()))
         .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
     if let Some(url) = thread.reauth_url.clone() {
-        banner = banner.child(button(p, "Sign in again", false, 32.0).key("banner-sign-in").on_press(
-            move |_: &mut State, tx: &mut Tx| {
-                let _ = tx.open_url_redacted(&url);
-            },
-        ));
+        banner = banner.child(
+            button(p, "Sign in again", false, 32.0)
+                .key("banner-sign-in")
+                .on_press(move |s: &mut State| super::accounts::sign_in_again(s, &url)),
+        );
     }
     Some(banner.key("waiting-banner"))
 }

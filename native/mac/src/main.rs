@@ -225,6 +225,8 @@ const SCENES: &[Scene] = &[
     // A message to another project waits for a yes, and the switch for such messages.
     ("project-ask", |s| open(s, Route::Project("proj_server".into()))),
     ("project-messages", |s| open(s, Route::ProjectSettings("proj_server".into()))),
+    // The model's account is signed out.
+    ("signed-out-model", |s| open(s, Route::Thread("proj_farstep".into(), "thr_auth".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
