@@ -223,7 +223,9 @@ const setup = (
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
     asked: () =>
-      Effect.succeed(words === null ? null : { words, afterReviews: words.includes("Verifier") }),
+      Effect.succeed(
+        words === null ? null : { words, afterReviews: words.includes("Verifier"), heardAt: 1 },
+      ),
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
     reopenForMerge: (id) => Effect.sync(() => void acts.push(`reopen ${id}`)),

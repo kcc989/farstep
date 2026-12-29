@@ -4142,9 +4142,16 @@ This project is shared, so it has no general memory: use only the project scope,
           repository: string | null,
           allowed: MergeAllowed,
           afterReviews = false,
+          heardAt?: number,
         ) =>
           Effect.gen(function* () {
-            const problem = yield* merges.queue(threadId, repository, allowed, afterReviews);
+            const problem = yield* merges.queue(
+              threadId,
+              repository,
+              allowed,
+              afterReviews,
+              heardAt,
+            );
 
             // A rule can still leave the change to the person.
             if (problem === null && !MergeAllowed.guards.Rule(allowed))

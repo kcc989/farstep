@@ -91,7 +91,12 @@ change has a new commit. A new rule, a grant or the end of one does not put it b
 - **Auto-merge of the host.** A ticket `asIs` can leave the merge to the host. When such a ticket ends with
   no merge, the thread turns that off (`notLater`). If the host refuses, the thread says so.
 - **Between two calls.** The queue waits for other objects: the files, the diff, the start in a thread.
-  A person can act in that time. So after each such call it reads the entry again before it saves.
+  A person can act in that time. So after each such call it reads the entry again before it saves. A yes
+  that is on its way in ends when the change is taken out (`outsOf`), and words count only when no person
+  wrote or took it out after they were read (`heardAt`, `isNews`).
+- **A lost answer.** For a repository stored in Farstep, the thread's copy stays until the merge is saved
+  (`dropMergedCopy`). When the answer of the merge is lost, the same merge runs again, finds its work in
+  the base and says "merged".
 
 A yes and the queue are one thing, wherever the person says it:
 
@@ -240,7 +245,8 @@ beside **Merge** in the tab Change request has **Force merge** (`force` of `Land
 something holds the merge. It asks once more, and then:
 
 - The ticket is `asIs`, whatever the checks and reviews say, also while they run. When the change waits
-  in the queue or its thread holds a ticket already, that ticket ends and a new one starts.
+  in the queue or its thread holds a ticket already, that ticket ends and a new one starts. A plain yes
+  to the same commit does not take that back.
 - It is for the commit that is there. New work of the thread has to pass as usual. A conflict still goes
   to the thread, and its repair has to pass too.
 - It is refused while the agent works, because nobody saw the end of that work, and for a pull request

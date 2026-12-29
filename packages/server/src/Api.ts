@@ -2550,11 +2550,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 [thread.id, "change"],
               ]);
 
+              const heardAt = Date.now();
               const lines = yield* saidIn(chats, tool, input, since);
 
               if (lines === null) return null;
 
-              return yield* stub.mergeWords(
+              const words = yield* stub.mergeWords(
                 tool,
                 input,
                 thread.title,
@@ -2562,6 +2563,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 lines,
                 (yield* reviewAgents).map((agent) => agent.name),
               );
+
+              // The model took a while: the owner can have written "wait" or taken it out.
+              return words === null ||
+                MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since)) ||
+                (yield* project.mergeNeedsCard(thread.id, repository))
+                ? null
+                : { ...words, heardAt };
             }),
           stopMerge: (id) => project.leaveQueue(ThreadId.make(id), true),
           mergeProblem: (id, repository, hasChecks) =>
@@ -2569,8 +2577,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
           mergeAllowed: (id, repository) => project.mergeAllowed(ThreadId.make(id), repository),
           mergeAfterReviews: (id, repository) =>
             project.mergeAfterReviews(ThreadId.make(id), repository),
-          queueMerge: (id, repository, allowed, afterReviews) =>
-            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews),
+          queueMerge: (id, repository, allowed, afterReviews, heardAt) =>
+            project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews, heardAt),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
@@ -2730,13 +2738,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 [info.orchestratorId, "project"],
               ]);
 
-              const lines = yield* saidIn(chats, tool, input, yield* project.steeredAt(input));
+              const since = yield* project.steeredAt(input);
+              const lines = yield* saidIn(chats, tool, input, since);
 
               if (lines === null) return null;
 
               const timeZone = yield* project.timeZoneOf(threadId);
+              const words = yield* stub.settingWords(tool, input, wanted, lines, timeZone);
 
-              return yield* stub.settingWords(tool, input, wanted, lines, timeZone);
+              // The model took a while: the owner can have changed the setting or their mind.
+              return words === null ||
+                (yield* project.steeredAt(input)) !== since ||
+                MergeWords.isNews(lines, yield* saidIn(chats, tool, input, since))
+                ? null
+                : words;
             }),
           // The person said so a moment ago, in words or on a card, which does not say who.
           grantMerges: (until, allPaths) =>

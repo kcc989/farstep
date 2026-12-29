@@ -6331,8 +6331,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * Merge the thread's change into the default branch of a repository stored
        * in Farstep, the way the project prefers, from a fresh clone of the repository in a
        * container that no agent uses. The branch comes from the thread's own copy (or
-       * from the repository itself, for a thread from before the copies), and the
-       * copy is removed after the merge. The exit code says what stopped it: 4 a conflict,
+       * from the repository itself, for a thread from before the copies). Both stay until
+       * the answer is saved (`dropMergedCopy`): when it is lost, the same merge runs again, finds
+       * its work in the base and says so. The exit code says what stopped it: 4 a conflict,
        * 5 a push that the repository did not take, 6 another commit than `head`.
        */
       const mergeStored = (current: Meta, change: ThreadChange, head: string) =>
@@ -6355,8 +6356,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ),
             `git push -q origin ${quote(`HEAD:refs/heads/${change.base}`)} 2>&1 || exit 5`,
             'echo "merged:$(git rev-parse HEAD)"',
-            `git push -q origin --delete ${quote(change.branch)} >/dev/null 2>&1 || true`,
-            `curl -s -o /dev/null -X DELETE ${quote(copy)} || true`,
           ].join("\n");
 
           const out = yield* merges.getByName(current.summary.id).run({
@@ -6372,6 +6371,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             detail: `${out.stdout}${out.stderr}`.trim().slice(0, 400),
           };
         });
+
+      /** The change is in, and that is saved: its thread needs its copy of the repository no more. */
+      const dropMergedCopy = (change: ThreadChange) =>
+        Effect.gen(function* () {
+          const { queue, summary, turn } = yield* meta;
+
+          // It works again already, and pushes to that copy.
+          if (turn !== null || queue.length > 0) return;
+
+          const proxy = yield* loopback(
+            InterceptProps.cases.Egress.make({
+              projectId: summary.projectId,
+              threadId: summary.id,
+              extraHosts: [],
+              system: true,
+            }),
+          );
+
+          yield* proxy.fetch(
+            HttpClientRequest.delete(codeForkRemote(change.repository, summary.id)),
+          );
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: copy of a merged change stays", cause),
+          ),
+        );
 
       /** Keep what a push said about the change to one repository. */
       const keepWork = (repo: Repository, url: string | null, work: WorkTree.Work) =>
@@ -6612,7 +6637,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
           }),
         showLanding: (on) => Effect.asVoid(setState(on ? "Landing" : "ReadyForReview")),
-        finish: (change) => Effect.andThen(markMerged(change), closeLanded),
+        finish: (change) =>
+          markMerged(change).pipe(
+            Effect.andThen(closeLanded),
+            Effect.andThen(change.url === null ? dropMergedCopy(change) : Effect.void),
+          ),
         refused: showRefused,
         later: (after) => landArm.look(after),
       });
