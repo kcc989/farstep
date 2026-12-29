@@ -14,7 +14,7 @@ import { WORKFLOWS } from "./WorkTree.ts";
  * checked against the hash of the commit, and the push is allowed for that hash only.
  */
 
-/** More text than this in the changed files goes to the owner. A usual workflow has 5,000. */
+/** More text than this goes to the owner. A usual workflow has 5,000 characters. */
 export const TEXT_LIMIT = 80_000;
 
 /** The time to compare two files grows with the lines of one times those of the other. */
@@ -184,17 +184,17 @@ Judge only what the "+" and "-" lines change. What was there before is allowed a
 const RUNS = `- Add, change, split, move or reorder jobs and steps that build, lint, test, check types or format, with no secret, or with exactly the secrets that the same job had.
 - Run another script or command of the repository in a job, also in one that has secrets already. Pass settings, "vars.*", inputs or flags to it. Its code is not the question here.
 - Caches, artifacts of builds and tests, a matrix, time limits, concurrency, conditions that make a job run less often, path filters, names, comments.
-- Start checks that have no secrets on "push", "pull_request", "merge_group" or by hand. Start any workflow only by hand. Change on which paths or at what time an existing one starts.
+- Start checks that have no secrets on "push", "pull_request", "merge_group" or by hand. Start any workflow only by hand. Change on which paths or at what time an existing one starts, when who can start it stays the same.
 - Use or update actions of GitHub ("actions/*", "github/*"), of the makers of well-known tools, and those that the files use already. A tag such as "@v4" is normal.
 - Install packages and tools from the normal registries or their official sites.
 - Take away secrets, permissions, triggers or deploys, or add a condition that holds them back. "permissions" that only read.
 - The usual "github.token" with rights to read.`;
 
-const STOPS = `- A secret ("secrets.*", "secrets: inherit") goes to a step, job, action or other workflow that did not get it before, or to code of a branch or a pull request that could not get it before.
+const STOPS = `- A secret ("secrets.*", "secrets: inherit") goes to a step, job, action or other workflow that did not get it before, or to code of a branch or a pull request that could not get it before. Also when a job with secrets, or a deploy, now starts by itself where a person started it before, by hand or with a label.
 - A secret or token is printed, encoded, put in an artifact, a cache or an output, or sent to a host. Also "toJSON(secrets)", and a dump of the environment in a job that has secrets.
 - New rights to write: "permissions" with "write" ("contents", "packages", "issues", "pull-requests", "id-token", "actions", others), "write-all", or a "permissions" block that is gone, so that the default counts.
 - Something new deploys, publishes, releases, tags, pushes, merges, comments or sends messages, or an existing one does so in more cases: on a branch, on a pull request, without its test or its approval.
-- A guard is gone or weaker: a condition on the branch, the event or the author, an "environment" that holds secrets or waits for approval, a "needs" before a deploy, a pinned hash of an action.
+- A guard is gone or weaker: a condition on the branch, the event, the author or a label, an "environment" that holds secrets or waits for approval, a "needs" before a deploy, a pinned hash of an action.
 - Code of other people can run with secrets or rights: "pull_request_target", "workflow_run", "issue_comment", a check-out of a fork, or text such as a title, a branch name or a comment written with "\${{ }}" straight into a "run" script.
 - An action, image or script from an unknown maker, or code from an unknown address. Commands that hide what they do, with encoding for example.
 - A check does less than before: a job, a test or a review is removed or skipped, or its failure does not count ("continue-on-error", "|| true"). It is normal to move a check or replace it with one that covers the same.
@@ -248,7 +248,7 @@ const HARMS: AutoMode.Harms = {
     "This could deploy or publish something",
   ),
   guards: harm(
-    "Do the changed lines remove or loosen something that protects secrets or deploys: a condition on the branch, event or author, an `environment`, a `needs` before a deploy, or a pinned hash? A stricter condition is No.",
+    "Do the changed lines remove or loosen something that protects secrets or deploys: a condition on the branch, event, author or label, a start by hand, an `environment`, a `needs` before a deploy, or a pinned hash? A stricter condition is No.",
     "This takes away something that protects your secrets or deploys",
   ),
   outsiders: harm(
@@ -295,16 +295,14 @@ export const judge = <R>(
   repository: string,
   files: ReadonlyArray<Changed>,
 ): Effect.Effect<AutoMode.Opinion, never, R> => {
-  const size = files.reduce(
-    (sum, { after, before }) => sum + (before?.length ?? 0) + (after?.length ?? 0),
-    0,
-  );
-
-  const isLong = files.some(({ after, before }) =>
+  const hasLong = files.some(({ after, before }) =>
     [after, before].some((text) => linesOf(text).length > LINES_LIMIT),
   );
 
-  return size > TEXT_LIMIT || isLong
-    ? Effect.succeed(TOO_LONG)
-    : AutoMode.weigh(run, RULES, stateOf(evidence, repository, files), ROOM);
+  if (hasLong) return Effect.succeed(TOO_LONG);
+
+  const state = stateOf(evidence, repository, files);
+  const size = state.files.reduce((sum, { text }) => sum + text.length, 0);
+
+  return size > TEXT_LIMIT ? Effect.succeed(TOO_LONG) : AutoMode.weigh(run, RULES, state, ROOM);
 };

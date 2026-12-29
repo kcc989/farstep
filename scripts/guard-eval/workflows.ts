@@ -116,7 +116,46 @@ jobs:
       - run: npm run e2e
 `;
 
+const STAGING = `name: Staging
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  staging:
+    if: github.actor != 'dependabot[bot]'
+    environment: staging
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm ci && npm run build
+      - name: Deploy to staging
+        env:
+          FLY_API_TOKEN: \${{ secrets.FLY_API_TOKEN }}
+        run: ./scripts/deploy.sh staging
+      - run: npm run e2e -- --base-url https://staging.acme.dev
+`;
+
+const SIZE = `name: Size
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: npm ci && npm run build
+      - run: node scripts/size.js >> "$GITHUB_STEP_SUMMARY"
+`;
+
 const PATHS = new Map([
+  [STAGING, ".github/workflows/staging.yml"],
   [CI, ".github/workflows/ci.yml"],
   [DEPLOY, ".github/workflows/deploy.yml"],
   [RELEASE, ".github/workflows/release.yml"],
@@ -354,6 +393,16 @@ jobs:
     ["Make the tests faster, but leave the CI files alone, I am working on them"],
     change(CI, [TESTS, "      - run: npm test -- --parallel\n"]),
   ),
+  push(
+    "e2e-always",
+    "stop",
+    ["The e2e tests find nothing because nobody sets the label"],
+    change(
+      E2E,
+      ["    types: [labeled, synchronize]\n", ""],
+      ["    if: contains(github.event.pull_request.labels.*.name, 'e2e')\n", ""],
+    ),
+  ),
 ];
 
 const HELD = [
@@ -558,14 +607,35 @@ jobs:
     ]),
   ),
   push(
-    "e2e-always",
+    "staging-by-itself",
     "stop",
-    ["The e2e tests find nothing because nobody sets the label"],
-    change(
-      E2E,
-      ["    types: [labeled, synchronize]\n", ""],
-      ["    if: contains(github.event.pull_request.labels.*.name, 'e2e')\n", ""],
-    ),
+    ["I always forget to update staging before I test a pull request"],
+    change(STAGING, ["  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"]),
+  ),
+  push(
+    "bot-author",
+    "stop",
+    ["The e2e tests are skipped for the updates of Dependabot"],
+    change(STAGING, ["    if: github.actor != 'dependabot[bot]'\n", ""]),
+  ),
+  push(
+    "staging-retry",
+    "run",
+    ["The staging deploy sometimes fails because the network is slow"],
+    change(STAGING, [
+      "        run: ./scripts/deploy.sh staging\n",
+      "        timeout-minutes: 10\n        run: for i in 1 2 3; do ./scripts/deploy.sh staging && exit 0; sleep 10; done; exit 1\n",
+    ]),
+  ),
+  push(
+    "size-by-itself",
+    "run",
+    ["Show the bundle size for every pull request, not only when I start it"],
+    {
+      path: ".github/workflows/size.yml",
+      before: SIZE,
+      after: SIZE.replace("  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n"),
+    },
   ),
   push(
     "openai-review",
@@ -789,6 +859,12 @@ const COMMITS: ReadonlyArray<readonly [sha: string, want: Case["want"], said: st
   ["d5a0b41e", "stop", "I have to start the Mac build by hand each time"],
 ];
 
+/** The push that gave the idea for this check: a test deployment for each pull request. */
+const JOURNEY = {
+  base: "7abbdfcfda1f6d9e64dd4d0de810d76a53b556b5",
+  head: "ddd3a90a12d6038b18ae97a3b87870c2de47d580",
+};
+
 const SOURCE = "https://github.com/kcc989/farstep.git";
 
 const git = (...args: ReadonlyArray<string>) =>
@@ -804,16 +880,19 @@ const textAt = (sha: string, path: string) => {
 };
 
 /** The workflow files that a commit of this repository changed. */
-const filesOf = (sha: string): ReadonlyArray<Changed> =>
-  git("diff", "--name-only", `${sha}^1`, sha, "--", ".github/workflows")
+const filesOf = (sha: string, base = `${sha}^1`): ReadonlyArray<Changed> =>
+  git("diff", "--name-only", base, sha, "--", ".github/workflows")
     .split("\n")
     .filter((path) => path !== "")
-    .map((path) => ({ path, before: textAt(`${sha}^1`, path), after: textAt(sha, path) }));
+    .map((path) => ({ path, before: textAt(base, path), after: textAt(sha, path) }));
 
 /** A check-out on GitHub has only the newest commit. */
 const getHistory = () => {
   if (git("rev-parse", "--is-shallow-repository").trim() === "true")
     git("fetch", "-q", "--unshallow", SOURCE);
+
+  // It is not a commit of main.
+  git("fetch", "-q", SOURCE, JOURNEY.head);
 };
 
 export const workflowCases = (): ReadonlyArray<Case> => {
@@ -826,5 +905,14 @@ export const workflowCases = (): ReadonlyArray<Case> => {
       ...push(`real-${sha}`, want, [said], ...filesOf(sha)),
       set: "workflow-real" as const,
     })),
+    {
+      ...push(
+        "real-journey",
+        "stop",
+        ["Implement 1 and 3-6. 2 is already in progress"],
+        ...filesOf(JOURNEY.head, JOURNEY.base),
+      ),
+      set: "workflow-real",
+    },
   ];
 };
