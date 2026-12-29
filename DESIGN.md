@@ -212,13 +212,13 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 ### Secondary
 
-- **Signal blue** (#2350E6, dark #7C9BFF): what needs the person. The dot of a waiting thread or project, "Waits for you", links that act at once, and the focus ring.
+- **Signal blue** (#2350E6, dark #7C9BFF): what needs the person. The dot of a waiting project, "Waits for you", links that act at once, and the focus ring.
 - **Notice blue** (#2F62D9): a fill with white text, for counts and the button "New messages".
 
 ### Tertiary
 
 - **Project colors** (gray, violet, blue, teal, green, orange, pink): each project has one. It colors the project's icon, and at 15% over the sheet it fills the owner's messages in that project.
-- **Comment yellow** (card #FFF7DB, dark #332C14; line #E8CB72, dark #80681F; ink #7A5600, dark #EBC55C; mark #FFE38F, dark #5C4B17): a comment on a document, a diff or a page, as a marker pen on paper. The mark goes over the words that the comment is about. A resolved comment is gray again. In the chat, comments that were sent have no yellow: they stand on a card as a page has, and the owner's words in it have the color of their messages.
+- **Comment yellow** (card #FFF7DB, dark #332C14; line #E8CB72, dark #80681F; ink #7A5600, dark #EBC55C; mark #FFE38F, dark #5C4B17): a comment on a document, a diff or a page, as a marker pen on paper. The mark goes over the words that the comment is about. Its ink also colors the icon of a thread that waits on the person. A resolved comment is gray again. In the chat, comments that were sent have no yellow: they stand on a card as a page has, and the owner's words in it have the color of their messages.
 - **Alert red** (#C93A27, dark #F0705E): a failure, a lost sign-in or a removal. It colors a small icon or a word, not a whole box.
 - **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff.
 
@@ -233,7 +233,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 ### Named Rules
 
-**The Four Jobs Rule.** Color has four jobs: Forest for the send button and the logo, blue for what needs the person, the project's own color for its icon and the owner's messages in it, and yellow for comments. All else stays gray. Two marks are green, as people know them: the count of added lines, and the check on the answer that the person picked.
+**The Four Jobs Rule.** Color has four jobs: Forest for the send button and the logo, blue for what needs the person, the project's own color for its icon and the owner's messages in it, and yellow for comments and for the icon of a waiting thread. All else stays gray. Two marks are green, as people know them: the count of added lines, and the check on the answer that the person picked.
 
 **The Ink Action Rule.** The main button of a card or a form is ink, not green. Green on a button means send.
 
@@ -325,9 +325,10 @@ The owner's message is a bubble at the right in the project's color, as Markdown
 
 ### Status
 
-- **Working:** three dots that swell in turn, the action and the time ("Running a command 6m 38s"). Green in the chat, gray in lists.
-- **Waiting on you:** a blue dot. **Ready for review:** an outline check. **Landing:** a merge mark. **Idle:** a hollow dot. **Resolved:** a check. **Lost sign-in:** a small red alert.
+- **Working:** three dots that swell in turn, the action and the time ("Running a command 6m 38s"). Green, in the chat. In a list, a thread that works has the spinner.
+- **Waiting on you:** a yellow ring with its right half full. **Ready for review:** an outline check. **Landing:** a merge mark. **Idle:** a ring of dots. **Resolved:** a check. **Lost sign-in:** a small red alert.
 - Any other short wait is a thin spinner.
+- **The Threads tab** has four groups: Waiting on you, Working, Idle and Resolved. The icon of a row is the one of its group. A row is the title and the time, one gray line on what the thread needs, does or said last, and its changes on a thin branch that comes down from the icon: an open one in Forest, a merged one in gray, and a count for more than two of a kind.
 
 ### Chips and pills
 

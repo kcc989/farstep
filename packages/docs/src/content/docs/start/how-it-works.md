@@ -27,14 +27,14 @@ You can write to any thread directly. You do not have to go through the project 
 
 ## Thread states
 
-| State                | Meaning                                                                                                |
-| -------------------- | ------------------------------------------------------------------------------------------------------ |
-| **Working**          | The agent is running.                                                                                  |
-| **Waiting on you**   | It has a question, a tool to approve, or a sign-in to renew. The Threads tab calls this **Needs you**. |
-| **Ready for review** | It has a change for you to look at.                                                                    |
-| **Landing**          | You asked to merge, and Farstep is waiting for GitHub or doing the merge.                              |
-| **Idle**             | It finished with nothing to review.                                                                    |
-| **Resolved**         | You are done with it. You can open it again.                                                           |
+| State                | Meaning                                                                   |
+| -------------------- | ------------------------------------------------------------------------- |
+| **Working**          | The agent is running.                                                     |
+| **Waiting on you**   | It has a question, a tool to approve, or a sign-in to renew.              |
+| **Ready for review** | It has a change for you to look at.                                       |
+| **Landing**          | You asked to merge, and Farstep is waiting for GitHub or doing the merge. |
+| **Idle**             | It finished with nothing to review.                                       |
+| **Resolved**         | You are done with it. You can open it again.                              |
 
 ## When something stops
 

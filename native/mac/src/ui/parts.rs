@@ -210,18 +210,19 @@ pub fn unread_dot(p: &Palette) -> El {
     dot(p.ink3.c()).help("Unread")
 }
 
-/// The state glyph every view uses (`stateGlyph` in Icons.ts), 15px.
+/// The state glyph every view uses (`stateGlyph` in Icons.ts), 16px. Each state has
+/// a shape of its own.
 pub fn state_glyph(state: ThreadState, sign_in: bool, p: &Palette, ink2: Color) -> El {
     if sign_in {
         return icon(&icons::FAILED_W22, 15.0, p.danger.c());
     }
     match state {
-        ThreadState::WaitingOnYou => el().size(8.0, 8.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
-        ThreadState::Idle => el().size(9.0, 9.0).radius(tokens::RADIUS_PILL).border(1.5, p.ink3.c()),
-        ThreadState::ReadyForReview => icon(&icons::READY_W2, 15.0, ink2),
-        ThreadState::Landing => icon(&icons::MERGE_W2, 15.0, ink2),
-        ThreadState::Resolved => icon(&icons::CHECK_W2, 15.0, ink2),
-        ThreadState::Working => spinner(15.0, p, p.ink.c()),
+        ThreadState::WaitingOnYou => icon(&icons::WAITING_W2, 16.0, p.comment_ink.c()),
+        ThreadState::Idle => icon(&icons::IDLE_W24, 16.0, ink2),
+        ThreadState::ReadyForReview => icon(&icons::READY_W2, 16.0, ink2),
+        ThreadState::Landing => icon(&icons::MERGE_W2, 16.0, ink2),
+        ThreadState::Resolved => icon(&icons::CHECK_W2, 16.0, p.ink3.c()),
+        ThreadState::Working => spinner(16.0, p, p.ink.c()),
     }
 }
 

@@ -258,6 +258,16 @@ fn status_of(
     Some((if passed { "Ready to merge" } else { "Ready for review" }.into(), Some(InboxChangeTone::Signal)))
 }
 
+/// How long a finished change waits for its checks and reviews before it is the person's anyway.
+const CHECK_MS: f64 = 60.0 * 60_000.0;
+
+/// Nothing to decide yet: the change comes to the person when its checks and reviews end
+/// (`isStillChecked`).
+pub fn is_still_checked(thread: &ThreadSummary, change: Option<&InboxChange>, now: f64) -> bool {
+    change.is_some_and(|change| matches!(change.status.as_str(), "Checks running" | "In review"))
+        && now - thread.updated_at.0 < CHECK_MS
+}
+
 /// The one status of a thread's open change over the message box.
 pub struct ChipStatus {
     pub text: String,
