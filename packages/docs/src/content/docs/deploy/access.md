@@ -15,6 +15,12 @@ Members of your Cloudflare account can sign in. To let other people in, list the
 
 To turn it off, set `FARSTEP_ACCESS=off` and deploy.
 
+## Sign in once
+
+People pass Access first and then sign in to Farstep. To use one login for both, open **Settings > Account** and turn on **Continue with Cloudflare**. After that, the sign-in page has a button with that name on every phone and laptop where you pass Access.
+
+It is for you only: each person turns it on for themselves. Anyone who can use your Cloudflare login can then sign in to Farstep as you.
+
 ## Apps and the command line
 
 - **Mac app**: open **Settings > Account > Connection details** and press **Sign in with browser**, or use a service token.

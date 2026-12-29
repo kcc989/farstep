@@ -102,9 +102,21 @@ export const AuthConfig = Schema.Struct({
   addresses: Schema.optional(Schema.Array(Schema.String)),
   /** This address may take over a sign-in from another one (POST /sign-in-code there). */
   carry: Schema.optional(Schema.Boolean),
+  /** The Cloudflare Access login of this browser signs a person in (POST /access-exchange). */
+  access: Schema.optional(Schema.Boolean),
 });
 
 export type AuthConfig = typeof AuthConfig.Type;
+
+/** The Cloudflare Access login as a way to sign in, for the person signed in (/access-login). */
+export const AccessLogin = Schema.Struct({
+  /** The Access login of this browser; null when Access is not in front of the deployment. */
+  current: Schema.NullOr(Schema.String),
+  /** The Access login that signs this person in; null when it is off. */
+  linked: Schema.NullOr(Schema.String),
+});
+
+export type AccessLogin = typeof AccessLogin.Type;
 
 /** A new invite: the link path is shown once (`#invite=<code>`). */
 export const Invite = Schema.Struct({

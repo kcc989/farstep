@@ -24,6 +24,10 @@ export const Work = Schema.Struct({
 
 export type Work = typeof Work.Type;
 
+/** Ends the CLI that waits for such work, and all that it left running. */
+export const STOP =
+  "if [ -x /opt/farstep/bin/stop-turn ]; then /opt/farstep/bin/stop-turn --open; fi";
+
 export const isWork = (requestId: string) => requestId.startsWith(PREFIX);
 
 /** The agent gets this only when the workspace stopped before the thread could follow the work. */
@@ -142,11 +146,13 @@ export const staysFor = (use: {
 /** Whether a cut-off may start a turn. */
 export const mayTell = ({ times }: Left) => times < CUTS_LIMIT;
 
-/** What the chat shows when work was cut off. */
-export const cutNotice = (tells: boolean) =>
+/** What the chat shows when work was cut off. `unknown`: nothing says what the agent waited for. */
+export const cutNotice = (tells: boolean, unknown = false) =>
   tells
     ? "The workspace stopped and cut off a command in the background. The agent goes on from there."
-    : `The workspace stopped and cut off a command in the background, again. The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
+    : unknown
+      ? "The workspace stopped, and with it what the agent waited for. Send a message to go on."
+      : `The workspace stopped and cut off a command in the background, again. The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
 
 /** Why a thread waits for its owner when a command ended and nothing came of it. */
 export const ENDED =

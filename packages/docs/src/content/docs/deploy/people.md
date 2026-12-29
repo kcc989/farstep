@@ -29,6 +29,7 @@ If you use [Cloudflare Access](/deploy/access/), also add their email there.
 | Method               | To turn it on                                                                                                                                                         |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Passkey**          | Always on. Each person adds one in **Settings > Account**.                                                                                                            |
+| **Cloudflare**       | With [Cloudflare Access](/deploy/access/) only. Each person turns on **Continue with Cloudflare** in **Settings > Account**.                                          |
 | **Email link**       | Set [`FARSTEP_EMAIL_FROM`](/reference/settings/) and deploy.                                                                                                          |
 | **GitHub or Google** | Make an OAuth app with that provider. Paste its client ID and secret in **Settings > Team > Sign-in methods and addresses**, which shows the callback address to use. |
 | **Device token**     | Make one in **Settings > Account > Signed in on**, for an app or the command line.                                                                                    |
@@ -36,6 +37,8 @@ If you use [Cloudflare Access](/deploy/access/), also add their email there.
 Nobody can sign up by themselves. A person must have an invite, and GitHub and Google sign in only the people whose email address matches.
 
 A passkey belongs to one web address. If you move to a new domain, each person needs to add a new one.
+
+Set up a way to sign in that works on a new phone before you need it: a passkey that your phone also has, or one of the methods between it and the device token. A device token needs another device that is signed in.
 
 ## What people share
 

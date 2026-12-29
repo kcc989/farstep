@@ -3,6 +3,7 @@ import type { ProjectId } from "@farstep/contract/Ids";
 import type { AuthSettings, Device, Member, OAuthProvider, Role } from "@farstep/contract/User";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
+import * as AccessSignIn from "./lib/AccessSignIn.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -130,7 +131,7 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
         allowOrigin: (origin: string) => Effect.sync(() => Auth.allowOrigin(sql, origin)),
 
         /** What the sign-in page offers. */
-        config: (input: SiteInput) =>
+        config: (input: SiteInput, login: AccessSignIn.AccessLogin | null) =>
           Effect.gen(function* () {
             const list = yield* providers;
 
@@ -141,6 +142,8 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
               providers: allowed(input) ? list.map((item) => item.provider) : [],
               addresses: Auth.otherAddresses(sql, input.domain, [input.site.origin, input.api]),
               carry: input.forwarded && allowed(input),
+              access:
+                login !== null && allowed(input) && AccessSignIn.personOf(sql, login) !== null,
             };
           }),
 
@@ -212,6 +215,19 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
         acceptInvite: (code: string, deviceName: string) =>
           promise(() => Auth.acceptInvite(sql, code, deviceName)),
 
+        /** Sign in with a login of Cloudflare Access that the Api verified. */
+        accessSignIn: (login: AccessSignIn.AccessLogin, deviceName: string, input: SiteInput) =>
+          allowed(input)
+            ? promise(() => AccessSignIn.signIn(sql, login, deviceName))
+            : Effect.succeed(null),
+
+        accessLinked: (userId: string) => Effect.sync(() => AccessSignIn.linked(sql, userId)),
+
+        linkAccess: (userId: string, login: AccessSignIn.AccessLogin) =>
+          Effect.sync(() => AccessSignIn.link(sql, userId, login)),
+
+        unlinkAccess: (userId: string) => Effect.sync(() => AccessSignIn.unlink(sql, userId)),
+
         /* ---------- people (the Api checks roles) ---------- */
 
         member: (userId: string) => Effect.sync((): Member | null => Auth.member(sql, userId)),
@@ -257,6 +273,8 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
         setRole: (userId: string, role: Role) => Effect.sync(() => Auth.setRole(sql, userId, role)),
 
         remove: (userId: string) => Effect.sync(() => Auth.removeMember(sql, userId)),
+
+        removalProblem: (userId: string) => Effect.sync(() => Auth.removalProblem(sql, userId)),
 
         updateProfile: (userId: string, name: string, email: string) =>
           Effect.sync(() => Auth.updateProfile(sql, userId, { name, email })),

@@ -1,5 +1,5 @@
 import { passkeyClient } from "@better-auth/passkey/client";
-import { AuthConfig, type OAuthProvider } from "@farstep/contract/User";
+import { AccessLogin, AuthConfig, type OAuthProvider } from "@farstep/contract/User";
 import { createAuthClient } from "better-auth/client";
 import { magicLinkClient } from "better-auth/client/plugins";
 import * as Effect from "effect/Effect";
@@ -93,6 +93,21 @@ const exchange = postForToken("/auth-exchange", "{}", { credentials: "include" }
   Effect.tap(Session.adoptToken),
   Effect.asVoid,
 );
+
+/** Trade the Cloudflare Access login of this browser for a device token. */
+const signInWithAccess = postForToken("/access-exchange", "{}").pipe(
+  Effect.tap(Session.adoptToken),
+  Effect.asVoid,
+);
+
+/** Read the Cloudflare Access login of the person signed in, link this browser's, or unlink it. */
+const accessLogin = (method: "GET" | "POST" | "DELETE") =>
+  Effect.tryPromise(() =>
+    Session.accessAwareFetch(`${Session.apiUrl()}/access-login`, {
+      method,
+      headers: Session.apiHeaders(),
+    }).then((response) => response.json()),
+  ).pipe(Effect.flatMap(Schema.decodeUnknownEffect(AccessLogin)));
 
 const fromResult = <A>(
   run: () => Promise<{ error: { message?: string | undefined } | null; data: A }>,
@@ -254,6 +269,26 @@ export class PasskeySignIn extends Command.Service<PasskeySignIn>()("farstep/Pas
   success: Schema.NullOr(Schema.String),
 }) {
   static readonly layer = this.toLayer(Effect.succeed(() => outcome(signInWithPasskey)));
+}
+
+/** Sign in with the login of Cloudflare Access; null on success, else the message to show. */
+export class AccessSignIn extends Command.Service<AccessSignIn>()("farstep/AccessSignIn", {
+  success: Schema.NullOr(Schema.String),
+}) {
+  static readonly layer = this.toLayer(Effect.succeed(() => outcome(signInWithAccess)));
+}
+
+/** Null when it did not work, and from a server that is too old to know it. */
+export class ChangeAccessLogin extends Command.Service<ChangeAccessLogin>()(
+  "farstep/ChangeAccessLogin",
+  {
+    args: { method: Schema.Literals(["GET", "POST", "DELETE"]) },
+    success: Schema.NullOr(AccessLogin),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ method }) => accessLogin(method).pipe(Effect.orElseSucceed(() => null))),
+  );
 }
 
 export class MagicLink extends Command.Service<MagicLink>()("farstep/MagicLink", {

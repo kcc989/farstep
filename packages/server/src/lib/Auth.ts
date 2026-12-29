@@ -103,7 +103,8 @@ export const d1Of = (sql: SqlLike) => ({
 /**
  * better-auth's tables (from its migration generator, for passkey, magic link
  * and database rate limits), then this deployment's own: members (role and
- * space), device tokens, invites, outside agents (OutsideAgents.ts) and settings.
+ * space), device tokens, invites, outside agents (OutsideAgents.ts), Cloudflare Access logins
+ * (AccessSignIn.ts) and settings.
  */
 const SCHEMA = [
   `create table if not exists "user" ("id" text not null primary key, "name" text not null, "email" text not null unique, "emailVerified" integer not null, "image" text, "createdAt" date not null, "updatedAt" date not null)`,
@@ -125,6 +126,7 @@ const SCHEMA = [
   `create index if not exists "agent_userId_idx" on "agent" ("userId")`,
   `create table if not exists "agentCode" ("hash" text not null primary key, "userId" text not null references "user" ("id") on delete cascade, "clientId" text not null, "name" text not null, "projects" text not null, "redirect" text not null, "challenge" text not null, "expiresAt" integer not null)`,
   `create table if not exists "agentToken" ("hash" text not null primary key, "agentId" text not null references "agent" ("id") on delete cascade, "kind" text not null, "expiresAt" integer not null, "usedAt" integer)`,
+  `create table if not exists "accessLogin" ("issuer" text not null, "audience" text not null, "subject" text not null, "email" text not null, "userId" text not null unique references "user" ("id") on delete cascade, primary key ("issuer", "audience", "subject"))`,
   `create table if not exists "setting" ("key" text not null primary key, "value" text not null)`,
 ];
 
@@ -315,13 +317,20 @@ export const setRole = (sql: SqlLike, userId: string, role: Role) => {
   return null;
 };
 
-/** Remove a person and every way they sign in. Their space's data stays in storage. */
-export const removeMember = (sql: SqlLike, userId: string) => {
+/** Why a person cannot be removed, or null. */
+export const removalProblem = (sql: SqlLike, userId: string) => {
   const current = member(sql, userId);
 
   if (current === null) return "No such person.";
 
-  if (current.role === "admin" && adminCount(sql) <= 1) return "Someone must stay an admin.";
+  return current.role === "admin" && adminCount(sql) <= 1 ? "Someone must stay an admin." : null;
+};
+
+/** Remove a person and every way they sign in. Their space's data stays in storage. */
+export const removeMember = (sql: SqlLike, userId: string) => {
+  const problem = removalProblem(sql, userId);
+
+  if (problem !== null) return problem;
 
   sql.exec(
     `delete from "agentToken" where "agentId" in (select "id" from "agent" where "userId" = ?)`,
@@ -336,6 +345,7 @@ export const removeMember = (sql: SqlLike, userId: string) => {
     "session",
     "account",
     "passkey",
+    "accessLogin",
     "member",
   ])
     sql.exec(`delete from "${table}" where "userId" = ?`, userId);

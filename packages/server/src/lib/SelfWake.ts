@@ -213,6 +213,10 @@ export const make = (deps: Deps) => {
       }
 
       const ci = yield* deps.ciNow(item.change);
+
+      // The host took a while: a person can have stopped the thread, and with it this wait.
+      if (Option.isNone(yield* kv.get(Watch, key))) continue;
+
       const waited = deps.now() - item.since;
       const late = waited > WATCH_MS;
 

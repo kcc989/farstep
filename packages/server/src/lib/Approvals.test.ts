@@ -18,6 +18,8 @@ const setup = (
   unattended = false,
 ) => {
   let current = initial;
+  /** What else happens while the model reads a call, once. */
+  const during: Array<() => Promise<void>> = [];
   const judged: Array<Parameters<Approvals.Deps["judge"]>> = [];
   const rows = new Map<string, string>();
   const asked: Array<typeof Entry.cases.Approval.Type> = [];
@@ -68,8 +70,9 @@ const setup = (
       }),
     unattended: Effect.succeed(unattended),
     judge: (...call) =>
-      Effect.sync(() => {
+      Effect.promise(async () => {
         judged.push(call);
+        await during.pop()?.();
 
         return opinion;
       }),
@@ -97,7 +100,7 @@ const setup = (
     current = next;
   };
 
-  return { answer, approvals, asked, done, judged, page, setControls, turns };
+  return { answer, approvals, asked, during, done, judged, page, setControls, turns };
 };
 
 const KEY = "mcp__linear__create_issue";
@@ -151,6 +154,35 @@ describe("auto mode", () => {
 
     expect((await run(approvals.gate("bash", DROP))).ok).toBe(true);
     expect((await run(approvals.gate("bash", DROP))).ok).toBe(false);
+  });
+
+  it("follows an answer that comes while a model reads the same call again", async () => {
+    const no = setup({}, STOP);
+
+    await run(no.approvals.gate("bash", DROP));
+    no.during.push(() => no.answer("deny"));
+
+    expect((await run(no.approvals.gate("bash", DROP))).ok).toBe(false);
+    // The owner does not get the question that they just answered.
+    expect(no.asked).toHaveLength(1);
+
+    const yes = setup({}, STOP);
+
+    await run(yes.approvals.gate("bash", DROP));
+    yes.during.push(() => yes.answer("once"));
+
+    expect((await run(yes.approvals.gate("bash", DROP))).ok).toBe(false);
+    expect(yes.asked).toHaveLength(1);
+    // The yes waits for the call that its message asks for, and is good for one.
+    expect((await run(yes.approvals.gate("bash", DROP))).ok).toBe(true);
+    expect((await run(yes.approvals.gate("bash", DROP))).ok).toBe(false);
+
+    // A rule that forbids the tool from now on.
+    const off = setup({}, { kind: "run" });
+
+    off.during.push(async () => off.setControls({ rules: { bash: "deny" } }));
+
+    expect((await run(off.approvals.gate("bash", DROP))).ok).toBe(false);
   });
 
   it("takes a yes for the chat as calls like this one, not as the whole tool", async () => {
@@ -245,7 +277,10 @@ describe("a merge that the person allowed", () => {
     await ask(chat, "acme/docs");
     await ask(chat, "acme/other", ThreadId.make("thr_b"));
 
-    expect(await run(chat.approvals.mergeAsked(card))).toMatchObject({ head: "abc" });
+    // The first answer counts, and it can come again when it was cut off.
+    expect(await run(chat.approvals.take(card, "once"))).toMatchObject({ merge: { head: "abc" } });
+    expect(await run(chat.approvals.take(card, "deny"))).toBe("taken");
+    expect(await run(chat.approvals.take(card, "once"))).toMatchObject({ merge: { head: "abc" } });
 
     await run(chat.approvals.merging(change, "acme/app", true));
 
@@ -258,6 +293,7 @@ describe("a merge that the person allowed", () => {
     await run(chat.approvals.answer(card, "once"));
 
     expect(chat.turns).toHaveLength(1);
+    expect(await run(chat.approvals.take(card, "once"))).toBe("gone");
   });
 });
 
