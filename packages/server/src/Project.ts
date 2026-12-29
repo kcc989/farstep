@@ -4079,9 +4079,9 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /** A thread's summary changed (from its upcall). */
-        threadChanged: (next: ThreadSummary) =>
+        threadChanged: (next: ThreadSummary, round?: number | null) =>
           Effect.gen(function* () {
-            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next);
+            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next, round);
 
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
@@ -4250,11 +4250,12 @@ This project is shared, so it has no general memory: use only the project scope,
           status: Exclude<Finding["status"], "fixed">,
         ) => reviews.setFinding(threadId, reviewId, findingId, status),
 
-        submitReview: (reviewer: string, result: ReviewAgents.Result) =>
-          reviews.submit(reviewer, result),
+        submitReview: (reviewer: string, result: ReviewAgents.Result, head?: string) =>
+          reviews.submit(reviewer, result, head),
 
         /** The verifier saw a scenario fail, and its run goes on. */
-        reviewFailed: (reviewer: string, proof: Proof) => reviews.failed(reviewer, proof),
+        reviewFailed: (reviewer: string, proof: Proof, head?: string) =>
+          reviews.failed(reviewer, proof, head),
 
         /** `now`: read the files of the repositories first, for a person who looks at the list. */
         reviewAgents: (now?: boolean) => (now === true ? reviews.agentsNow : reviews.agents),

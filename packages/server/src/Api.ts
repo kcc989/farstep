@@ -1349,24 +1349,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
             const store = CloudflareAccounts.githubStore(projectId, repository.slug);
             const pipeline = pipelines.getByName(store);
 
-            if (!pull.open) return yield* pipeline.endPreview(pull.branch);
+            if (!pull.open) return yield* pipeline.closePreview(pull.branch, pull.at);
 
             const place = yield* placeFor(project, repository, pull.branch, null);
 
             if (place.previewOf === null) return;
 
-            yield* pipeline.start({
-              projectId,
-              store,
-              repository: repository.slug,
-              defaultBranch: repository.defaultBranch,
-              branch: pull.branch,
-              sha: pull.sha,
-              trigger: "push",
-              host: "github",
-              action: PREVIEW_ONLY,
-              ...place,
-            });
+            yield* pipeline.startPreview(
+              {
+                projectId,
+                store,
+                repository: repository.slug,
+                defaultBranch: repository.defaultBranch,
+                branch: pull.branch,
+                sha: pull.sha,
+                trigger: "push",
+                host: "github",
+                action: PREVIEW_ONLY,
+                ...place,
+              },
+              place.previewOf,
+              pull.at,
+            );
           }).pipe(Effect.catchCause((cause) => Effect.logWarning("GitHub: no preview", cause)));
         }
       });
@@ -2827,6 +2831,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                         { ...given, result: "failed" },
                         shots.files,
                       ),
+                      wanted.head,
                     );
               }),
             submitProof: (given) =>
@@ -2848,20 +2853,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 const summary = Acceptance.summaryOf(wanted.scenarios, given);
 
                 if (Acceptance.isNotRun(given))
-                  return yield* project.submitReview(threadId, {
+                  return yield* project.submitReview(
+                    threadId,
+                    {
+                      summary,
+                      findings: [],
+                      proof,
+                      notRun: true,
+                      nothingNew: wanted.nothingNew,
+                    },
+                    wanted.head,
+                  );
+
+                const refused = yield* project.submitReview(
+                  threadId,
+                  {
                     summary,
                     findings: [],
                     proof,
-                    notRun: true,
-                    nothingNew: wanted.nothingNew,
-                  });
-
-                const refused = yield* project.submitReview(threadId, {
-                  summary,
-                  findings: [],
-                  proof,
-                  howToRun: given.how_to_run ?? "",
-                });
+                    howToRun: given.how_to_run ?? "",
+                  },
+                  wanted.head,
+                );
 
                 if (refused === null && wanted.newSkill && info.kind !== "conversation")
                   yield* offerSkill(info, self, wanted.repository, given.how_to_run ?? "");
@@ -3727,7 +3740,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           CommitChecks: () => Effect.void,
           ActionChecks: () => Effect.void,
           ChangeNumber: () => Effect.void,
-          Changed: (value) => project.threadChanged(value.summary),
+          Changed: (value) => project.threadChanged(value.summary, value.round),
           MergeEnded: (value) =>
             project.mergeEnded(
               value.threadId,

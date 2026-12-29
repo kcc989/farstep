@@ -628,6 +628,9 @@ const CUT_FAILED = "cut:failed";
 /** A person stopped the thread, and no turn started since. */
 const STOPPED = "stopped";
 
+/** Of a reviewer: the newest round that it got a message for (`ReviewAgents.roundOf`). */
+const ROUND_KEY = "round";
+
 /** What the running turn got ahead of its message, for a restart. */
 const AHEAD = "ahead";
 
@@ -1489,6 +1492,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return response.status >= 300 ? undefined : yield* response.text;
         }).pipe(Effect.catchCause(() => Effect.succeed(undefined)));
 
+      /** For the project, which must not take the end of an older round for that of the newest one. */
+      const roundNow = Effect.gen(function* () {
+        if ((yield* meta).queue.length > 0) return { round: null };
+
+        return Option.match(yield* kv.get(Schema.Number, ROUND_KEY), {
+          // Its round began before Farstep kept this.
+          onNone: () => ({}),
+          onSome: (round) => ({ round }),
+        });
+      });
+
       const changeSummary = (
         change: (summary: ThreadSummary) => ThreadSummary,
         /** Nothing happened in the thread itself: it keeps its place in the lists. */
@@ -1507,7 +1521,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* saveMeta({ ...current, summary });
           yield* PubSub.publish(events, ThreadEvent.cases.Summary.make({ thread: summary }));
-          yield* upcall(summary.projectId, UpcallBody.cases.Changed.make({ summary }));
+          yield* upcall(
+            summary.projectId,
+            UpcallBody.cases.Changed.make(
+              summary.kind === "reviewer" ? { summary, ...(yield* roundNow) } : { summary },
+            ),
+          );
 
           return summary;
         });
@@ -7042,6 +7061,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* state.storage.put(`req:${requestId}`, true).pipe(Effect.orDie);
 
+            const round = source === "review" ? ReviewAgents.roundOf(requestId) : null;
+
+            if (round !== null) yield* kv.put(Schema.Number, ROUND_KEY, round);
+
             // The owner's own words answer open questions, and let the thread wake itself again.
             if (source === "person" || isPassedOn(source, forwarded)) yield* selfWake.ownerWrote;
 
@@ -8789,6 +8812,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? {
                   ok: true as const,
                   scenarios: saved.value,
+                  head: target.head,
                   repository: target.repository.slug,
                   /** The project does not say yet how to run it. */
                   newSkill: !facts.skill,

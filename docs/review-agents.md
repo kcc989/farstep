@@ -319,11 +319,16 @@ When the verifier is sure that a scenario failed, it calls `proof_failed` and go
   (`soon` in the queue of `Thread.ts`), and an agent that cannot take a message then gets it as its next turn.
 - `told` holds what was sent, so the result at the end sends only failures that are new. One run is one round.
 - The card says "1 failed, still checking" (`Review.failing`), and a merge counts the failure already.
+- A message that did not reach the thread is kept (`review-ask:`) and sent again until the thread has it.
 - When the run ends early, the failure stays. The next run gets it with the last full result. With no full result
   yet, it plays all scenarios (`partial`).
 
 The review itself ends with the result (`Reviews.submit`), and not with the reviewer's turn. `proof_submit` and
 `review_submit` also end that turn (`lib/EndTurn.ts`).
+
+A new run can start while the old one still gives its result. So the proof names its commit, and the review
+refuses it for another one. The end of a turn names its round (`round` of `Changed`): only the end of the
+newest round can end the review.
 
 **What it gives.** `proof_submit` takes one result for each scenario: passed, failed, or
 blocked (it could not run, which is never a pass). The server refuses a result that
