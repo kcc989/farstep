@@ -74,7 +74,7 @@ const stepSub = {
   deploys:
     "Connect the Cloudflare account that your projects go live on. It can be the account that runs Farstep, or another one.",
   you: "A few lines about you and how you like answers. They go into every chat and thread.",
-  chat: "Ask anything. A chat can search the web, write and run code, and make pages you can share.",
+  chat: "Ask anything. A chat can search the web, write and run code, and make artifacts you can share.",
 } as const satisfies Record<SetupStep, string>;
 
 const row = (

@@ -677,7 +677,13 @@ export class DeleteMemory extends UiRpc.CommandService<DeleteMemory>()("farstep/
 
 export class DeleteArtifact extends UiRpc.CommandService<DeleteArtifact>()(
   "farstep/DeleteArtifact",
-  { group: Api, client: ApiClient, tag: "DeleteArtifact", invalidates: () => [ArtifactsTag] },
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DeleteArtifact",
+    // Its tab goes with it.
+    invalidates: () => [ArtifactsTag, ProjectsTag],
+  },
 ) {}
 
 export class SetArtifactTab extends UiRpc.CommandService<SetArtifactTab>()(

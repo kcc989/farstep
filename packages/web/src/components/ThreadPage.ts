@@ -1818,8 +1818,8 @@ const threadTabs = (h: H, { pane, reviews, shown, thread }: TabsOf) => {
       ? [
           {
             key: pane,
-            name: pane === "page" ? "Page" : "Browser",
-            title: pane === "page" ? "The open page" : "The agent's browser",
+            name: pane === "page" ? "Artifact" : "Browser",
+            title: pane === "page" ? "The open artifact" : "The agent's browser",
             glyph: icon(h, pane === "page" ? "report" : "globe", 15),
             on: true,
             element: h.span,

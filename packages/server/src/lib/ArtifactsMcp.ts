@@ -136,7 +136,7 @@ const key = { type: "string", description: 'The key, such as "task/42".' };
 
 /** A model that reaches its output limit sends a call with no arguments, or only the first ones. */
 const CUT_CALL =
-  "Nothing was saved: the call has no id, title or page. Your answer was probably cut off because it was too long. Call page_write again now with a shorter page, and write the page only in the call, not in your thoughts. You can add more with page_edit after that.";
+  "Nothing was saved: the call has no id, title or artifact. Your answer was probably cut off because it was too long. Call page_write again now with a shorter artifact, and write the artifact only in the call, not in your thoughts. You can add more with page_edit after that.";
 
 const CUT_DOCUMENT =
   "Nothing was saved: the call has no id, title or text. Your answer was probably cut off because it was too long. Call document_write again now with the first part, and add the rest with page_edit.";
@@ -145,7 +145,7 @@ export const TOOLS = [
   {
     name: "page_guide",
     description:
-      "How to build an artifact's page: its size, sandbox, saved data, stylesheet, design and tab. Read it once before you make or change a page.",
+      "How to build an artifact: its size, sandbox, saved data, stylesheet, design and tab. Read it once before you make or change an artifact.",
     inputSchema: {
       type: "object",
       properties: {
@@ -153,7 +153,7 @@ export const TOOLS = [
           type: "string",
           enum: ["change"],
           description:
-            "For a page that explains a change, a pull request or how code works: adds how to make it.",
+            "For an artifact that explains a change, a pull request or how code works: adds how to make it.",
         },
       },
       additionalProperties: false,
@@ -163,7 +163,7 @@ export const TOOLS = [
   {
     name: "page_write",
     description:
-      "Make an artifact: save a whole HTML page under an id. An id that exists gets a new version. Farstep then opens the page in a browser and gives you the errors it found. Read page_guide first.",
+      "Make an artifact: save a whole HTML file under an id. An id that exists gets a new version. Farstep then opens the artifact in a browser and gives you the errors it found. Read page_guide first.",
     inputSchema: {
       type: "object",
       // The title comes first, so that the owner can read what is made while the page is written.
@@ -175,14 +175,18 @@ export const TOOLS = [
         },
         tools: {
           type: "string",
-          description: "The MCP tools the page calls, as server/tool with spaces between them.",
+          description: "The MCP tools the artifact calls, as server/tool with spaces between them.",
         },
         tab: {
           type: "string",
-          description: "Only when the owner wants the page as a tab: its name.",
+          description:
+            "Only when the owner asked for a tab: its name. Without it the owner opens the artifact from its card in the chat.",
         },
         icon: { type: "string", enum: ProjectIcon.literals, description: "The icon of the tab." },
-        html: { type: "string", description: "The whole page, from <!DOCTYPE html> to </html>." },
+        html: {
+          type: "string",
+          description: "The whole artifact, from <!DOCTYPE html> to </html>.",
+        },
       },
       required: ["title", "artifact", "html"],
       additionalProperties: false,
@@ -207,7 +211,8 @@ export const TOOLS = [
         },
         tab: {
           type: "string",
-          description: "Only when the owner wants the document as a tab: its name.",
+          description:
+            "Only when the owner asked for a tab: its name. Without it the owner opens the document from its card in the chat.",
         },
         icon: { type: "string", enum: ProjectIcon.literals, description: "The icon of the tab." },
         markdown: {
@@ -243,7 +248,7 @@ export const TOOLS = [
   },
   {
     name: "page_read",
-    description: `Read an artifact as it is now: the HTML of a page, or the Markdown of a document with its open comments. At most ${RESULT_LIMIT} characters at a time.`,
+    description: `Read an artifact as it is now: the HTML of an artifact, or the Markdown of a document with its open comments. At most ${RESULT_LIMIT} characters at a time.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -258,7 +263,7 @@ export const TOOLS = [
   {
     name: "page_edit",
     description:
-      "Change parts of a page or a document that exists and save it as a new version. Each edit replaces text that is in it exactly once. All edits are saved together, or none. Farstep then opens a page in a browser and gives you the errors it found.",
+      "Change parts of an artifact or a document that exists and save it as a new version. Each edit replaces text that is in it exactly once. All edits are saved together, or none. Farstep then opens an artifact in a browser and gives you the errors it found.",
     inputSchema: {
       type: "object",
       properties: {
@@ -268,7 +273,10 @@ export const TOOLS = [
           items: {
             type: "object",
             properties: {
-              find: { type: "string", description: "Text of the page, exactly as it is there." },
+              find: {
+                type: "string",
+                description: "Text of the artifact, exactly as it is there.",
+              },
               replace: { type: "string", description: "The new text in its place." },
               all: { type: "boolean", description: "Replace it at each place where it is." },
             },
@@ -280,7 +288,7 @@ export const TOOLS = [
         tools: {
           type: "string",
           description:
-            "All MCP tools the page calls, as server/tool with spaces between them. Omit when they stay the same.",
+            "All MCP tools the artifact calls, as server/tool with spaces between them. Omit when they stay the same.",
         },
       },
       required: ["artifact", "edits"],
@@ -291,7 +299,7 @@ export const TOOLS = [
   {
     name: "page_open",
     description:
-      "Look at an artifact's page in a browser, with its saved data, on a phone's width and a wide one. Gives its errors, the text it shows, and the names of what you can click or fill in with page_use. It changes nothing.",
+      "Look at an artifact in a browser, with its saved data, on a phone's width and a wide one. Gives its errors, the text it shows, and the names of what you can click or fill in with page_use. It changes nothing.",
     inputSchema: {
       type: "object",
       properties: { artifact },
@@ -303,7 +311,7 @@ export const TOOLS = [
   {
     name: "page_use",
     description:
-      "Use an artifact's page as the owner does: click, type, choose, then read what it shows. What the page saves is saved, and the owner sees it. With try, it works on a copy and nothing is kept: use that to test a page. Each call opens the page again, so do what belongs together in one call. The page cannot call MCP tools or send messages here: call those tools yourself.",
+      "Use an artifact as the owner does: click, type, choose, then read what it shows. What the artifact saves is saved, and the owner sees it. With try, it works on a copy and nothing is kept: use that to test an artifact. Each call opens the artifact again, so do what belongs together in one call. The artifact cannot call MCP tools or send messages here: call those tools yourself.",
     inputSchema: {
       type: "object",
       properties: {
@@ -334,7 +342,7 @@ export const TOOLS = [
         script: {
           type: "string",
           description:
-            "For what steps cannot do: the body of an async JavaScript function that runs in the page after them. You get what it returns.",
+            "For what steps cannot do: the body of an async JavaScript function that runs in the artifact after them. You get what it returns.",
         },
         try: { type: "boolean", description: "true works on a copy: nothing is kept." },
       },
@@ -371,7 +379,7 @@ export const TOOLS = [
   },
   {
     name: "data_set",
-    description: `Save one value of an artifact, in place of the value the key has. The value is any JSON, at most ${ARTIFACT_DATA_VALUE_LIMIT} characters. An open page is told that its data changed.`,
+    description: `Save one value of an artifact, in place of the value the key has. The value is any JSON, at most ${ARTIFACT_DATA_VALUE_LIMIT} characters. An open artifact is told that its data changed.`,
     inputSchema: {
       type: "object",
       properties: { artifact, key, value: { description: "Any JSON value." } },
@@ -394,7 +402,7 @@ export const TOOLS = [
   {
     name: "tab_set",
     description:
-      "Show an artifact as a tab in the project's side panel, rename its tab, or take the tab away. Everyone in the project sees it, and the chat shows a card with Undo. Use it when the owner asks for it.",
+      "Show an artifact as a tab in the project's side panel, rename its tab, or take the tab away. Everyone in the project sees it, and the chat shows a card with Undo. Only when the owner asked for that, never as a way to show them an artifact: the chat has a card for each artifact.",
     inputSchema: {
       type: "object",
       properties: {
@@ -404,7 +412,7 @@ export const TOOLS = [
           description: `One or two words, at most ${PROJECT_TAB_NAME_LIMIT} characters.`,
         },
         icon: { type: "string", enum: ProjectIcon.literals },
-        remove: { type: "boolean", description: "true takes the tab away. The page stays." },
+        remove: { type: "boolean", description: "true takes the tab away. The artifact stays." },
       },
       required: ["artifact"],
       additionalProperties: false,

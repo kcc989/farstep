@@ -6377,8 +6377,10 @@ input.search-input:focus {
   opacity: 0.35;
 }
 
-.artifact-head .icon-button.artifact-tab-on {
-  color: var(--ink);
+.artifact-head .icon-button.ctx-confirm {
+  width: auto;
+  color: var(--danger);
+  white-space: nowrap;
 }
 
 .artifact-title-block {
@@ -7225,8 +7227,8 @@ input.search-input:focus {
   }
 }
 
-/* Beside two chats: the title with Full screen and Close, then the other buttons under them. */
-@container artifact (width < 480px) {
+/* Too narrow for all in one row: the title with Full screen and Close, then the other buttons under them. */
+@container artifact (width < 720px) {
   .artifact:not(.artifact-in-tab) .artifact-head {
     flex-wrap: wrap;
     padding-right: 6px;

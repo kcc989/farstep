@@ -40,7 +40,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: 
             .h(28.0)
             .mr(-12.0)
             .key(format!("explain-{key}"))
-            .help("Ask this thread for a page that explains the change");
+            .help("Ask this thread for an artifact that explains the change");
         if s.explain.busy {
             ask.opacity(0.45)
         } else {
@@ -49,7 +49,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: 
     });
     let says = old.map(|page| {
         let commit: String = page.head.chars().take(7).collect();
-        format!("The page is about the older commit {commit}.")
+        format!("The artifact is about the older commit {commit}.")
     });
     let head = row()
         .w_full()

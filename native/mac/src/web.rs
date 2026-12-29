@@ -210,7 +210,7 @@ pub fn step_group_label(kind: StepKind, count: usize) -> String {
 }
 
 /// While the agent writes a page, which can take minutes: the answer shows none of it.
-pub const MAKING: &str = "Making a page";
+pub const MAKING: &str = "Making an artifact";
 
 /// What the block says while its last step runs.
 pub fn steps_live(running: Option<&str>) -> &'static str {

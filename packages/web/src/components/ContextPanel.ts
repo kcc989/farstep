@@ -1,5 +1,5 @@
 import { Invalid } from "@farstep/contract/Errors";
-import type { ArtifactSummary } from "@farstep/contract/Artifact";
+import { ArtifactId, type ArtifactSummary } from "@farstep/contract/Artifact";
 import { ProjectId } from "@farstep/contract/Ids";
 import {
   isCodeRepoName,
@@ -18,6 +18,7 @@ import { Html } from "effect/ui/html";
 import { DownloadFile, UploadFiles } from "../client/Files.ts";
 import {
   CreateCodeRepo,
+  DeleteArtifact,
   DeleteFile,
   GetProject,
   ListArtifacts,
@@ -82,6 +83,7 @@ const Message = UiSchema.TaggedEnum({
   ClickedPin: { path: Schema.String, pinned: Schema.Boolean },
   ClickedDownload: { path: Schema.String },
   ClickedDelete: { path: Schema.String },
+  ClickedDeletePage: { id: Schema.String },
   EnteredZone: { zone: Schema.Literals(["pin", "all"]) },
   LeftZone: {},
 });
@@ -112,6 +114,8 @@ const Model = Schema.Struct({
   menu: Schema.NullOr(Schema.Literals(["add", "sort"])),
   /** The path whose Delete was pressed once; a second press deletes. */
   confirmDelete: Schema.NullOr(Schema.String),
+  /** The same for a page: its id. */
+  confirmPage: Schema.NullOr(Schema.String),
   over: Schema.NullOr(Schema.Literals(["pin", "all"])),
   notice: Schema.NullOr(Schema.String),
 });
@@ -315,12 +319,12 @@ const reposCard = (
       : null,
   );
 
-const deleteButton = (h: H, path: string, name: string, confirming: boolean) =>
+const deleteButton = (h: H, name: string, confirming: boolean, press: typeof Message.Type) =>
   h.button
     .class("icon-button ctx-small", confirming && "ctx-confirm")
     .attr("aria-label", confirming ? `Delete ${name} for good` : `Delete ${name}`)
     .attr("title", confirming ? "Press again to delete" : "Delete")
-    .on("click", Message.ClickedDelete({ path }))
+    .on("click", press)
     .children(confirming ? "Delete" : icon(h, "trash", 14));
 
 const fileActions = (h: H, file: ProjectFile, name: string, confirming: boolean) => [
@@ -338,7 +342,7 @@ const fileActions = (h: H, file: ProjectFile, name: string, confirming: boolean)
     .disabled(h.isRunning(DownloadFile))
     .on("click", Message.ClickedDownload({ path: file.path }))
     .children(icon(h, "download", 14)),
-  deleteButton(h, file.path, name, confirming),
+  deleteButton(h, name, confirming, Message.ClickedDelete({ path: file.path })),
 ];
 
 /** A folder or a file. `searching` shows the folder a found file is in. */
@@ -400,7 +404,7 @@ const entryRow = (
       .class("ctx-row-actions", confirming && "ctx-row-asking")
       .children(
         isFolder
-          ? deleteButton(h, path, entry.name, confirming)
+          ? deleteButton(h, entry.name, confirming, Message.ClickedDelete({ path }))
           : fileActions(h, entry.file, entry.name, confirming),
       ),
   );
@@ -571,11 +575,12 @@ const pagesSection = (
   projectId: string,
   pages: ReadonlyArray<ArtifactSummary>,
   now: number,
+  confirmPage: string | null,
 ) =>
   pages.length === 0
     ? null
     : h.section.class("ctx-section").children(
-        h.h3.class("ctx-label").children("Documents and pages"),
+        h.h3.class("ctx-label").children("Artifacts"),
         h.ul.class("ctx-list ctx-pages").children(
           pages
             .toSorted((a, b) => b.updatedAt - a.updatedAt)
@@ -598,6 +603,16 @@ const pagesSection = (
                         .class("ctx-row-text")
                         .children(h.span.class("ctx-row-name").children(page.title)),
                       h.span.class("ctx-row-time").children(agoText(page.updatedAt, now)),
+                    ),
+                  h.span
+                    .class("ctx-row-actions", confirmPage === page.id && "ctx-row-asking")
+                    .children(
+                      deleteButton(
+                        h,
+                        page.title,
+                        confirmPage === page.id,
+                        Message.ClickedDeletePage({ id: page.id }),
+                      ),
                     ),
                 ),
             ),
@@ -731,6 +746,7 @@ const ContextPanelNoDeps = Html.component({
     storageOpen: false,
     menu: null,
     confirmDelete: null,
+    confirmPage: null,
     over: null,
     notice: null,
   }),
@@ -885,6 +901,15 @@ const ContextPanelNoDeps = Html.component({
             DeleteFile.make({ projectId: ProjectId.make($.props.projectId), path }).pipe(finish),
           )
         : $.evolve({ confirmDelete: path }),
+    ClickedDeletePage: ($, { id }) =>
+      $.model.confirmPage === id
+        ? $.evolve({ confirmPage: null }).run(
+            DeleteArtifact.make({
+              projectId: ProjectId.make($.props.projectId),
+              artifactId: ArtifactId.make(id),
+            }).pipe(finish),
+          )
+        : $.evolve({ confirmPage: id }),
     EnteredZone: ($, { zone }) => $.evolve({ over: zone }),
     LeftZone: ($) => $.evolve({ over: null }),
   },
@@ -1001,6 +1026,7 @@ const ContextPanelNoDeps = Html.component({
             h.props.projectId,
             AsyncResult.getOrElse(h.queries.pages, () => []),
             h.props.now,
+            model.confirmPage,
           )
         : null,
       h.section
@@ -1056,6 +1082,7 @@ export const ContextPanel = ContextPanelNoDeps.pipe(
     WriteTextFile.layer,
     PinFile.layer,
     DeleteFile.layer,
+    DeleteArtifact.layer,
     UploadFiles.layer,
   ]),
 );

@@ -829,9 +829,12 @@ versions, opens in a panel beside the chat or in full screen in its place, and h
   counts as their own words.
 - **Tabs.** A project has up to five pages as tabs in its side panel (`Project.tabs`). An agent
   gives a new page a tab with the `tab` and `icon` arguments of `page_write`, or an existing one
-  with the `tab_set` tool. A person uses the pin in the page's header. A change by an agent is
+  with the `tab_set` tool. A person uses the pin and **Remove tab** in the page's header. A change by an agent is
   noted in the transcript (`tab` on the `Artifact` entry), and its card has Undo. A new version
   does not bring back a tab that a person removed.
+- **Deleting.** A person deletes an artifact in its header or in the Context tab (`DeleteArtifact`).
+  Its versions, data, comments, tool grants and tab go too. A card in a chat stays, and says on a
+  press that the page was deleted.
 - **The Mac app** shows a page in a tab with `src/page.rs`: a `WKWebView` holds a page of
   Farstep's own (`scripts/native/artifact-host.ts`), which holds the artifact in the same
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.

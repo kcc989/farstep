@@ -225,17 +225,37 @@ fn file_actions(p: &Palette, now: &Panel, file: &ProjectFile, place: &str) -> El
 
 /// The first press turns the button into the word, the second deletes.
 fn delete_button(p: &Palette, now: &Panel, path: &str, place: &str) -> El {
-    let button = if now.confirm.as_deref() == Some(path) {
-        row().h(28.0).px(8.0).center().radius(tokens::RADIUS_CONTROL).fill(p.bubble.c()).child(label(
+    let of = path.to_owned();
+    delete_look(p, now.confirm.as_deref() == Some(path), 28.0)
+        .key(format!("ctx-delete-{place}-{path}"))
+        .on_press(move |s: &mut State| context::delete(s, of.clone()))
+}
+
+/// A button that asks for a second press before it deletes.
+pub fn delete_look(p: &Palette, asking: bool, size: f32) -> El {
+    if asking {
+        row().h(size).px(8.0).center().radius(tokens::RADIUS_CONTROL).fill(p.bubble.c()).child(label(
             "Delete",
             sans(tokens::TYPE_META, 18.75, 500.0),
             p.danger.c(),
         ))
     } else {
-        small_button(p, &icons::TRASH, 14.0, false, "Delete")
-    };
-    let of = path.to_owned();
-    button.key(format!("ctx-delete-{place}-{path}")).on_press(move |s: &mut State| context::delete(s, of.clone()))
+        small_button(p, &icons::TRASH, size / 2.0, false, "Delete").size(size, size)
+    }
+}
+
+/// `.ctx-row-actions`: what a row can do, at its right end in place of the time. It shows while the
+/// pointer is on the row, and while Delete waits for its second press.
+fn row_actions(p: &Palette, actions: El, asking: bool) -> El {
+    row()
+        .h(28.0)
+        .min_w(TIME)
+        .pl(8.0)
+        .justify_end()
+        .fill(p.sheet.c())
+        .child(actions)
+        .group_opacity(if asking { 1.0 } else { 0.0 }, 1.0)
+        .pin(None, Some(16.0), Some(0.0), None)
 }
 
 /// `.ctx-card`: a sunken box with a hairline.
@@ -431,19 +451,18 @@ fn pinned(p: &Palette, files: &[ProjectFile], over: bool) -> El {
 }
 
 /// The documents and pages the agents made (`pagesSection`). The chat has a card for each, but a card scrolls away.
-fn pages(p: &Palette, pages: &[ArtifactSummary], now: f64) -> El {
+fn pages(p: &Palette, pages: &[ArtifactSummary], confirm: Option<&str>, now: f64) -> El {
     let rows = pages.iter().map(|page| {
-        let id = page.id.clone();
+        let (id, gone) = (page.id.clone(), page.id.clone());
+        let asking = confirm == Some(page.id.as_str());
         let is_document = page.format == Some(ArtifactFormat::Markdown);
         let glyph = if is_document { &icons::FILE } else { &icons::ARTIFACT };
-        row()
+        let open = row()
             .key(format!("ctx-page-{id}"))
             .w_full()
             .py(10.0)
             .gap(12.0)
             .items_center()
-            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-            .border_layout()
             .child(el().size(32.0, 40.0).center().child(icon(glyph, 16.0, p.ink2.c())))
             .child(
                 label(&page.title, sans(tokens::TYPE_CONTROL, 19.5, 500.0), p.ink.c())
@@ -453,9 +472,20 @@ fn pages(p: &Palette, pages: &[ArtifactSummary], now: f64) -> El {
                     .truncate(),
             )
             .child(label(ago_text(page.updated_at.0, now), sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).w(TIME))
-            .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()))
+            .on_press(move |s: &mut State| crate::page::show_listed(s, id.clone()));
+        let delete = delete_look(p, asking, 28.0)
+            .key(format!("ctx-page-delete-{}", page.id))
+            .on_press(move |s: &mut State| crate::page::delete(s, gone.clone()));
+        let delete = row_actions(p, delete, asking);
+        col()
+            .w_full()
+            .hover_group()
+            .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+            .border_layout()
+            .child(open)
+            .child(delete)
     });
-    let head = label("Documents and pages", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c());
+    let head = label("Artifacts", sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c());
     col().w_full().child(head).child(col().w_full().children(rows))
 }
 
@@ -495,7 +525,7 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
             out.extend([instructions_card(s, p), repos_card(s, p)]);
         }
         out.push(pinned(p, files, now.over == Some(Zone::Pinned)));
-        out.extend((!now.pages.is_empty()).then(|| pages(p, &now.pages, s.now)));
+        out.extend((!now.pages.is_empty()).then(|| pages(p, &now.pages, s.page.confirm.as_deref(), s.now)));
     }
     let mut entries = if searching {
         context::matching(files, &now.folder, query, now.sort)
@@ -615,13 +645,7 @@ fn entry_row(s: &State, p: &Palette, entry: &Entry<'_>, searching: bool) -> El {
         Entry::Folder { path, .. } => delete_button(p, now, path, "row"),
         Entry::File { file, .. } => file_actions(p, now, file, "row"),
     };
-    let rest = if now.confirm.as_deref() == Some(path) { 1.0 } else { 0.0 };
-    let actions = row().h(28.0).pl(8.0).fill(p.sheet.c()).child(actions).group_opacity(rest, 1.0).pin(
-        Some(16.0),
-        Some(0.0),
-        None,
-        None,
-    );
+    let actions = row_actions(p, actions, now.confirm.as_deref() == Some(path));
     let open = match entry {
         Entry::File { file, name } => {
             open.drag_payload(DraggedFile(file.path.clone())).drag_preview_label((*name).to_owned())
