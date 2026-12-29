@@ -7671,7 +7671,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 : Stream.fromSubscription(subscription);
 
               const head = [
-                ...(beats ? [beat] : []),
+                ...(beats ? [ThreadEvent.cases.Beat.make({ replay: "started" })] : []),
                 ThreadEvent.cases.Summary.make({ thread: current.summary }),
                 ...(current.rewoundFrom === undefined
                   ? []
@@ -7687,6 +7687,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ),
                 ),
                 Stream.concat(Stream.fromIterable(draft)),
+                Stream.concat(
+                  Stream.fromIterable(
+                    beats ? [ThreadEvent.cases.Beat.make({ replay: "ended" })] : [],
+                  ),
+                ),
                 Stream.concat(news),
               );
             }),

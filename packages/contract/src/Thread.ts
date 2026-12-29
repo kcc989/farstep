@@ -884,7 +884,14 @@ export const ThreadEvent = Schema.TaggedUnion({
    * The connection is alive. Only for a client that asks for it (`beats`), as the first event and
    * then all the time: a connection can die without an end, and then looks like a quiet thread.
    */
-  Beat: {},
+  Beat: {
+    /**
+     * On the first beat: what the thread holds comes now, and a beat with "ended" follows it. Until
+     * then a question can look open, because its answer is still on its way. Missing on an older
+     * server, which does not say when it has sent all.
+     */
+    replay: Schema.optionalKey(Schema.Literals(["started", "ended"])),
+  },
 });
 
 export type ThreadEvent = typeof ThreadEvent.Type;
