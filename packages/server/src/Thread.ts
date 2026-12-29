@@ -1232,18 +1232,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         .getByName(credentialId)
         .access()
         .pipe(
-          Effect.mapError(
-            (error) =>
-              new AdapterError({
-                message: Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }))(
-                  error,
-                ).pipe(
-                  Option.map((value) => value.reason),
-                  Option.getOrElse(() => "The credential is not available."),
-                ),
-                retryable: false,
+          Effect.mapError((error) => {
+            const said = Schema.decodeUnknownOption(
+              Schema.Struct({
+                reason: Schema.String,
+                temporary: Schema.optional(Schema.Boolean),
               }),
-          ),
+            )(error).pipe(Option.getOrUndefined);
+
+            return new AdapterError({
+              message: said?.reason ?? "The credential is not available.",
+              retryable: said?.temporary === true,
+            });
+          }),
         );
 
     return Effect.gen(function* () {
@@ -4282,7 +4283,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               });
 
             yield* grantOf(choice.credentialId).pipe(
-              Effect.mapError((error) => new CredentialRejected({ reason: error.message })),
+              // The provider did not answer: the turn tries again, and the sign-in stands.
+              Effect.mapError((error) =>
+                error.retryable ? error : new CredentialRejected({ reason: error.message }),
+              ),
             );
           }
 
