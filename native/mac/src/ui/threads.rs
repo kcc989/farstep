@@ -276,7 +276,7 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
         .min_w(0.0)
         .gap(1.0)
         .children(of.says.map(|says| small(&one_line(&says), p.ink3.c()).truncate().help(says)))
-        .children(of.branch.map(|branch| branch.w_full().h(26.0).pt(4.0)))
+        .children(of.branch.map(|branch| branch.w_full().min_h(26.0).pt(4.0)))
         .children(of.foot);
     let text = col()
         .grow(1.0)
@@ -399,13 +399,11 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let hidden = thread.attachments_hidden == Some(true);
     let any = !open.is_empty() || !merged.is_empty() || page.is_some();
     let branch = (!hidden && any).then(|| {
-        row()
-            .gap(12.0)
-            .items_center()
-            .children(pull_links(p, &key, &open, false))
-            .children(pull_links(p, &key, &merged, true))
-            .children(status)
-            .children(page.map(|page| page_chip(p, page)))
+        let links = pull_links(p, &key, &open, false).into_iter().chain(pull_links(p, &key, &merged, true));
+        let parts = links.chain(status).chain(page.map(|page| page_chip(p, page)));
+        // The space stands in each part, because a gap would also be between the lines.
+        let part = |part: El| row().h(22.0).max_w_full().pr(12.0).items_center().child(part);
+        row().flex_wrap().children(parts.map(part))
     });
     let press = |text: &str, on: bool| {
         let id = thread.id.clone();

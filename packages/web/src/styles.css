@@ -2789,32 +2789,36 @@ button.model-picker {
 
 /* The changes of a thread, on a branch that comes down from its icon. */
 .rail-thread-branch {
+  position: relative;
   display: flex;
-  height: 26px;
+  flex-wrap: wrap;
   min-width: 0;
   align-items: center;
   padding-top: 4px;
   color: var(--ink-2);
   font-size: var(--text-meta);
   font-variant-numeric: tabular-nums;
-  gap: 12px;
+  gap: 0 12px;
+  line-height: 22px;
   white-space: nowrap;
 }
 
-.rail-thread-branch > * {
-  flex: none;
-}
-
-.rail-thread:has(.rail-thread-branch)::before {
+/* It ends at the first line, also when a narrow panel wraps the rest. */
+.rail-thread-branch::before {
   position: absolute;
-  top: 32px;
-  bottom: 18px;
-  left: 17px;
+  top: 2px;
+  left: -21px;
   width: 14px;
+  height: 13px;
   border: solid var(--track);
   border-width: 0 0 1px 1px;
   border-bottom-left-radius: var(--radius-small);
   content: "";
+}
+
+.rail-thread-change + .rail-thread-branch::before {
+  top: -18px;
+  height: 33px;
 }
 
 .rail-thread-page {
@@ -2823,8 +2827,8 @@ button.model-picker {
   display: inline-flex;
   overflow: hidden;
   min-width: 0;
-  height: 20px;
-  flex: 0 1 auto;
+  max-width: 100%;
+  height: 22px;
   align-items: center;
   padding: 0;
   border: 0;
