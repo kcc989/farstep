@@ -12,6 +12,8 @@ import BUILDER from "../builder/worker.ts?raw";
 import UPDATE from "../builder/update.sh?raw";
 import { type CloudflareError, wantsToken } from "../lib/CloudflareAccount.ts";
 import { AppError, ErrorQuery } from "../lib/AppErrors.ts";
+import { AppUsage } from "../lib/AppUsage.ts";
+import { LiveQuery } from "../lib/LiveSites.ts";
 import * as PreviewGate from "../lib/PreviewGate.ts";
 import type { Send } from "../lib/PreviewGate.ts";
 import * as Updates from "../lib/Updates.ts";
@@ -67,6 +69,8 @@ const adoptOf = Schema.decodeUnknownSync(Schema.fromJsonString(Vault.Adopt));
 
 const errorsOf = Schema.decodeUnknownSync(Schema.fromJsonString(ErrorQuery));
 
+const liveOf = Schema.decodeUnknownSync(Schema.fromJsonString(LiveQuery));
+
 export class TokenVault extends DurableObject<Env> {
   private readonly vault = Vault.make(
     {
@@ -118,6 +122,10 @@ export class TokenVault extends DurableObject<Env> {
         return reply(CloudflareCost, this.vault.disconnectCost);
       case "/errors":
         return reply(Schema.Array(AppError), this.vault.errors(errorsOf(body)));
+      case "/usage":
+        return reply(Schema.Array(AppUsage), this.vault.usage(errorsOf(body)));
+      case "/live":
+        return reply(Schema.Array(Schema.String), this.vault.live(liveOf(body)));
       case "/adopt":
         return reply(Schema.Null, this.vault.adopt(adoptOf(body)).pipe(Effect.as(null)));
       default:

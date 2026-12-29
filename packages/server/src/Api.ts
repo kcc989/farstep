@@ -169,6 +169,7 @@ import * as Share from "./lib/Share.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as PreviewAddress from "./lib/PreviewAddress.ts";
 import * as PreviewGate from "./lib/PreviewGate.ts";
+import type * as DeployTools from "./lib/DeployTools.ts";
 import type * as PreviewTools from "./lib/PreviewTools.ts";
 import * as Vault from "./lib/Vault.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
@@ -1342,6 +1343,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
         ),
       );
 
+    /** Whether an address is of a Worker that the project deployed to production. */
+    const isOwnSite = (projectId: string, url: URL) =>
+      Effect.gen(function* () {
+        if (url.protocol !== "https:" || url.port !== "") return false;
+
+        const { repositories } = yield* projects.getByName(projectId).get();
+
+        const live = yield* Effect.forEach(
+          repositories.filter((repo) => serverOf(repo) === null || isOnGitHub(repo)),
+          (repo) =>
+            Effect.flatMap(storeOf(projectId, repo), (store) => pipelines.getByName(store).live()),
+          { concurrency: 4 },
+        );
+
+        return live.flat().includes(url.origin);
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("live addresses not read", cause).pipe(Effect.as(false)),
+        ),
+      );
+
     /** A pull request got commits, or closed: its preview follows, in each project that has deploys on. */
     const previewPull = (pull: GitHubApp.PullEvent) =>
       Effect.gen(function* () {
@@ -2078,12 +2100,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
           props.projectId !== null &&
           (yield* isOwnPreview(props.projectId, url.hostname));
 
-        const allowed =
+        const opened =
           linearHost ||
           gitHost !== null ||
           cloudflare !== null ||
           ownPreview ||
           requestAllowed(policy, request.method, url, props.extraHosts);
+
+        // And look at what the project has live. People use that, so a chat changes nothing there.
+        const ownSite =
+          !opened &&
+          policy.network === "limited" &&
+          props.threadId !== null &&
+          props.projectId !== null &&
+          props.ci === undefined &&
+          props.reviewer !== true &&
+          (yield* isOwnSite(props.projectId, url));
+
+        const allowed = opened || (ownSite && isRead(request.method));
 
         if (!allowed && !namedPage) {
           yield* Effect.logWarning(
@@ -2095,22 +2129,32 @@ export default class Api extends Cloudflare.Worker<Api>()(
               `host ${url.hostname} is blocked: this environment's network access is None`,
             );
 
+          const mayAsk =
+            props.threadId !== null && props.ci === undefined && props.reviewer !== true;
+
+          // The owner can name a site in other words than its address, such as example.com.
+          const ownersLink = mayAsk
+            ? " If the owner sent this link or named this site, ask them now with the network_request tool."
+            : "";
+
           if (props.page !== undefined)
             return denied(
               policy.webPages
-                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts. Open an address exactly as a search gave it, or search for this page by its site and subject. Do not guess what it holds`
-                : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only. Tell the owner which host you need. Do not guess what the page holds`,
+                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts.${ownersLink} Else open an address exactly as a search gave it, or search for this page by its site and subject. Do not guess what it holds`
+                : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only.${ownersLink} Else tell the owner which host you need. Do not guess what the page holds`,
             );
 
-          const mayAsk =
-            props.threadId !== null && props.ci === undefined && props.reviewer !== true;
+          if (ownSite)
+            return denied(
+              `${url.hostname} is the project's live site, where agents may only look: ${request.method} is not allowed. Try what changes something on a preview. If it must be done on the live site, ask the owner with the network_request tool`,
+            );
 
           return denied(
             `${
               isPackageHost(policy, url.hostname)
                 ? `host ${url.hostname} is for downloads only: to send to it, the environment must list it`
                 : `host ${url.hostname} is not in the environment's allowed hosts`
-            }${mayAsk ? ". Go on without it if you can. Only if the work cannot be finished without it, ask the owner with the network_request tool" : ""}`,
+            }${mayAsk ? ". Go on without it if you can. Ask the owner with the network_request tool when they sent this link or named this site, or when the work cannot be finished without it" : ""}`,
           );
         }
 
@@ -2664,6 +2708,78 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ).pipe(Effect.map((lists) => lists.flat())),
           errors: (workers, since) =>
             Effect.flatMap(cloudflareVault, (tokens) => tokens.errors({ workers, since })),
+          usage: (workers, since) =>
+            Effect.flatMap(cloudflareVault, (tokens) => tokens.usage({ workers, since })),
+        };
+
+        /** A repository with pipelines in Farstep, or null for one that only its Git host runs. */
+        const pipelinesIn = (repository: string) =>
+          pipelineOf(info.id, repository).pipe(
+            Effect.catchTags({
+              NotFound: () => Effect.succeed(null),
+              Invalid: () => Effect.succeed(null),
+            }),
+          );
+
+        const deploy: DeployTools.Deps = {
+          repositories: info.repositories,
+          remotes,
+          pipelines: (repository) =>
+            Effect.gen(function* () {
+              const found = yield* pipelinesIn(repository);
+
+              if (found === null) return null;
+
+              const runs = yield* found.stub.list();
+
+              // A repository on GitHub has them only when the project deploys, or did.
+              return runs.length === 0 && isOnGitHub(found.repo) && info.deploys !== true
+                ? null
+                : runs;
+            }),
+          log: (repository, id, step) =>
+            Effect.flatMap(pipelinesOf(repository), (found) => found.stub.log(id, step)),
+          live: (repository) =>
+            Effect.flatMap(pipelinesIn(repository), (found) =>
+              found === null ? Effect.succeed([]) : found.stub.live(),
+            ),
+          place: placeOfDeploys,
+          approve,
+          said: (name, input, wanted, since) =>
+            Effect.gen(function* () {
+              const tool = `mcp__${ProjectMcp.PROJECT_SERVER}__${name}`;
+
+              const chats = new Map<string, MergeWords.Line["chat"]>([
+                [threadId, "other"],
+                [info.orchestratorId, "project"],
+              ]);
+
+              const lines = yield* saidIn(chats, tool, input, since);
+
+              if (lines === null) return null;
+
+              const timeZone = yield* project.timeZoneOf(threadId);
+
+              return yield* stub.settingWords(tool, input, wanted, lines, timeZone);
+            }),
+          again: (repository, run) =>
+            Effect.gen(function* () {
+              const found = yield* pipelinesOf(repository);
+              const { accountId } = yield* placeFor(info, found.repo, run.branch, null);
+
+              return yield* found.stub.start({
+                projectId: info.id,
+                store: found.store,
+                repository,
+                defaultBranch: found.repo.defaultBranch,
+                branch: run.branch,
+                sha: run.sha,
+                trigger: run.trigger,
+                host: repositoryHost(found.repo),
+                accountId,
+                action: run.action ?? null,
+              });
+            }),
         };
 
         /** Copy a file of the caller's workspace to project storage. */
@@ -2798,6 +2914,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           {
             change,
             preview,
+            deploy,
             owner: ownerTools,
             edits: {
               customize: (asked) =>

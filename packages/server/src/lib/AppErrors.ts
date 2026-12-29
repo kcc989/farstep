@@ -121,8 +121,19 @@ export const errorsIn = (
 const NOT_ALLOWED =
   "The connected Cloudflare token cannot read logs. An admin makes a new token in Settings > Tools > Cloudflare, with the permission Workers Observability: Edit.";
 
-/** The newest errors of these Workers. */
-export const read = (token: string, accountId: string, query: ErrorQuery, now: number) =>
+/** The field of a log line that names its Worker. */
+export const SERVICE = "$metadata.service";
+
+/** Only the lines of these Workers. */
+export const ofWorkers = (workers: ReadonlyArray<string>) => ({
+  key: SERVICE,
+  operation: "in",
+  type: "string",
+  value: workers.join(","),
+});
+
+/** Ask Workers Logs one question. */
+export const ask = (token: string, accountId: string, question: Schema.Json) =>
   Effect.tryPromise({
     try: async () => {
       const response = await fetch(
@@ -130,27 +141,7 @@ export const read = (token: string, accountId: string, query: ErrorQuery, now: n
         {
           method: "POST",
           headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-          body: JSON.stringify({
-            queryId: "farstep-errors",
-            // Not kept in the account's list of queries.
-            dry: true,
-            view: "events",
-            limit: LINES,
-            timeframe: { from: query.since, to: now },
-            parameters: {
-              datasets: ["cloudflare-workers"],
-              filterCombination: "and",
-              filters: [
-                {
-                  key: "$metadata.service",
-                  operation: "in",
-                  type: "string",
-                  value: query.workers.join(","),
-                },
-                { key: "$metadata.level", operation: "eq", type: "string", value: "error" },
-              ],
-            },
-          }),
+          body: JSON.stringify(question),
         },
       );
 
@@ -158,10 +149,32 @@ export const read = (token: string, accountId: string, query: ErrorQuery, now: n
     },
     catch: () => new CloudflareError({ message: "Cloudflare did not answer. Try again." }),
   }).pipe(
-    Effect.flatMap(({ status, text }) => {
-      if (status === 401 || status === 403)
-        return Effect.fail(new CloudflareError({ message: NOT_ALLOWED }));
+    Effect.flatMap((answer) =>
+      answer.status === 401 || answer.status === 403
+        ? Effect.fail(new CloudflareError({ message: NOT_ALLOWED }))
+        : Effect.succeed(answer),
+    ),
+  );
 
+/** The newest errors of these Workers. */
+export const read = (token: string, accountId: string, query: ErrorQuery, now: number) =>
+  ask(token, accountId, {
+    queryId: "farstep-errors",
+    // Not kept in the account's list of queries.
+    dry: true,
+    view: "events",
+    limit: LINES,
+    timeframe: { from: query.since, to: now },
+    parameters: {
+      datasets: ["cloudflare-workers"],
+      filterCombination: "and",
+      filters: [
+        ofWorkers(query.workers),
+        { key: "$metadata.level", operation: "eq", type: "string", value: "error" },
+      ],
+    },
+  }).pipe(
+    Effect.flatMap(({ status, text }) => {
       const errors = status === 200 ? errorsIn(text, query.workers) : null;
 
       return errors === null

@@ -1,5 +1,5 @@
 import { VERIFIER } from "@farstep/contract/AgentFile";
-import { MESSAGE_PROJECT } from "@farstep/contract/Controls";
+import { MESSAGE_PROJECT, RUN_DEPLOY } from "@farstep/contract/Controls";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
@@ -103,6 +103,14 @@ it("tells only another thread that a reply ended its question to merge", () => {
   expect(inChat("thr_chat", "orchestrator")).toBeNull();
   expect(inChat("thr_a", "worker")).toBeNull();
   expect(inChat("thr_b", "worker")).toContain("do not call change_merge");
+});
+
+it("ends the question to run a failed deploy again when a newer one of that repository ended", () => {
+  const card = { tool: RUN_DEPLOY, input: JSON.stringify({ repository: "notes", run: "p2" }) };
+
+  expect(end(card)).toBeUndefined();
+  expect(end(card, { deploy: { repository: "shop", live: true } })).toBeUndefined();
+  expect(end(card, { deploy: { repository: "notes", live: true } })).toMatchObject({ done: true });
 });
 
 it("leaves every other question open", () => {
