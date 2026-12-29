@@ -3289,7 +3289,6 @@ This project is shared, so it has no general memory: use only the project scope,
           };
         });
 
-      /** Every message with another project asks the owner again. */
       /** Close the cards of the project chat that a choice about messages answered. */
       const settlePeers = (peers: Pick<Settled.Now["messages"], "allowed" | "off">) =>
         Effect.gen(function* () {
@@ -3298,6 +3297,7 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* settleIn(chats, false, peers);
         });
 
+      /** Every message with another project asks the owner again. */
       const forgetPeers = Effect.gen(function* () {
         const kept = [
           ...(yield* kv.list(Schema.Boolean, PEER)),
