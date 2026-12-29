@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { errorsIn } from "./AppErrors.ts";
-import { pass, type Send } from "./PreviewGate.ts";
+import { ownAddress, pass, type Send } from "./PreviewGate.ts";
 
 const ACCOUNT = "a".repeat(32);
 const PREFIX = "fsp-0123456789ab";
@@ -152,11 +152,19 @@ describe("the gate of a preview", () => {
     });
   });
 
+  it("sends a request for the account's own Worker to the preview's", () => {
+    const at = (url: string) => ownAddress(PREFIX, "acme", new URL(url));
+
+    expect(at("https://alchemy-state-store.acme.workers.dev/state?a=1")).toBe(
+      `https://${PREFIX}-alchemy-state-store.acme.workers.dev/state?a=1`,
+    );
+    expect(at("https://shop.other.workers.dev/")).toBeNull();
+  });
+
   it("never changes what is not the preview's", async () => {
     for (const [method, path] of [
       ["DELETE", "/storage/kv/namespaces/kv-production"],
       ["PUT", "/storage/kv/namespaces/kv-production/values/a"],
-      ["PUT", "/workers/domains"],
       ["PUT", "/workers/scripts/shop%2F..%2F..%2Ftokens"],
       ["POST", "/tokens"],
       ["POST", "/access/apps"],
@@ -173,7 +181,14 @@ describe("the gate of a preview", () => {
       expect(response.ok && changes.length === 0).toBe(false);
     }
 
-    const elsewhere = { ...asked("GET", ""), url: "https://api.cloudflare.com/client/v4/zones" };
+    // A custom domain is production's: the tool gets an answer, and nothing is set.
+    const account = cloudflare();
+    const domain = new TextEncoder().encode('{"hostname":"shop.example","service":"shop"}').buffer;
+
+    await pass(asked("PUT", "/workers/domains", domain, "application/json"), preview, account.send);
+    expect(account.sent.filter((line) => !line.startsWith("GET"))).toEqual([]);
+
+    const elsewhere = { ...asked("GET", ""), url: API.replace(ACCOUNT, "b".repeat(32)) };
 
     expect((await pass(elsewhere, preview, cloudflare().send)).response.status).toBe(403);
   });
