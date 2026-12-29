@@ -21,7 +21,8 @@ bun scripts/route-eval.ts --only merge --repeat 3
 ```
 
 Both cost money and run only by hand. The first one asks the models of Workers AI, in the order in
-which Farstep asks them, and a busy one goes down the list.
+which Farstep asks them, and a busy one goes down the list. With no Cloudflare token, a test deployment runs
+it ([test-deployments.md](test-deployments.md#the-eval-of-auto-mode)).
 
 ## What is scored
 

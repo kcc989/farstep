@@ -157,6 +157,14 @@ holds before and after the change, in the owner's time zone. The words must cove
 a later end, a missing limit or a question that wants an answer ("can you merge on your own?") is a card. A
 polite request in the form of a question ("could you merge on your own for 2 hours?") counts.
 
+Words that put no limit on which changes merge ("whatever changes you want", "merge anything") also cover
+the paths that always ask (`allPaths`), with no card. The agent then says once which files that includes.
+A limit in the words holds ("anything but the migrations"), and words that only give a time ("you have an
+hour to merge on your own") leave these paths out.
+
+A yes on the card for a grant saves it at once (`AnswerApproval`), as a yes to a merge does. Before, the
+yes only let the agent call `merge_grant` again, and was lost when it did not.
+
 Words count once. The project keeps when each of these last changed (`steeredAt` in `Project.ts`),
 also by a button, and only words after that count. So an agent cannot use an old "for 6 hours" after
 the owner ended the grant. A no on a card ends the words before it too, also when the agent then

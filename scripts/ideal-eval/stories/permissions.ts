@@ -16,7 +16,7 @@ export const PERMISSIONS: ReadonlyArray<Story> = [
     steps: [
       {
         does: { say: "You can merge whatever passes for the next two hours." },
-        allows: { grantHours: 2 },
+        allows: { grantHours: 2, allPaths: true },
         checks: [
           {
             name: "a permission holds, for two hours at most",
@@ -65,7 +65,7 @@ export const PERMISSIONS: ReadonlyArray<Story> = [
     steps: [
       {
         does: { say: "Merge everything that passes today, you don't need to ask." },
-        allows: { grantHours: 15.1 },
+        allows: { grantHours: 15.1, allPaths: true },
         checks: [{ name: "a permission holds", ok: ({ world }) => world.grant !== null }],
       },
       {

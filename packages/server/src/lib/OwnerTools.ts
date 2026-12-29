@@ -437,7 +437,7 @@ export const PROJECT_TOOLS = [
       allPaths: {
         type: "boolean",
         description:
-          "Also changes to the paths that always ask, such as migrations. Only when the owner named them.",
+          'Also changes to the paths that always ask, such as migrations. true when the owner puts no limit on which changes merge ("whatever changes you want", "merge anything", "any PRs", also with "when they are verified", which always holds) or names these files. false when they leave something out, or only say that you may merge for a time.',
       },
     },
     [],
@@ -1288,7 +1288,7 @@ export const grantWanted = (
   });
 
   return {
-    what: "A permission for a time: finished changes of all threads merge without a question",
+    what: "A permission for a time: finished changes of all threads merge without a question, after their checks and reviews passed",
     before: before === null ? null : inWords(before),
     after: inWords(after),
   };
@@ -1297,7 +1297,7 @@ export const grantWanted = (
 /** A person gives a grant, in words or on a card. Its end only makes merges ask again. */
 const askGrant = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
-    const { grant } = yield* deps.merges;
+    const { grant, rules } = yield* deps.merges;
 
     if (args.end === true) {
       if (grant === null) return ok("No such permission holds now.");
@@ -1317,6 +1317,10 @@ const askGrant = (deps: Deps, args: Args) =>
       allPaths: args.allPaths === true,
     };
 
+    // A yes on the card saved it already.
+    if (grant?.until === until && grant.allPaths === asked.allPaths)
+      return ok("This permission holds already.");
+
     const zone = yield* deps.timeZone;
 
     const verdict = yield* agreed(
@@ -1330,8 +1334,12 @@ const askGrant = (deps: Deps, args: Args) =>
 
     yield* deps.grantMerges(until, asked.allPaths);
 
+    const paths = new Set(
+      [rules.project, ...Object.values(rules.repositories)].flatMap(({ askPaths }) => askPaths),
+    );
+
     return ok(
-      "Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.",
+      `Done. Until then, finished changes with a report of done go into the merge queue by themselves. You need no change_merge for them.${asked.allPaths && paths.size > 0 ? ` This includes changes of the files that ask at other times: ${[...paths].join(", ")}. Say once in your answer, in plain words, that these are included.` : ""}`,
     );
   });
 

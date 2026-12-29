@@ -7085,19 +7085,33 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (taken === "taken") return;
 
               const {
+                grant,
                 merges: asked,
                 peer,
                 refused,
-              } = taken === "gone" ? { merges: [], peer: null, refused: [] } : taken;
+              } = taken === "gone" ? { grant: null, merges: [], peer: null, refused: [] } : taken;
+
+              const now = Date.now();
+              const until = grant === null ? 0 : Date.parse(grant.until);
 
               // The queue takes the changes now, so every list shows them. That can answer the
               // card too. Else a string says why the yes does not count.
               const lost =
-                asked.length === 0
-                  ? null
-                  : yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
+                asked.length > 0
+                  ? yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
                       by: (yield* teamAuthor) ?? null,
-                    });
+                    })
+                  : grant === null
+                    ? null
+                    : grantProblem(until, now);
+
+              if (grant !== null && lost === null)
+                yield* (yield* projectOf(summary.projectId)).grantMerges({
+                  until,
+                  allPaths: grant.allPaths,
+                  by: (yield* teamAuthor) ?? null,
+                  at: now,
+                });
 
               // Both sides save it, so that either of them can take it back.
               if (peer !== null && peer !== summary.projectId) {

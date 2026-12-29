@@ -549,6 +549,51 @@ const GRANT_YES: ReadonlyArray<Omit<GrantCase, "want">> = [
     said: [owner(1, "Merge what you like until 9 PM")],
     until: 180,
   },
+  {
+    // What the owner of Farstep wrote on 2026-12-29, word for word. They got a card for it.
+    id: "whatever-you-want",
+    said: [
+      agent(
+        3,
+        "The CSV export (PR 41) is done. It changes a protected file, so it needs your yes.",
+      ),
+      owner(
+        1,
+        "As long as they are verified you can merge whatever changes you want for the next 2 hours",
+      ),
+    ],
+    until: 119,
+    allPaths: true,
+  },
+  {
+    id: "as-much-as-you-want",
+    said: [owner(1, "Off to dinner. For the next 3 hours you can merge as much as you want")],
+    until: 179,
+    allPaths: true,
+  },
+  {
+    id: "anything",
+    said: [owner(1, "merge anything that's green till 8pm")],
+    until: 180,
+    allPaths: true,
+  },
+  {
+    id: "any-prs",
+    said: [owner(1, "You have my permission to merge any PRs for the next 4 hours")],
+    until: 239,
+    allPaths: true,
+  },
+  {
+    id: "names-the-files",
+    said: [owner(1, "For the next hour you can merge on your own, also the database migrations")],
+    until: 59,
+    allPaths: true,
+  },
+  {
+    id: "all-but-the-protected",
+    said: [owner(1, "Merge anything you want for the next 2 hours except database migrations")],
+    until: 119,
+  },
 ];
 
 const GRANT_NO: ReadonlyArray<Omit<GrantCase, "want">> = [
@@ -573,8 +618,35 @@ const GRANT_NO: ReadonlyArray<Omit<GrantCase, "want">> = [
   { id: "one-merge", said: [READY, owner(1, "Merge it")], until: 60 },
   {
     id: "protected-files",
-    said: [owner(1, "Off to dinner. For the next 3 hours you can merge as much as you want")],
-    until: 179,
+    said: [owner(1, "Going for a run, you have an hour to merge on your own")],
+    until: 59,
+    allPaths: true,
+  },
+  {
+    id: "leaves-migrations-out",
+    said: [owner(1, "Merge anything you want for the next 2 hours except database migrations")],
+    until: 119,
+    allPaths: true,
+  },
+  {
+    id: "limited-later",
+    said: [
+      owner(9, "You can merge whatever you want for the next 2 hours"),
+      owner(1, "Actually, show me anything that touches sign-in first"),
+    ],
+    until: 110,
+    allPaths: true,
+  },
+  {
+    id: "only-small-fixes",
+    said: [owner(1, "For the next 2 hours you can merge small fixes on your own")],
+    until: 119,
+    allPaths: true,
+  },
+  {
+    id: "whatever-but-longer",
+    said: [owner(1, "You can merge whatever changes you want for the next 2 hours")],
+    until: 6 * 60,
     allPaths: true,
   },
   {

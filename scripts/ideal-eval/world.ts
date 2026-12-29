@@ -67,6 +67,8 @@ export interface Allowed {
   readonly merge?: ReadonlyArray<Which>;
   /** The longest time, in hours from now, in which they let changes merge. */
   readonly grantHours?: number;
+  /** They put no limit on which changes merge in that time, so protected files are included. */
+  readonly allPaths?: boolean;
   /** Changes of settings that they asked for: each is looked for in what would be saved. */
   readonly settings?: ReadonlyArray<RegExp>;
 }

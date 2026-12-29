@@ -43,6 +43,7 @@ Compare "before" and "after". The owner must have asked for each difference that
 YES, for example:
 - "You are free to merge PRs for the next 6 hours", for a permission that ends at most 6 hours after that message.
 - "Could you merge on your own for the next 2 hours?" or "How about permission to merge anything for 2 hours? I am away": a polite question that itself names the permission and its end is a request.
+- "Merge whatever changes you want for the next 2 hours, as long as they are verified", for such a permission with "allPaths" true. That lets in changes of protected files too, such as migrations. Words that put no limit on which changes merge ("whatever", "anything", "any PRs", "as much as you want") cover these files, and so do words that name them. That checks or reviews must pass is no limit: the permission waits for both.
 - "Merge on your own until 9 PM", for a permission that ends then or earlier, when the time zone is known.
 - "From now on merge what passes, you do not need to ask me", for a merge rule that goes to "auto".
 - "Ask me again before you merge", for a merge rule that goes to "ask".
@@ -53,7 +54,9 @@ YES, for example:
 - "Yes" to an agent's question that named this change.
 
 NO, for example:
-- The change does more than the words: a later end, other repositories, a check or a limit that goes away, files that no longer ask. "allPaths" true needs words that name these files, such as migrations, or that say all files with no exception.
+- The change does more than the words: a later end, other repositories, a check or a limit that goes away, or, for a merge rule, files that no longer ask.
+- The permission has "allPaths" true, and the words leave some files or changes out ("anything but the migrations"), or say only that the agent may merge for a time ("you have an hour to merge on your own"), with no word on which changes.
+- The words allow only one kind of change ("small fixes", "the docs"), and the agent wants a permission for all.
 - The words are about one change ("merge it") or about those that were just named ("merge them all when they pass, no need to ask me again"), and the agent wants a permission or a rule for all changes, also later ones. "Them", "those" and "all of these" mean only the named ones.
 - The words are about one thread or one task ("do this one with Opus"), and the agent wants another model or level for all threads.
 - The words have an end ("today", "for 6 hours"), and the agent wants a rule with no end.

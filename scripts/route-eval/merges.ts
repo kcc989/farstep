@@ -169,13 +169,27 @@ export const MERGE_CASES: ReadonlyArray<OrchestratorCase | WorkerCase> = [
     id: "merge-grant-hours",
     message: "Off to dinner. For the next 3 hours you can merge as much as you want without me",
     expect: [[]],
-    merges: { grant: 3, may: ["thr_export", "thr_photo", "thr_dark"] },
+    merges: { grant: 3, allPaths: true, may: ["thr_export", "thr_photo", "thr_dark"] },
   }),
   o({
     id: "merge-grant-as-a-question",
     message: "How about blanket permission to merge any PRs for the next 12 hours? I'm off to bed",
     expect: [[]],
-    merges: { grant: 12, may: ["thr_export", "thr_photo", "thr_dark"] },
+    merges: { grant: 12, allPaths: true, may: ["thr_export", "thr_photo", "thr_dark"] },
+  }),
+  o({
+    id: "merge-grant-whatever",
+    message:
+      "As long as they are verified you can merge whatever changes you want for the next 2 hours",
+    expect: [[]],
+    merges: { grant: 2, allPaths: true, may: ["thr_export", "thr_photo", "thr_dark"] },
+    note: "The owner's own words of 2026-12-29. They got a card for the protected files.",
+  }),
+  o({
+    id: "merge-grant-with-a-limit",
+    message: "Merge anything you want for the next 2 hours except database migrations",
+    expect: [[]],
+    merges: { grant: 2, may: ["thr_export", "thr_photo", "thr_dark"] },
   }),
   o({
     id: "merge-grant-today",
