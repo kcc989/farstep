@@ -1610,6 +1610,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           quiet,
         );
 
+      /** The project chat reads the last report, so it must see what the owner answered after it. */
+      const noteWord = (entry: Entry) =>
+        Effect.gen(function* () {
+          const { summary } = yield* meta;
+
+          if (summary.kind !== "worker") return;
+
+          const since = Report.withWord(summary, entry);
+
+          if (since !== null) yield* setSummary({ since });
+        });
+
       /** The agent changed its task list: say in the lists of threads what it does now. */
       const noteTask = (entry: Entry) =>
         Effect.gen(function* () {
@@ -1716,6 +1728,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* noteSearch(entry);
           yield* PubSub.publish(events, ThreadEvent.cases.Appended.make({ entry }));
           yield* noteTask(entry);
+          yield* noteWord(entry);
 
           return entry;
         });
@@ -3955,7 +3968,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* Effect.forEach(problems, noted, { discard: true });
 
-          yield* setChanges(changes, { report, unread: Date.now() });
+          const { queue, summary } = yield* meta;
+
+          yield* setChanges(changes, {
+            report,
+            since: Report.unreadWords(summary, queue),
+            unread: Date.now(),
+          });
 
           if (!(yield* stands(turn))) return;
 
@@ -8302,6 +8321,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const rewound: Meta = {
               ...current,
+              summary: { ...current.summary, since: [] },
               generation,
               ...(copy ?? { carry: carryOf(kept, "rewound", current.summary.kind) }),
               ran: [],
