@@ -2386,8 +2386,9 @@ git push -q origin HEAD:change`,
               Effect.map(({ text }) => ({
                 name: item.name,
                 state: item.state,
+                after: ((item.startedAt ?? 0) - pipeline.createdAt) / 1000,
                 seconds: ((item.endedAt ?? 0) - (item.startedAt ?? 0)) / 1000,
-                log: text.slice(-250),
+                log: text.slice(-700),
               })),
             ),
           );

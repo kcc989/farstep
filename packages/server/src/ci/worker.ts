@@ -294,6 +294,8 @@ const underWay = new AsyncLocalStorage<{
   sandbox: DurableObjectStub<CiSandbox> | null;
   /** The step has a cache. */
   readonly kept: boolean;
+  /** Why the last try of the step ended, when this is another one. */
+  readonly before: string | null;
 }>();
 
 /** The log of a step that ran, with the time of each part under it. */
@@ -303,9 +305,14 @@ const withTimes = async (log: string) => {
     ?.sandbox?.marks()
     .catch(() => null);
 
-  const line = marks == null ? "" : Checks.timesLine(marks);
+  const before = underWay.getStore()?.before ?? null;
 
-  return line === "" ? log : `${log.trimEnd()}\n\n${line}`;
+  const lines = [
+    ...(before === null ? [] : [`[Farstep] this is another try, because: ${before}`]),
+    ...(marks == null ? [] : [Checks.timesLine(marks)]),
+  ].filter((line) => line !== "");
+
+  return lines.length === 0 ? log : `${log.trimEnd()}\n\n${lines.join("\n")}`;
 };
 
 /**
@@ -776,6 +783,9 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
   /** The labels of the steps with a cache. */
   readonly #kept = new Set<string>();
 
+  /** Why the last try of a step ended, when its command is not the reason. */
+  readonly #ended = new Map<string, string>();
+
   readonly #opened: Array<DurableObjectStub<CiSandbox>> = [];
 
   /** The SDK asks the class for this. */
@@ -805,11 +815,18 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
         ) =>
           step.do(name, config, async (context) => {
             try {
-              return await underWay.run({ sandbox: null, kept: this.#kept.has(name) }, () =>
-                callback(context),
+              return await underWay.run(
+                {
+                  sandbox: null,
+                  kept: this.#kept.has(name),
+                  before: this.#ended.get(name) ?? null,
+                },
+                () => callback(context),
               );
             } catch (cause) {
               if (EXIT.test(messageOf(cause))) throw new NonRetryableError(messageOf(cause));
+
+              this.#ended.set(name, messageOf(cause).slice(0, 500));
 
               throw cause;
             }
@@ -922,8 +939,6 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
 
     const failed = await steps.settle();
 
-    await Promise.allSettled(this.#opened.map((sandbox) => sandbox.drop()));
-
     // A failed step tells its own story in its log.
     const note = failed
       ? null
@@ -938,6 +953,9 @@ export class PipelineWorkflow extends CIWorkflow<Env, Checks.RunRequest> {
 
       return true;
     });
+
+    // After the report, so that nobody waits for machines to stop.
+    await Promise.allSettled(this.#opened.map((sandbox) => sandbox.drop()));
   }
 
   /** Run the repository's own CI file, in a Worker with nothing but `runner`. */
