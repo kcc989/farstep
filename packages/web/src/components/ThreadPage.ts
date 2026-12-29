@@ -130,6 +130,7 @@ import { ForgetMessages } from "../client/Transcripts.ts";
 import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
+import { isLoading } from "../client/Loading.ts";
 import { firstRow, NearOldest } from "../client/Older.ts";
 import { bubble } from "./Bubble.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
@@ -1559,6 +1560,8 @@ const header = (
   browser: boolean,
   /** The thread's tabs, when they stand in this bar. */
   tabs: Content | null,
+  /** The state is from the server, and not an old one that this browser kept. */
+  known: boolean,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1643,10 +1646,12 @@ const header = (
                     .children(icon(h, "pin", 14))
                 : null,
             ),
-      worker ? statePill(h, summary.state) : null,
+      worker && known ? statePill(h, summary.state) : null,
       h.span
         .class("thread-mobile-sub")
-        .children(reviewer ?? (worker ? stateLabel[summary.state] : "Project chat")),
+        .children(
+          reviewer ?? (!worker ? "Project chat" : known ? stateLabel[summary.state] : "Loading"),
+        ),
     ),
     reviewer === null ? null : h.span.class("thread-leaf-sep").children(icon(h, "forward", 12, 2)),
     reviewer === null
@@ -3373,6 +3378,8 @@ const workerRail = (
   now: number,
   /** The project or the sign-ins are not here yet. */
   loading: boolean,
+  /** As for `header`. */
+  known: boolean,
   { outside, thread: starter }: Starter = { thread: null },
 ) => {
   const none = loading ? "Loading" : "Not chosen yet";
@@ -3415,11 +3422,13 @@ const workerRail = (
         ? factRow(
             h,
             "Container",
-            summary.state === "Working"
-              ? "Running"
-              : takesMessages(summary.kind)
-                ? "Asleep, resumes on reply"
-                : "Asleep",
+            !known
+              ? "Loading"
+              : summary.state === "Working"
+                ? "Running"
+                : takesMessages(summary.kind)
+                  ? "Asleep, resumes on reply"
+                  : "Asleep",
           )
         : factRow(h, "Folder", `${summary.folder.name} on ${summary.folder.mac}`),
       summary.kind === "reviewer"
@@ -5731,9 +5740,10 @@ export const ThreadPageNoDeps = Html.component({
   head: ({ queries, props }) => {
     if (props.beside === true) return [];
 
-    const summary = viewOf(queries.feed)?.summary ?? null;
+    const view = viewOf(queries.feed);
+    const summary = view?.summary ?? null;
 
-    if (summary === null) return [];
+    if (view === undefined || summary === null) return [];
 
     const project = Option.getOrNull(AsyncResult.value(queries.project));
 
@@ -5741,7 +5751,7 @@ export const ThreadPageNoDeps = Html.component({
     const title =
       summary.kind === "orchestrator" ? (project?.name ?? summary.title) : summary.title;
 
-    return [Head.title(summary.state === "WaitingOnYou" ? `● ${title}` : title)];
+    return [Head.title(view.settled && summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },
   subscriptions: ({ model, props, queries }) => [
     // While the answer stays unread, each return to the window counts, so a failed call is made again.
@@ -5854,6 +5864,7 @@ export const ThreadPageNoDeps = Html.component({
                   beside,
                   false,
                   beside ? tabs(original) : null,
+                  !isLoading(h.queries.threads),
                 ),
                 beside ? null : tabs(original),
                 h.div
@@ -5862,7 +5873,15 @@ export const ThreadPageNoDeps = Html.component({
                     h.div
                       .class("thread-main")
                       .children(h.div.class("page-loading").children("Loading thread")),
-                    workerRail(h, original, project, credentials, Date.now(), choosing),
+                    workerRail(
+                      h,
+                      original,
+                      project,
+                      credentials,
+                      Date.now(),
+                      choosing,
+                      !isLoading(h.queries.threads),
+                    ),
                   ),
               )
           : h.props.pending === undefined || h.props.pending === null
@@ -5885,7 +5904,10 @@ export const ThreadPageNoDeps = Html.component({
 
         const readOnly = summary !== null && !takesMessages(summary.kind);
 
-        const reviewing = summary === null ? null : reviewingOf(summary);
+        // The kept summary can say that the thread waits, works or can merge when it does not now.
+        const reviewing = summary === null || !value.settled ? null : reviewingOf(summary);
+        const working = value.settled && summary?.state === "Working";
+        const stateKnown = original === null ? value.settled : !isLoading(h.queries.threads);
 
         const projectName = project?.name ?? (starting === null ? "" : chatTitle(starting.text));
 
@@ -5986,7 +6008,7 @@ export const ThreadPageNoDeps = Html.component({
         const inShell = summary?.kind === "worker" && /^\s*!(?!\[)/.test(model.draft);
 
         const suggestion =
-          summary?.state === "Idle" && model.draft === ""
+          value.settled && summary?.state === "Idle" && model.draft === ""
             ? AsyncResult.getOrElse(h.queries.suggestion, () => null)
             : null;
 
@@ -6090,6 +6112,7 @@ export const ThreadPageNoDeps = Html.component({
                   beside,
                   model.browser,
                   beside && !conversation && !orchestrator ? tabs(original ?? summary) : null,
+                  stateKnown,
                 ),
             summary === null || conversation || orchestrator || beside
               ? null
@@ -6109,7 +6132,7 @@ export const ThreadPageNoDeps = Html.component({
                       checks,
                       merges.records,
                       reviews,
-                      reviewingOf(original ?? summary),
+                      stateKnown ? reviewingOf(original ?? summary) : null,
                       place,
                       now,
                     )
@@ -6208,7 +6231,7 @@ export const ThreadPageNoDeps = Html.component({
                                       others,
                                     },
                                   )),
-                              summary?.state === "Working" && value.settled && !past
+                              working && !past
                                 ? activityLine(h, activityOf(value), turnStart(value.entries))
                                 : null,
                               ...waitingMessages(
@@ -6245,10 +6268,9 @@ export const ThreadPageNoDeps = Html.component({
                           h.div
                             .class("dock-status")
                             .children(
-                              summary?.state === "Working" && tasks.length > 0
-                                ? taskList(h, tasks)
-                                : null,
+                              working && tasks.length > 0 ? taskList(h, tasks) : null,
                               summary === null ||
+                                !value.settled ||
                                 (changesOf(summary).length === 0 && background.length === 0)
                                 ? null
                                 : h.div
@@ -6266,7 +6288,7 @@ export const ThreadPageNoDeps = Html.component({
                                           ),
                                       changeChip(h, summary, storedChecks, reviews, merges.queue),
                                       hasOpenChange(summary)
-                                        ? mergeButton(h, summary, reviewingOf(summary), "chip")
+                                        ? mergeButton(h, summary, reviewing, "chip")
                                         : null,
                                     ),
                               orchestrator ? null : jumpToLatest(h),
@@ -6406,8 +6428,7 @@ export const ThreadPageNoDeps = Html.component({
                                             if (model.menu !== null)
                                               return ThreadPageMessage.ClosedMenu();
 
-                                            if (summary?.state === "Working")
-                                              return ThreadPageMessage.ClickedStop();
+                                            if (working) return ThreadPageMessage.ClickedStop();
                                           }
 
                                           if (
@@ -6457,7 +6478,7 @@ export const ThreadPageNoDeps = Html.component({
                                           },
                                         })
                                       : null,
-                                    summary?.state === "Working" && empty
+                                    working && empty
                                       ? h.button
                                           .key("stop")
                                           .class("send-button stop-button")
@@ -6618,6 +6639,7 @@ export const ThreadPageNoDeps = Html.component({
                               credentials,
                               now,
                               choosing,
+                              stateKnown,
                               original === null ? starterOf(value.entries, threads) : undefined,
                             ),
               ),

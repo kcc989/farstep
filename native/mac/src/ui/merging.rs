@@ -164,8 +164,9 @@ fn in_review(s: &State, thread: &ThreadSummary) -> bool {
 
 /// "Merge" at the foot of the review pane, for a change that can go in the queue.
 pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
-    // Whether a review runs is not known yet: a button that merges at once must not show first.
-    if !s.data.loaded && s.data.reviews.is_empty() {
+    // Whether a review runs, or the change is merged, is not known yet: a button that merges at once
+    // must not show first.
+    if !crate::app::state_known(s, thread) || !s.data.loaded && s.data.reviews.is_empty() {
         return None;
     }
     let merges = s.data.merges.as_ref()?;
@@ -199,8 +200,9 @@ fn merge_parts(
     key: String,
     radius: f32,
 ) -> Option<(Option<String>, El)> {
-    // Whether a review runs is not known yet: a button that merges at once must not show first.
-    if !s.data.loaded && s.data.reviews.is_empty() {
+    // Whether a review runs, or the change is merged, is not known yet: a button that merges at once
+    // must not show first.
+    if !crate::app::state_known(s, thread) || !s.data.loaded && s.data.reviews.is_empty() {
         return None;
     }
     let merges = s.data.merges.as_ref()?;

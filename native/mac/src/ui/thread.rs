@@ -555,7 +555,7 @@ fn header(
             None => title(500.0, p.ink.c()).help(&thread.title),
         })
         // Beside another chat the width goes to the title.
-        .children((!right).then(|| row().pl(10.0).child(pill)))
+        .children((!right && crate::app::state_known(s, thread)).then(|| row().pl(10.0).child(pill)))
         .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
@@ -1486,6 +1486,7 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
             None => fact(
                 "Container",
                 match thread.state {
+                    _ if !crate::app::state_known(s, thread) => "Loading".into(),
                     ThreadState::Working => "Running".into(),
                     _ if crate::reviews::takes_messages(thread) => "Asleep, resumes on reply".into(),
                     _ => "Asleep".into(),

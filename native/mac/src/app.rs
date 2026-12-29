@@ -3050,6 +3050,12 @@ pub fn warm_thread(s: &mut State) {
     });
 }
 
+/// Whether the state of `thread` is from the server. One that this Mac kept can be old: it can say
+/// that the thread waits for the person, who answered it elsewhere.
+pub fn state_known(s: &State, thread: &ThreadSummary) -> bool {
+    if thread_on_show(s).as_ref() == Some(&thread.id) { s.settled } else { s.data.loaded }
+}
+
 /// Stops the agent's turn on the thread on show (`ClickedStop`). The thread's events say when it stopped.
 pub fn stop_thread(s: &mut State) {
     let Some(thread_id) = thread_on_show(s) else { return };
