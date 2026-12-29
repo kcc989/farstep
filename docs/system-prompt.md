@@ -16,7 +16,7 @@ In this order, so that what changes most comes last:
 1. What every agent gets: what Farstep is and what its parts are, the agent's purpose, how to work, how to
    write, whether it has a workspace. The parts have the names of the user docs (`start/how-it-works`), so
    change both together.
-2. Code rules, for worker threads only.
+2. Code rules, for worker threads with code only.
 3. The project's sections: role, preferences, instructions, memory guide and indexes, files, threads.
 4. The chat's sections: skills, browser, GitHub, Linear, controls.
 5. The date, in the person's time zone, and the model.
@@ -25,6 +25,11 @@ The lists name only what an agent cannot guess, and its tools give the rest. The
 `attachments/`, which has hundreds of screenshots. A worker's thread list has the title, state and pull
 requests of the open threads. Only the project chat gets their reports too, because it uses them to choose
 a thread for a message.
+
+A project with no repository gets other roles (`orchestratorRole(false)` and `workerRole(false)`) and no
+code rules: its results are documents, artifacts and context, and there is no branch, pull request or
+merge. A repository that is added later brings the code roles with the next message. A thread in a folder
+on a Mac always has the code role. The cases are in `scripts/route-eval/ideas.ts`.
 
 A section can be marked for agents with or without a workspace. A chat or project chat on
 an API key or ChatGPT has none, so it is not told to use `curl`, `gh` or skill files.

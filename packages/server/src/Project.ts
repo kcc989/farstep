@@ -1510,7 +1510,10 @@ This project is shared, so it has no general memory: use only the project scope,
             return conversation;
           }
 
-          const role = kind === "orchestrator" ? Routing.ORCHESTRATOR_ROLE : Routing.WORKER_ROLE;
+          const code = project.repositories.length > 0;
+
+          const role =
+            kind === "orchestrator" ? Routing.orchestratorRole(code) : Routing.workerRole(code);
 
           const { grant, rules } = yield* merges.policy;
 

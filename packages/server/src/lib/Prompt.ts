@@ -136,6 +136,8 @@ export interface Agent {
   readonly workspace: boolean;
   /** It works in a folder on the owner's Mac; its section "folder" says how. */
   readonly folder?: boolean;
+  /** False: a worker with no repository and no folder, so the rules for code are not for it. */
+  readonly code?: boolean;
   /** A project chat that can read the project's code, with no shell. */
   readonly reads?: boolean;
   /** A reviewer that runs the change: it has a shell. */
@@ -187,7 +189,7 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
               : NO_WORKSPACE,
   },
   ...(agent.kind === "reviewer" ? [] : [{ key: "reactions", text: REACTIONS }]),
-  ...(agent.kind === "worker" ? [{ key: "code", text: CODE }] : []),
+  ...(agent.kind === "worker" && agent.code !== false ? [{ key: "code", text: CODE }] : []),
   ...own.filter(
     (section) =>
       section.text !== "" &&

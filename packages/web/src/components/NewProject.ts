@@ -351,7 +351,7 @@ export const NewProjectDialog = Html.component({
                   .children(...optional(h, "What do you want to work on?")),
                 h.textarea
                   .attr("rows", "3")
-                  .attr("placeholder", "Find out why the search page is slow, and fix it")
+                  .attr("placeholder", "Fix the slow search page, or think through an idea")
                   .value(model.goal)
                   .on("input", ({ value }) => Message.ChangedGoal({ value })),
                 h.span.class("field-hint").children("The first message in the project's chat."),
@@ -365,6 +365,11 @@ export const NewProjectDialog = Html.component({
                     .class("field-label")
                     .attr("id", "np-code-label")
                     .children(...optional(h, "Where should the code live?")),
+                  h.span
+                    .class("field-hint")
+                    .children(
+                      "For ideas, research and writing, choose none. You can add code later.",
+                    ),
                   h.div.class("np-choices").children(
                     codeChoice(h, {
                       icon: "cloud",

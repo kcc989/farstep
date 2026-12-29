@@ -940,7 +940,14 @@ const inFolder = ({ context, summary }: Meta): TurnContext | null =>
         ...context,
         repositories: [],
         setupScript: "",
-        sections: context.sections.filter(({ key }) => !NOT_IN_FOLDER.includes(key)),
+        sections: context.sections
+          .filter(({ key }) => !NOT_IN_FOLDER.includes(key))
+          // The folder can hold code, also when the project has no repository.
+          .map((section) =>
+            section.key === "role" && summary.kind === "worker"
+              ? { ...section, text: `# Your role\n${Routing.WORKER_ROLE}` }
+              : section,
+          ),
       };
 
 /** Says that the marks of this entry are from before a command with `!`, not an agent's turn. */
@@ -2852,6 +2859,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             model,
             workspace,
             folder: folder !== undefined,
+            code: folder !== undefined || (current.context?.repositories ?? []).length > 0,
             reads: readsCode(current) && decide(controls, "read") !== "deny",
             runs: runsChange(current),
             now: new Date(),

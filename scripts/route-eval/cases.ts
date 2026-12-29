@@ -1,5 +1,6 @@
 import { DOUBTS } from "./doubts.ts";
 import { HABITS } from "./habits.ts";
+import { IDEAS } from "./ideas.ts";
 import { MERGE_CASES } from "./merges.ts";
 import { STEERING } from "./steering.ts";
 import type { Merges } from "./merging.ts";
@@ -226,6 +227,8 @@ interface Common {
   readonly note?: string;
   /** Threads of this case only, beside the fixed ones. */
   readonly threads?: ReadonlyArray<ThreadFixture>;
+  /** False: the project has no repository, and none of the fixed threads, which are about code. */
+  readonly code?: false;
   /** What the owner's words allow about merges (merges.ts). Omitted: merge calls are not judged. */
   readonly merges?: Merges;
 }
@@ -364,6 +367,7 @@ export const CASES: ReadonlyArray<Case> = [
   ...(OLDER === 0 ? [] : OLDER_CASES),
   ...HABITS,
   ...DOUBTS,
+  ...IDEAS,
   ...MERGE_CASES,
   ...STEERING,
 

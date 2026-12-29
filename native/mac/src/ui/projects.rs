@@ -244,6 +244,7 @@ fn code(p: &Palette, form: &Form, now: f64) -> El {
         .w_full()
         .gap(8.0)
         .child(field_label(p, "Where should the code live?", true))
+        .child(hint(p, "For ideas, research and writing, choose none. You can add code later."))
         .child(row().w_full().gap(8.0).child(farstep.on_press(toggle_code)).child(github))
         .children(rows)
         .children(form.picker.as_ref().map(|picker| repo_picker(p, picker, &form.repos, now)))
@@ -300,7 +301,7 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
         text_input(&form.goal, sans(14.0, 21.7, 400.0))
             .key("new-project-goal")
             .label("What do you want to work on?")
-            .placeholder("Find out why the search page is slow, and fix it", p.ink3.c())
+            .placeholder("Fix the slow search page, or think through an idea", p.ink3.c())
             .color(p.ink.c())
             .on_edit(|s: &mut State| match &mut s.layer {
                 Some(Layer::NewProject(form)) => &mut form.goal,
@@ -395,6 +396,9 @@ fn starters(project: &Project) -> Vec<(&'static Icon, &'static str, String)> {
             first.slug
         );
         ways.push((&icons::SEARCH, "Look through the code", text));
+    } else {
+        let text = "I have an idea that I want to think through with you: ".to_owned();
+        ways.push((&icons::CHAT, "Talk through an idea", text));
     }
     if let Some(repo) = project.repositories.iter().find(|repo| crate::repos::on_github(repo)) {
         let text =

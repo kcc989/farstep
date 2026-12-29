@@ -1706,9 +1706,17 @@ const header = (
 };
 
 /** What a thread's tabs show, and which one is on. */
+/**
+ * Whether the thread works on a branch. Each thread has a name for one, but no code is behind it in
+ * a project with no repository, or in a folder on a Mac.
+ */
+const onBranch = ({ branch, folder }: ThreadSummary, project: Project | null) =>
+  branch !== null && folder === undefined && project !== null && project.repositories.length > 0;
+
 interface TabsOf {
   /** The thread that the page is about. */
   readonly thread: ThreadSummary;
+  readonly project: Project | null;
   /** The thread whose chat is on show: `thread`, or that of one of its reviewers. */
   readonly shown: string;
   readonly reviews: ReadonlyArray<Review>;
@@ -1749,7 +1757,7 @@ const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
  * tab here, not a link of its own. All review agents share one, so the row stays short. What opens
  * beside the chat (a page, the browser) has a tab while it is open.
  */
-const threadTabs = (h: H, { pane, reviews, shown, thread }: TabsOf) => {
+const threadTabs = (h: H, { pane, project, reviews, shown, thread }: TabsOf) => {
   const now = Date.now();
   const home = shown === thread.id;
   const reviewers = reviewersOf(reviews);
@@ -1763,7 +1771,7 @@ const threadTabs = (h: H, { pane, reviews, shown, thread }: TabsOf) => {
 
   const changes = changesOf(thread);
   const all = [...changes, ...earlierOf(thread)];
-  const hasChanges = changes.length > 0 || thread.branch !== null;
+  const hasChanges = changes.length > 0 || onBranch(thread, project);
   const read = reviews.find(({ reviewerId }) => reviewerId === shown)?.repository;
 
   /** From a reviewer's tab: the change that it reads. A thread with one change does not name it. */
@@ -3544,7 +3552,7 @@ const workerRail = (
 
   return h.aside.class("rail rail-details").children(
     // Before there is a pull request, the pushed branch can be reviewed.
-    changesOf(summary).length === 0 && summary.branch !== null
+    changesOf(summary).length === 0 && onBranch(summary, project)
       ? h.button
           .class("button rail-review")
           .attr("type", "button")
@@ -3571,9 +3579,9 @@ const workerRail = (
           ),
       factRow(h, "Model", runsOn === null ? none : modelName(runsOn.model)),
       factRow(h, "Credential", credential === undefined ? none : providerName[credential.provider]),
-      summary.kind === "reviewer" || summary.folder !== undefined
-        ? null
-        : factRow(h, "Branch", summary.branch ?? "Not pushed yet"),
+      summary.kind !== "reviewer" && onBranch(summary, project)
+        ? factRow(h, "Branch", summary.branch ?? "")
+        : null,
       summary.folder === undefined
         ? factRow(
             h,
@@ -3626,7 +3634,15 @@ const startersOf = (project: Project) => {
     text: `Help me plan ${project.name}. Ask me what you need to know, then propose the first threads.`,
   };
 
-  if (first === undefined) return [plan];
+  if (first === undefined)
+    return [
+      {
+        glyph: "chat" as const,
+        label: "Talk through an idea",
+        text: "I have an idea that I want to think through with you: ",
+      },
+      plan,
+    ];
 
   const tour = {
     glyph: "search" as const,
@@ -6068,6 +6084,7 @@ export const ThreadPageNoDeps = Html.component({
     const tabs = (thread: ThreadSummary) =>
       threadTabs(h, {
         thread,
+        project,
         shown: h.props.threadId,
         reviews,
         pane:

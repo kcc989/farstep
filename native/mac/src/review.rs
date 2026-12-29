@@ -310,9 +310,17 @@ fn has_change(thread: &ThreadSummary) -> bool {
     !crate::changes::of(thread).is_empty()
 }
 
+/// Whether the thread works on a branch (`onBranch` in `ThreadPage.ts`). Each thread has a name for one,
+/// but no code is behind it in a project with no repository, or in a folder on a Mac.
+pub fn on_branch(s: &State, thread: &ThreadSummary) -> bool {
+    thread.branch.is_some()
+        && thread.folder.is_none()
+        && s.data.project.as_ref().is_some_and(|project| !project.repositories.is_empty())
+}
+
 /// Whether the thread has something to review: a change, or a branch before there is one.
-pub fn can_open(thread: &ThreadSummary) -> bool {
-    thread.kind == ThreadKind::Worker && (has_change(thread) || thread.branch.is_some())
+pub fn can_open(s: &State, thread: &ThreadSummary) -> bool {
+    thread.kind == ThreadKind::Worker && (has_change(thread) || on_branch(s, thread))
 }
 
 /// Puts the pane beside the chat, with its diff still to read.
@@ -349,7 +357,7 @@ pub fn show_now(s: &mut State, client: &Client, scope: DiffScope) {
 pub fn toggle(s: &mut State) {
     if s.review.is_some() {
         close(s);
-    } else if let Some(thread) = s.data.thread.as_ref().filter(|thread| can_open(thread)) {
+    } else if let Some(thread) = s.data.thread.as_ref().filter(|thread| can_open(s, thread)) {
         // A thread with one change does not name its repository.
         let several = crate::changes::of(thread).len() > 1;
         let first = crate::changes::main_of(thread).filter(|_| several).map(|change| change.repository);

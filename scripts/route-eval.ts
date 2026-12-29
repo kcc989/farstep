@@ -28,10 +28,10 @@ import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
 import {
   openThreads,
-  ORCHESTRATOR_ROLE,
+  orchestratorRole,
   RESOLVED_LISTED,
   threadList,
-  WORKER_ROLE,
+  workerRole,
 } from "../packages/server/src/lib/Routing.ts";
 import { revisionOf, suiteOf } from "./offline-eval/revision.ts";
 import { CASES, THREADS, type Case, type ThreadFixture, type Turn } from "./route-eval/cases.ts";
@@ -66,6 +66,9 @@ const listOf = (kind: "orchestrator" | "worker", threads: ReadonlyArray<ThreadFi
     ? openThreads(summariesOf(threads))
     : threadList(summariesOf(threads), resolvedListed);
 
+/** A project with no repository has no section on them. */
+const IDEAS_PROJECT = "# Project: Side business";
+
 const PROJECT =
   "# Project: Farstep\n\n# Repositories\nThe threads of this project have these checked out under /workspace:\n- kcc989/farstep (main)";
 
@@ -76,14 +79,15 @@ const systemOf = (
   timeZone: string | null,
   memory: string | undefined,
   now: Date,
+  code: boolean,
 ) =>
   Prompts.render(
-    Prompts.sections({ kind, model, workspace: kind === "worker", now, timeZone }, [
+    Prompts.sections({ kind, model, workspace: kind === "worker", code, now, timeZone }, [
       {
         key: "role",
-        text: `# Your role\n${kind === "orchestrator" ? ORCHESTRATOR_ROLE : WORKER_ROLE}`,
+        text: `# Your role\n${kind === "orchestrator" ? orchestratorRole(code) : workerRole(code)}`,
       },
-      { key: "project", text: PROJECT },
+      { key: "project", text: code ? PROJECT : IDEAS_PROJECT },
       ...(memory === undefined
         ? []
         : [
@@ -119,7 +123,8 @@ const ONLY_TOOLS =
 
 const promptOf = (testCase: Case): Prompt => {
   const { merges } = testCase;
-  const all = [...THREADS, ...(testCase.threads ?? [])];
+  const code = testCase.code !== false;
+  const all = [...(code ? THREADS : []), ...(testCase.threads ?? [])];
   const zone = merges === undefined && testCase.at === undefined ? null : ZONE;
   const now = testCase.at === undefined ? new Date() : new Date(testCase.at);
   const clock = Prompts.clock({ now, timeZone: zone });
@@ -135,7 +140,7 @@ const promptOf = (testCase: Case): Prompt => {
         : `Message from the thread "${from.title}" (id ${from.id}):\n\n${testCase.message}`;
 
     return {
-      system: systemOf("orchestrator", all, zone, testCase.memory, now),
+      system: systemOf("orchestrator", all, zone, testCase.memory, now, code),
       turns: [...(testCase.history ?? []), { role: "user", text: `${clock}${text}` }],
       caller: {
         kind: "orchestrator",
@@ -152,7 +157,7 @@ const promptOf = (testCase: Case): Prompt => {
   const others = all.filter((thread) => thread.id !== testCase.self);
 
   return {
-    system: systemOf("worker", others, zone, testCase.memory, now),
+    system: systemOf("worker", others, zone, testCase.memory, now, code),
     caller: {
       kind: "worker",
       words: "",

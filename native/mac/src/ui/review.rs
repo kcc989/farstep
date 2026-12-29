@@ -582,7 +582,7 @@ pub fn opens(element: El, s: &State, thread: &crate::generated::contract::Thread
 /// The button of a thread with a branch and no change yet, in its panel.
 pub fn opener_of_branch(s: &State, p: &Palette, thread: &crate::generated::contract::ThreadSummary) -> Option<El> {
     let button = || button(p, "Review changes", false, 36.0).key("review-open").grow(1.0);
-    review::can_open(thread).then(|| opens(button(), s, thread, Place::default()))
+    review::can_open(s, thread).then(|| opens(button(), s, thread, Place::default()))
 }
 
 /// "Review changes" beside the files of a change. `repository`: one of several that the thread changed.
