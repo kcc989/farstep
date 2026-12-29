@@ -62,7 +62,13 @@ const PendingApproval = Schema.Struct({
   card: Schema.optionalKey(AskCard),
   /** The change that a yes merges. Farstep then does it, and the agent need not call again. */
   merge: Schema.optionalKey(MergeAsked),
+  /** A person answered, and Farstep still does what that answer allows. */
+  taken: Schema.optionalKey(
+    Schema.Struct({ decision: Schema.Literals(["once", "always", "deny"]), at: Schema.Number }),
+  ),
 });
+
+type Cards = ReadonlyArray<typeof PendingApproval.Type>;
 
 const AnsweredCall = Schema.Struct({ tool: Schema.String, input: Schema.String });
 
@@ -311,10 +317,19 @@ export const permits = (now: () => number = Date.now) => {
   };
 };
 
+/** After this time an answer that did not end was cut off, and another one can take its place. */
+const TAKEN_MS = 60_000;
+
 const key = (approvalId: string) => `appr:${approvalId}`;
 
+const noteOf = (input: string) => input.slice(0, ANSWER_LIMIT);
+
+/** How often the owner denied this call. */
+const noesTo = ({ denied = [] }: Grants, tool: string, input: string) =>
+  denied.filter((item) => item.tool === tool && item.input === noteOf(input)).length;
+
 const noted = (list: ReadonlyArray<Answered> | undefined, tool: string, input: string) =>
-  [...(list ?? []), { tool, input: input.slice(0, ANSWER_LIMIT) }].slice(-ANSWERS_KEPT);
+  [...(list ?? []), { tool, input: noteOf(input) }].slice(-ANSWERS_KEPT);
 
 /** What one yes allows: this exact call. A long input goes in as its hash, not cut short. */
 const grantFor = (tool: string, input: string) =>
@@ -445,7 +460,33 @@ export const make = (deps: Deps) => {
       yield* ask(tool, input, grant, null, reason);
 
       return refuse(`${why} The owner has been asked and can allow it. ${AFTER_STOP}`);
-    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+    });
+
+  /**
+   * For a call that goes to a model: looks later if a person answered the question about it while
+   * the model read it. What the model says is then older than that answer.
+   */
+  const answers = (
+    tool: string,
+    input: string,
+    single: string,
+    cards: Effect.Effect<Cards, never, RuntimeContext>,
+  ) =>
+    Effect.gen(function* () {
+      const before = yield* cards;
+      const saidNo = noesTo(yield* deps.grants, tool, input);
+
+      return Effect.gen(function* () {
+        const grants = yield* deps.grants;
+        const open = new Set((yield* cards).map(({ approvalId }) => approvalId));
+
+        return (
+          grants.once.includes(single) ||
+          noesTo(grants, tool, input) > saidNo ||
+          before.some(({ approvalId }) => !open.has(approvalId))
+        );
+      });
+    });
 
   /**
    * Whether one call may run now. An "ask" files an Approval and refuses this call. `program`
@@ -461,34 +502,49 @@ export const make = (deps: Deps) => {
 
       // Outside the lock: calls that run side by side are judged side by side.
       const { alike = [], denied = [] } = yield* deps.grants;
+      const single = yield* grantFor(tool, input).pipe(Effect.orDie);
+
+      const isAnswered = yield* answers(
+        tool,
+        input,
+        single,
+        waits.pipe(
+          Effect.map((items) => items.filter((item) => item.grant === single)),
+          Effect.orDie,
+        ),
+      );
+
       const opinion = yield* deps.judge(tool, input, { allowed: alike, denied });
 
-      if (opinion.kind === "run") {
-        // The owner may still have the question about an earlier try of this call.
-        const grant = yield* grantFor(tool, input).pipe(Effect.orDie);
+      return yield* Effect.gen(function* () {
+        if (yield* isAnswered) return refuse(ANSWERED);
 
-        yield* withdraw((item) => item.grant === grant);
+        // The owner can have changed the rules too.
+        const now = yield* ruledNow(tool, input, program);
 
-        return ALLOW;
-      }
+        if (now !== null) return now;
 
-      if (opinion.kind === "long") return refuse(TOO_LONG);
+        if (opinion.kind === "run") {
+          // The owner may still have the question about an earlier try of this call.
+          yield* takeBack((item) => item.grant === single);
 
-      if (opinion.kind === "unsure") {
-        const call = yield* grantFor(tool, input).pipe(Effect.orDie);
+          return ALLOW;
+        }
 
-        if (!unanswered.delete(call)) {
-          unanswered.add(call);
+        if (opinion.kind === "long") return refuse(TOO_LONG);
+
+        if (opinion.kind === "unsure" && !unanswered.delete(single)) {
+          unanswered.add(single);
 
           return refuse(NO_ANSWER);
         }
-      }
 
-      return yield* stop(tool, input, opinion.reason, program);
+        return yield* stop(tool, input, opinion.reason, program);
+      }).pipe(Effect.orDie, Semaphore.withPermit(lock));
     });
 
   /** The answer of the owner's rules and earlier yeses, or null when they leave it to auto mode. */
-  const byRule = (tool: string, input: string, program?: string) =>
+  const ruledNow = (tool: string, input: string, program?: string) =>
     Effect.gen(function* () {
       const server = /^mcp__(.+?)__/.exec(tool)?.[1];
 
@@ -540,7 +596,10 @@ export const make = (deps: Deps) => {
       }
 
       return yield* ask(tool, input, single);
-    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+    });
+
+  const byRule = (tool: string, input: string, program?: string) =>
+    ruledNow(tool, input, program).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /**
    * Ask the owner about a tool in ALWAYS_ASKED, for every provider. One
@@ -605,7 +664,7 @@ export const make = (deps: Deps) => {
     });
 
   /** What the owner's rules and yeses say about a call of a page, or null for auto mode. */
-  const byRuleForApp = (app: string, server: string, tool: string, input: string) =>
+  const ruledNowForApp = (app: string, server: string, tool: string, input: string) =>
     Effect.gen(function* () {
       const controls = yield* deps.controls;
       const name = mcpToolKey(server, tool);
@@ -627,7 +686,7 @@ export const make = (deps: Deps) => {
       }
 
       return verdict === "ask" ? yield* askForApp(app, name, input, null) : null;
-    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+    });
 
   /**
    * Whether the page of an MCP App may call a tool of its server now, by the same controls and
@@ -636,7 +695,10 @@ export const make = (deps: Deps) => {
    */
   const gateApp = (app: string, server: string, tool: string, input: string) =>
     Effect.gen(function* () {
-      const ruled = yield* byRuleForApp(app, server, tool, input);
+      const ruled = yield* ruledNowForApp(app, server, tool, input).pipe(
+        Effect.orDie,
+        Semaphore.withPermit(lock),
+      );
 
       if (ruled !== null) return ruled;
 
@@ -645,18 +707,69 @@ export const make = (deps: Deps) => {
       if (isSafe(name, input)) return ALLOW;
 
       const { alike = [], denied = [] } = yield* deps.grants;
+      const single = yield* appGrant(app, name, input).pipe(Effect.orDie);
+
+      const isAnswered = yield* answers(
+        name,
+        input,
+        single,
+        deps.kv.list(PendingApproval, "appr:").pipe(
+          Effect.map((rows) => rows.flatMap(([, item]) => (item.grant === single ? [item] : []))),
+          Effect.orDie,
+        ),
+      );
+
       const opinion = yield* deps.judge(name, input, { allowed: alike, denied }, server);
 
-      if (opinion.kind === "run") return ALLOW;
+      return yield* Effect.gen(function* () {
+        if (yield* isAnswered)
+          return refuse(`The owner answered the question about ${tool} just now. Try it again.`);
 
-      if (opinion.kind === "long")
-        return refuse(`This ${tool} call is too long for Farstep to check.`);
+        // The owner can have changed the rules too.
+        const now = yield* ruledNowForApp(app, server, tool, input);
 
-      return yield* askForApp(app, name, input, opinion.reason).pipe(
-        Effect.orDie,
-        Semaphore.withPermit(lock),
-      );
+        if (now !== null) return now;
+
+        if (opinion.kind === "run") return ALLOW;
+
+        if (opinion.kind === "long")
+          return refuse(`This ${tool} call is too long for Farstep to check.`);
+
+        return yield* askForApp(app, name, input, opinion.reason);
+      }).pipe(Effect.orDie, Semaphore.withPermit(lock));
     });
+
+  /**
+   * A person answers a card, and Farstep does what a yes allows before `answer` closes it: a
+   * second answer meanwhile changes nothing. The same answer can come again, for a try that was
+   * cut off. "gone": something else closed the card. "taken": it has another answer.
+   */
+  const take = (approvalId: string, decision: Decision) =>
+    Effect.gen(function* () {
+      const pending = Option.getOrNull(yield* deps.kv.get(PendingApproval, key(approvalId)));
+
+      if (pending === null) return "gone" as const;
+
+      const now = Date.now();
+      const { taken } = pending;
+
+      if (taken !== undefined && taken.decision !== decision && now - taken.at < TAKEN_MS)
+        return "taken" as const;
+
+      yield* deps.kv.put(PendingApproval, key(approvalId), {
+        ...pending,
+        taken: { decision, at: now },
+      });
+
+      return {
+        merge: decision === "deny" ? null : (pending.merge ?? null),
+        /** The project that an "always" lets this one message. */
+        peer:
+          decision === "always" && pending.tool === MESSAGE_PROJECT
+            ? (pending.card?.project?.id ?? null)
+            : null,
+      };
+    }).pipe(Effect.orDie);
 
   const answer = (approvalId: string, given: Decision, reason = "") =>
     Effect.gen(function* () {
@@ -690,7 +803,7 @@ export const make = (deps: Deps) => {
 
       const grants = yield* deps.grants;
 
-      // Such a yes is saved with the project (`messageAsked` in Api.ts), and a grant
+      // Such a yes is saved with the project (`take`, then `allowPeer` in Api.ts), and a grant
       // for this call would stay after the owner takes it back.
       const lasting = given === "always" && pending.tool === MESSAGE_PROJECT;
 
@@ -763,7 +876,7 @@ export const make = (deps: Deps) => {
   );
 
   /** Take back questions about calls that the agent does not need any more. Nothing runs by it. */
-  const withdraw = (which: (item: typeof PendingApproval.Type) => boolean) =>
+  const takeBack = (which: (item: typeof PendingApproval.Type) => boolean) =>
     Effect.gen(function* () {
       const over = (yield* leftOver).filter(which);
 
@@ -781,31 +894,16 @@ export const make = (deps: Deps) => {
       }
 
       return over.length;
-    }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+    });
+
+  const withdraw = (which: (item: typeof PendingApproval.Type) => boolean) =>
+    takeBack(which).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /** Whether a yes on a card waits for this call. The call uses it up, so no words are looked for. */
   const hasYes = (tool: string, input: string) =>
     Effect.gen(function* () {
       return (yield* deps.grants).once.includes(yield* grantFor(tool, input));
     }).pipe(Effect.orDie);
-
-  /** The change that a card asks to merge, or null for a card about something else. */
-  const mergeAsked = (approvalId: string) =>
-    deps.kv.get(PendingApproval, key(approvalId)).pipe(
-      Effect.map((stored) => Option.getOrNull(stored)?.merge ?? null),
-      Effect.orDie,
-    );
-
-  /** The project that a card asks to message, or null for a card about something else. */
-  const messageAsked = (approvalId: string) =>
-    deps.kv.get(PendingApproval, key(approvalId)).pipe(
-      Effect.map((stored) => {
-        const asked = Option.getOrNull(stored);
-
-        return asked?.tool === MESSAGE_PROJECT ? (asked.card?.project?.id ?? null) : null;
-      }),
-      Effect.orDie,
-    );
 
   /**
    * A person said yes to the merge of this change, on a card or with a Merge button: the open
@@ -873,8 +971,7 @@ export const make = (deps: Deps) => {
     answer,
     saidYes,
     hasYes,
-    mergeAsked,
-    messageAsked,
+    take,
     merging,
     leftOver,
     withdraw,
@@ -898,6 +995,10 @@ export const stillAsks = (questions: ReadonlyArray<string>) =>
 /** Auto mode could not read a call. The agent can make it shorter, and the owner cannot. */
 const TOO_LONG =
   "Farstep did not run this call: it is too long to check. The owner was not asked, because you can solve this yourself. Write new files and change existing ones with your edit tool, not with a script that holds the text, and keep shell commands short. If the call cannot be made shorter, go on without it and say so at the end.";
+
+/** The owner's answer came while a model read the same call. */
+const ANSWERED =
+  "Farstep did not run this call: the owner answered the question about it at the same moment. Do not make it again before you read that answer. It arrives as your next message: go on with other work, or end your turn.";
 
 /** No model answered. Most often they are busy for a minute. */
 const NO_ANSWER =

@@ -804,6 +804,20 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
         environment: (id: EnvironmentId) =>
           kv.get(Environment, `env:${id}`).pipe(Effect.map(Option.getOrNull)),
 
+        /** Save `next` in the place of `before`. False: `before` is not what is stored any more. */
+        replaceEnvironment: (before: Environment | null, next: Environment) =>
+          Effect.gen(function* () {
+            if (before !== null) {
+              const now = yield* kv.get(Environment, `env:${before.id}`);
+
+              if (JSON.stringify(Option.getOrNull(now)) !== JSON.stringify(before)) return false;
+            }
+
+            yield* kv.put(Environment, `env:${next.id}`, next);
+
+            return true;
+          }),
+
         /** Save an environment. Sealed values replace the stored ones by name; others are kept. */
         saveEnvironment: (environment: Environment, sealed: Readonly<Record<string, string>>) =>
           Effect.gen(function* () {

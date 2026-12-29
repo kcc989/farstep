@@ -29,10 +29,15 @@ const call = async (
     readonly mine?: Partial<Side>;
     readonly theirs?: Partial<Side>;
     readonly text?: string;
+    /** Another call took the one answer after this one looked. */
+    readonly late?: boolean;
+    /** The other project turned messages off after this one looked. */
+    readonly off?: boolean;
   } = {},
 ) => {
   const cards: Array<AskCard> = [];
   const delivered: Array<{ readonly to: string; readonly isAnswer: boolean }> = [];
+  const returned: Array<number | null> = [];
   const self = projectOf("prj_web", "Website", given.self);
 
   const deps: Deps = {
@@ -50,8 +55,13 @@ const call = async (
       Effect.sync(() => {
         delivered.push({ to: to.id, isAnswer });
 
-        return true;
+        return given.off !== true;
       }),
+    claim: (_to, _text, isAnswer) =>
+      Effect.succeed(
+        isAnswer && given.late === true ? "gone" : { at: 9, owed: isAnswer ? 5 : null },
+      ),
+    giveBack: (_to, _text, { owed }) => Effect.sync(() => void returned.push(owed)),
     sent: () => Effect.void,
   };
 
@@ -63,7 +73,7 @@ const call = async (
     }>,
   );
 
-  return { ...result, cards, delivered };
+  return { ...result, cards, delivered, returned };
 };
 
 it("asks first, with the whole message, and sends nothing before the yes", async () => {
@@ -86,6 +96,17 @@ it("needs no card after a lasting yes, or for the answer to a message", async ()
   expect(always.delivered).toEqual([{ to: "prj_news", isAnswer: false }]);
   expect(answer).toMatchObject({ ok: true, cards: [] });
   expect(answer.delivered).toEqual([{ to: "prj_news", isAnswer: true }]);
+});
+
+it("uses the answer to a message once, and gives it back when it does not go", async () => {
+  const late = await call("Newsletter", { mine: { owes: true }, late: true });
+
+  expect(late).toMatchObject({ ok: false, delivered: [] });
+  expect(late.cards).toHaveLength(1);
+  expect(await call("Newsletter", { mine: { owes: true }, off: true })).toMatchObject({
+    ok: false,
+    returned: [5],
+  });
 });
 
 it("reaches no project that is shared or has messages off, and no chat", async () => {

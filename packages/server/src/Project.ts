@@ -4767,26 +4767,58 @@ This project is shared, so it has no general memory: use only the project scope,
               : ("free" as const);
           }),
 
-        /** A message went to another project: count it, and show it in the project chat. */
-        peerSent: (to: ProjectRef, chat: ThreadId, text: string, isAnswer: boolean) =>
+        /** Count a message before it goes (lib/PeerMessages.ts). No other call comes between. */
+        claimPeer: (to: string, text: string, isAnswer: boolean) =>
           Effect.gen(function* () {
             const now = Date.now();
-            const owes = `${OWES}${to.id}`;
+            const same = `peer-same:${textKey(`${to}|${text}`)}`;
+            const last = yield* kv.get(Schema.Number, same);
 
-            yield* kv.put(Schema.Number, `peer-same:${textKey(`${to.id}|${text}`)}`, now);
-            yield* kv.put(RelayLog, "peer-messages", {
-              at: [...(yield* lastHour("peer-messages", now)), now],
-            });
+            if (Option.isSome(last) && now - last.value < RELAY_SAME_MS) return "again" as const;
 
-            if (isAnswer) {
-              const owed = Option.getOrElse(yield* kv.get(RelayLog, owes), () => ({ at: [] }));
+            const log = yield* lastHour("peer-messages", now);
 
-              // One answer for one message, the oldest first.
-              const left = owed.at.filter((time) => now - time < OWES_MS).slice(1);
+            if (log.length >= PEER_MESSAGE_LIMIT) return "full" as const;
 
+            const owes = `${OWES}${to}`;
+            const owed = Option.getOrElse(yield* kv.get(RelayLog, owes), () => ({ at: [] }));
+
+            // One answer for one message, the oldest first.
+            const [oldest, ...left] = owed.at.filter((time) => now - time < OWES_MS);
+
+            if (isAnswer && oldest === undefined) return "gone" as const;
+
+            if (isAnswer)
               yield* left.length === 0 ? kv.remove(owes) : kv.put(RelayLog, owes, { at: left });
-            }
 
+            yield* kv.put(Schema.Number, same, now);
+            yield* kv.put(RelayLog, "peer-messages", { at: [...log, now] });
+
+            return { at: now, owed: isAnswer ? (oldest ?? null) : null };
+          }),
+
+        /** The message did not go: its place and the answer that it took are free again. */
+        unclaimPeer: (to: string, text: string, { at, owed }: PeerMessages.Claim) =>
+          Effect.gen(function* () {
+            const owes = `${OWES}${to}`;
+            const log = yield* lastHour("peer-messages", Date.now());
+            const place = log.indexOf(at);
+
+            yield* kv.remove(`peer-same:${textKey(`${to}|${text}`)}`);
+
+            if (place !== -1)
+              yield* kv.put(RelayLog, "peer-messages", { at: log.toSpliced(place, 1) });
+
+            if (owed === null) return;
+
+            const others = Option.getOrElse(yield* kv.get(RelayLog, owes), () => ({ at: [] }));
+
+            yield* kv.put(RelayLog, owes, { at: [owed, ...others.at] });
+          }),
+
+        /** A message went to another project: show it in the project chat. */
+        peerSent: (to: ProjectRef, chat: ThreadId, text: string) =>
+          Effect.gen(function* () {
             yield* threads.getByName((yield* info).orchestratorId).note(
               Entry.cases.Message.make({
                 id: "",

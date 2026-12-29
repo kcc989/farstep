@@ -354,7 +354,7 @@ const setup = (
       setLearning: (on) => Effect.sync(() => void acts.push(`learn ${on}`)),
       newEnvironment: () => ENVIRONMENT,
       environment: Effect.succeed(ENVIRONMENT),
-      saveEnvironment: () => unused,
+      editEnvironment: () => unused,
       allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
       approve: (_tool, input, about) =>
         Effect.sync(() => {

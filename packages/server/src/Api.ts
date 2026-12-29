@@ -2721,12 +2721,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               ? Effect.succeed(null)
               : owner().environment(info.environmentId),
           newEnvironment: () => defaultEnvironment(info.name),
-          saveEnvironment: (next) =>
-            Effect.gen(function* () {
-              yield* owner().saveEnvironment(next, {});
-
-              if (info.environmentId === null) yield* project.update({ environmentId: next.id });
-            }),
+          editEnvironment: (edit) => editEnvironment(info.id, edit),
           allowHosts: (hosts) => setHosts(info.id, hosts, true),
           approve,
           said: (name, input, wanted) =>
@@ -2914,8 +2909,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                     projects
                       .getByName(target.id)
                       .peerReceive(refOf(info), info.orchestratorId, words, isAnswer),
-                  sent: (target, words, isAnswer) =>
-                    project.peerSent(refOf(target), target.orchestratorId, words, isAnswer),
+                  claim: (id, words, isAnswer) => project.claimPeer(id, words, isAnswer),
+                  giveBack: (id, words, claim) => project.unclaimPeer(id, words, claim),
+                  sent: (target, words) =>
+                    project.peerSent(refOf(target), target.orchestratorId, words),
                 },
                 to,
                 text,
@@ -3973,28 +3970,43 @@ export default class Api extends Cloudflare.Worker<Api>()(
             space === Spaces.TEAM_SPACE ? null : ProjectId.make(Spaces.generalScope(space)),
           );
 
-    /** The environment's hosts with these or without them. A project with none gets one. */
-    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
+    /**
+     * Change the environment of a project, on top of what is stored now: two changes at the same
+     * moment both stay. A string from `edit` is why not.
+     */
+    const editEnvironment = (
+      scope: string,
+      edit: (environment: Environment, isNew: boolean) => Environment | string,
+      tries = 5,
+    ): Effect.Effect<string | null, never, RuntimeContext> =>
       Effect.gen(function* () {
         const project = projects.getByName(scope);
         const { environmentId, name } = yield* project.get();
         const before = environmentId === null ? null : yield* owner().environment(environmentId);
+        const next = edit(before ?? defaultEnvironment(name), before === null);
 
-        if (before === null && !on) return null;
+        if (Schema.is(Schema.String)(next)) return next;
 
-        const environment = before ?? defaultEnvironment(name);
+        // Someone else saved it after the read: do the same on theirs.
+        if (!(yield* owner().replaceEnvironment(before, next)))
+          return tries === 0
+            ? "The environment changes all the time. Try again."
+            : yield* editEnvironment(scope, edit, tries - 1);
 
-        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
-
-        yield* owner().saveEnvironment(
-          { ...environment, allowedHosts: on ? [...others, ...hosts] : others },
-          {},
-        );
-
-        if (before === null) yield* project.update({ environmentId: environment.id });
+        if (before === null) yield* project.update({ environmentId: next.id });
 
         return null;
       });
+
+    /** The environment's hosts with these or without them. A project with none gets one. */
+    const setHosts = (scope: string, hosts: ReadonlyArray<string>, on: boolean) =>
+      editEnvironment(scope, (environment, isNew) => {
+        if (isNew && !on) return "The project has no environment.";
+
+        const others = environment.allowedHosts.filter((item) => !hosts.includes(item));
+
+        return { ...environment, allowedHosts: on ? [...others, ...hosts] : others };
+      }).pipe(Effect.as(null));
 
     /**
      * Read a web page for an agent and answer its question. A small model reads it, with no
@@ -6843,13 +6855,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
-              const asked = decision === "deny" ? null : yield* stub.mergeAsked(approvalId);
+              const taken = yield* stub.takeApproval(approvalId, decision);
+
+              // Another answer came first, and Farstep still does what that one allows.
+              if (taken === "taken") return;
+
+              const { merge: asked, peer } = taken === "gone" ? { merge: null, peer: null } : taken;
 
               // The queue takes the change now, so every list shows it. That answers the card too.
               if (asked !== null)
                 yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
-
-              const peer = decision === "always" ? yield* stub.messageAsked(approvalId) : null;
 
               // Both sides save it, so that either of them can take it back.
               if (peer !== null && peer !== summary.projectId) {
