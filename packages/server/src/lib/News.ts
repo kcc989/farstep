@@ -213,7 +213,7 @@ export const make = (deps: Deps) => {
               : {
                   none: "It has no checks.",
                   pending: waits
-                    ? "None of its checks runs: a deploy waits for an approval on the Git host, which only a person gives."
+                    ? "None of its checks runs: a deploy waits for an approval on GitHub, which only a person gives."
                     : "Its checks still run.",
                   success: "Its checks passed.",
                   failure: `Checks failed:\n${cut(checks.text)}`,

@@ -812,7 +812,7 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
     facts: [
       ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
       checks === "pending" && merge.waits === true
-        ? fact(null, "A deploy waits for an approval on the Git host")
+        ? fact(null, "A deploy waits for an approval on GitHub")
         : CHECKS[checks],
       ...(reviews.length === 0 && merge.reviewable
         ? [fact(null, "No review ran")]
