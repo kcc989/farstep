@@ -695,7 +695,8 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> 
                 .radius(tokens::RADIUS_CONTROL)
                 .fill(p.sunken.c())
                 .clip_rounded(tokens::RADIUS_CONTROL)
-                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit),
+                .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
+                .image_menu(rune::ImageMenu::new(image)),
             None => note(p, "Loading the file"),
         },
         (_, None) => note(p, "Loading the file"),
