@@ -482,6 +482,9 @@ export const SkillsPage = Html.component({
           : $.evolve({ notice: error }),
     },
     view: (h, model) => {
+      if (AsyncResult.isInitial(h.queries.custom) || AsyncResult.isInitial(h.queries.controls))
+        return h.div.class("plug-part").children(h.p.class("setting-sub").children("Loading"));
+
       const custom = AsyncResult.match(h.queries.custom, {
         onInitial: () => EMPTY,
         onFailure: () => EMPTY,

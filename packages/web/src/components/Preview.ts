@@ -271,7 +271,9 @@ export const PreviewKeys = Html.component({
             "Each open change runs at an address of its own, with empty storage and never the data or keys of production. Anyone who has the address can open it. It goes away when the change closes.",
           ),
         keys.length === 0
-          ? null
+          ? AsyncResult.isInitial(h.queries.keys)
+            ? h.p.class("setting-sub").children("Loading")
+            : null
           : h.div.class("set-list").children(
               keys.map((key) =>
                 h.div

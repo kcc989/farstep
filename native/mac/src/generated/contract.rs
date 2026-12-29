@@ -1294,6 +1294,14 @@ pub enum Entry {
     },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadEventBeatReplay {
+    #[serde(rename = "started")]
+    Started,
+    #[serde(rename = "ended")]
+    Ended,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum ThreadEvent {
@@ -1313,7 +1321,10 @@ pub enum ThreadEvent {
     #[serde(rename = "Rewound")]
     Rewound { from: String },
     #[serde(rename = "Beat")]
-    Beat,
+    Beat {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        replay: Option<ThreadEventBeatReplay>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

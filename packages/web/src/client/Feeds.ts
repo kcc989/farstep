@@ -32,13 +32,25 @@ export const ThreadView = Schema.Struct({
   entries: Schema.Array(Entry),
   /** The answer being written: its entry, and whether its text has stopped for a while. */
   live: Schema.NullOr(Schema.Struct({ entryId: Schema.String, quiet: Schema.Boolean })),
+  /**
+   * All that the server holds is here. Before that a question can look open, because its answer is
+   * still on its way, so nothing that waits for the person shows.
+   */
+  settled: Schema.Boolean,
   /** The title of the page the agent writes now. */
   making: Schema.optional(Schema.String),
+  /** Why no news comes: the connection is lost and tried again, or the server has no such thread. */
+  fault: Schema.optional(Schema.Literals(["lost", "missing"])),
 });
 
 export type ThreadView = typeof ThreadView.Type;
 
-const empty: ThreadView = { summary: null, entries: [], live: null };
+const empty: ThreadView = { summary: null, entries: [], live: null, settled: false };
+
+/** Comes in place of an event when a connection ends. The next event says that a new one works. */
+const Fault = Schema.TaggedStruct("Fault", { fault: Schema.Literals(["lost", "missing"]) });
+
+type Fault = typeof Fault.Type;
 
 /** The answer that is being written now, kept apart from the stored entries. */
 interface LiveDraft {
@@ -64,7 +76,7 @@ export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
 
   return ThreadEvent.match(event, {
     Summary: () => ({ view, draft: live.draft }),
-    Beat: () => live,
+    Beat: () => (view === live.view ? live : { view, draft: live.draft }),
     Rewound: () => ({ view, draft: null }),
     Appended: ({ entry }) => ({
       view,
@@ -135,7 +147,18 @@ export const isBehind = (paced: Paced) => {
 };
 
 /** Fold one event in. New text waits its turn; an answer that was under way before shows at once. */
-export const arrive = (paced: Paced, event: ThreadEvent): Paced => {
+export const arrive = (paced: Paced, event: ThreadEvent | Fault): Paced => {
+  const { view } = paced.live;
+
+  if (Predicate.isTagged(event, "Fault"))
+    return { ...paced, live: { ...paced.live, view: { ...view, fault: event.fault } } };
+
+  if (view.fault !== undefined)
+    return arrive(
+      { ...paced, live: { ...paced.live, view: { ...view, fault: undefined } } },
+      event,
+    );
+
   const live = applyLive(paced.live, event);
   const draft = live.draft;
   const next: Paced = { live, answer: paced.answer };
@@ -214,6 +237,8 @@ export const shownView = (paced: Paced): ThreadView => {
 const sameView = (one: ThreadView, other: ThreadView) =>
   one.summary === other.summary &&
   one.making === other.making &&
+  one.settled === other.settled &&
+  one.fault === other.fault &&
   one.live?.entryId === other.live?.entryId &&
   one.live?.quiet === other.live?.quiet &&
   one.entries.length === other.entries.length &&
@@ -251,7 +276,7 @@ const nextFrame = Effect.raceFirst(
  * before the first event; `stored` hears each view of the stored entries, without a partial answer.
  */
 export const pacedViews = <E, R>(
-  events: Stream.Stream<ThreadEvent, E, R>,
+  events: Stream.Stream<ThreadEvent | Fault, E, R>,
   start: ThreadView = empty,
   stored: (view: ThreadView) => void = () => {},
 ) =>
@@ -308,7 +333,8 @@ const sameReactions = (one: Entry, other: Entry) =>
 export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
   ThreadEvent.match(event, {
     Summary: ({ thread }) => ({ ...view, summary: thread }),
-    Beat: () => view,
+    Beat: ({ replay }) =>
+      replay === "started" || view.settled ? view : { ...view, settled: true },
     Appended: ({ entry }) => {
       if (view.making !== undefined && !Entry.guards.User(entry))
         return applyEvent({ ...view, making: undefined }, event);
@@ -365,7 +391,17 @@ export const whileAlive = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
             last.beats ??= ThreadEvent.guards.Beat(event);
           }),
         ),
-        Stream.filter((event) => !ThreadEvent.guards.Beat(event)),
+        Stream.mapAccum(
+          () => true,
+          (first, event) => {
+            const beat = ThreadEvent.guards.Beat(event);
+
+            // An older server does not say when its replay ends, so the view is settled at once.
+            const told = !beat && first ? [ThreadEvent.cases.Beat.make({}), event] : [event];
+
+            return [false, beat && !first && event.replay === undefined ? [] : told] as const;
+          },
+        ),
         Stream.interruptWhen(silence),
       );
     }),
@@ -421,8 +457,18 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
               whileAlive,
               Stream.tapError((error) =>
                 Predicate.isTagged(error, "NotFound") && owner !== null
-                  ? Transcripts.forget(owner, threadId).pipe(Effect.andThen(Query.reconnecting))
-                  : Query.reconnecting,
+                  ? Transcripts.forget(owner, threadId)
+                  : Effect.void,
+              ),
+              Stream.catch((error) =>
+                Stream.concat(
+                  Stream.succeed(
+                    Fault.make({
+                      fault: Predicate.isTagged(error, "NotFound") ? "missing" : "lost",
+                    }),
+                  ),
+                  Stream.fail(error),
+                ),
               ),
               Stream.retry(
                 Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
@@ -434,7 +480,13 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
               events,
               Option.match(kept, {
                 onNone: () => empty,
-                onSome: (transcript) => ({ ...transcript, live: null, making: undefined }),
+                onSome: (transcript) => ({
+                  ...transcript,
+                  live: null,
+                  settled: false,
+                  making: undefined,
+                  fault: undefined,
+                }),
               }),
               (view) => {
                 news = view;

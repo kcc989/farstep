@@ -985,7 +985,9 @@ button.side-row {
   max-width: var(--reading-width);
   flex-direction: column;
   margin: 0 auto auto;
-  gap: 16px;
+  gap: var(--transcript-gap);
+
+  --transcript-gap: 16px;
 }
 
 /* Out of the flow, so that it adds no gap (client/Older.ts). */
@@ -1648,6 +1650,28 @@ button.side-row {
   gap: 8px;
 }
 
+.loading-line {
+  height: 24px;
+  color: var(--ink-3);
+  font-size: 14px;
+  line-height: 24px;
+  /* It takes no room, and no gap of the transcript, until the load is a slow one. */
+  animation: loading-line 1s step-end;
+}
+
+.loading-line-alone {
+  margin-top: 28px;
+  text-align: center;
+}
+
+@keyframes loading-line {
+  from {
+    height: 0;
+    margin-top: calc(-1 * var(--transcript-gap));
+    visibility: hidden;
+  }
+}
+
 .working-line {
   display: flex;
   height: 24px;
@@ -1670,10 +1694,6 @@ button.side-row {
 
 .banner-text {
   flex: 1;
-}
-
-.banner-quiet {
-  color: var(--ink-3);
 }
 
 .thread-empty {
@@ -7684,8 +7704,7 @@ input.search-input:focus {
 
 .transcript-chat {
   --curve: color-mix(in srgb, var(--ink-3) 45%, transparent);
-
-  gap: 30px;
+  --transcript-gap: 30px;
 }
 
 .msg {
@@ -13599,6 +13618,11 @@ button.ask-choice:hover {
     animation: none !important;
     transition-property:
       opacity, color, background-color, border-color, box-shadow, visibility !important;
+  }
+
+  /* Nothing moves here: it only waits a second before it shows. */
+  .loading-line {
+    animation: loading-line 1s step-end !important;
   }
 
   /* Signs of work still need to read as live, so they pulse in place. */

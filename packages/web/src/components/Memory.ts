@@ -473,6 +473,7 @@ export const MemoryBrowser = Html.component({
       const files = AsyncResult.getOrElse(h.queries.files, (): ReadonlyArray<MemoryFile> => []);
       const loading = AsyncResult.isInitial(h.queries.files);
       const learning = AsyncResult.getOrElse(h.queries.learning, () => true);
+      const loadingActivity = AsyncResult.isInitial(h.queries.activity);
 
       const activity = AsyncResult.getOrElse(
         h.queries.activity,
@@ -573,7 +574,13 @@ export const MemoryBrowser = Html.component({
                 shown.length === 0
                   ? h.p
                       .class("mem-list-empty")
-                      .children(query === "" ? "No topics yet." : `Nothing matches “${query}”.`)
+                      .children(
+                        loading
+                          ? "Loading"
+                          : query === ""
+                            ? "No topics yet."
+                            : `Nothing matches “${query}”.`,
+                      )
                   : shown.map((file) =>
                       fileRow(
                         h,
@@ -597,7 +604,9 @@ export const MemoryBrowser = Html.component({
               .class("mem-list")
               .children(
                 activity.length === 0
-                  ? h.p.class("mem-list-empty").children("No changes yet.")
+                  ? h.p
+                      .class("mem-list-empty")
+                      .children(loadingActivity ? "Loading" : "No changes yet.")
                   : activity
                       .filter(
                         (change) =>
@@ -797,7 +806,7 @@ export const MemoryBrowser = Html.component({
       return h.div.class("setting mem").children(
         head,
         // For a project the chat turns it off, so only the way back is here.
-        scoped && learning
+        AsyncResult.isInitial(h.queries.learning) || (scoped && learning)
           ? null
           : settingsRow(
               h,
@@ -902,7 +911,9 @@ const FileHistory = Html.component({
       return h.div.class("mem-history").children(
         model.notice === null ? null : h.p.class("mem-hint").children(model.notice),
         versions.length === 0
-          ? h.p.class("mem-empty-sub").children("No history yet.")
+          ? h.p
+              .class("mem-empty-sub")
+              .children(AsyncResult.isInitial(h.queries.versions) ? "Loading" : "No history yet.")
           : h.ol.class("mem-timeline").children(
               versions.map((version) =>
                 h.li.key(version.commit).children(
@@ -936,7 +947,13 @@ const FileHistory = Html.component({
               .class("mem-version-view")
               .children(
                 content === null
-                  ? h.p.class("mem-empty-sub").children("The topic was deleted in this version.")
+                  ? h.p
+                      .class("mem-empty-sub")
+                      .children(
+                        AsyncResult.isInitial(h.queries.version)
+                          ? "Loading"
+                          : "The topic was deleted in this version.",
+                      )
                   : markdown(h, topicOf(h.props.path, content).body).class("prose mem-prose"),
                 content === null || showing === latest
                   ? null
@@ -1143,7 +1160,13 @@ export const MemorySummary = Html.component({
             .class("st-more")
             .attr("type", "button")
             .on("click", SummaryMessage.ClickedOpen())
-            .children(topics.length === 0 ? "Add something to remember" : "See all memory"),
+            .children(
+              AsyncResult.isInitial(h.queries.files)
+                ? "Loading"
+                : topics.length === 0
+                  ? "Add something to remember"
+                  : "See all memory",
+            ),
         ),
       );
     },

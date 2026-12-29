@@ -72,7 +72,8 @@ export const ChangeExplanation = Html.component({
 
       const page = item?.page ?? null;
 
-      if (page === null && !open) return h.div.class("explanation-none");
+      if (AsyncResult.isInitial(h.queries.explanations) || (page === null && !open))
+        return h.div.class("explanation-none");
 
       const old = item !== undefined && isOldPage(item, head);
 

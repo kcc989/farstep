@@ -21,7 +21,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: 
         s.data.explanations.iter().find(|item| target.repository.as_deref().is_none_or(|own| own == item.repository));
     let repository = target.repository.as_deref();
     let page = item.and_then(|item| item.page.as_ref());
-    if page.is_none() && !target.open {
+    if page.is_none() && !(target.open && s.data.loaded) {
         return None;
     }
     let old = page.zip(target.head.as_ref()).filter(|(page, head)| page.head != **head).map(|(page, _)| page);

@@ -411,7 +411,8 @@ export const NewChatPage = Html.component({
                     },
                     { preventDefault: true },
                   ),
-                hasVoiceInput(hearsWith(credentials))
+                !AsyncResult.isInitial(h.queries.credentials) &&
+                  hasVoiceInput(hearsWith(credentials))
                   ? VoiceInput(h, {
                       key: "voice-input",
                       props: { cloud: hearsWith(credentials) },
@@ -435,25 +436,28 @@ export const NewChatPage = Html.component({
                 ? null
                 : h.span.class("composer-notice").attr("role", "alert").children(model.error),
               h.span.class("spacer"),
-              current === ""
-                ? h.a
-                    .class("model-picker")
-                    .attr("href", AppRoute.Models.href())
-                    .children(h.span.class("model-picker-model").children("Connect a model"))
-                : ModelMenu(h, {
-                    key: "new-chat-model",
-                    props: {
-                      options,
-                      current,
-                      note: "New chats start on this model. Change the list in Settings > Models.",
-                      ariaLabel: "Model for this chat",
-                      effort: null,
-                    },
-                    onEmit: {
-                      Picked: ({ value }) => NewChatMessage.PickedModel({ value }),
-                      PickedEffort: () => undefined,
-                    },
-                  }),
+              AsyncResult.isInitial(h.queries.credentials) ||
+                AsyncResult.isInitial(h.queries.modelSettings)
+                ? null
+                : current === ""
+                  ? h.a
+                      .class("model-picker")
+                      .attr("href", AppRoute.Models.href())
+                      .children(h.span.class("model-picker-model").children("Connect a model"))
+                  : ModelMenu(h, {
+                      key: "new-chat-model",
+                      props: {
+                        options,
+                        current,
+                        note: "New chats start on this model. Change the list in Settings > Models.",
+                        ariaLabel: "Model for this chat",
+                        effort: null,
+                      },
+                      onEmit: {
+                        Picked: ({ value }) => NewChatMessage.PickedModel({ value }),
+                        PickedEffort: () => undefined,
+                      },
+                    }),
             ),
           ),
         h.p

@@ -80,7 +80,7 @@ export class GetInbox extends UiRpc.QueryService<GetInbox>()("farstep/GetInbox",
   tag: "GetInbox",
   tags: [InboxTag, ThreadsTag, MergesTag],
   staleTime: "5 seconds",
-  persist: true,
+  // Not kept in the browser: what was answered elsewhere since would still ask.
   refetchInterval: "20 seconds",
 }) {}
 

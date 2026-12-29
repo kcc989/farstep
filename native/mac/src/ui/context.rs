@@ -520,7 +520,11 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
         out.push(note_form(p, now, name, body));
     }
     if now.folder.is_empty() && !searching {
-        out.extend([instructions_card(s, p), repos_card(s, p), pinned(p, files, now.over == Some(Zone::Pinned))]);
+        // The cards show what the project holds, so they wait for it.
+        if s.data.project.is_some() {
+            out.extend([instructions_card(s, p), repos_card(s, p)]);
+        }
+        out.push(pinned(p, files, now.over == Some(Zone::Pinned)));
         out.extend((!now.pages.is_empty()).then(|| pages(p, &now.pages, s.page.confirm.as_deref(), s.now)));
     }
     let mut entries = if searching {

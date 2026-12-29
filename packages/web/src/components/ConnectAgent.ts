@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import { AnswerConsent, AskConsent, ConsentReply } from "../client/OutsideAgents.ts";
 import { ListProjects } from "../client/Rpc.ts";
 import { mark } from "../ui/Icons.ts";
@@ -104,7 +105,13 @@ export const ConnectAgentPage = Html.component({
             "In the projects that you pick, it can read all threads, start threads and write to them. The threads run on your models. It cannot approve or merge for you.",
           ),
         projects.length === 0
-          ? h.p.class("muted").children("You have no project yet. Make one first.")
+          ? h.p
+              .class("muted")
+              .children(
+                isLoading(h.queries.projects)
+                  ? "Loading your projects"
+                  : "You have no project yet. Make one first.",
+              )
           : projectSwitches(h, projects, picked, (id) => Message.Flipped({ id })),
         h.p
           .class("signin-notice")

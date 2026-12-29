@@ -5,6 +5,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import {
   DeletePasskey,
   GetMe,
@@ -179,6 +180,9 @@ export const AccountPage = Html.component({
       Done: ($) => $.model,
     },
     view: (h, model) => {
+      if (isLoading(h.queries.me, h.queries.passkeys, h.queries.devices))
+        return h.p.class("st-note").children("Loading");
+
       const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
       const address = AsyncResult.getOrElse(h.queries.me, () => null)?.agentAddress;
       const passkeys: ReadonlyArray<Passkey> = AsyncResult.getOrElse(h.queries.passkeys, () => []);

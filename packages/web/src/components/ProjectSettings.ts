@@ -28,6 +28,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import {
   CreateCodeRepo,
   GetCodeRepoAccess,
@@ -680,26 +681,39 @@ export const ProjectSettingsPage = Html.component({
   .make({
     init: () => ({}),
     update: {},
-    view: (h) =>
-      AsyncResult.match(h.queries.project, {
-        onInitial: () =>
-          h.section
-            .class("page settings-page")
-            .children(h.p.class("page-loading").children("Loading project")),
+    view: (h) => {
+      const loading = h.section
+        .class("page settings-page")
+        .children(h.p.class("page-loading").children("Loading project"));
+
+      // The form takes its fields from the project once, so it opens only when all of them are here.
+      return AsyncResult.match(h.queries.project, {
+        onInitial: () => loading,
         onFailure: () =>
           h.section
             .class("page settings-page")
             .children(h.p.class("bad").children("This project could not be loaded.")),
-        onSuccess: ({ value }) =>
-          ProjectEditor(h, {
+        onSuccess: ({ value }) => {
+          // A shared project runs on the organization's keys only.
+          const credentials =
+            value.sharing === undefined ? h.queries.credentials : h.queries.teamCredentials;
+
+          if (
+            isLoading(
+              h.queries.project,
+              credentials,
+              h.queries.modelSettings,
+              h.queries.efforts,
+              h.queries.controls,
+            )
+          )
+            return loading;
+
+          return ProjectEditor(h, {
             key: value.id,
             props: {
               project: value,
-              credentials: AsyncResult.getOrElse(
-                // A shared project runs on the organization's keys only.
-                value.sharing === undefined ? h.queries.credentials : h.queries.teamCredentials,
-                (): ReadonlyArray<Credential> => [],
-              ),
+              credentials: AsyncResult.getOrElse(credentials, (): ReadonlyArray<Credential> => []),
               modelSettings: AsyncResult.getOrElse(
                 h.queries.modelSettings,
                 () => EMPTY_MODEL_SETTINGS,
@@ -712,8 +726,10 @@ export const ProjectSettingsPage = Html.component({
               usualEffort:
                 AsyncResult.getOrElse(h.queries.controls, () => null)?.general.effort ?? null,
             },
-          }),
-      }),
+          });
+        },
+      });
+    },
   })
   .pipe(
     Component.provide([

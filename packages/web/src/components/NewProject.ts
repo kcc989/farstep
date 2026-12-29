@@ -279,11 +279,13 @@ export const NewProjectDialog = Html.component({
       Navigated: ($) => $.model,
     },
     view: (h, model) => {
+      const keys = model.access === null ? h.queries.credentials : h.queries.teamKeys;
+
+      const choosing =
+        AsyncResult.isInitial(keys) || AsyncResult.isInitial(h.queries.modelSettings);
+
       const { options, current } = newChatOptions(
-        AsyncResult.getOrElse(
-          model.access === null ? h.queries.credentials : h.queries.teamKeys,
-          (): ReadonlyArray<Credential> => [],
-        ),
+        AsyncResult.getOrElse(keys, (): ReadonlyArray<Credential> => []),
         AsyncResult.getOrElse(h.queries.modelSettings, () => EMPTY_MODEL_SETTINGS),
         model.picked,
       );
@@ -297,7 +299,10 @@ export const NewProjectDialog = Html.component({
       ).filter((person) => person.id !== me?.id);
 
       const noKey =
-        model.access !== null && AsyncResult.isSuccess(h.queries.teamKeys) && current === "";
+        model.access !== null &&
+        !choosing &&
+        AsyncResult.isSuccess(h.queries.teamKeys) &&
+        current === "";
 
       return h.div.class("sheet-layer np-layer").children(
         h.button
@@ -465,7 +470,7 @@ export const NewProjectDialog = Html.component({
                 : h.p.class("bad np-error").attr("role", "alert").children(model.error),
             ),
             h.div.class("np-foot").children(
-              noKey
+              noKey || choosing
                 ? null
                 : current === ""
                   ? h.a

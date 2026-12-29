@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { isLoading } from "../client/Loading.ts";
 import {
   GetCloudflare,
   GetControls,
@@ -266,6 +267,11 @@ export const InForce = Html.component({
       Saved: ($, { problem }) => $.evolve({ problem }),
     },
     view: (h, model) => {
+      const { cloudflare, ...lists } = h.queries;
+
+      if (isLoading(...Object.values(lists), ...(h.props.deploys ? [cloudflare] : [])))
+        return h.div.class("in-force");
+
       const now = Date.now();
       const agents = unusual(AsyncResult.getOrElse(h.queries.agents, () => []));
 
