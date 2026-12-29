@@ -22,7 +22,12 @@ import {
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import * as Sent from "../packages/server/src/lib/SentComments.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
-import { type DiffFile, reviewMessage, sentFromReview } from "@farstep/contract/Review";
+import {
+  type ChangeAbout,
+  type DiffFile,
+  reviewMessage,
+  sentFromReview,
+} from "@farstep/contract/Review";
 import { type Review, type RunNotes, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import {
@@ -2593,9 +2598,9 @@ addThread(
       // The dev pipeline whose test step failed.
       head: "b7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
       commits: 2,
-      files: 2,
-      insertions: 12,
-      deletions: 2,
+      files: 4,
+      insertions: 18,
+      deletions: 5,
       state: "open",
       baseState: "conflict",
       number: 4,
@@ -2629,9 +2634,9 @@ const both = withChanges(
       base: "main",
       head: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
       commits: 1,
-      files: 3,
-      insertions: 21,
-      deletions: 9,
+      files: 4,
+      insertions: 18,
+      deletions: 5,
       state: "open",
       url: "https://github.com/kcc989/farstep/pull/18",
       checks: { sha: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192", state: "success", at: now },
@@ -2642,9 +2647,9 @@ const both = withChanges(
       base: "main",
       head: "a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e6f8a0b1c",
       commits: 1,
-      files: 2,
-      insertions: 12,
-      deletions: 2,
+      files: 4,
+      insertions: 18,
+      deletions: 5,
       state: "open",
       baseState: "behind",
       number: 5,
@@ -3396,8 +3401,62 @@ const projectOf = (key: string) => {
 const DEV_PULL_CHECKS = [
   { name: "Lint and format", state: "success" as const, seconds: 18 },
   { name: "Type check", state: "success" as const, seconds: 41 },
-  { name: "Tests", state: "pending" as const, seconds: null },
+  { name: "Tests", state: "success" as const, seconds: 192 },
+  {
+    name: "checks / build",
+    state: "pending" as const,
+    seconds: null,
+    startedAt: Date.now() - 4 * MINUTE,
+  },
 ];
+
+/** What the sample changes say of themselves. */
+const devAbout = (thread: string): ChangeAbout => {
+  const at = Date.now();
+
+  const commits = (titles: ReadonlyArray<string>) =>
+    titles.map((title, index) => ({
+      sha: `${(index + 10).toString(16)}f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f70819`.slice(0, 40),
+      title,
+      at: at - (titles.length - index) * 11 * MINUTE,
+    }));
+
+  if (thread === "thr_two")
+    return { description: "", commits: commits(["Rename the notes endpoint"]) };
+
+  if (thread === "thr_csv")
+    return {
+      description:
+        "Notes can now come from a CSV file, one note for each row.\n\n- The first row names the columns.\n- A row with no title gets the first words of its text.",
+      commits: commits(["Read a CSV file as notes", "Say which rows were left out"]),
+    };
+
+  return {
+    description: [
+      "Safari ignored the export button, because it only follows a link that is in the page.",
+      "",
+      "### What changed",
+      "",
+      "- The download link is added to the page before the click, and taken out after it.",
+      "- A failed export is tried again after the time that the server asks for.",
+      "",
+      "I exported a project in Safari 26 and in Chrome, and both saved the file. See `Retry.ts` for the wait.",
+    ].join("\n"),
+    commits: commits([
+      "Put the download link in the page",
+      "Try a rate limited export again",
+      "Read the time that the server asks for",
+      "Add tests for the wait",
+      "Move the failure modes to one page",
+      "Merge main",
+      "Name the file after the project",
+      "Correct the time zone of the file name",
+      "Say when an export is empty",
+      "Keep the button still while it exports",
+      "Say in the docs how exports are named",
+    ]),
+  };
+};
 
 /** What a page reads about its project, from the sample threads and checks. */
 const devPageProject = (key: string) => {
@@ -5365,7 +5424,7 @@ const handlers = Api.toLayer({
       "packages/web/src/components/Sidebar.ts",
       "packages/server/src/Thread.ts",
     ]),
-  GetThreadDiff: ({ change, threadId, scope }) =>
+  GetThreadDiff: ({ about, change, threadId, scope }) =>
     Effect.map(threadOf(threadId), (thread) =>
       thread.summary.branch === null
         ? { diff: null, problem: "This thread has no branch yet." }
@@ -5393,6 +5452,7 @@ const handlers = Api.toLayer({
                 url: thread.summary.prUrl === null ? null : `${thread.summary.prUrl}/files`,
               },
               problem: null,
+              ...(about === true ? { about: devAbout(threadId) } : undefined),
             },
     ),
   SendReview: ({ threadId, comments, note, page }) =>

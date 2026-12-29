@@ -257,11 +257,11 @@ pub fn checked_by(s: &State, p: &Palette, thread: &ThreadSummary, change: &Threa
     .collect()
 }
 
-/// `.fold-line`: a glyph, a name and its result. With an `id` it opens, and its mark turns.
+/// `.fold-line`: a glyph, a name and its result. With an id in `fold` it opens, and its mark says
+/// whether it is open: some lines are open until a person shuts them.
 /// `commit`: the one that the result is about. `time`: how long the work took.
 #[allow(clippy::too_many_arguments)]
 pub fn fold_line(
-    s: &State,
     p: &Palette,
     glyph: El,
     name: &str,
@@ -269,7 +269,7 @@ pub fn fold_line(
     says: &str,
     time: Option<String>,
     bad: bool,
-    id: Option<&str>,
+    fold: Option<(&str, bool)>,
 ) -> El {
     let ink = if bad { p.danger.c() } else { p.ink3.c() };
     let small = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -283,8 +283,8 @@ pub fn fold_line(
         .child(el().grow(1.0))
         .child(label(says, small, ink).shrink().min_w(0.0).truncate())
         .children(time.map(|time| label(format!("· {time}"), small, p.ink3.c()).ml(-4.0)));
-    let Some(id) = id else { return line };
-    let mark = if s.reviews.is_unfolded(id) { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
+    let Some((id, open)) = fold else { return line };
+    let mark = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
     let owned = id.to_owned();
     line.child(icon(mark, 12.0, p.ink3.c()))
         .key(format!("fold-{id}"))
@@ -344,7 +344,8 @@ fn review_block(
     };
     let says = reviews::state_text(review, s.now);
     let time = reviews::run_time(review, s.now);
-    let head = fold_line(s, p, glyph, &review.agent_name, Some(&review.head), &says, time, bad, Some(&review.id));
+    let fold = Some((review.id.as_str(), unfolded));
+    let head = fold_line(p, glyph, &review.agent_name, Some(&review.head), &says, time, bad, fold);
     let words = match review.state {
         ReviewState::Failed => review.problem.as_deref(),
         ReviewState::Done | ReviewState::Skipped if unfolded => {
@@ -464,8 +465,8 @@ pub fn reviewer_bar(s: &State, p: &Palette) -> El {
     elevate(bar, p.composer)
 }
 
-/// `.review-agents`: the part of a change's card with what its review agents found.
-pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Option<El> {
+/// `.review-agents`: the rows of a change's card with what its review agents found.
+pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Vec<El> {
     let key = changes::key(change);
     let alone = changes::of(thread).len() < 2;
     // The reviews of an earlier change are on its own card.
@@ -481,7 +482,7 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     let open = changes::is_open(change) && thread.state != ThreadState::Resolved;
     // Only an agent that is on can be asked for a review.
     if all.is_empty() && !(open && s.data.review_agents.iter().any(|agent| agent.enabled)) {
-        return None;
+        return Vec::new();
     }
     let running = all.iter().any(|review| reviews::is_running(review, s.now));
     let high = all.iter().copied().flat_map(reviews::open_findings).any(|finding| finding.severity == Severity::High);
@@ -501,31 +502,15 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
     });
     let foot = (s.data.loaded && (start.is_some() || verify.len() > 0))
         .then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
-    Some(
-        col()
-            .w_full()
-            .gap(10.0)
-            .children(
-                all.iter().map(|review| {
-                    review_block(s, p, thread, change, review, open && !running && is_on(&review.agent_id))
-                }),
-            )
-            .children((open && (high || failed)).then(|| {
-                let why = if high { "a high finding is open" } else { "a scenario fails" };
-                part(p).child(note(&format!("Your agent cannot merge while {why}. You still can."), false, p))
-            }))
-            .children(s.reviews.notice.as_ref().map(|text| note(text, true, p)))
-            .children(foot),
-    )
-}
-
-/// `.pr-card-title`: beside a reviewer's chat it goes to the thread that made the change.
-pub fn card_title(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
-    let title = label(&thread.title, sans(tokens::TYPE_PROSE, 20.925, 600.0), p.ink.c()).wrap();
-    if thread_on_show(s).as_ref() == Some(&thread.id) {
-        return title;
-    }
-    step_link(title.key(s.at("card-original")), s, &thread.project_id, &thread.id)
+    let why = if high { "a high finding is open" } else { "a scenario fails" };
+    let holds = (open && (high || failed))
+        .then(|| part(p).child(note(&format!("Your agent cannot merge while {why}. You still can."), false, p)));
+    all.iter()
+        .map(|review| review_block(s, p, thread, change, review, open && !running && is_on(&review.agent_id)))
+        .chain(holds)
+        .chain(s.reviews.notice.as_ref().map(|text| note(text, true, p)))
+        .chain(foot)
+        .collect()
 }
 
 /// `.change-stats`: how large a change is. A pull request from before these numbers has none.

@@ -25,6 +25,8 @@ export interface Check {
   readonly url: string | null;
   /** Seconds the check ran, when it finished and the service says. */
   readonly seconds: number | null;
+  /** When it began, while it runs and the service says. */
+  readonly startedAt?: number;
   /** GitHub Actions' run and job, when the check is one. */
   readonly run: string | null;
   readonly job: string | null;
@@ -82,6 +84,13 @@ const secondsOf = (run: typeof CheckRun.Type) =>
     ? Math.max(0, Math.round((Date.parse(run.completed_at) - Date.parse(run.started_at)) / 1000))
     : null;
 
+/** When a check began, for one that runs now: a host also gives a time to one that waits in line. */
+export const runsSince = (runs: boolean, startedAt: string | null | undefined) => {
+  const at = runs && startedAt != null ? Date.parse(startedAt) : Number.NaN;
+
+  return Number.isNaN(at) ? undefined : { startedAt: at };
+};
+
 const ofRun = (run: typeof CheckRun.Type): Check => {
   const place = ACTIONS_JOB.exec(run.details_url ?? "");
   const finished = run.status === "completed";
@@ -96,6 +105,7 @@ const ofRun = (run: typeof CheckRun.Type): Check => {
     summary: run.output?.summary ?? "",
     url: run.html_url ?? run.details_url ?? null,
     seconds: secondsOf(run),
+    ...runsSince(run.status === "in_progress", run.started_at),
     run: place?.[1] ?? null,
     job: place?.[2] ?? null,
   };

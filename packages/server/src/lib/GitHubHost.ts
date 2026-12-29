@@ -86,6 +86,14 @@ const LineComment = Schema.Struct({
   line: Schema.optional(Schema.NullOr(Schema.Number)),
 });
 
+const Commit = Schema.Struct({
+  sha: Schema.String,
+  commit: Schema.Struct({
+    message: Schema.String,
+    committer: Schema.NullOr(Schema.Struct({ date: Schema.String })),
+  }),
+});
+
 const Made = Schema.Struct({ id: Schema.Number });
 
 const Visible = Schema.Struct({ private: Schema.Boolean });
@@ -322,6 +330,22 @@ export const make = (
 
         return Diff.ofPull(slug, pull, pages.flat());
       }),
+
+    commits: (slug, number) =>
+      GitHubWork.ask(
+        call,
+        Schema.Array(Commit),
+        "GET",
+        `${root(slug)}/pulls/${number}/commits?per_page=100`,
+      ).pipe(
+        Effect.map((found) =>
+          found.map(({ sha, commit }) => ({
+            sha,
+            title: commit.message.split("\n")[0] ?? "",
+            at: commit.committer === null ? 0 : Date.parse(commit.committer.date),
+          })),
+        ),
+      ),
 
     branchDiff: (slug, base, branch) => {
       const compare = (from: string) =>

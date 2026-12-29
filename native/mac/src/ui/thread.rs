@@ -1478,7 +1478,7 @@ fn rail(s: &State, p: &Palette, project: &str, thread: &ThreadSummary) -> El {
         .gap(22.0)
         .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c());
     // Before there is a pull request, the pushed branch can be reviewed.
-    let open = changes::of(thread).is_empty().then(|| super::review::opener_of_all(s, p, thread)).flatten();
+    let open = changes::of(thread).is_empty().then(|| super::review::opener_of_branch(s, p, thread)).flatten();
     panel = panel.children(open.map(|open| row().w_full().child(open)));
     panel.key("rail").scroll(ScrollSpec { stick_bottom: false }).child(facts)
 }

@@ -16,7 +16,8 @@ fn note(text: &str, danger: bool, p: &Palette) -> El {
 }
 
 /// `.explanation`: the page of one change, or the button that asks for it.
-fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: &str) -> Option<El> {
+/// `named`: it says of which repository, where nothing around it does.
+fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, named: bool, place: &str) -> Option<El> {
     let item: Option<&Explanation> =
         s.data.explanations.iter().find(|item| target.repository.as_deref().is_none_or(|own| own == item.repository));
     let repository = target.repository.as_deref();
@@ -27,7 +28,7 @@ fn line(s: &State, p: &Palette, thread: &ThreadSummary, target: &Target, place: 
     let old = page.zip(target.head.as_ref()).filter(|(page, head)| page.head != **head).map(|(page, _)| page);
     let small = sans(tokens::TYPE_META, 18.75, 500.0);
     let words = if page.is_some() { "Open the explanation" } else { "Explanation" };
-    let words = repository.map_or_else(|| words.to_owned(), |name| format!("{words}: {name}"));
+    let words = repository.filter(|_| named).map_or_else(|| words.to_owned(), |name| format!("{words}: {name}"));
     let key = format!("{place}-{}", repository.unwrap_or_default());
     let mut name = row().child(label(words, small, p.ink2.c()).truncate());
     if let Some(page) = page {
@@ -69,16 +70,10 @@ pub fn lines(s: &State, p: &Palette, thread: &ThreadSummary, only: Option<&str>,
     let shown = targets
         .iter()
         .filter(|target| only.is_none() || target.repository.as_deref().is_none_or(|own| Some(own) == only));
-    let lines: Vec<El> = shown.filter_map(|target| line(s, p, thread, target, place)).collect();
+    let lines: Vec<El> = shown.filter_map(|target| line(s, p, thread, target, only.is_none(), place)).collect();
     if lines.is_empty() {
         return None;
     }
     let notice = s.explain.notice.as_ref().map(|text| note(text, true, p));
     Some(col().w_full().gap(6.0).children(lines).children(notice))
-}
-
-/// `lines` as a part of the card of the change to `repository`.
-pub fn on_card(s: &State, p: &Palette, thread: &ThreadSummary, repository: &str) -> Option<El> {
-    let lines = lines(s, p, thread, Some(repository), "card")?;
-    Some(el().w_full().pt(10.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line.c()).border_layout().child(lines))
 }

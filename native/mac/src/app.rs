@@ -536,6 +536,8 @@ pub struct State {
     pub in_force: crate::in_force::Panel,
     /// The buttons that ask for a page that explains a change.
     pub explain: crate::explain::Card,
+    /// What the tab with the thread's changes read (`pulls`).
+    pub change_page: crate::pulls::Page,
 }
 
 /// What a `farstep://connect?api=…&web=…&token=…&accessId=…&accessSecret=…` link carries: the web
@@ -770,6 +772,7 @@ impl Default for State {
             changes_of: None,
             in_force: crate::in_force::Panel::default(),
             explain: crate::explain::Card::default(),
+            change_page: crate::pulls::Page::default(),
             repo_picker: None,
             project_repos: Vec::new(),
             read: false,
@@ -885,6 +888,8 @@ pub enum Update {
     InForce(crate::in_force::News),
     /// What a job on the pages that explain a change brought back.
     Explain(crate::explain::News),
+    /// What the tab with the thread's changes read.
+    Pulls(crate::pulls::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     Browser(crate::workspace_browser::News),
@@ -1120,6 +1125,7 @@ pub fn navigate(s: &mut State, route: Route) {
         crate::review::close(s);
         s.in_force = crate::in_force::Panel::default();
         s.explain = crate::explain::Card::default();
+        s.change_page = crate::pulls::Page::default();
         s.renaming = None;
         s.tools_open = false;
         s.usage_open = false;
@@ -1184,6 +1190,7 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     if !opened {
         crate::review::read_again(s);
+        crate::pulls::read_again(s);
         crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
@@ -2190,6 +2197,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Reviews(news) => crate::reviews::take(s, news),
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
+            Update::Pulls(news) => crate::pulls::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
@@ -2380,12 +2388,15 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed |= crate::page::track(s, tx);
     changed |= crate::screen::track_panel(s, tx);
     crate::edits::track(s);
+    crate::pulls::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     // The times in the list of what runs in the background count up, also when the agent rests.
-    // So does the time of a review on the card of its change.
+    // So do the times of a review and of a check on the card of their change.
     let reviewed = s.data.reviews.iter().any(|review| crate::reviews::is_running(review, now_ms()));
-    let ticks = ((working || reviewed || s.background_open) && thread_on_show(s).is_some()) || crate::first::waits(s);
+    let checked = crate::pulls::counts(s);
+    let ticks = ((working || reviewed || checked || s.background_open) && thread_on_show(s).is_some())
+        || crate::first::waits(s);
     if ticks {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;

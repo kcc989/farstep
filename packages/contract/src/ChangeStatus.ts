@@ -134,6 +134,37 @@ export const chipStatus = (
     : { text: status.text, danger: status.tone === "danger", note: null };
 };
 
+/** Where a thread's changes stand: "ready" when only a person's yes is missing. */
+export interface Standing {
+  readonly text: string;
+  readonly tone: "danger" | "ready" | null;
+}
+
+/**
+ * The headline at the top of the tab Pull requests: `chipStatus`, and words also when nothing is in
+ * the way. The Mac app has the same rules (`standing`).
+ */
+export const standing = (
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  queue: ReadonlyArray<QueuedMerge>,
+  now: number,
+): Standing => {
+  const status = chipStatus(thread, checks, reviews, queue, now);
+
+  if (status !== null) return { text: status.text, tone: status.danger ? "danger" : null };
+
+  if (thread.state === "Working") return { text: "The agent works on it", tone: null };
+
+  if (thread.state === "WaitingOnYou") return { text: "Waits for you", tone: null };
+
+  // Only a thread that is ready has the Merge button that these words promise.
+  return thread.state === "ReadyForReview"
+    ? { text: changeStatus(thread, checks, reviews, now)?.text ?? "Open", tone: "ready" }
+    : { text: "Open", tone: null };
+};
+
 /** The commits of a thread's open changes stored in Farstep, to ask ListChecks for. */
 export const storedCommits = (thread: ThreadSummary): ReadonlyArray<CommitRef> =>
   thread.kind === "worker" && thread.state !== "Resolved"
