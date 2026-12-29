@@ -207,6 +207,7 @@ of the deploy command to Cloudflare's API goes through it:
 | The deploy names                         | The preview gets                                                   |
 | ---------------------------------------- | ------------------------------------------------------------------ |
 | A Worker, Workflow or queue              | The same with the prefix `fsp-<12 hex digits>-`                    |
+| The list of Workers                      | Only its own, with the names that the tool gave them               |
 | A KV namespace, D1 database or R2 bucket | One of its own, which starts empty                                 |
 | A route, a custom domain, a schedule     | Nothing. The tool is told that all is well                         |
 | Hyperdrive, Vectorize and the like       | The binding is left out, and the preview says which                |

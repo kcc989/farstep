@@ -112,6 +112,45 @@ describe("the gate of a preview", () => {
     expect(made).toHaveLength(1);
   });
 
+  it("lists only its own Workers, as the tool that made them knows them", async () => {
+    const long = "a-name-that-does-not-fit-behind-the-prefix-of-a-preview";
+    const workers = [{ id: "production", tag: "0", tags: ["secret"] }];
+
+    const send: Send = async (path, init) => {
+      if (init.body instanceof FormData) {
+        const { tags } = await new Response(init.body.get("metadata")).json<{ tags: string[] }>();
+
+        workers.push({ id: path.split("/").at(-1) ?? "", tag: "1", tags });
+      }
+
+      return Response.json({ result: workers });
+    };
+
+    for (const name of ["shop", long]) {
+      const form = new FormData();
+
+      form.set("metadata", JSON.stringify({ tags: ["alchemy:id:Shop"] }));
+
+      const upload = new Request("https://x.example", { method: "POST", body: form });
+      const type = upload.headers.get("content-type") ?? "";
+
+      await pass(
+        asked("PUT", `/workers/scripts/${name}`, await upload.arrayBuffer(), type),
+        preview,
+        send,
+      );
+    }
+
+    const { response } = await pass(asked("GET", "/workers/scripts"), preview, send);
+
+    expect(await response.json()).toMatchObject({
+      result: [
+        { id: "shop", tag: "1", tags: ["alchemy:id:Shop"] },
+        { id: long, tag: "1", tags: expect.arrayContaining(["alchemy:id:Shop"]) },
+      ],
+    });
+  });
+
   it("never changes what is not the preview's", async () => {
     for (const [method, path] of [
       ["DELETE", "/storage/kv/namespaces/kv-production"],
