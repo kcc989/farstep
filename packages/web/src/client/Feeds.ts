@@ -39,11 +39,18 @@ export const ThreadView = Schema.Struct({
   settled: Schema.Boolean,
   /** The title of the page the agent writes now. */
   making: Schema.optional(Schema.String),
+  /** Why no news comes: the connection is lost and tried again, or the server has no such thread. */
+  fault: Schema.optional(Schema.Literals(["lost", "missing"])),
 });
 
 export type ThreadView = typeof ThreadView.Type;
 
 const empty: ThreadView = { summary: null, entries: [], live: null, settled: false };
+
+/** Comes in place of an event when a connection ends. The next event says that a new one works. */
+const Fault = Schema.TaggedStruct("Fault", { fault: Schema.Literals(["lost", "missing"]) });
+
+type Fault = typeof Fault.Type;
 
 /** The answer that is being written now, kept apart from the stored entries. */
 interface LiveDraft {
@@ -140,7 +147,18 @@ export const isBehind = (paced: Paced) => {
 };
 
 /** Fold one event in. New text waits its turn; an answer that was under way before shows at once. */
-export const arrive = (paced: Paced, event: ThreadEvent): Paced => {
+export const arrive = (paced: Paced, event: ThreadEvent | Fault): Paced => {
+  const { view } = paced.live;
+
+  if (Predicate.isTagged(event, "Fault"))
+    return { ...paced, live: { ...paced.live, view: { ...view, fault: event.fault } } };
+
+  if (view.fault !== undefined)
+    return arrive(
+      { ...paced, live: { ...paced.live, view: { ...view, fault: undefined } } },
+      event,
+    );
+
   const live = applyLive(paced.live, event);
   const draft = live.draft;
   const next: Paced = { live, answer: paced.answer };
@@ -220,6 +238,7 @@ const sameView = (one: ThreadView, other: ThreadView) =>
   one.summary === other.summary &&
   one.making === other.making &&
   one.settled === other.settled &&
+  one.fault === other.fault &&
   one.live?.entryId === other.live?.entryId &&
   one.live?.quiet === other.live?.quiet &&
   one.entries.length === other.entries.length &&
@@ -257,7 +276,7 @@ const nextFrame = Effect.raceFirst(
  * before the first event; `stored` hears each view of the stored entries, without a partial answer.
  */
 export const pacedViews = <E, R>(
-  events: Stream.Stream<ThreadEvent, E, R>,
+  events: Stream.Stream<ThreadEvent | Fault, E, R>,
   start: ThreadView = empty,
   stored: (view: ThreadView) => void = () => {},
 ) =>
@@ -438,8 +457,18 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
               whileAlive,
               Stream.tapError((error) =>
                 Predicate.isTagged(error, "NotFound") && owner !== null
-                  ? Transcripts.forget(owner, threadId).pipe(Effect.andThen(Query.reconnecting))
-                  : Query.reconnecting,
+                  ? Transcripts.forget(owner, threadId)
+                  : Effect.void,
+              ),
+              Stream.catch((error) =>
+                Stream.concat(
+                  Stream.succeed(
+                    Fault.make({
+                      fault: Predicate.isTagged(error, "NotFound") ? "missing" : "lost",
+                    }),
+                  ),
+                  Stream.fail(error),
+                ),
               ),
               Stream.retry(
                 Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
@@ -456,6 +485,7 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
                   live: null,
                   settled: false,
                   making: undefined,
+                  fault: undefined,
                 }),
               }),
               (view) => {

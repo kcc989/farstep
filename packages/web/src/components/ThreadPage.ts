@@ -4697,6 +4697,29 @@ const chatTranscript = (
   return first === 0 ? rows : [olderMark(h, first), ...rows];
 };
 
+/**
+ * The last line of a chat that is not all here yet, or gets no news. The stylesheet shows it after a
+ * second, so that a quick load does not flash.
+ */
+const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
+  if (settled && fault === undefined) return null;
+
+  const text =
+    fault === "lost"
+      ? "No connection. Trying again"
+      : fault === "missing"
+        ? "This thread could not be loaded."
+        : entries.length === 0
+          ? "Loading thread"
+          : "Loading new messages";
+
+  return h.div
+    .key("loading-line")
+    .class("loading-line", entries.length === 0 && "loading-line-alone")
+    .attr("role", "status")
+    .children(text);
+};
+
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
 
@@ -5888,7 +5911,7 @@ export const ThreadPageNoDeps = Html.component({
             ? h.div.class("page-loading").children("Loading thread")
             : pendingThread(h, h.props.pending, null),
       onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
-      onSuccess: ({ value, waiting }) => {
+      onSuccess: ({ value }) => {
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
 
@@ -6154,9 +6177,6 @@ export const ThreadPageNoDeps = Html.component({
                             .class("transcript", orchestrator && "transcript-chat")
                             .onMount(GlideOnGrowth())
                             .children(
-                              waiting
-                                ? h.div.class("banner banner-quiet").children("Reconnecting")
-                                : null,
                               // The error at the end of the chat says it already.
                               summary === null ||
                                 past ||
@@ -6234,6 +6254,7 @@ export const ThreadPageNoDeps = Html.component({
                               working && !past
                                 ? activityLine(h, activityOf(value), turnStart(value.entries))
                                 : null,
+                              past || pending !== null ? null : loadingLine(h, value),
                               ...waitingMessages(
                                 h,
                                 h.props.projectId,

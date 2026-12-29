@@ -451,6 +451,10 @@ pub struct State {
     /// All that the server holds of the thread on show is here. Before that a question can look open,
     /// because its answer is still on its way, so no card that waits shows.
     pub settled: bool,
+    /// Whether news of the thread on show can come.
+    pub link: Link,
+    /// Since when the thread on show loads, or has no connection.
+    pub link_since: f64,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -770,6 +774,8 @@ impl Default for State {
             project_repos: Vec::new(),
             read: false,
             settled: false,
+            link: Link::Up,
+            link_since: 0.0,
             project_model: None,
             project_effort: None,
             chat_model: None,
@@ -830,6 +836,8 @@ pub enum Update {
     Event(Box<ThreadEvent>),
     /// The server sent all that the thread on show holds.
     Settled,
+    /// The connection of the thread on show works, or not.
+    Link(Link),
     /// The sidebar's projects, and the threads of the project on show, read again.
     Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
     /// The threads of every project, for search.
@@ -1130,6 +1138,10 @@ pub fn navigate(s: &mut State, route: Route) {
     s.answer = None;
     s.opening = crate::reveal::Opening::default();
     s.read = false;
+    s.link = Link::Up;
+    if opened {
+        s.link_since = now_ms();
+    }
     // The same screen again has the answers already.
     s.settled = s.settled && !opened;
     s.repo_picker = None;
@@ -1264,6 +1276,9 @@ fn follow_alive(
             while on_show() && !silent() {
                 std::thread::sleep(SILENT_AFTER / 10);
             }
+            if on_show() {
+                send(Update::Link(Link::Lost));
+            }
             let next = connection.compare_exchange(mine, mine + 1, Ordering::SeqCst, Ordering::SeqCst);
             if next.is_err() || !on_page() {
                 return;
@@ -1276,6 +1291,16 @@ fn follow_alive(
 
 fn last(heard: &Heard) -> std::sync::MutexGuard<'_, Option<std::time::Instant>> {
     heard.lock().unwrap_or_else(|broken| broken.into_inner())
+}
+
+/// The connection that brings the news of a thread.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Link {
+    Up,
+    /// It ended, and is tried again.
+    Lost,
+    /// The server says no, and is not asked again.
+    Refused,
 }
 
 /// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
@@ -1298,6 +1323,9 @@ fn follow_thread(
             wait = SOONEST;
             let first = std::mem::take(&mut first);
             let beat = matches!(event, ThreadEvent::Beat { .. });
+            if first && !send(Update::Link(Link::Up)) {
+                return false;
+            }
             // A server that knows `Beat` starts with one.
             let beats = if first { beat } else { last(heard).is_some() };
             *last(heard) = beats.then(std::time::Instant::now);
@@ -1316,7 +1344,13 @@ fn follow_thread(
         // The server says no: to ask again gives the same.
         if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
             *last(heard) = None;
+            if on_show() {
+                send(Update::Link(Link::Refused));
+            }
             return;
+        }
+        if on_show() {
+            send(Update::Link(Link::Lost));
         }
         std::thread::sleep(wait);
         wait = (wait * 2).min(LATEST);
@@ -2123,6 +2157,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
             }
             Update::Settled => s.settled = true,
+            Update::Link(link) => {
+                if s.settled && s.link == Link::Up {
+                    s.link_since = now_ms();
+                }
+                s.link = link;
+            }
             Update::Event(event) => {
                 let state = |s: &State| s.data.thread.as_ref().map(|thread| thread.state);
                 let before = state(s).filter(|_| s.read);
@@ -2350,6 +2390,15 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         tx.wake_after(Duration::from_secs(1));
         changed |= now_ms() - s.now >= 1000.0;
     }
+    // The line that says that the thread loads comes after a moment.
+    if loading_text(s).is_some() {
+        let left = s.link_since + SLOW_MS - now_ms();
+        if left > 0.0 {
+            tx.wake_after(Duration::from_millis(left as u64 + 10));
+        } else {
+            changed |= !loads_slowly(s);
+        }
+    }
     changed |= copied;
     if changed {
         s.now = now_ms();
@@ -2371,6 +2420,31 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         }
     }
     changed || more_text || opened || metered
+}
+
+/// A load that takes longer than this says so. A quick one would only flash.
+const SLOW_MS: f64 = 1000.0;
+
+fn loads_slowly(s: &State) -> bool {
+    s.now - s.link_since >= SLOW_MS
+}
+
+fn loading_text(s: &State) -> Option<&'static str> {
+    // A new chat has its own line until its agent starts.
+    if s.settled && s.link == Link::Up || crate::first::waits(s) || thread_on_show(s).is_none() {
+        return None;
+    }
+    Some(match s.link {
+        Link::Lost => "No connection. Trying again",
+        Link::Refused => "This thread could not be loaded.",
+        Link::Up if s.data.entries.is_empty() => "Loading thread",
+        Link::Up => "Loading new messages",
+    })
+}
+
+/// The last line of a chat that is not all here yet, or gets no news (`loadingLine`).
+pub fn loading_line(s: &State) -> Option<&'static str> {
+    loading_text(s).filter(|_| loads_slowly(s))
 }
 
 /// `text` added to the end of `draft` (`withHeard`).

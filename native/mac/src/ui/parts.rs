@@ -189,6 +189,17 @@ pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
         .children(time)
 }
 
+/// `.loading-line`: the chat is not all here yet, or gets no news.
+pub fn loading_line(s: &State, p: &Palette) -> Option<El> {
+    let text = label(crate::app::loading_line(s)?, sans(14.0, 24.0, 400.0), p.ink3.c());
+    let line = row().key("loading-line").w_full().h(24.0).items_center();
+    Some(if s.data.entries.is_empty() {
+        col().w_full().pt(28.0).child(line.justify_center().child(text))
+    } else {
+        line.child(text)
+    })
+}
+
 /// `.unread-dot`: gray is to read, blue is to do.
 pub fn dot(fill: Color) -> El {
     el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill)

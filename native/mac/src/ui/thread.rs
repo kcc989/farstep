@@ -11,8 +11,8 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     TEXT_BOX, activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link,
-    quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button, user_message,
-    waiting_messages,
+    loading_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button,
+    user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -1041,10 +1041,12 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     });
 
     let activity = (working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity));
+    let loading = loading_line(s, p).filter(|_| !past);
     let banner = waiting_banner(s, p).filter(|_| !past && s.settled);
     let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
     let sending = sending_messages(s, p);
-    let ahead = kinds.len() + usize::from(activity.is_some()) + waiting_messages(s, p).len();
+    let ahead =
+        kinds.len() + usize::from(activity.is_some()) + usize::from(loading.is_some()) + waiting_messages(s, p).len();
     // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
     let rows = banner
@@ -1052,6 +1054,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .into_iter()
         .chain(transcript)
         .chain(activity.map(|line| ("activity".to_owned(), line)))
+        .chain(loading.map(|line| ("loading".to_owned(), line)))
         .chain(waiting_messages(s, p))
         .chain(sending)
         .enumerate()

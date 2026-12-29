@@ -8,8 +8,8 @@ use super::composer::composer;
 use super::look::{glyph, project_icon};
 use super::notice::Notice;
 use super::parts::{
-    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, sending_messages, shared_files,
-    tool_button, underlined, user_message, waiting_messages, working_dots,
+    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, sending_messages,
+    shared_files, tool_button, underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -526,7 +526,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
                 .gap(30.0)
                 .children(start)
                 .children(transcript)
-                .children(working.then(|| activity_line(s, p, activity)))
+                .children((working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity)))
+                .children(loading_line(s, p))
                 .children(
                     waiting_messages(s, p)
                         .into_iter()
