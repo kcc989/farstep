@@ -49,6 +49,12 @@ to Auto. An Allow that a person sets later is never questioned.
 They do not read the agent's messages or thoughts, or what a tool, a page or a file returned. Text
 from there could talk the model into a yes.
 
+## An answer while a model reads
+
+The models take a while, and the person can answer the card about the same call or change a rule in that
+time. So `gate` looks again after the model. A newer answer wins: the call does not run, no new card
+comes, and the agent reads that answer first.
+
 ## When no model answers
 
 The call does not run (it fails closed). Most often the models are only busy, so the agent hears to

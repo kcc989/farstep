@@ -56,6 +56,44 @@ describe("the vault", () => {
     expect(await Effect.runPromise(vault.cost(false))).toMatchObject({ connected: false });
   });
 
+  it("keeps an account disconnected when a read of its numbers ends later", async () => {
+    /** What an admin does while Cloudflare works out the numbers, once. */
+    const during: Array<() => Promise<void>> = [];
+
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/graphql")) return Response.json({ success: true, result: [ACCOUNT] });
+
+      await during.pop()?.();
+
+      // An empty list for each name in the question, which is JSON with its line ends escaped.
+      const query = String(init?.body).replaceAll("\\n", " ");
+      const names = [...query.matchAll(/(\w+): \w+\(/g)].map(([, name]) => [name, []]);
+
+      return Response.json({
+        data: { viewer: { accounts: [Object.fromEntries(names)] } },
+        errors: null,
+      });
+    });
+
+    const read = open();
+
+    await Effect.runPromise(
+      read.vault.adopt({
+        deploys: null,
+        cost: { token: TOKEN, report: { ...REPORT, checkedAt: 0 } },
+      }),
+    );
+    during.push(async () => void (await Effect.runPromise(read.vault.disconnectCost)));
+    expect(await Effect.runPromise(read.vault.cost(false))).toMatchObject({ connected: false });
+    expect(read.kept.size).toBe(0);
+
+    const connect = open();
+
+    during.push(async () => void (await Effect.runPromise(connect.vault.disconnect)));
+    await Effect.runPromise(connect.vault.connect({ token: TOKEN, accountId: null }));
+    expect(connect.kept.size).toBe(0);
+  });
+
   it("connects a pasted token, and answers without it", async () => {
     const asked: Array<string> = [];
 

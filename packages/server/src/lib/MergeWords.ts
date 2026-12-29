@@ -126,6 +126,21 @@ export const together = (
   );
 };
 
+/**
+ * Whether a person wrote or answered something between two reads of the same chats: what a model
+ * said about the first read is then old. An agent that writes meanwhile changes nothing.
+ */
+export const isNews = (before: ReadonlyArray<Line>, now: ReadonlyArray<Line> | null) => {
+  const last = (lines: ReadonlyArray<Line>) => {
+    const line = lines.findLast(({ from }) => from === "person");
+
+    return `${line?.at} ${line?.text}`;
+  };
+
+  // The last one is enough: a no on a card drops all lines from before it.
+  return now === null || last(now) !== last(before);
+};
+
 const SYSTEM = `An agent wants to merge one change into the default branch of a repository. You decide if the owner asked for this merge in their own words. If not, the owner gets a card and answers there, so a wrong NO costs one click, and a wrong YES merges something that nobody wanted.
 
 The input is JSON:

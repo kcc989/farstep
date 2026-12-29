@@ -223,7 +223,9 @@ const setup = (
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
       }),
     asked: () =>
-      Effect.succeed(words === null ? null : { words, afterReviews: words.includes("Verifier") }),
+      Effect.succeed(
+        words === null ? null : { words, afterReviews: words.includes("Verifier"), heardAt: 1 },
+      ),
     mergeProblem: () => Effect.succeed(problem),
     changedSince: () => Effect.succeed(null),
     reopenForMerge: (id) => Effect.sync(() => void acts.push(`reopen ${id}`)),
@@ -352,7 +354,7 @@ const setup = (
       setLearning: (on) => Effect.sync(() => void acts.push(`learn ${on}`)),
       newEnvironment: () => ENVIRONMENT,
       environment: Effect.succeed(ENVIRONMENT),
-      saveEnvironment: () => unused,
+      editEnvironment: () => unused,
       allowHosts: (hosts) => Effect.sync(() => void acts.push(`allow ${hosts.join(" ")}`)),
       approve: (_tool, input, about) =>
         Effect.sync(() => {

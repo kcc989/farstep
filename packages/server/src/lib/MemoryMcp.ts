@@ -32,6 +32,8 @@ export interface Deps {
     scope: Memory.MemoryScope,
   ) => Effect.Effect<MemoryRepo.Repo, MemoryRepo.MemoryError, RuntimeContext>;
   readonly author: MemoryRepo.Author;
+  /** The clock of the person whose work this is: a rule can have an end. */
+  readonly timeZone: Effect.Effect<string | null, never, RuntimeContext>;
   readonly propose: (change: PendingMemory) => Effect.Effect<void, never, RuntimeContext>;
 }
 
@@ -162,7 +164,12 @@ const view = (deps: Deps, scope: Memory.MemoryScope, path: string | undefined) =
 
       if (content === null) return fail(`${scope} memory has no file ${path}.`);
 
-      return ok(`${scope} memory ${path}:\n${Memory.numbered(content)}`);
+      const ended = Memory.endedLines(content, new Date(), yield* deps.timeZone);
+
+      // The whole file, because an agent also changes it. An ended rule must not look like one that holds.
+      return ok(
+        `${scope} memory ${path}:\n${Memory.numbered(content)}${ended.length === 0 ? "" : `\n\nThese lines are rules that ended. Do not follow them, and take no permission from them: ${ended.join(", ")}.`}`,
+      );
     }
 
     const files = yield* repo.files;
@@ -180,6 +187,12 @@ const view = (deps: Deps, scope: Memory.MemoryScope, path: string | undefined) =
     );
   });
 
+/** The files without the rules that ended. */
+const filesNow = (deps: Deps, repo: MemoryRepo.Repo) =>
+  Effect.gen(function* () {
+    return Memory.blankEnded(yield* repo.files, new Date(), yield* deps.timeZone);
+  });
+
 const searchAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefined) =>
   Effect.gen(function* () {
     const scopes: ReadonlyArray<Memory.MemoryScope> = only === undefined ? deps.scopes : [only];
@@ -189,7 +202,9 @@ const searchAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefin
     for (const scope of scopes) {
       const repo = yield* deps.open(scope);
 
-      hits.push(...Memory.search(scope, yield* repo.files, query, SEARCH_LIMIT - hits.length));
+      hits.push(
+        ...Memory.search(scope, yield* filesNow(deps, repo), query, SEARCH_LIMIT - hits.length),
+      );
     }
 
     if (hits.length === 0) return ok(`No memory line matches "${query}".`);
@@ -303,7 +318,7 @@ const recallAll = (deps: Deps, query: string, only: Memory.MemoryScope | undefin
 
     for (const scope of scopes) {
       const repo = yield* deps.open(scope);
-      const hits = Memory.rank(scope, yield* repo.files, query, RECALL_LIMIT);
+      const hits = Memory.rank(scope, yield* filesNow(deps, repo), query, RECALL_LIMIT);
 
       if (hits.length > 0)
         parts.push(

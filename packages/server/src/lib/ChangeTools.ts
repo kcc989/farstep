@@ -86,7 +86,12 @@ export interface Deps {
     input: string,
     /** Only words after this time count. */
     since: number,
-  ) => Effect.Effect<Words | null, never, RuntimeContext>;
+  ) => Effect.Effect<
+    /** `heardAt`: when the chats were read. What the owner does after that is newer. */
+    (Words & { readonly heardAt: number }) | null,
+    never,
+    RuntimeContext
+  >;
   /**
    * What is substantially different since the owner's last yes to this merge, and when that work
    * came. Null: there was no yes, or it still holds.
@@ -127,6 +132,8 @@ export interface Deps {
     allowed: MergeAllowed,
     /** It waits for its reviews too, not only for its checks. */
     afterReviews: boolean,
+    /** When the words that allow it were read. */
+    heardAt?: number,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /**
    * Take a thread's changes out of the merge queue. Gives how many were in it. `sent`: the merge
@@ -809,6 +816,7 @@ const merge = (deps: Deps, target: Target) =>
           repository,
           MergeAllowed.cases.Approval.make({ head: ci.sha, patch: patchOf(target) }),
           false,
+          newer.heardAt,
         );
 
         if (problem !== null) return fail(`Not merged: ${problem}`);
@@ -928,6 +936,7 @@ const merge = (deps: Deps, target: Target) =>
           patch: patchOf(target),
         }),
         afterReviews,
+        words?.heardAt,
       );
 
       if (problem !== null) return fail(`Not merged: ${problem}`);

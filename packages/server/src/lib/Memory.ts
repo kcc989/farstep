@@ -294,26 +294,57 @@ ${notes.trim()}`;
 /** The end of a rule, at the start of its line: "- Until 2026-12-29 10:00: ...". */
 const ENDS = /^\s*[-*]\s+Until (\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?:/i;
 
-/**
- * An index without the rules that ended, by the owner's clock. An agent that still sees such a rule
- * sometimes follows it. The line stays in the file, where the owner can give it a new end.
- */
-export const withoutEnded = (index: string, now: Date, timeZone: string | null) => {
+/** Finds the rules that ended, by the owner's clock. */
+const endedAt = (now: Date, timeZone: string | null) => {
   const part = (options: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat("en-CA", { ...options, timeZone: timeZone ?? "UTC" }).format(now);
 
   const day = part({ dateStyle: "short" });
   const time = part({ hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
+  return (line: string) => {
+    const [, end, at] = ENDS.exec(line) ?? [];
+
+    // With no time, the rule holds to the end of that day.
+    return end !== undefined && (day > end || (day === end && at !== undefined && time >= at));
+  };
+};
+
+/**
+ * An index without the rules that ended. An agent that still sees such a rule sometimes follows
+ * it. The line stays in the file, where the owner can give it a new end.
+ */
+export const withoutEnded = (index: string, now: Date, timeZone: string | null) => {
+  const isOver = endedAt(now, timeZone);
+
   return index
     .split("\n")
-    .filter((line) => {
-      const [, end, at] = ENDS.exec(line) ?? [];
-
-      // With no time, the rule holds to the end of that day.
-      return end === undefined || day < end || (day === end && (at === undefined || time < at));
-    })
+    .filter((line) => !isOver(line))
     .join("\n");
+};
+
+/** The same for files to look in: an empty line stays, so the other lines keep their numbers. */
+export const blankEnded = (
+  files: ReadonlyArray<MemoryFile>,
+  now: Date,
+  timeZone: string | null,
+): ReadonlyArray<MemoryFile> => {
+  const isOver = endedAt(now, timeZone);
+
+  return files.map((file) => ({
+    ...file,
+    content: file.content
+      .split("\n")
+      .map((line) => (isOver(line) ? "" : line))
+      .join("\n"),
+  }));
+};
+
+/** The numbers of the lines with a rule that ended. */
+export const endedLines = (content: string, now: Date, timeZone: string | null) => {
+  const isOver = endedAt(now, timeZone);
+
+  return content.split("\n").flatMap((line, index) => (isOver(line) ? [index + 1] : []));
 };
 
 /** How an agent uses memory. Every role gets it. */

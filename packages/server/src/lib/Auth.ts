@@ -317,13 +317,20 @@ export const setRole = (sql: SqlLike, userId: string, role: Role) => {
   return null;
 };
 
-/** Remove a person and every way they sign in. Their space's data stays in storage. */
-export const removeMember = (sql: SqlLike, userId: string) => {
+/** Why a person cannot be removed, or null. */
+export const removalProblem = (sql: SqlLike, userId: string) => {
   const current = member(sql, userId);
 
   if (current === null) return "No such person.";
 
-  if (current.role === "admin" && adminCount(sql) <= 1) return "Someone must stay an admin.";
+  return current.role === "admin" && adminCount(sql) <= 1 ? "Someone must stay an admin." : null;
+};
+
+/** Remove a person and every way they sign in. Their space's data stays in storage. */
+export const removeMember = (sql: SqlLike, userId: string) => {
+  const problem = removalProblem(sql, userId);
+
+  if (problem !== null) return problem;
 
   sql.exec(
     `delete from "agentToken" where "agentId" in (select "id" from "agent" where "userId" = ?)`,
