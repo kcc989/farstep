@@ -1,12 +1,20 @@
 import type { ArtifactSummary } from "@farstep/contract/Artifact";
 import type { CheckSummary } from "@farstep/contract/Checks";
-import { openChangeOf, storedCommits } from "@farstep/contract/ChangeStatus";
+import { isStillChecked, openChangeOf, storedCommits } from "@farstep/contract/ChangeStatus";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { isForReview, isUnread } from "@farstep/contract/Inbox";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { EMPTY_MERGES, isBroken, type MergeRecord, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
-import { isAside, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  changeKey,
+  changesOf,
+  earlierOf,
+  isAside,
+  snippetOf,
+  type ThreadChange,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
@@ -35,7 +43,6 @@ import {
 } from "../client/Rpc.ts";
 import { ForgetMessages } from "../client/Transcripts.ts";
 import { AppRoute } from "../routes.ts";
-import { changeLine } from "../ui/ChangeLine.ts";
 import { icon, stateGlyph } from "../ui/Icons.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
@@ -47,13 +54,13 @@ import {
   threadMenuPanel,
   type ThreadMenuState,
 } from "../ui/ThreadMenu.ts";
-import { ago, unreadDot } from "../ui/View.ts";
+import { ago, prNumber, stateLabel, unreadDot } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { mergeFailure } from "./Merging.ts";
 
 /**
- * The threads of a project by whose turn it is: the person's first. Each thread is there once, also
- * one with several pull requests. The merge queue has no list of its own: what it does with a change
+ * The threads of a project by their state, first those that wait on the person. Each thread is there
+ * once, also one with several pull requests, and its icon is the one of its group. The merge queue has no list of its own: what it does with a change
  * stands on the row of the thread that made it, and the merges are in the thread.
  */
 
@@ -67,15 +74,7 @@ const filterLabel: Record<Filter, string> = {
   resolved: "Resolved",
 };
 
-const Group = Schema.Literals([
-  "waiting",
-  "review",
-  "unread",
-  "working",
-  "idle",
-  "aside",
-  "resolved",
-]);
+const Group = Schema.Literals(["waiting", "working", "idle", "resolved"]);
 
 type Group = typeof Group.Type;
 
@@ -114,54 +113,65 @@ type Msg = typeof PanelMessage.Type;
 
 type H = Html.H<Msg>;
 
-const groupLabel: Record<Group, string> = {
-  waiting: "Waiting on you",
-  review: "Ready for review",
-  unread: "Unread messages",
+/** Each group, by the state that gives it its name and its icon. */
+const groupState = {
+  waiting: "WaitingOnYou",
   working: "Working",
   idle: "Idle",
-  aside: "Reminder set",
   resolved: "Resolved",
-};
+} as const satisfies Record<Group, ThreadSummary["state"]>;
 
-const groupOf = (thread: ThreadSummary, queue: Merges["queue"]): Group => {
-  // One that closed when its change merged by itself can have an answer that nobody read.
-  if (thread.state === "Resolved") return isUnread(thread) ? "unread" : "resolved";
+/** What says how far the changes of the threads are. */
+interface Progress {
+  readonly merges: Merges;
+  readonly checks: ReadonlyArray<CheckSummary>;
+  readonly reviews: ReadonlyArray<Review>;
+  readonly now: number;
+}
 
-  if (isAside(thread)) return "aside";
+const openOf = (thread: ThreadSummary, { checks, now, reviews }: Progress) =>
+  hasOpenChange(thread) ? openChangeOf(thread, checks, reviews, now) : null;
 
-  if (thread.state === "WaitingOnYou") return "waiting";
+const groupOf = (thread: ThreadSummary, progress: Progress): Group => {
+  const { queue } = progress.merges;
 
-  if (isForReview(thread, queue)) return "review";
+  if (thread.state === "Resolved") return "resolved";
 
-  if (thread.reminder?.due === true) return "waiting";
+  // Set aside by the person: it asks for nothing until its reminder is due.
+  if (!isAside(thread)) {
+    if (thread.state === "WaitingOnYou") return "waiting";
 
-  if (
-    thread.state === "Working" ||
+    if (isForReview(thread, queue))
+      return isStillChecked(thread, openOf(thread, progress), progress.now) &&
+        thread.reminder?.due !== true
+        ? "working"
+        : "waiting";
+
+    if (thread.reminder?.due === true) return "waiting";
+  }
+
+  return thread.state === "Working" ||
     thread.state === "Landing" ||
     queue.some((item) => item.threadId === thread.id)
-  )
-    return "working";
-
-  return isUnread(thread) ? "unread" : "idle";
+    ? "working"
+    : "idle";
 };
 
 /** Merges that broke the default branch, and no thread reverts them yet. */
 const brokenOf = (merges: Merges) =>
   merges.records.filter((record) => isBroken(record) && record.revertThreadId === null);
 
-/** What the person has to do. */
-const NEED_YOU: ReadonlySet<Group> = new Set(["waiting", "review"]);
+/** The person has something to do or to read there. */
+const isTheirs = (thread: ThreadSummary, progress: Progress) =>
+  groupOf(thread, progress) === "waiting" || isUnread(thread);
 
 /**
  * How many things in this project need the person or are there to read. A thread that is both
  * counts once.
  */
-export const forPerson = (threads: ReadonlyArray<ThreadSummary>, merges: Merges) =>
-  threads.filter(
-    (thread) =>
-      thread.kind === "worker" && (NEED_YOU.has(groupOf(thread, merges.queue)) || isUnread(thread)),
-  ).length + brokenOf(merges).length;
+export const forPerson = (threads: ReadonlyArray<ThreadSummary>, progress: Progress) =>
+  threads.filter((thread) => thread.kind === "worker" && isTheirs(thread, progress)).length +
+  brokenOf(progress.merges).length;
 
 const saved = Command.match({
   onSuccess: () => PanelMessage.Saved({ error: null }),
@@ -198,42 +208,90 @@ const small = (h: H, label: string, message: Msg) =>
     .on("click", message)
     .children(label);
 
-interface Shown {
+interface Shown extends Progress {
   readonly projectId: string;
-  readonly merges: Merges;
-  readonly checks: ReadonlyArray<CheckSummary>;
-  readonly reviews: ReadonlyArray<Review>;
   readonly artifacts: ReadonlyArray<ArtifactSummary>;
-  readonly now: number;
   /** The thread whose menu is open. */
   readonly menuFor: string | null;
   readonly renaming: { readonly threadId: string; readonly name: string } | null;
 }
 
-/** What the thread needs from the person, does now, or said in an answer to read. */
+/** What the thread needs from the person, does now, or said last. */
 const lineOf = (thread: ThreadSummary, { held, queue }: Merges) => {
   if (thread.state === "WaitingOnYou") return thread.ask?.text ?? thread.waitingReason;
 
   if (thread.reminder?.due === true) return "You asked to be reminded.";
 
-  return (
+  const now =
     queue.find((item) => item.threadId === thread.id)?.note ??
     held.find((item) => item.threadId === thread.id)?.reason ??
-    thread.doing ??
-    (isUnread(thread) ? thread.report?.summary : null) ??
-    null
-  );
+    thread.doing;
+
+  if (now !== undefined) return now;
+
+  // The last report is old news while the agent works again.
+  if (thread.state === "Working") return thread.background?.[0]?.title ?? null;
+
+  return thread.report === null ? null : snippetOf(thread.report.summary);
 };
 
-/** The change and the newest page of a thread, for its row. */
-const attachedTo = (thread: ThreadSummary, shown: Shown) => ({
-  change: hasOpenChange(thread)
-    ? openChangeOf(thread, shown.checks, shown.reviews, shown.now)
-    : null,
-  page: shown.artifacts
-    .filter((item) => item.threadId === thread.id)
-    .toSorted((a, b) => b.updatedAt - a.updatedAt)[0],
-});
+/** The changes of a thread that are open or merged, the oldest first. */
+const pullsOf = (thread: ThreadSummary) => {
+  const all = [...earlierOf(thread), ...changesOf(thread)];
+
+  return {
+    open: all.filter((change) => change.state === "open" && thread.state !== "Resolved"),
+    merged: all.filter((change) => change.state === "merged"),
+  };
+};
+
+/** The changes and the newest page of a thread, for its row. */
+const attachedTo = (thread: ThreadSummary, shown: Shown) => {
+  const { merged, open } = pullsOf(thread);
+
+  return {
+    pulls: open.length + merged.length === 0 ? null : { merged, open },
+    page: shown.artifacts
+      .filter((item) => item.threadId === thread.id)
+      .toSorted((a, b) => b.updatedAt - a.updatedAt)[0],
+  };
+};
+
+/** More changes than this of one kind are a count. */
+const NAMED = 2;
+
+const pullLink = (h: H, change: ThreadChange) => {
+  const merged = change.state === "merged";
+  const glyph = icon(h, merged ? "merge" : "pullRequest", 14, 2);
+  const look = merged ? "change-pull change-merged" : "change-pull";
+  const title = `${change.repository} · ${merged ? "Merged" : "Open"}`;
+
+  return change.url === null
+    ? h.span
+        .key(changeKey(change) || change.branch)
+        .class(look)
+        .attr("title", title)
+        .children(glyph, change.number === undefined ? "Change request" : `#${change.number}`)
+    : h.a
+        .key(change.url)
+        .class(look)
+        .attr("href", change.url)
+        .attr("target", "_blank")
+        .attr("rel", "noreferrer")
+        .attr("title", title)
+        .children(glyph, `#${prNumber(change.url)}`);
+};
+
+const pullLinks = (h: H, changes: ReadonlyArray<ThreadChange>, word: "open" | "merged") =>
+  changes.length <= NAMED
+    ? changes.map((change) => pullLink(h, change))
+    : h.span
+        .key(word)
+        .class("change-pull", word === "merged" && "change-merged")
+        .children(
+          icon(h, word === "merged" ? "merge" : "pullRequest", 14, 2),
+          `${changes.length} ${word}`,
+        );
 
 const renameField = (h: H, name: string) =>
   h.form
@@ -253,17 +311,20 @@ const renameField = (h: H, name: string) =>
 
 const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuParts) => {
   const { menuFor, merges, now, projectId, renaming } = shown;
-  const signIn = thread.state === "WaitingOnYou" && thread.reauthUrl !== null;
+  const group = groupOf(thread, shown);
+  const signIn = group === "waiting" && thread.reauthUrl !== null;
+  const glyph = stateGlyph(h, groupState[group], signIn);
   const draft = readDraft(thread.id).trim() !== "";
   const queued = merges.queue.find((item) => item.threadId === thread.id);
   const line = lineOf(thread, merges);
-  const { change: open, page } = attachedTo(thread, shown);
+  const { page, pulls } = attachedTo(thread, shown);
+  const change = openOf(thread, shown);
 
   // The person said yes already: "Ready to merge" would ask for it once more.
-  const change =
-    queued !== undefined && open?.ready === true
-      ? { ...open, status: "", tone: null, ready: false }
-      : open;
+  const status =
+    change === null || change.status === "" || (queued !== undefined && change.ready)
+      ? null
+      : h.span.key("status").class("change-status", change.tone).children(change.status);
 
   const aside = isAside(thread) ? thread.reminder : undefined;
 
@@ -278,14 +339,23 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
           .on("click", PanelMessage.ClickedPage({ artifactId: page.id, version: page.version }))
           .children(icon(h, "report", 13), h.span.children(page.title));
 
+  const branch =
+    thread.attachmentsHidden === true || (pulls === null && chip === null)
+      ? null
+      : h.div
+          .class("rail-thread-branch")
+          .children(
+            pulls === null ? null : pullLinks(h, pulls.open, "open"),
+            pulls === null ? null : pullLinks(h, pulls.merged, "merged"),
+            status,
+            chip,
+          );
+
   if (renaming?.threadId === thread.id)
     return h.div
       .key(`rename-${thread.id}`)
       .class("rail-thread")
-      .children(
-        h.span.class("rail-thread-glyph").children(stateGlyph(h, thread.state, signIn)),
-        renameField(h, renaming.name),
-      );
+      .children(h.span.class("rail-thread-glyph").children(glyph), renameField(h, renaming.name));
 
   return (
     menu
@@ -301,11 +371,8 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
       .children(
         h.span
           .class("rail-thread-glyph")
-          .children(
-            queued === undefined
-              ? stateGlyph(h, thread.state, signIn)
-              : icon(h, queued.state === "merging" ? "merge" : "clock", 15, 2),
-          ),
+          .attr("title", stateLabel[groupState[group]])
+          .children(glyph),
         h.div.class("rail-thread-text").children(
           h.div.class("rail-thread-head").children(
             threadLink(h, projectId, thread.id, thread.title),
@@ -338,15 +405,11 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
                   line === null
                     ? null
                     : h.span.class("rail-thread-change").attr("title", line).children(line),
-                  thread.attachmentsHidden === true || (change === null && chip === null)
-                    ? null
-                    : h.div
-                        .class("rail-thread-foot")
-                        .children(change === null ? null : changeLine(h, change), chip),
+                  branch,
                 ),
               queued !== undefined
                 ? small(h, "Take out", PanelMessage.Queued({ threadId: thread.id, on: false }))
-                : change?.ready === true
+                : change?.ready === true && group === "waiting"
                   ? small(h, "Merge", PanelMessage.Queued({ threadId: thread.id, on: true }))
                   : thread.reminder?.due === true
                     ? small(h, "Done", PanelMessage.FinishedReminder({ threadId: thread.id }))
@@ -745,29 +808,30 @@ export const ThreadsPanel = Html.component({
       const flat = (list: ReadonlyArray<ThreadSummary>, empty: string, menu: ContextMenuParts) =>
         list.length === 0 ? none(empty) : h.div.class("rail-list").children(rows(list, menu));
 
+      const theirs = model.filter === "waiting";
+
       const groups = (menu: ContextMenuParts) => {
-        const inGroup = Map.groupBy(sorted, (thread) => groupOf(thread, merges.queue));
+        const inGroup = Map.groupBy(
+          theirs ? sorted.filter((thread) => isTheirs(thread, shown)) : sorted,
+          (thread) => groupOf(thread, shown),
+        );
+
         const broken = brokenOf(merges);
 
-        const names =
-          model.filter === "waiting" ? (["waiting", "review", "unread"] as const) : Group.literals;
-
-        const parts = names.flatMap((name, index): ReadonlyArray<View.Content<Msg, never>> => {
+        const parts = Group.literals.flatMap((name): ReadonlyArray<View.Content<Msg, never>> => {
           const list = inGroup.get(name) ?? [];
           const extra = name === "waiting" ? broken : [];
           const total = list.length + extra.length;
 
           if (total === 0) return [];
 
-          const isFirst =
-            broken.length === 0 && !names.slice(0, index).some((one) => inGroup.has(one));
+          // What is over is closed at first, but not when the person looks for what is theirs.
+          const open =
+            model.folds.find((one) => one.group === name)?.open ?? (theirs || name !== "resolved");
 
-          // Threads at rest are closed at first, unless nothing is above them.
-          const rests = name === "resolved" || ((name === "idle" || name === "aside") && !isFirst);
-          const open = model.folds.find((one) => one.group === name)?.open ?? !rests;
-          const label = `${groupLabel[name]} · ${total}`;
+          const label = `${stateLabel[groupState[name]]} · ${total}`;
 
-          const dot = NEED_YOU.has(name) ? "action" : list.some(isUnread) ? "unread" : null;
+          const dot = name === "waiting" ? "action" : list.some(isUnread) ? "unread" : null;
 
           return [
             h.section
@@ -783,7 +847,7 @@ export const ThreadsPanel = Html.component({
 
         return parts.length === 0
           ? none(
-              model.filter === "waiting"
+              theirs
                 ? "Nothing needs you."
                 : AsyncResult.isInitial(h.queries.threads)
                   ? "Loading"

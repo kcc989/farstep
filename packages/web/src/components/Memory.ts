@@ -1041,7 +1041,7 @@ const PendingChanges = Html.component({
         h.div
           .class("mem-review-head")
           .children(
-            h.span.class("glyph-waiting"),
+            h.span.class("dot-signal"),
             h.h2
               .class("setting-title")
               .children(

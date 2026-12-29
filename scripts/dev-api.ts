@@ -2933,7 +2933,7 @@ unreadThread(
   "Keep the fonts on your own server.\n\n- It saves one connection.\n- The first page shows its text 200 ms sooner.\n\nI changed nothing yet.",
 );
 
-/** A thread with two merged pull requests. It closed by itself before anyone read its answer. */
+/** A merged pull request. */
 const merged = (number: number, branch: string, insertions: number) => ({
   repository: "kcc989/farstep",
   branch: `farstep/${branch}`,
@@ -2947,6 +2947,26 @@ const merged = (number: number, branch: string, insertions: number) => ({
   url: `https://github.com/kcc989/farstep/pull/${number}`,
 });
 
+/** A thread at rest whose changes are all merged. */
+addThread(
+  {
+    ...summary("thr_shortcuts", "Tidy up the settings page", "Idle", 26 * 60),
+    report: {
+      outcome: "done",
+      summary: "The settings are on **four pages** now, and the search finds each of them.",
+      branch: null,
+      prUrl: null,
+      testsPassed: null,
+      testsFailed: null,
+      failureCause: null,
+    },
+    earlier: [21, 23].map((number) => merged(number, `settings-${number}`, 40)),
+    changes: [merged(24, "settings-24", 12)],
+  },
+  [],
+);
+
+/** A thread with two merged pull requests. It closed by itself before anyone read its answer. */
 addThread(
   withChanges(
     summary("thr_keys", "Show the keyboard shortcuts", "Resolved", 21, {

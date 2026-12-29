@@ -89,6 +89,18 @@ export const changeStatus = (
   };
 };
 
+/** How long a finished change waits for its checks and reviews before it is the person's anyway. */
+const CHECK_MS = 60 * 60_000;
+
+/** Nothing to decide yet: the change comes to the person when its checks and reviews end. */
+export const isStillChecked = (
+  thread: Pick<ThreadSummary, "updatedAt">,
+  change: Pick<InboxChange, "status"> | null,
+  now: number,
+) =>
+  (change?.status === "Checks running" || change?.status === "In review") &&
+  now - thread.updatedAt < CHECK_MS;
+
 const MERGE_WORDS: Readonly<Record<QueuedMerge["state"], string>> = {
   waiting: "Waiting to merge",
   merging: "Merging",

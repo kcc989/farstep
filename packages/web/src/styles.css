@@ -105,18 +105,12 @@ button {
   color: var(--ink-2);
 }
 
-.glyph-waiting {
-  width: 8px;
-  height: 8px;
-  border-radius: var(--pill);
-  background: var(--signal);
+.glyph-WaitingOnYou {
+  color: var(--comment-ink);
 }
 
-.glyph-idle {
-  width: 9px;
-  height: 9px;
-  border: 1.5px solid var(--ink-3);
-  border-radius: var(--pill);
+.glyph-Resolved {
+  color: var(--ink-3);
 }
 
 .glyph-failed {
@@ -2668,11 +2662,15 @@ button.model-picker {
   padding-top: 12px;
 }
 
+.rail-group + .rail-group {
+  padding-top: 20px;
+}
+
 .rail-group-label {
   margin: 0;
-  padding: 0 10px 4px;
+  padding: 0 10px 6px;
   color: var(--ink-3);
-  font: 500 var(--text-meta) / 1.5 var(--font-sans);
+  font: 400 var(--text-ui) / 1.5 var(--font-sans);
 }
 
 .rail-group-fold {
@@ -2712,13 +2710,13 @@ button.model-picker {
 .rail-thread {
   position: relative;
   display: flex;
-  min-height: 36px;
+  min-height: 37px;
   flex: none;
   align-items: center;
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-radius: var(--radius-control);
   font-size: var(--text-ui);
-  gap: 9px;
+  gap: 12px;
 }
 
 .rail-thread:hover,
@@ -2728,7 +2726,7 @@ button.model-picker {
 
 .rail-thread-glyph {
   display: grid;
-  width: 15px;
+  width: 16px;
   height: 21px;
   flex: none;
   align-self: flex-start;
@@ -2751,7 +2749,7 @@ button.model-picker {
 
 .rail-thread-below {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 9px;
 }
 
@@ -2789,11 +2787,34 @@ button.model-picker {
   inset: 0;
 }
 
-.rail-thread-foot {
+/* The changes of a thread, on a branch that comes down from its icon. */
+.rail-thread-branch {
   display: flex;
-  flex-wrap: wrap;
+  height: 26px;
+  min-width: 0;
   align-items: center;
-  gap: 2px 9px;
+  padding-top: 4px;
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+  font-variant-numeric: tabular-nums;
+  gap: 12px;
+  white-space: nowrap;
+}
+
+.rail-thread-branch > * {
+  flex: none;
+}
+
+.rail-thread:has(.rail-thread-branch)::before {
+  position: absolute;
+  top: 32px;
+  bottom: 18px;
+  left: 17px;
+  width: 14px;
+  border: solid var(--track);
+  border-width: 0 0 1px 1px;
+  border-bottom-left-radius: var(--radius-small);
+  content: "";
 }
 
 .rail-thread-page {
@@ -2801,13 +2822,13 @@ button.model-picker {
   z-index: 1;
   display: inline-flex;
   overflow: hidden;
-  max-width: 160px;
+  min-width: 0;
   height: 20px;
+  flex: 0 1 auto;
   align-items: center;
-  padding: 0 7px;
+  padding: 0;
   border: 0;
-  border-radius: var(--radius-control);
-  background: var(--sunken);
+  background: transparent;
   color: var(--ink-2);
   font: var(--text-meta) var(--font-sans);
   gap: 5px;
@@ -2819,8 +2840,8 @@ button.model-picker {
   white-space: nowrap;
 }
 
-.rail-thread:hover .rail-thread-page {
-  background: var(--sheet);
+.rail-thread-page:hover {
+  color: var(--ink);
 }
 
 .rail-thread-answers {
@@ -12449,6 +12470,11 @@ button.ask-choice:hover {
 
 .change-pull .icon {
   color: var(--primary);
+}
+
+.change-merged,
+.change-merged .icon {
+  color: var(--ink-3);
 }
 
 .change-status {

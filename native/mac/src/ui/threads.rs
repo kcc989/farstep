@@ -1,9 +1,9 @@
-//! The Threads panel (`ThreadsPanel.ts`): the threads of a project by whose turn it is, the
-//! person's first. Each thread is there once, also one with several pull requests. The merge queue has
-//! no list of its own: what it does with a change stands on the row of the thread that made it, and
-//! the merges are in the thread.
+//! The Threads panel (`ThreadsPanel.ts`): the threads of a project by their state, first
+//! those that wait on the person. Each thread is there once, also one with several pull requests, and
+//! its icon is the one of its group. The merge queue has no list of its own: what it does with a change
+//! stands on the row of the thread that made it, and the merges are in the thread.
 
-use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{El, LineCap, ScrollSpec, Shape, Tx, canvas, col, el, row, text_input};
 
 use super::flat;
 use super::merging::waits;
@@ -12,8 +12,8 @@ use crate::app::{Filter, Route, State, ago};
 use crate::beside;
 use crate::changes;
 use crate::generated::contract::{
-    AnswerBrokenMergePayloadAnswer, ArtifactSummary, InboxChange, InboxChangeTone, MergeRecord, QueuedMerge,
-    QueuedMergeState, ThreadKind, ThreadState, ThreadSummary,
+    AnswerBrokenMergePayloadAnswer, ArtifactSummary, ChangeRequestState, InboxChange, InboxChangeTone, MergeRecord,
+    QueuedMerge, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -26,43 +26,65 @@ use crate::web::one_line;
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
     Waiting,
-    Review,
-    Unread,
     Working,
     Idle,
-    Aside,
     Resolved,
 }
 
 /// Each group, the key of its fold, and its name.
-const GROUPS: [(Group, &str, &str); 7] = [
+const GROUPS: [(Group, &str, &str); 4] = [
     (Group::Waiting, "threads-waiting", "Waiting on you"),
-    (Group::Review, "threads-review", "Ready for review"),
-    (Group::Unread, "threads-unread", "Unread messages"),
     (Group::Working, "threads-working", "Working"),
     (Group::Idle, "threads-idle", "Idle"),
-    (Group::Aside, "threads-aside", "Reminder set"),
     (Group::Resolved, "threads-resolved", "Resolved"),
 ];
+
+impl Group {
+    /// The state that gives the group its icon (`groupState`).
+    fn state(self) -> ThreadState {
+        match self {
+            Group::Waiting => ThreadState::WaitingOnYou,
+            Group::Working => ThreadState::Working,
+            Group::Idle => ThreadState::Idle,
+            Group::Resolved => ThreadState::Resolved,
+        }
+    }
+}
 
 fn queued<'a>(s: &'a State, thread: &ThreadSummary) -> Option<&'a QueuedMerge> {
     s.data.merges.as_ref()?.queue.iter().find(|entry| entry.thread_id == thread.id)
 }
 
+fn open_of(s: &State, thread: &ThreadSummary) -> Option<InboxChange> {
+    Some(thread)
+        .filter(|thread| changes::has_open(thread))
+        .and_then(|thread| changes::open_change(thread, &s.data.change_checks, &s.data.change_reviews, s.now))
+}
+
 fn group_of(s: &State, thread: &ThreadSummary) -> Group {
+    if thread.state == ThreadState::Resolved {
+        return Group::Resolved;
+    }
+    // Set aside by the person: it asks for nothing until its reminder is due.
+    if !is_aside(thread) {
+        if thread.state == ThreadState::WaitingOnYou || is_due(thread) {
+            return Group::Waiting;
+        }
+        if changes::is_for_review(thread, s.data.merges.as_ref()) {
+            let checked = changes::is_still_checked(thread, open_of(s, thread).as_ref(), s.now);
+            return if checked { Group::Working } else { Group::Waiting };
+        }
+    }
     match thread.state {
-        // One that closed when its change merged by itself can have an answer that nobody read.
-        ThreadState::Resolved if changes::is_unread(thread) => Group::Unread,
-        ThreadState::Resolved => Group::Resolved,
-        _ if is_aside(thread) => Group::Aside,
-        ThreadState::WaitingOnYou => Group::Waiting,
-        _ if changes::is_for_review(thread, s.data.merges.as_ref()) => Group::Review,
-        _ if is_due(thread) => Group::Waiting,
         ThreadState::Working | ThreadState::Landing => Group::Working,
         _ if queued(s, thread).is_some() => Group::Working,
-        _ if changes::is_unread(thread) => Group::Unread,
         _ => Group::Idle,
     }
+}
+
+/// The person has something to do or to read there (`isTheirs`).
+fn is_theirs(s: &State, thread: &ThreadSummary) -> bool {
+    group_of(s, thread) == Group::Waiting || changes::is_unread(thread)
 }
 
 /// Merges that broke the default branch, and no thread reverts them yet.
@@ -81,10 +103,7 @@ fn workers(s: &State) -> Vec<&ThreadSummary> {
 /// How many things in this project need the person or are there to read. A thread that is both counts
 /// once (`forPerson`).
 pub fn for_person(s: &State) -> usize {
-    let theirs = |thread: &&&ThreadSummary| {
-        matches!(group_of(s, thread), Group::Waiting | Group::Review) || changes::is_unread(thread)
-    };
-    workers(s).iter().filter(theirs).count() + broken(s).len()
+    workers(s).iter().filter(|thread| is_theirs(s, thread)).count() + broken(s).len()
 }
 
 const FILTERS: [(Filter, &str, &str); 3] = [
@@ -143,6 +162,14 @@ fn small(text: &str, color: rune::Color) -> El {
     label(text, sans(tokens::TYPE_META, 18.75, 400.0), color)
 }
 
+fn tone_ink(p: &Palette, tone: Option<InboxChangeTone>) -> rune::Color {
+    match tone {
+        Some(InboxChangeTone::Danger) => p.danger.c(),
+        Some(InboxChangeTone::Signal) => p.signal.c(),
+        None => p.ink3.c(),
+    }
+}
+
 /// The open change of a thread: its pull request, its size and what stands in its way
 /// (`changeLine`).
 pub fn change_line(p: &Palette, key: &str, change: &InboxChange) -> El {
@@ -174,13 +201,37 @@ pub fn change_line(p: &Palette, key: &str, change: &InboxChange) -> El {
             .child(small(&format!("+{}", change.insertions.0), p.diff_add_ink.c()))
             .child(small(&format!("−{}", change.deletions.0), p.danger.c()))
     });
-    let color = match change.tone {
-        Some(InboxChangeTone::Danger) => p.danger.c(),
-        Some(InboxChangeTone::Signal) => p.signal.c(),
-        None => p.ink3.c(),
-    };
-    let status = (!change.status.is_empty()).then(|| small(&change.status, color));
+    let status = (!change.status.is_empty()).then(|| small(&change.status, tone_ink(p, change.tone)));
     row().pt(2.0).gap(9.0).flex_wrap().items_center().child(what).children(size).children(status)
+}
+
+/// More changes than this of one kind are a count (`NAMED`).
+const NAMED: usize = 2;
+
+/// The open or the merged changes of a thread (`pullLinks`).
+fn pull_links(p: &Palette, key: &str, all: &[&ThreadChange], merged: bool) -> Vec<El> {
+    let (glyph, tint, ink, word) = if merged {
+        (&icons::MERGE_W2, p.ink3.c(), p.ink3.c(), "merged")
+    } else {
+        (&icons::PULL_REQUEST_W2, p.primary.c(), p.ink2.c(), "open")
+    };
+    let link = |text: &str| row().gap(5.0).items_center().child(icon(glyph, 14.0, tint)).child(small(text, ink));
+    if all.len() > NAMED {
+        return vec![link(&format!("{} {word}", all.len()))];
+    }
+    let named = |change: &&ThreadChange| {
+        let title = format!("{} · {}", change.repository, if merged { "Merged" } else { "Open" });
+        let Some(address) = change.url.clone() else {
+            let number = change.number.map(|number| format!("#{}", number.0));
+            return link(number.as_deref().unwrap_or("Change request")).help(title);
+        };
+        link(&format!("#{}", changes::number(&address))).help(title).key(format!("{key}-pull-{address}")).on_press(
+            move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&address);
+            },
+        )
+    };
+    all.iter().map(named).collect()
 }
 
 /// `.rail-thread`: a glyph, the thread's name and age, and under them what it says and one button. All
@@ -193,8 +244,23 @@ struct Line<'a> {
     unread: bool,
     meta: Vec<El>,
     says: Option<String>,
+    /// The changes of the thread, on a branch that comes down from its glyph.
+    branch: Option<El>,
     foot: Option<El>,
     act: Option<El>,
+}
+
+/// The line from the glyph of a row down to the middle of its branch (`.rail-thread::before`).
+fn elbow(p: &Palette, says: bool, act: bool) -> El {
+    // The parts of a row above its branch, as `line` lays them out.
+    let height = match (says, act) {
+        (true, _) => 33.5,
+        (false, false) => 13.0,
+        // The button is higher than the branch alone, which stands at its foot.
+        (false, true) => 15.0,
+    };
+    let path = format!("M0.5 0V{}a6 6 0 0 0 6 6H14", height - 6.0);
+    canvas(Shape::new().stroke_svg(&path, 1.0, LineCap::Butt, p.track.c())).size(14.0, height + 1.0).absolute(7.0, 24.0)
 }
 
 fn line(s: &State, p: &Palette, of: Line) -> El {
@@ -203,12 +269,14 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
     let weight = if of.unread { 600.0 } else { 400.0 };
     let title = label(of.title, sans(tokens::TYPE_UI, 21.0, weight), p.ink.c()).grow(1.0).min_w(0.0).truncate();
     let mark = of.unread.then(|| unread_dot(p));
+    let elbow = of.branch.is_some().then(|| elbow(p, of.says.is_some(), of.act.is_some()));
     let lines = col()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(1.0)
         .children(of.says.map(|says| small(&one_line(&says), p.ink3.c()).truncate().help(says)))
+        .children(of.branch.map(|branch| branch.w_full().h(26.0).pt(4.0)))
         .children(of.foot);
     let text = col()
         .grow(1.0)
@@ -216,23 +284,23 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
         .min_w(0.0)
         .gap(1.0)
         .child(row().w_full().gap(8.0).items_center().child(title).children(mark).children(of.meta))
-        .child(row().w_full().gap(9.0).items_center().child(lines).children(of.act));
+        .child(row().w_full().gap(9.0).items_end().child(lines).children(of.act));
     row()
         .key(of.key)
         .w_full()
-        .min_h(36.0)
-        .py(7.0)
+        .min_h(37.0)
+        .py(8.0)
         .px(10.0)
-        .gap(9.0)
+        .gap(12.0)
         .items_start()
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
-        .child(el().size(15.0, 21.0).center().child(of.glyph))
+        .child(el().size(16.0, 21.0).child(el().size(16.0, 21.0).center().child(of.glyph)).children(elbow))
         .child(text)
         .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
 }
 
-/// What the thread needs from the person, does now, or said in an answer to read.
+/// What the thread needs from the person, does now, or said last (`lineOf`).
 fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
     if thread.state == ThreadState::WaitingOnYou {
         return thread.ask.as_ref().map(|ask| ask.text.clone()).or_else(|| thread.waiting_reason.clone());
@@ -246,8 +314,11 @@ fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
         .or_else(|| held().map(|held| held.reason.clone()))
         .or_else(|| thread.doing.clone())
         .or_else(|| {
-            let report = thread.report.as_ref().filter(|_| changes::is_unread(thread))?;
-            Some(report.summary.clone())
+            // The last report is old news while the agent works again.
+            if thread.state == ThreadState::Working {
+                return thread.background.as_ref()?.first().map(|task| task.title.clone());
+            }
+            thread.report.as_ref().map(|report| crate::replies::snippet(&report.summary))
         })
 }
 
@@ -255,13 +326,10 @@ fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
 fn page_chip(p: &Palette, page: &ArtifactSummary) -> El {
     let id = page.id.clone();
     row()
-        .h(20.0)
-        .max_w(160.0)
-        .px(7.0)
+        .shrink()
+        .min_w(0.0)
         .gap(5.0)
         .items_center()
-        .radius(tokens::RADIUS_CONTROL)
-        .fill(p.bubble.c())
         .child(icon(&icons::REPORT, 13.0, p.ink2.c()))
         .child(small(&page.title, p.ink2.c()).shrink().min_w(0.0).truncate())
         .help(page.title.clone())
@@ -288,20 +356,17 @@ fn name_row(p: &Palette, glyph: El, name: &rune::TextEdit) -> El {
         .w_full()
         .py(4.0)
         .px(10.0)
-        .gap(9.0)
+        .gap(12.0)
         .items_center()
-        .child(el().size(15.0, 21.0).center().child(glyph))
+        .child(el().size(16.0, 21.0).center().child(glyph))
         .child(field)
 }
 
 fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
-    let sign_in = thread.state == ThreadState::WaitingOnYou && thread.reauth_url.is_some();
+    let group = group_of(s, thread);
+    let sign_in = group == Group::Waiting && thread.reauth_url.is_some();
     let entry = queued(s, thread);
-    let glyph = match entry {
-        Some(entry) if entry.state == QueuedMergeState::Merging => icon(&icons::MERGE_W2, 15.0, p.ink2.c()),
-        Some(_) => icon(&icons::CLOCK_W2, 15.0, p.ink2.c()),
-        None => state_glyph(thread.state, sign_in, p, p.ink2.c()),
-    };
+    let glyph = state_glyph(group.state(), sign_in, p, p.ink2.c());
     if let Some((_, name)) = s.thread_name.as_ref().filter(|(id, _)| *id == thread.id) {
         return name_row(p, glyph, name);
     }
@@ -318,23 +383,28 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     };
     let pin = (thread.starred == Some(true)).then(|| icon(&icons::PIN, 13.0, p.ink3.c()));
     let key = format!("panel-{}", thread.id);
-    let change = Some(thread)
-        .filter(|thread| changes::has_open(thread))
-        .and_then(|thread| changes::open_change(thread, &s.data.change_checks, &s.data.change_reviews, s.now))
-        .map(|change| match entry {
-            // The person said yes already: "Ready to merge" would ask for it once more.
-            Some(_) if change.ready => InboxChange { status: String::new(), tone: None, ready: false, ..change },
-            _ => change,
-        });
+    let change = open_of(s, thread);
+    // The person said yes already: "Ready to merge" would ask for it once more.
+    let status = change
+        .as_ref()
+        .filter(|change| !change.status.is_empty() && !(entry.is_some() && change.ready))
+        .map(|change| small(&change.status, tone_ink(p, change.tone)));
+    let now = changes::of(thread);
+    let all = || changes::earlier_of(thread).iter().chain(now.iter());
+    let open: Vec<_> =
+        all().filter(|change| changes::is_open(change) && thread.state != ThreadState::Resolved).collect();
+    let merged: Vec<_> = all().filter(|change| change.state == ChangeRequestState::Merged).collect();
     // The list of pages has the newest first.
     let page = s.context.pages.iter().find(|page| page.thread_id == thread.id);
     let hidden = thread.attachments_hidden == Some(true);
-    let foot = (!hidden && (change.is_some() || page.is_some())).then(|| {
+    let any = !open.is_empty() || !merged.is_empty() || page.is_some();
+    let branch = (!hidden && any).then(|| {
         row()
-            .gap(9.0)
-            .flex_wrap()
+            .gap(12.0)
             .items_center()
-            .children(change.as_ref().map(|change| change_line(p, &key, change)))
+            .children(pull_links(p, &key, &open, false))
+            .children(pull_links(p, &key, &merged, true))
+            .children(status)
             .children(page.map(|page| page_chip(p, page)))
     });
     let press = |text: &str, on: bool| {
@@ -345,7 +415,7 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     };
     let act = match &change {
         _ if entry.is_some() => Some(press("Take out", false)),
-        Some(change) if change.ready => Some(press("Merge", true)),
+        Some(change) if change.ready && group == Group::Waiting => Some(press("Merge", true)),
         _ if is_due(thread) => {
             let id = thread.id.clone();
             let done = button(p, "Done", false, 28.0).key(format!("{key}-done"));
@@ -365,7 +435,8 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
             unread: changes::is_unread(thread),
             meta,
             says: says(s, thread),
-            foot,
+            branch,
+            foot: None,
             act,
         },
     );
@@ -401,6 +472,7 @@ fn broken_row(s: &State, p: &Palette, record: &MergeRecord) -> El {
             unread: false,
             meta: vec![small(&ago(record.at.0, s.now), p.ink3.c())],
             says: Some(format!("{} failed after this merged. The queue waits.", record.repository)),
+            branch: None,
             foot: Some(answers),
             act: None,
         },
@@ -415,7 +487,7 @@ fn fold(p: &Palette, text: String, open: bool, key: &'static str, mark: Option<E
         .w_full()
         .gap(5.0)
         .items_center()
-        .child(label(text, sans(tokens::TYPE_META, 18.75, 500.0), p.ink3.c()))
+        .child(label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()))
         .child(icon(glyph, 13.0, p.ink3.c()))
         .child(row().grow(1.0))
         .children(mark.filter(|_| !open))
@@ -425,37 +497,37 @@ fn fold(p: &Palette, text: String, open: bool, key: &'static str, mark: Option<E
         })
 }
 
-fn section(head: El, rows: Vec<El>) -> El {
-    col().w_full().pt(12.0).child(row().w_full().px(10.0).pb(4.0).child(head)).children(rows)
+fn section(head: El, rows: Vec<El>, first: bool) -> El {
+    let above = if first { 12.0 } else { 20.0 };
+    col().w_full().pt(above).child(row().w_full().px(10.0).pb(6.0).child(head)).children(rows)
 }
 
 /// The groups that have something in them.
 fn groups(s: &State, p: &Palette) -> Vec<El> {
     let broken = broken(s);
-    let waiting_only = s.thread_filter == Filter::Waiting;
+    let theirs = s.thread_filter == Filter::Waiting;
     let workers = workers(s);
     let of = |group: Group| -> Vec<&ThreadSummary> {
-        workers.iter().copied().filter(|thread| group_of(s, thread) == group).collect()
+        workers
+            .iter()
+            .copied()
+            .filter(|thread| group_of(s, thread) == group && (!theirs || is_theirs(s, thread)))
+            .collect()
     };
     let mut parts = Vec::new();
     for (group, key, title) in GROUPS {
-        if waiting_only && !matches!(group, Group::Waiting | Group::Review | Group::Unread) {
-            continue;
-        }
         let threads = of(group);
         let extra: &[&MergeRecord] = if group == Group::Waiting { &broken } else { &[] };
         let total = threads.len() + extra.len();
         if total == 0 {
             continue;
         }
-        let shows = s.thread_folds.get(key).copied().unwrap_or(match group {
-            // Threads at rest are closed at first, unless nothing is above them.
-            Group::Idle | Group::Aside => parts.is_empty(),
-            Group::Resolved => false,
-            _ => true,
-        });
+        let shows = s.thread_folds.get(key).copied().unwrap_or(
+            // What is over is closed at first, but not when the person looks for what is theirs.
+            theirs || group != Group::Resolved,
+        );
         let mark = match group {
-            Group::Waiting | Group::Review => Some(dot(p.signal.c())),
+            Group::Waiting => Some(dot(p.signal.c())),
             _ => threads.iter().any(|thread| changes::is_unread(thread)).then(|| unread_dot(p)),
         };
         let mut rows = Vec::new();
@@ -463,7 +535,7 @@ fn groups(s: &State, p: &Palette) -> Vec<El> {
             rows.extend(extra.iter().map(|record| broken_row(s, p, record)));
             rows.extend(threads.into_iter().map(|thread| thread_row(s, p, thread)));
         }
-        parts.push(section(fold(p, format!("{title} · {total}"), shows, key, mark), rows));
+        parts.push(section(fold(p, format!("{title} · {total}"), shows, key, mark), rows, parts.is_empty()));
     }
     parts
 }

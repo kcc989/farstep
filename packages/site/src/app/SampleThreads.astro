@@ -1,9 +1,8 @@
 ---
-import ChangeLine from "./ChangeLine.astro";
 import Icon from "./Icon.astro";
-import Working from "./Working.astro";
+import Spinner from "./Spinner.astro";
 
-/** The threads of the sample project by whose turn it is: the reader's first. */
+/** The threads of the sample project by their state: first what waits on the reader. */
 ---
 
 <p class="rail-none" data-unless="split" hidden>
@@ -11,10 +10,14 @@ import Working from "./Working.astro";
 </p>
 <div data-if="split">
   <section class="rail-group" data-if="waiting">
-    <h2 class="rail-group-label">Waiting on you · 1</h2>
+    <h2 class="rail-group-label">
+      Waiting on you · <span data-count="needs">1</span>
+    </h2>
     <div class="rail-thread">
       <span class="rail-thread-glyph">
-        <span class="glyph glyph-waiting"></span>
+        <span class="glyph glyph-WaitingOnYou">
+          <Icon name="waiting" size={16} />
+        </span>
       </span>
       <div class="rail-thread-text">
         <div class="rail-thread-head">
@@ -28,11 +31,13 @@ import Working from "./Working.astro";
     </div>
   </section>
   <section class="rail-group" data-if="ready" data-unless="merged">
-    <h2 class="rail-group-label">Ready for review · 1</h2>
+    <h2 class="rail-group-label" data-unless="waiting">
+      Waiting on you · 1
+    </h2>
     <div class="rail-thread">
       <span class="rail-thread-glyph">
-        <span class="glyph">
-          <Icon name="ready" size={15} />
+        <span class="glyph glyph-WaitingOnYou">
+          <Icon name="waiting" size={16} />
         </span>
       </span>
       <div class="rail-thread-text">
@@ -44,8 +49,12 @@ import Working from "./Working.astro";
         </div>
         <div class="rail-thread-below">
           <div class="rail-thread-lines">
-            <div class="rail-thread-foot">
-              <ChangeLine />
+            <div class="rail-thread-branch">
+              <a class="change-pull" href="#search">
+                <Icon name="pullRequest" size={14} />
+                #48
+              </a>
+              <span class="change-status signal">Ready to merge</span>
             </div>
           </div>
           <button class="button rail-thread-button" type="button" data-set="merged">
@@ -63,7 +72,7 @@ import Working from "./Working.astro";
       <div class="rail-thread">
         <span class="rail-thread-glyph">
           <span class="glyph">
-            <Working />
+            <Spinner />
           </span>
         </span>
         <div class="rail-thread-text">
@@ -80,7 +89,7 @@ import Working from "./Working.astro";
       <div class="rail-thread">
         <span class="rail-thread-glyph">
           <span class="glyph">
-            <Working />
+            <Spinner />
           </span>
         </span>
         <div class="rail-thread-text">
@@ -96,7 +105,7 @@ import Working from "./Working.astro";
     <div class="rail-thread">
       <span class="rail-thread-glyph">
         <span class="glyph">
-          <Working />
+          <Spinner />
         </span>
       </span>
       <div class="rail-thread-text">

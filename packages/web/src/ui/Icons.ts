@@ -28,6 +28,10 @@ export const iconPaths = {
     "M8 8.7h8M8 12.3h5",
   ],
   chat: ["M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-5 4V7a2 2 0 0 1 1-2z"],
+  /** A ring with its right half full: a thread waits on the person. */
+  waiting: [ring(12, 12, 9), "M12 8.2a3.8 3.8 0 0 1 0 7.6z", "M13.5 10.5v3"],
+  /** A ring of dots: a thread at rest. */
+  idle: ["M12 3.5h.01M18 6h.01M20.5 12h.01M18 18h.01M12 20.5h.01M6 18h.01M3.5 12h.01M6 6h.01"],
   bell: ["M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9", "M10.3 21a1.9 1.9 0 0 0 3.4 0"],
   sliders: ["M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"],
   /** Two sliders: the General page of Settings. */
@@ -280,11 +284,11 @@ export const icon = <Msg>(h: Html.H<Msg>, name: IconName, size = 17, strokeWidth
         : iconPaths[name].map((d) => h.path.attr("d", d)),
     );
 
-/** Three dots that swell in turn: an agent works. A wait for anything else shows the spinner. */
+/** Three dots that swell in turn: an agent works, in its own chat. Lists show the spinner. */
 export const workingDots = <Msg>(h: Html.H<Msg>) =>
   h.span.class("working-dots").attr("aria-hidden", "true").children(h.span, h.span, h.span);
 
-/** The spinner ring for a short wait: a track and a quarter arc that turns. */
+/** The spinner ring for a short wait, and for a thread that works in a list: a track and a quarter arc that turns. */
 export const spinner = <Msg>(h: Html.H<Msg>, size = 15) =>
   h.svg
     .class("icon spinner")
@@ -301,32 +305,27 @@ export const spinner = <Msg>(h: Html.H<Msg>, size = 15) =>
       h.path.attrs({ d: "M12 4a8 8 0 0 1 8 8", stroke: "currentColor", "stroke-linecap": "round" }),
     );
 
-/** What each state shows: a dot class, an icon, or the working dots. */
-const glyphOf: Record<
-  ThreadState,
-  { readonly dot: string | null; readonly icon: IconName | null }
-> = {
-  WaitingOnYou: { dot: "glyph-waiting", icon: null },
-  ReadyForReview: { dot: null, icon: "ready" },
-  Working: { dot: null, icon: null },
-  Landing: { dot: null, icon: "merge" },
-  Idle: { dot: "glyph-idle", icon: null },
-  Resolved: { dot: null, icon: "check" },
+/** The icon of each state. Working has none: it shows the spinner. */
+const glyphOf: Record<ThreadState, IconName | null> = {
+  WaitingOnYou: "waiting",
+  ReadyForReview: "ready",
+  Working: null,
+  Landing: "merge",
+  Idle: "idle",
+  Resolved: "check",
 };
 
 /**
- * The state glyph used in every view: waiting is a cobalt dot, a needed
- * sign-in is a red alert, ready an outline check, working three moving dots, landing
- * a merge mark, idle a hollow dot.
+ * The state glyph used in every view, each with a shape of its own: waiting is an amber ring that
+ * is half full, a needed sign-in a red alert, ready an outline check, working a spinner, landing a
+ * merge mark, idle a ring of dots.
  */
 export const stateGlyph = <Msg>(h: Html.H<Msg>, state: ThreadState, signIn = false) => {
   if (signIn) return h.span.class("glyph glyph-failed").children(icon(h, "failed", 15, 2.2));
 
   const glyph = glyphOf[state];
 
-  if (glyph.dot !== null) return h.span.class("glyph", glyph.dot);
-
   return h.span
-    .class("glyph")
-    .children(glyph.icon === null ? workingDots(h) : icon(h, glyph.icon, 15, 2));
+    .class("glyph", `glyph-${state}`)
+    .children(glyph === null ? spinner(h, 16) : icon(h, glyph, 16, state === "Idle" ? 2.4 : 2));
 };

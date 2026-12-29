@@ -21,15 +21,22 @@ You can also ask how a thread's work goes, for example "How is the login fix goi
 
 ## Follow threads
 
-The **Threads** tab beside the project chat lists every thread once, in groups: **Waiting on you**, **Ready for review**, **Unread messages**, **Working**, **Idle**, **Reminder set** and **Resolved**. Press the name of a group to close or open it. A closed group has a blue dot when something in it needs you, and a gray dot when something in it is unread. Each row says what the thread asks or does now, and shows its change and the newest page it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **All**, **Needs you** and **Resolved**.
+The **Threads** tab beside the project chat lists every thread once, in four groups. Each group has its own icon:
 
-A thread with an answer that you have not seen has a bold title and a gray dot. When it needs nothing else from you, it is under **Unread messages**, also when its change merged by itself and closed it. Open the thread to mark it as read, or right-click it and press **Mark as read**. When you merge or resolve a thread yourself, it counts as read. The number on the tab counts the threads that need you or are unread, each one once. In a shared project, an answer is read when one person has seen it.
+- **Waiting on you**, a ring that is half full: the thread has a question, a tool to approve, a sign-in to renew, or a finished change for you to merge.
+- **Working**, a spinner: the agent works, or the checks, the reviews or the merge of its change still run.
+- **Idle**, a ring of dots: nothing runs, and nothing needs you.
+- **Resolved**, a check: the work is over. This group is closed at first.
+
+Press the name of a group to close or open it. A closed group has a blue dot when something in it needs you, and a gray dot when something in it is unread. Each row says what the thread asks, does now or said last. Below that are its pull requests, such as **#577** or **3 merged**, and the newest artifact it made. Press **Merge** on a row to put its change in the [merge queue](/use/review/#merge). Search by title, or filter by **All**, **Needs you** and **Resolved**. **Needs you** also has the threads with an unread answer.
+
+A thread with an answer that you have not seen has a bold title and a gray dot. Open the thread to mark it as read, or right-click it and press **Mark as read**. When you merge or resolve a thread yourself, it counts as read. The number on the tab counts the threads that need you or are unread, each one once. In a shared project, an answer is read when one person has seen it.
 
 Press a thread to open it beside the chat. In a narrow window it opens as a page. You can change the width of the panel, close it, or make it full screen.
 
 Right-click a thread in the list for its menu. You can open it in a new window, share it, hide its attachments, rename it, pin it to the top, resolve it or delete it. The letter beside a row picks it while the menu is open.
 
-**Add a reminder** sets a thread aside for some hours or days. It moves to **Reminder set** and is out of the inbox. When the time comes, you get a notification and the thread is back under **Waiting on you**, until you press **Clear the reminder** or write to it. A thread that needs an answer before that comes back early.
+**Add a reminder** sets a thread aside for some hours or days. It is under **Idle** with the time of the reminder, and out of the inbox. When the time comes, you get a notification and the thread is back under **Waiting on you**, until you press **Clear the reminder** or write to it. A thread that needs an answer before that comes back early.
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 

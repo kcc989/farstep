@@ -5026,6 +5026,30 @@ export const ThreadPageNoDeps = Html.component({
           ? { projectId: ProjectId.make(props.projectId) }
           : undefined,
     },
+    // For the number on the Threads tab: a change that is still checked needs nobody.
+    panelChecks: {
+      query: ListChecks,
+      args: ({ props, queries }) => {
+        const commits =
+          viewOf(queries.feed)?.summary?.kind === "orchestrator"
+            ? listOf(queries.threads).flatMap(storedCommits)
+            : [];
+
+        return commits.length === 0
+          ? undefined
+          : { projectId: ProjectId.make(props.projectId), commits };
+      },
+    },
+    panelReviews: {
+      query: ListReviews,
+      args: ({ props, queries }) =>
+        viewOf(queries.feed)?.summary?.kind === "orchestrator" &&
+        listOf(queries.threads).some(
+          (thread) => thread.state === "ReadyForReview" && hasOpenChange(thread),
+        )
+          ? { projectId: ProjectId.make(props.projectId), threadId: null }
+          : undefined,
+    },
     // For the greeting of a project chat, and to tell the person's own messages from others'.
     me: { query: GetMe, args: () => ({}) },
     changeDiff: {
@@ -6133,7 +6157,12 @@ export const ThreadPageNoDeps = Html.component({
                         pages,
                         picked: model.railPicked,
                         full: model.panelFull,
-                        count: forPerson(threads, merges),
+                        count: forPerson(threads, {
+                          merges,
+                          checks: listOf(h.queries.panelChecks),
+                          reviews: listOf(h.queries.panelReviews),
+                          now: Date.now(),
+                        }),
                       })
                     : orchestrator
                       ? null

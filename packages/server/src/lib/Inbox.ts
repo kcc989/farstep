@@ -1,5 +1,5 @@
 import type { AgentEdit } from "@farstep/contract/AgentEdit";
-import { isPreviewDeploying, openChangeOf } from "@farstep/contract/ChangeStatus";
+import { isPreviewDeploying, isStillChecked, openChangeOf } from "@farstep/contract/ChangeStatus";
 import { type CheckSummary, WAITS_FOR_APPROVAL } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
 import type { InboxChange, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
@@ -100,14 +100,6 @@ const stoppedWords = ({ report, retry, waitingReason }: ThreadSummary) => {
     opens,
   };
 };
-
-/** How long a finished change waits for its checks and reviews before the person hears of it. */
-const CHECK_MS = 60 * 60_000;
-
-/** Nothing to decide yet: the change comes to the person when its checks and reviews end. */
-const isChecked = (thread: ThreadSummary, change: InboxChange | null, now: number) =>
-  (change?.status !== "Checks running" && change?.status !== "In review") ||
-  now - thread.updatedAt >= CHECK_MS;
 
 /** What the person decides about a finished change: `held` is why the merge rule left it to them. */
 const changeAsks = (
@@ -247,7 +239,7 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
   ...reviewed(source.threads, source.merges).flatMap((thread): ReadonlyArray<InboxItem> => {
     const change = openChangeOf(thread, source.checks, source.reviews, now);
 
-    if (!isChecked(thread, change, now)) return [];
+    if (isStillChecked(thread, change, now)) return [];
 
     const held = source.merges.held.find((item) => item.threadId === thread.id);
     const text = thread.report?.summary ?? null;

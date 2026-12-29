@@ -131,7 +131,13 @@ pub fn rows(s: &State, menu: &Menu) -> Option<Rows> {
         return Some(Rows { main: vec![row(Act::DeleteNow, "Delete thread", None)], beside: Vec::new() });
     }
     let resolved = thread.state == ThreadState::Resolved;
-    let attached = crate::changes::has_open(thread) || s.context.pages.iter().any(|page| page.thread_id == thread.id);
+    let now = crate::changes::of(thread);
+    let merged = crate::changes::earlier_of(thread)
+        .iter()
+        .chain(now.iter())
+        .any(|change| change.state == crate::generated::contract::ChangeRequestState::Merged);
+    let attached =
+        merged || crate::changes::has_open(thread) || s.context.pages.iter().any(|page| page.thread_id == thread.id);
     let hidden = thread.attachments_hidden == Some(true);
 
     let mut own = Vec::new();
