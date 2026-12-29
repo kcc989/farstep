@@ -8938,8 +8938,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           approvals.take(approvalId, decision),
 
         /** A person said yes to a merge, here or elsewhere: the cards about it are answered. */
-        mergeAnswered: (threadId: ThreadId, repository: string | null, wake: boolean) =>
-          approvals.merging(threadId, repository, wake),
+        mergeAnswered: (
+          threadId: ThreadId,
+          repository: string | null,
+          wake: boolean,
+          settled: Parameters<typeof approvals.merging>[3],
+        ) => approvals.merging(threadId, repository, wake, settled),
 
         /**
          * What was said here about the merge or the setting that `input` names. Null: a person

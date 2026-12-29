@@ -7010,7 +7010,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Another answer came first, and Farstep still does what that one allows.
               if (taken === "taken") return;
 
-              const { merges: asked, peer } = taken === "gone" ? { merges: [], peer: null } : taken;
+              const {
+                merges: asked,
+                peer,
+                refused,
+              } = taken === "gone" ? { merges: [], peer: null, refused: [] } : taken;
 
               // The queue takes the changes now, so every list shows them. That can answer the
               // card too. Else a string says why the yes does not count.
@@ -7045,6 +7049,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.
               yield* stub.answerApproval(approvalId, decision, reason, lost);
+
+              // Their own words can want some of the changes: the agent reads them.
+              if (refused.length > 0 && (reason ?? "").trim() === "")
+                yield* (yield* projectOf(summary.projectId)).refuseMerges(refused);
+
               yield* acted(Inbox.approvalAct(threadId, approvalId, decision, lost));
             }),
 

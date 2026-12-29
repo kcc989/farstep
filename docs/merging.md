@@ -104,7 +104,10 @@ the order to merge. The rule, a grant, words or one card allow all of them (`app
   this one, so they do not end its yes.
 - When one was taken out, was closed or its thread is resolved, those after it are left to the person,
   with that reason. When one needs a repair or a new yes, those after it wait.
-- **Merge** on one of them alone takes it out of the order, and the card still asks about the others.
+- **Merge** on one of them alone takes it out of the order, and the card still asks about the others. When
+  each of them has a yes or merged, the card is answered. A press on "Don't merge them" also takes out the
+  ones with a yes of their own; with the person's own words, the agent does what they say.
+- A new yes in another order replaces the old order (`keptBefore`), so two changes never wait for each other.
 - Each one is a merge of its own, so the checks and deploys of the default branch run for each.
 
 When the owner wants to wait after all, the agent calls `change_merge` with `stop`, which takes the

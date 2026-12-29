@@ -312,13 +312,18 @@ describe("one card for several merges", () => {
   const MERGE = "mcp__project__change_merge";
   const [a, b] = [ThreadId.make("thr_a"), ThreadId.make("thr_b")];
 
-  it("still asks when a person merged only one of them", async () => {
-    const { approvals } = setup({});
+  it("still asks when a person merged only one of them, and is answered when both have a yes", async () => {
+    const { approvals, done } = setup({});
 
     await run(approvals.approve(MERGE, "both", true, undefined, [mergeOf(a), mergeOf(b)]));
     await run(approvals.merging(a, "acme/app", true));
 
     expect(await run(approvals.open)).toHaveLength(1);
+
+    await run(approvals.merging(b, "acme/app", true, [mergeOf(a), mergeOf(b)]));
+
+    expect(await run(approvals.open)).toEqual([]);
+    expect(done).toMatchObject([{ decision: "once" }]);
   });
 
   it("gives no permission when the yes does not count, and says so", async () => {

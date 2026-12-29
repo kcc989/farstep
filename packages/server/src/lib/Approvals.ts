@@ -74,7 +74,9 @@ const PendingApproval = Schema.Struct({
 const mergesOf = ({ merge, rest = [] }: typeof PendingApproval.Type) =>
   merge === undefined ? [] : [merge, ...rest];
 
-const sameChange = (a: MergeAsked, b: MergeAsked) =>
+type ChangeRef = Pick<MergeAsked, "threadId" | "repository">;
+
+const sameChange = (a: ChangeRef, b: ChangeRef) =>
   a.threadId === b.threadId && a.repository === b.repository;
 
 type Cards = ReadonlyArray<typeof PendingApproval.Type>;
@@ -779,6 +781,8 @@ export const make = (deps: Deps) => {
       return {
         /** The changes that a yes merges, in order; none for a card about something else. */
         merges: decision === "deny" ? [] : mergesOf(pending),
+        /** For a no: the changes of a card for several. One can have had its own yes before. */
+        refused: decision === "deny" && pending.rest !== undefined ? mergesOf(pending) : [],
         /** The project that an "always" lets this one message. */
         peer:
           decision === "always" && pending.tool === MESSAGE_PROJECT
@@ -952,16 +956,27 @@ export const make = (deps: Deps) => {
   /**
    * A person said yes to the merge of this change, on a card or with a Merge button: the open
    * cards about it are answered. With `repository` null, all changes of the thread. Without
-   * `wake` the agent gets no turn for it. A card for several changes still asks about the others.
+   * `wake` the agent gets no turn for it. A card for several changes is answered when each of the
+   * others is in `settled`: it has a yes too, or merged. Until then it still asks.
    */
-  const mergeAllowed = (threadId: ThreadId, repository: string | null, wake: boolean) =>
-    Effect.gen(function* () {
+  const mergeAllowed = (
+    threadId: ThreadId,
+    repository: string | null,
+    wake: boolean,
+    settled: ReadonlyArray<ChangeRef> = [],
+  ) => {
+    const isThis = (one: ChangeRef) =>
+      one.threadId === threadId && (repository === null || one.repository === repository);
+
+    return Effect.gen(function* () {
       for (const item of yield* waits) {
-        const { approvalId, card, merge, rest = [] } = item;
+        const { approvalId, card } = item;
+        const asked = mergesOf(item);
 
-        if (merge?.threadId !== threadId || rest.length > 0) continue;
+        if (!asked.some(isThis)) continue;
 
-        if (repository !== null && merge.repository !== repository) continue;
+        if (!asked.every((one) => isThis(one) || settled.some((other) => sameChange(one, other))))
+          continue;
 
         const done = Entry.cases.ApprovalDone.make({
           id: "",
@@ -977,6 +992,7 @@ export const make = (deps: Deps) => {
           : deps.append(done);
       }
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+  };
 
   /** The questions that the agent waits for. */
   const open = waits.pipe(Effect.orDie);

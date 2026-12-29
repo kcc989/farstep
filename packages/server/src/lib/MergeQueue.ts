@@ -542,7 +542,8 @@ export const make = (deps: Deps) => {
       readonly renews?: boolean;
       readonly afterReviews?: boolean;
       readonly force?: boolean;
-      readonly after?: Before | undefined;
+      /** Null: it waits for none, also when it did. */
+      readonly after?: Before | null | undefined;
     } = {},
   ) =>
     Effect.gen(function* () {
@@ -575,7 +576,8 @@ export const make = (deps: Deps) => {
       const note = before?.note === AFTER_REVIEWS ? undefined : before?.note;
 
       // Who presses Merge on this change alone wants it now, and not after another one.
-      const first = after ?? (MergeAllowed.guards.Person(allowed) ? undefined : before?.after);
+      const kept = MergeAllowed.guards.Person(allowed) ? undefined : before?.after;
+      const first = after === undefined ? kept : (after ?? undefined);
 
       const item: Item = {
         id,
@@ -676,6 +678,27 @@ export const make = (deps: Deps) => {
         now.afterReviews === item.afterReviews &&
         JSON.stringify(now.allowed) === JSON.stringify(item.allowed),
     );
+
+  /**
+   * What the first change of a new order still waits for: the one from before, but not when that one
+   * waits for a change of the new order. Else they wait for each other for ever.
+   */
+  const keptBefore = (id: string, order: ReadonlySet<string>) =>
+    Effect.gen(function* () {
+      const kept = (yield* itemAt(id))?.after;
+      const seen = new Set<string>();
+
+      for (let next = kept; next !== undefined;) {
+        const at = idOf(next.threadId, next.repository);
+
+        if (order.has(at) || seen.has(at)) return null;
+
+        seen.add(at);
+        next = (yield* itemAt(at))?.after;
+      }
+
+      return kept ?? null;
+    });
 
   /** Whether the change that this one waits for merged. A string is why it never will. */
   const beforeOf = (before: Before) =>
@@ -1274,6 +1297,10 @@ export const make = (deps: Deps) => {
         if (asked.some(({ threadId }, index) => outsOf(threadId) !== before[index]))
           return TAKEN_OUT;
 
+        const order = new Set(
+          ready.map(({ change, thread }) => idOf(thread.id, change.repository)),
+        );
+
         for (const [index, { thread, change }] of ready.entries()) {
           const first = ready[index - 1];
 
@@ -1290,7 +1317,7 @@ export const make = (deps: Deps) => {
             afterReviews,
             after:
               first === undefined
-                ? undefined
+                ? yield* keptBefore(idOf(thread.id, change.repository), order)
                 : {
                     threadId: first.thread.id,
                     repository: first.change.repository,
@@ -1304,6 +1331,18 @@ export const make = (deps: Deps) => {
 
         return null;
       }),
+
+    /** The changes that are in the queue because a person said yes to them. */
+    wanted: items.pipe(
+      Effect.map((all) =>
+        all.flatMap(({ allowed, repository, threadId }) =>
+          byItself(allowed) ? [] : [{ threadId, repository }],
+        ),
+      ),
+    ),
+
+    /** A line in the project chat. */
+    tell: deps.note,
 
     /** Whether a person's yes put this change in the queue already, as it is now. */
     allowed: (threadId: ThreadId, repository: string) =>

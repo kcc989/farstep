@@ -963,7 +963,7 @@ const mergeAll = (deps: Deps, names: ReadonlyArray<string>) =>
 
     if (!allowed.includes(false))
       return ok(
-        "The owner allowed these merges, and the changes are in the merge queue. Their threads show the result. Do not wait for them.",
+        "The owner allowed these merges before, and the changes are in the merge queue, in the order of that yes: this call changed nothing. Their threads show the result. Do not wait for them. If the order must be another one, call this with `stop`, then again in the new order.",
       );
 
     const ruled = yield* Effect.forEach(all, ({ ci, target, thread }) =>

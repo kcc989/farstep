@@ -963,3 +963,30 @@ it("keeps the yes of a change when only the one before it left its lines", async
 
   expect(flow.tickets.at(-1)).toMatchObject({ thread: "b", ticket: { head: "b2" } });
 });
+
+it("merges in the newest order, and no two changes wait for each other", async () => {
+  const flow = project();
+
+  for (const id of ["a", "b", "c"]) await flow.finish(id, `${id}1`);
+
+  flow.free(false);
+  await flow.approveAll(["a", "a1"], ["b", "b1"]);
+  await flow.approveAll(["b", "b1"], ["c", "c1"], ["a", "a1"]);
+  flow.free(true);
+  await run(flow.queue.advance);
+
+  for (const _ of ["b", "c", "a"]) await flow.end(merged);
+
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["b", "c", "a"]);
+
+  // A change that waits for one outside the new order goes on waiting for it.
+  for (const id of ["d", "e", "f"]) await flow.finish(id, `${id}1`);
+
+  flow.free(false);
+  await flow.approveAll(["d", "d1"], ["e", "e1"]);
+  await flow.approveAll(["e", "e1"], ["f", "f1"]);
+  flow.free(true);
+  await run(flow.queue.advance);
+
+  expect(flow.tickets.slice(3).map((item) => item.thread)).toEqual(["d"]);
+});
