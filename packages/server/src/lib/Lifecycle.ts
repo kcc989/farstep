@@ -24,6 +24,8 @@ The events are \`push\` (new commits on a branch) and \`merge\` (into the defaul
 
 For a thread's change or a pull request, the action named \`deploy\` runs too, after the checks, and deploys a preview: the same code at an address of its own, with its own empty storage and test keys, and never production's data. \`preview_read\` gives the address. Open it and try the change before you say that it works, then look at \`app_errors\`. A preview needs a database's tables like production does: run the migrations in the deploy command. There the variable \`FARSTEP_PREVIEW\` is \`true\`, in the command and in the Worker, so a script can add test data (never data from production). The preview goes away when the change closes.
 
+For production, \`deploy_read\` gives the deploys after a merge, their logs and the live address. You can open that address to look at it: it is the real site, so change nothing there. \`app_errors\` and \`app_usage\` read its errors and its CPU time.
+
  Without the file, the lint, typecheck, test and build scripts of package.json run on \`push\`. When the checks of a thread's change fail, that thread gets a message; when the actions after a merge fail, the project chat gets one. So never wait or poll for them.`;
 
 /** The end of a pipeline, as the Pipeline object tells it to the project. */

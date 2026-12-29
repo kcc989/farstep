@@ -182,9 +182,15 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
   setLearning: () => Effect.void,
   environment: Effect.sync(() => world.environment),
   newEnvironment: () => world.environment,
-  saveEnvironment: (next) =>
+  editEnvironment: (edit) =>
     Effect.sync(() => {
+      const next = edit(world.environment);
+
+      if (Schema.is(Schema.String)(next)) return next;
+
       world.environment = next;
+
+      return null;
     }),
   allowHosts: (hosts) =>
     Effect.sync(() => {

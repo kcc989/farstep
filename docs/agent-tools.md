@@ -17,7 +17,8 @@ automations, `network_request`, `share_files`, `react` and `customize`.
 | `change_merge`                                                                 | Merge, when the owner's words, a card or the merge rule allow it.                                                                                                                    |
 | `merge_grant`                                                                  | Let finished changes merge without a question until a time, when the owner's words or a card allow it, or end that.                                                                  |
 | `ci_status`, `ci_log`, `ci_start`, `ci_wait`                                   | GitHub checks and Farstep pipelines. `ci_wait` wakes the thread when they end.                                                                                                       |
-| `preview_read`, `app_errors`                                                   | Where the preview of a change runs, and the errors of the app there or in production ([checks.md](checks.md)).                                                                       |
+| `preview_read`, `app_errors`, `app_usage`                                      | Where the preview of a change runs, and the errors and the CPU time of the app there or in production ([checks.md](checks.md)).                                                      |
+| `deploy_read`, `deploy_start`                                                  | What ran on the default branch, its logs and the live address, and running a failed deploy again after the owner's yes ([checks.md](checks.md), "Production for agents").            |
 | `settings_read`, `settings_update`, `secret_request`                           | The environment, deploys, how changes merge (`lib/ProjectRules.ts`), the review agents how to run the app, learning, and the default model and effort. Changes need the owner's yes. |
 | `network_request`                                                              | Ask the owner to open blocked hosts, all in one card, with a reason.                                                                                                                 |
 | `customize_read`, `customize`                                                  | Skills, subagents, commands, hooks, plugins, instructions and buttons, with Undo.                                                                                                    |
@@ -234,7 +235,9 @@ reopen each other.
 ## Reading other threads
 
 The project chat's prompt lists the open threads and the 10 newest resolved ones, with their reports
-(`threadList` in `lib/Routing.ts`). A worker's prompt has only the title, state and pull requests of the
+(`threadList` in `lib/Routing.ts`). A report can be older than the owner's answer to
+it, so what the owner answered or wrote after it stands behind it, there and in `thread_read` (`since` in
+the summary, `sinceText` in `lib/Report.ts`). A worker's prompt has only the title, state and pull requests of the
 open threads (`openThreads`). `thread_list` finds the others: `query` takes words of the title, report, branch or pull request, and
 gives the threads that have the most of them, 20 a page. Without a query it lists all threads.
 

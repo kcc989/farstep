@@ -64,4 +64,5 @@ The same holds for a worker that ends its turn with no report while `ci_wait` wa
 a command that it left in the background still runs (`waitsByItself` in `Thread.ts`). Before, it showed
 as waiting for the owner, who then wrote "go on" for nothing. An open question or approval comes
 first: then it does wait for the owner. When nothing is left that can start its next turn, `endWait`
-ends the state, so that no thread looks busy for ever. Stop ends these waits too.
+ends the state, so that no thread looks busy for ever. Stop ends these waits too, with the CLI and the
+commands that the last turn left running.

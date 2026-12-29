@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { Entry } from "@farstep/contract/Thread";
-import { askAfter, complete, lacksLastWords, reportOf } from "./Report.ts";
+import {
+  askAfter,
+  complete,
+  lacksLastWords,
+  reportOf,
+  sinceText,
+  unreadWords,
+  withWord,
+} from "./Report.ts";
 
 it("asks for the summary as the last message only when the agent wrote none", () => {
   const base = { id: "1", at: 0 };
@@ -69,4 +77,41 @@ describe("reportOf", () => {
       prUrl: "https://github.com/acme/app/pull/9",
     });
   });
+});
+
+it("keeps an answer beside the report that asked, until a report knows of it", () => {
+  const report = reportOf({ outcome: "blocked", summary: "The card asks which ones." }, "");
+
+  const ask = {
+    kind: "question",
+    id: "ask:1",
+    text: "Which of the 30?",
+    options: [],
+    detail: null,
+    reason: null,
+    whole: true,
+  } as const;
+
+  const answer = Entry.cases.McpInputDone.make({
+    id: "5",
+    at: 0,
+    inputId: "ask:1",
+    action: "accept",
+    said: "Correct all 30",
+  });
+
+  const since = withWord({ ask }, answer) ?? [];
+
+  expect(sinceText({ report, since })).toBe(
+    'After this report, the owner answered the question "Which of the 30?" with "Correct all 30".',
+  );
+
+  // Pressed while the agent still wrote its report: that report does not know of it.
+  expect(unreadWords({ since }, [{ requestId: "ask:1" }])).toEqual(since);
+  expect(unreadWords({ since }, [])).toEqual([]);
+
+  // News of Farstep is no answer of the owner.
+  const news = Entry.cases.User.make({ id: "6", at: 0, text: "CI passed", relayed: "checks" });
+
+  expect(withWord({ since }, news)).toBeNull();
 });

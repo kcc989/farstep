@@ -93,6 +93,8 @@ export const PendingSignIn = Schema.Struct({
   redirectUri: Schema.String,
   /** The provider says that it always names itself (`iss`) in its redirect. */
   issRequired: Schema.optionalKey(Schema.Boolean),
+  /** The address of the connection that this sign-in is for. */
+  url: Schema.optionalKey(Schema.String),
   at: Schema.Number,
 });
 
