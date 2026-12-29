@@ -384,11 +384,11 @@ export interface StepMarks {
   readonly saved?: number;
 }
 
+const part = (name: string, from: number | undefined, to: number | undefined) =>
+  from === undefined || to === undefined ? [] : [`${name} ${((to - from) / 1000).toFixed(1)} s`];
+
 /** Where the time of a step went, in one line under its log. */
 export const timesLine = ({ asked, ready, command, ended, saved }: StepMarks) => {
-  const part = (name: string, from: number | undefined, to: number | undefined) =>
-    from === undefined || to === undefined ? [] : [`${name} ${((to - from) / 1000).toFixed(1)} s`];
-
   const parts = [
     ...part("start machine", asked, ready),
     ...part("load files", ready, command),
