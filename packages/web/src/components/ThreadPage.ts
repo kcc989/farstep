@@ -1,6 +1,12 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
-import { chipStatus, isInReview, storedCommits } from "@farstep/contract/ChangeStatus";
+import {
+  chipStatus,
+  isInReview,
+  type Standing,
+  standing,
+  storedCommits,
+} from "@farstep/contract/ChangeStatus";
 import {
   type Check,
   type CheckSummary,
@@ -154,6 +160,7 @@ import {
   PendingMessage,
   pendingBlock,
   pendingThread,
+  workingTime,
 } from "./PendingChat.ts";
 import { ScreenPanel } from "./Screen.ts";
 import { ArtifactPanel } from "./Artifact.ts";
@@ -165,7 +172,7 @@ import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { ChangePreview } from "./Preview.ts";
-import { ChangeExplanation } from "./Explain.ts";
+import { ChangeDetails } from "./ChangeDetails.ts";
 import { ReviewerBar, ReviewFindings, runRows } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
 import { ContextPanel } from "./ContextPanel.ts";
@@ -261,6 +268,7 @@ import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts
 import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
 import {
   ago,
+  duration,
   modelLabel,
   modelName,
   money,
@@ -1530,14 +1538,14 @@ const originalOf = (
 };
 
 /**
- * A link to a thread. `changes`: with its diff open, of this repository when the thread changed
+ * The address of a thread. `changes`: with its diff open, of this repository when the thread changed
  * several.
  */
+const threadAddress = (thread: ThreadSummary, changes: ChangesPlace | null) =>
+  `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes === null ? "" : changesHash(changes)}`;
+
 const threadLink = (h: H, thread: ThreadSummary, changes: ChangesPlace | null = null) =>
-  h.a.attr(
-    "href",
-    `${AppRoute.Thread.href({ params: { projectId: thread.projectId, threadId: thread.id } })}${changes === null ? "" : changesHash(changes)}`,
-  );
+  h.a.attr("href", threadAddress(thread, changes));
 
 /** A reviewer's name in the navigation of its thread: with the repository, when there are several. */
 const reviewerName = (review: Review, reviews: ReadonlyArray<Review>) =>
@@ -2622,6 +2630,7 @@ const checkGlyph: Record<PullRequestCheck["state"], IconName> = {
   neutral: "arrowRight",
 };
 
+/** How a check goes in words. The time beside it says how long it ran, or has run until now. */
 const checkNote = (check: ShownCheck) => {
   if (isDeploying(check)) return "Deploying preview";
 
@@ -2631,11 +2640,18 @@ const checkNote = (check: ShownCheck) => {
 
   if (check.state === "failure") return "Failed";
 
-  if (check.state === "neutral") return "Skipped";
+  return check.state === "neutral" ? "Skipped" : "";
+};
 
-  if (check.seconds === null) return "";
+const checkTime = (h: H, check: ShownCheck) => {
+  if (check.state === "pending")
+    return isWaiting(check) || check.startedAt === undefined
+      ? null
+      : workingTime(h, check.startedAt);
 
-  return check.seconds < 60 ? `${check.seconds}s` : `${Math.round(check.seconds / 60)}m`;
+  return check.seconds === null || check.state === "neutral"
+    ? null
+    : h.span.class("working-time").children(duration(check.seconds * 1000));
 };
 
 const checkRows = (h: H, checks: ReadonlyArray<ShownCheck>) =>
@@ -2648,23 +2664,46 @@ const checkRows = (h: H, checks: ReadonlyArray<ShownCheck>) =>
             .key(`${check.name}-${index}`)
             .class("pr-check", `pr-check-${check.state}`)
             .children(
-              icon(h, checkGlyph[check.state], 13, 2),
+              check.state === "pending" && !isWaiting(check)
+                ? spinner(h, 13)
+                : icon(h, checkGlyph[check.state], 13, 2),
               h.span.class("pr-check-name").children(check.name),
-              h.span.class("pr-check-note").children(checkNote(check)),
+              h.span.class("pr-check-note").children(checkNote(check), checkTime(h, check)),
             ),
         ),
       );
 
-/** The checks of a change in one line that opens. Those that failed are always on show. */
-const checkList = (h: H, key: string, checks: ReadonlyArray<ShownCheck>) => {
+/**
+ * The checks of a change in one line that opens. The list is open while one runs or after one
+ * failed. Those that failed are always on show. Null: not read yet.
+ */
+const checkList = (h: H, key: string, checks: ReadonlyArray<ShownCheck> | null) => {
+  if (checks === null)
+    return h.div
+      .key(key)
+      .class("review-agent")
+      .children(
+        h.div
+          .class("review-agent-head")
+          .children(
+            icon(h, "clock", 13, 2),
+            h.span.class("fold-name").children("Checks"),
+            h.span.class("spacer"),
+            h.span.class("review-agent-state").children("Loading"),
+          ),
+      );
+
   if (checks.length === 0) return null;
 
   const { state, label } = checksResult(checks);
   const failed = checks.filter((check) => check.state === "failure");
   const others = checks.filter((check) => check.state !== "failure");
+  const running = checks.some((check) => check.state === "pending" && !isWaiting(check));
 
   const line = [
-    icon(h, state === "failure" ? "failed" : checkGlyph[state], 13, 2),
+    running && failed.length === 0
+      ? spinner(h, 13)
+      : icon(h, state === "failure" ? "failed" : checkGlyph[state], 13, 2),
     h.span.class("fold-name").children("Checks"),
     h.span.class("spacer"),
     h.span.class("review-agent-state").children(label),
@@ -2678,6 +2717,7 @@ const checkList = (h: H, key: string, checks: ReadonlyArray<ShownCheck>) => {
         ? h.div.class("review-agent-head").children(line)
         : h.details
             .class("checks-all")
+            .attr("open", running || failed.length > 0 ? "" : undefined)
             .children(
               h.summary
                 .class("review-agent-head fold-line")
@@ -2947,151 +2987,254 @@ interface CardPlace {
   readonly reviewer: string | null;
 }
 
-/**
- * The card of one change: a pull request, or a change to a repository stored in Farstep.
- * The owner reads the diff here. With several changes, `changeCards` has the merge.
- */
-const changeCard = (
+/** What the page of the changes shows, besides the thread itself. */
+interface PullFacts {
+  /** Null: not read yet. */
+  readonly checks: ReadonlyArray<ShownCheck> | null;
+  readonly records: ReadonlyArray<MergeRecord>;
+  readonly reviews: ReadonlyArray<Review>;
+  /** Where the open changes stand, as the chip over the message box says it. */
+  readonly standing: Standing;
+  readonly reviewing: boolean | null;
+}
+
+/** The name of a change with its number, its state, its branches and its size. */
+const pullHead = (
   h: H,
   summary: ThreadSummary,
   change: ThreadChange,
-  checks: ReadonlyArray<ShownCheck>,
-  records: ReadonlyArray<MergeRecord>,
-  reviewing: boolean | null,
+  alone: boolean,
   at: CardPlace,
-  now: number,
+) => {
+  const number = change.url === null ? change.number : prNumber(change.url);
+  const word = changeWord(summary, change);
+
+  const title = alone
+    ? at.reviewer === null
+      ? summary.title
+      : threadLink(h, summary).children(summary.title)
+    : change.repository;
+
+  return h.header.class("pull-head").children(
+    h.div.class("pull-title-line").children(
+      h.h2
+        .class("pull-title", !alone && "pull-title-part")
+        .children(
+          title,
+          number === undefined || number === ""
+            ? null
+            : h.span.class("pull-number").children(` #${number}`),
+        ),
+      change.url === null
+        ? null
+        : h.a
+            .class("button button-small")
+            .attr("href", change.url)
+            .attr("target", "_blank")
+            .attr("rel", "noreferrer")
+            .children(`View on ${hostName(change.url)}`, icon(h, "external", 12, 2)),
+    ),
+    h.div
+      .class("pull-facts")
+      .children(
+        h.span
+          .class("pill", change.state === "open" && "pull-open")
+          .children(icon(h, change.state === "merged" ? "merge" : "pullRequest", 13, 2), word),
+        h.span
+          .class("pull-branch")
+          .children(change.base === "" ? change.branch : `${change.branch} → ${change.base}`),
+        alone ? h.span.class("pull-repository").children(change.repository) : null,
+        changeStats(h, change),
+      ),
+  );
+};
+
+const standingGlyph = ({ tone }: Standing): IconName => {
+  if (tone === null) return "clock";
+
+  return tone === "danger" ? "failed" : "check";
+};
+
+/** The top of the first card: where the changes stand, and the merge. */
+const standingLine = (
+  h: H,
+  summary: ThreadSummary,
+  { records, reviewing, standing: now }: PullFacts,
+  at: number,
 ) => {
   const changes = changesOf(summary);
-  const alone = changes.length === 1;
-  const open = change.state === "open";
-  const note = open ? baseNote(change) : null;
-  const { url } = change;
-  const own = checks.filter(({ repository }) => alone || repository === change.repository);
+  const [change] = changes;
+  const isOpen = hasOpenChange(summary);
+  const merged = !isOpen && changes.some(({ state }) => state === "merged");
 
-  return h.section
-    .key(change.repository)
-    .class("pr-card")
+  const [glyph, text]: readonly [IconName, string] = isOpen
+    ? [standingGlyph(now), now.text]
+    : merged
+      ? ["merge", "Merged"]
+      : ["close", "Closed without a merge"];
+
+  return h.div
+    .class("pull-standing", isOpen && now.tone === "danger" && "pull-standing-bad")
     .children(
-      h.div
-        .class("pr-card-head")
-        .children(
-          icon(h, "pullRequest", 14, 2),
-          changeName(h, change, alone),
-          h.span.class("spacer"),
-          h.span.children(changeWord(summary, change)),
-        ),
-      alone
-        ? h.div
-            .class("pr-card-title")
-            .children(
-              at.reviewer === null ? summary.title : threadLink(h, summary).children(summary.title),
-            )
-        : null,
-      changeStats(h, change),
-      mergedLine(h, summary, change, records, now),
-      h.div.class("pr-card-actions").children(
-        alone && open ? mergeButton(h, summary, reviewing, "rail") : null,
-        at.reviewer === null
-          ? h.button
-              .class("button")
-              .attr("type", "button")
-              .attr("title", "Read the diff and comment on lines")
-              .attr("data-review", "")
-              .on(
-                "click",
-                ThreadPageMessage.OpenedReview({ repository: alone ? null : change.repository }),
-              )
-              .children("Review changes")
-          : // The comments go to the thread that made the change, so its chat is beside them.
-            threadLink(h, summary, {
-              repository: alone ? null : change.repository,
-              change: null,
-            })
-              .class("button")
-              .attr("title", "Read the diff and comment on lines")
-              .children("Review changes"),
+      icon(h, glyph, 17, 2),
+      h.div.class("pull-standing-text").children(
+        h.div.class("pull-standing-name").attr("role", "status").children(text),
+        merged && changes.length === 1 && change !== undefined
+          ? mergedLine(h, summary, change, records, at)
+          : null,
+        changes.map((item) => {
+          const note = item.state === "open" ? baseNote(item) : null;
+
+          return note === null
+            ? null
+            : h.div
+                .key(item.repository)
+                .class("change-base", item.baseState === "conflict" && "change-base-conflict")
+                .children(changes.length === 1 ? note : `${item.repository}: ${note}`);
+        }),
       ),
-      note === null
-        ? null
-        : h.div
-            .class("change-base", change.baseState === "conflict" && "change-base-conflict")
-            .children(note),
-      checkList(h, `checks-${summary.id}`, own),
-      ReviewFindings(h, {
-        key: `findings-${summary.id}-${change.repository}`,
-        props: {
-          projectId: summary.projectId,
-          threadId: summary.id,
-          repository: alone ? null : change.repository,
-          head: change.head ?? null,
-          change: changeKey(change),
-          open: open && change.head !== undefined && summary.state !== "Resolved",
-          ...at,
-        },
-        onEmit: { PickedRun: ({ run }) => ThreadPageMessage.PickedRun({ run }) },
-      }),
-      ChangeExplanation(h, {
-        key: `explanation-${summary.id}-${change.repository}`,
-        props: {
-          projectId: summary.projectId,
-          threadId: summary.id,
-          repository: alone ? null : change.repository,
-          head: change.head ?? null,
-          open: open && change.head !== undefined && summary.state !== "Resolved",
-        },
-        onEmit: { OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page) },
-      }),
-      open && summary.state !== "Resolved"
-        ? ChangePreview(h, {
-            key: `preview-${summary.id}-${change.repository}`,
-            props: { threadId: summary.id, repository: change.repository },
-          })
+      isOpen
+        ? h.div.class("pull-merge").children(mergeButton(h, summary, reviewing, "rail"))
         : null,
-      alone && open ? autoFixRow(h, summary) : null,
-      url === null
-        ? own.length === 0
-          ? null
-          : h.a
-              .class("pr-card-link")
-              .attr(
-                "href",
-                AppRoute.Checks.href({
-                  params: { projectId: summary.projectId, repository: change.repository },
-                }),
-              )
-              .children("View the logs of the checks", icon(h, "chevronRight", 12, 2))
-        : hostLink(h, url),
     );
 };
 
-/** The cards of the thread's changes. */
-const changeCards = (
+/** The rows of a card that say what holds or helps the merge of one change. */
+const mergeRows = (
   h: H,
   summary: ThreadSummary,
-  checks: ReadonlyArray<ShownCheck>,
-  records: ReadonlyArray<MergeRecord>,
-  reviewing: boolean | null,
+  change: ThreadChange,
+  checks: ReadonlyArray<ShownCheck> | null,
+  at: CardPlace,
+) => {
+  const alone = changesOf(summary).length === 1;
+  const open = change.state === "open";
+
+  const own = checks?.filter(({ repository }) => alone || repository === change.repository) ?? null;
+
+  return [
+    checkList(h, `checks-${summary.id}`, own),
+    ReviewFindings(h, {
+      key: `findings-${summary.id}-${change.repository}`,
+      props: {
+        projectId: summary.projectId,
+        threadId: summary.id,
+        repository: alone ? null : change.repository,
+        head: change.head ?? null,
+        change: changeKey(change),
+        open: open && change.head !== undefined && summary.state !== "Resolved",
+        ...at,
+      },
+      onEmit: { PickedRun: ({ run }) => ThreadPageMessage.PickedRun({ run }) },
+    }),
+    open && summary.state !== "Resolved"
+      ? ChangePreview(h, {
+          key: `preview-${summary.id}-${change.repository}`,
+          props: { threadId: summary.id, repository: change.repository },
+        })
+      : null,
+    alone && open ? autoFixRow(h, summary) : null,
+    change.url !== null || own === null || own.length === 0
+      ? null
+      : h.a
+          .class("pr-card-link")
+          .attr(
+            "href",
+            AppRoute.Checks.href({
+              params: { projectId: summary.projectId, repository: change.repository },
+            }),
+          )
+          .children("View the logs of the checks", icon(h, "chevronRight", 12, 2)),
+  ];
+};
+
+const changeDetails = (
+  h: H,
+  summary: ThreadSummary,
+  change: ThreadChange,
+  alone: boolean,
+  at: CardPlace,
+) => {
+  const repository = alone ? null : change.repository;
+
+  return ChangeDetails(h, {
+    key: `details-${summary.id}-${change.repository}`,
+    props: {
+      projectId: summary.projectId,
+      threadId: summary.id,
+      repository,
+      head: change.head ?? null,
+      open: change.state === "open" && change.head !== undefined && summary.state !== "Resolved",
+      files: change.files,
+      // The comments go to the thread that made the change, so its chat is beside them.
+      diffHref: at.reviewer === null ? null : threadAddress(summary, { repository, change: null }),
+    },
+    onEmit: {
+      Reviewed: () => ThreadPageMessage.OpenedReview({ repository }),
+      OpenedPage: (page) => ThreadPageMessage.OpenedArtifact(page),
+    },
+  });
+};
+
+/**
+ * The thread's changes, as a Git host shows a pull request: its name, where it stands with the
+ * merge, then what it is. Several changes share one merge at the top, and each has its own part.
+ */
+const changeParts = (
+  h: H,
+  summary: ThreadSummary,
+  facts: PullFacts,
   at: CardPlace,
   now: number,
 ) => {
   const changes = changesOf(summary);
+  const [only] = changes;
 
-  const cards = changes.map((change) =>
-    changeCard(h, summary, change, checks, records, reviewing, at, now),
-  );
+  if (only !== undefined && changes.length === 1)
+    return [
+      pullHead(h, summary, only, true, at),
+      h.section
+        .key("merge")
+        .class("pr-card pull-card")
+        .children(
+          standingLine(h, summary, facts, now),
+          mergeRows(h, summary, only, facts.checks, at),
+        ),
+      changeDetails(h, summary, only, true, at),
+    ];
 
-  if (changes.length < 2 || !hasOpenChange(summary)) return cards;
-
-  return [
-    ...cards,
-    h.section
-      .key("all-changes")
-      .class("pr-card")
-      .children(
-        autoFixRow(h, summary),
-        h.div.class("pr-card-actions").children(mergeButton(h, summary, reviewing, "rail")),
-      ),
-  ];
+  return changes.length === 0
+    ? []
+    : [
+        h.h2
+          .key("title")
+          .class("pull-title")
+          .children(
+            at.reviewer === null ? summary.title : threadLink(h, summary).children(summary.title),
+          ),
+        h.section
+          .key("merge")
+          .class("pr-card pull-card")
+          .children(
+            standingLine(h, summary, facts, now),
+            hasOpenChange(summary) ? autoFixRow(h, summary) : null,
+          ),
+        ...changes.map((change) =>
+          h.section
+            .key(change.repository)
+            .class("pull-part")
+            .children(
+              pullHead(h, summary, change, false, at),
+              h.div
+                .class("pr-card pull-card pull-card-rows")
+                .children(
+                  mergedLine(h, summary, change, facts.records, now),
+                  mergeRows(h, summary, change, facts.checks, at),
+                ),
+              changeDetails(h, summary, change, false, at),
+            ),
+        ),
+      ];
 };
 
 /** A change that newer work of the thread replaced: how it ended, and the runs that checked it. */
@@ -3170,16 +3313,8 @@ const earlierCard = (
 };
 
 /** The tab with all changes of a thread: those that it works on, then the earlier ones. */
-const pullsPage = (
-  h: H,
-  summary: ThreadSummary,
-  checks: ReadonlyArray<ShownCheck>,
-  records: ReadonlyArray<MergeRecord>,
-  reviews: ReadonlyArray<Review>,
-  reviewing: boolean | null,
-  at: CardPlace,
-  now: number,
-) => {
+const pullsPage = (h: H, summary: ThreadSummary, facts: PullFacts, at: CardPlace, now: number) => {
+  const { records, reviews } = facts;
   const earlier = earlierOf(summary).toReversed();
 
   return h.div
@@ -3187,7 +3322,7 @@ const pullsPage = (
     .class("thread-main thread-pulls")
     .children(
       h.div.class("pulls-column").children(
-        changeCards(h, summary, checks, records, reviewing, at, now),
+        changeParts(h, summary, facts, at, now),
         earlier.length === 0
           ? null
           : h.h2
@@ -6097,6 +6232,13 @@ export const ThreadPageNoDeps = Html.component({
           (): ReadonlyArray<CheckSummary> => [],
         );
 
+        const checksKnown =
+          !AsyncResult.isInitial(h.queries.checks) &&
+          // They are asked for only when a change is stored in Farstep.
+          (!AsyncResult.isInitial(h.queries.storedChecks) ||
+            summary === null ||
+            storedCommits(original ?? summary).length === 0);
+
         const checks: ReadonlyArray<ShownCheck> = [
           ...AsyncResult.getOrElse(h.queries.checks, () => []),
           ...storedChecks.flatMap((item) =>
@@ -6237,10 +6379,19 @@ export const ThreadPageNoDeps = Html.component({
                   ? pullsPage(
                       h,
                       original ?? summary,
-                      checks,
-                      merges.records,
-                      reviews,
-                      stateKnown ? reviewingOf(original ?? summary) : null,
+                      {
+                        checks: checksKnown ? checks : null,
+                        records: merges.records,
+                        reviews,
+                        standing: standing(
+                          original ?? summary,
+                          storedChecks,
+                          reviews,
+                          merges.queue,
+                          now,
+                        ),
+                        reviewing: stateKnown ? reviewingOf(original ?? summary) : null,
+                      },
                       place,
                       now,
                     )

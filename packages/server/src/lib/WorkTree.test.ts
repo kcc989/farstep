@@ -74,7 +74,8 @@ it("ships each repository that has work, and leaves the others alone", () => {
 
   // One is committed, one is not, and the saved default branch of the docs does not exist.
   sh("cd /workspace/docs && echo b > b && git add . && git commit -q -m two");
-  sh("cd /workspace/notes && printf 'c\\nd\\n' > c");
+  // A title that looks like a line of the answer is no failed push.
+  sh("cd /workspace/notes && git commit -q --allow-empty -m push:no && printf 'c\\nd\\n' > c");
 
   expect(ship(APP)).toBeNull();
   expect(ship(DOCS)).toMatchObject({
@@ -86,7 +87,8 @@ it("ships each repository that has work, and leaves the others alone", () => {
 
   expect(notes).toMatchObject({
     problem: null,
-    change: { base: "main", commits: 1, insertions: 2, baseState: "current" },
+    change: { base: "main", commits: 2, insertions: 2, baseState: "current" },
+    commits: [{ title: "push:no" }, { title: "WIP: Add x", sha: notes?.change.head }],
   });
   expect(notes?.patch).toContain("+++ b/c");
   // It went to the thread's copy, not to the repository.

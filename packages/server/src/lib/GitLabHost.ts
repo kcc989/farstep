@@ -11,7 +11,7 @@ import {
   type PullRow,
   type Remark,
 } from "./GitHost.ts";
-import { type Check, type CommitCi, sumUp } from "./GitHubCi.ts";
+import { type Check, type CommitCi, runsSince, sumUp } from "./GitHubCi.ts";
 import type * as GitHubWork from "./GitHubWork.ts";
 
 /**
@@ -87,6 +87,12 @@ const Compare = Schema.Struct({
   /** GitLab gave up before it had all files. */
   compare_timeout: Schema.optional(Schema.Boolean),
   web_url: Schema.optional(Schema.NullOr(Schema.String)),
+});
+
+const Commit = Schema.Struct({
+  id: Schema.String,
+  title: Schema.String,
+  created_at: Schema.String,
 });
 
 const TreeRow = Schema.Struct({ path: Schema.String, type: Schema.String });
@@ -195,6 +201,7 @@ const checkOf = (status: typeof Status.Type): Check => ({
   summary: "",
   url: status.target_url ?? null,
   seconds: secondsOf(status.started_at, status.finished_at),
+  ...runsSince(status.status === "running", status.started_at),
   run: null,
   job: JOB_PAGE.exec(status.target_url ?? "")?.[1] ?? null,
 });
@@ -529,6 +536,16 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
 
         return diff;
       }),
+
+    // GitLab has the newest first.
+    commits: (slug, number) =>
+      pages(Commit, `${at(slug, number)}/commits?`, 1).pipe(
+        Effect.map((found) =>
+          found
+            .toReversed()
+            .map(({ id, title, created_at }) => ({ sha: id, title, at: Date.parse(created_at) })),
+        ),
+      ),
 
     branchDiff: (slug, base, branch) => {
       const compare = (from: string) =>

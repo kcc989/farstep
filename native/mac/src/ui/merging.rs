@@ -232,36 +232,15 @@ fn merge_parts(
     Some((waiting.map(|entry| entry.note.clone()), act))
 }
 
-/// What a card lets a person do.
-#[derive(Clone, Copy)]
-pub enum Actions<'a> {
-    Both,
-    Merge,
-    Review(&'a str),
-}
-
-/// `.pr-card-actions`: Merge and "Review changes". On the card of one change of several there is only
-/// the second, for its `repository`; the card below them all has only the merge.
-pub fn card_actions(s: &State, p: &Palette, thread: &ThreadSummary, on: Actions) -> Option<El> {
-    let merge = || merge_parts(s, p, thread, s.at("merge-change"), tokens::RADIUS_BUTTON);
-    let (note, act) = if matches!(on, Actions::Review(_)) { None } else { merge() }.unzip();
-    let openers = match on {
-        Actions::Both => super::review::opener_of_all(s, p, thread).into_iter().collect(),
-        Actions::Merge => Vec::new(),
-        Actions::Review(repository) => vec![super::review::opener_of(s, p, thread, repository)],
-    };
-    if act.is_none() && openers.is_empty() {
+/// `.pull-merge`: the merge at the top of the tab with the thread's changes, and how it goes.
+pub fn card_merge(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> {
+    let (note, act) = merge_parts(s, p, thread, s.at("merge-change"), tokens::RADIUS_BUTTON).unzip();
+    let failed = s.merging.notice.as_ref().map(|text| flat::bad(p, text));
+    if act.is_none() && failed.is_none() {
         return None;
     }
-    Some(
-        col()
-            .w_full()
-            .pt(4.0)
-            .gap(6.0)
-            .children(note.flatten().map(|note| flat::note(p, note)))
-            .child(row().w_full().gap(8.0).flex_wrap().children(act.map(|act| act.grow(1.0))).children(openers))
-            .children(s.merging.notice.as_ref().map(|text| flat::bad(p, text))),
-    )
+    let note = note.flatten().map(|note| label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap());
+    Some(row().min_w(0.0).shrink().flex_wrap().items_center().gap(12.0).children(note).children(act).children(failed))
 }
 
 /// `.merge-chip`: Merge over the message box, while a person can press it. The chip of the change

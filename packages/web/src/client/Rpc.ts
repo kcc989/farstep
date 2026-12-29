@@ -1483,6 +1483,16 @@ export class GetThreadDiff extends UiRpc.QueryService<GetThreadDiff>()("farstep/
   staleTime: "30 seconds",
 }) {}
 
+/** The same call for the page of a change, which shows new commits by itself. */
+export class GetChangeAbout extends UiRpc.QueryService<GetChangeAbout>()("farstep/GetChangeAbout", {
+  group: Api,
+  client: ApiClient,
+  tag: "GetThreadDiff",
+  tags: [DiffTag],
+  staleTime: "20 seconds",
+  refetchInterval: "60 seconds",
+}) {}
+
 export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/SendReview", {
   group: Api,
   client: ApiClient,

@@ -49,10 +49,31 @@ export const DiffScope = Schema.Literals(["all", "turn"]);
 
 export type DiffScope = typeof DiffScope.Type;
 
+export const ChangeCommit = Schema.Struct({
+  sha: Schema.String,
+  /** The first line of its message. */
+  title: Schema.String,
+  at: Schema.Number,
+});
+
+export type ChangeCommit = typeof ChangeCommit.Type;
+
+/** What a change says of itself. */
+export const ChangeAbout = Schema.Struct({
+  /** Markdown; empty when nobody wrote any. */
+  description: Schema.String,
+  /** Oldest first, at most 100. Empty also when they are not known. */
+  commits: Schema.Array(ChangeCommit),
+});
+
+export type ChangeAbout = typeof ChangeAbout.Type;
+
 /** A thread's diff, or the reason there is none to show. */
 export const ThreadDiff = Schema.Struct({
   diff: Schema.NullOr(BranchDiff),
   problem: Schema.NullOr(Schema.String),
+  /** Only when it was asked for. */
+  about: Schema.optionalKey(ChangeAbout),
 });
 
 export type ThreadDiff = typeof ThreadDiff.Type;

@@ -6347,7 +6347,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           GetThreadDiff: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ stub }) =>
-                stub.diff(payload.repository, payload.scope, payload.change),
+                stub.diff(payload.repository, payload.scope, payload.change, payload.about),
               ),
             ),
 

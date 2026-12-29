@@ -5,6 +5,7 @@ import {
   repositoryHost,
   serverOf,
 } from "@farstep/contract/Project";
+import type { ChangeCommit } from "@farstep/contract/Review";
 import type { ThreadChange } from "@farstep/contract/Thread";
 import * as Box from "./Box.ts";
 import * as CodeRepo from "./CodeRepo.ts";
@@ -283,6 +284,7 @@ export const push = (place: Place, branch: string) => {
           'if git merge-base --is-ancestor "$B/$D" HEAD; then echo base:current; elif git merge-tree --write-tree HEAD "$B/$D" >/dev/null 2>&1; then echo base:behind; else echo base:conflict; fi',
           // With every space: in some languages a change of only spaces changes what the code does.
           'echo "patch:$(git diff --no-ext-diff --no-textconv "$B/$D...HEAD" | git patch-id --verbatim | cut -d" " -f1)"',
+          'git log --reverse -n 100 --format="commit:%H %ct %s" "$B/$D..HEAD"',
           `echo ${DIFF_MARK}`,
           `git diff "$B/$D...HEAD" | head -c ${DIFF_LIMIT + 1}`,
         ]
@@ -328,14 +330,26 @@ export interface Work {
   readonly change: ThreadChange;
   /** The diff, for a stored repository. */
   readonly patch: string;
+  /** For a stored repository, oldest first: a Git host has them itself. */
+  readonly commits: ReadonlyArray<ChangeCommit>;
   /** Why the push failed, or null. */
   readonly problem: string | null;
 }
 
+const COMMIT = /^commit:([0-9a-f]{40,64}) (\d+) (.*)$/;
+
+const commitOf = (line: string): ReadonlyArray<ChangeCommit> => {
+  const [, sha = "", at = "", title = ""] = COMMIT.exec(line) ?? [];
+
+  return sha === "" ? [] : [{ sha, title, at: Number(at) * 1000 }];
+};
+
 /** What `push` said, or null when the branch has no commit of its own. */
 export const workOf = (repo: Repository, branch: string, output: string): Work | null => {
   const cut = output.indexOf(`${DIFF_MARK}\n`);
-  const said = cut === -1 ? output : output.slice(0, cut);
+  const lines = (cut === -1 ? output : output.slice(0, cut)).split("\n");
+  // The title of a commit can look like one of the other lines.
+  const said = lines.filter((text) => !COMMIT.test(text)).join("\n");
   const line = (name: string) => new RegExp(`^${name}:(.+)$`, "m").exec(said)?.[1]?.trim() ?? null;
   const commits = Number(line("commits") ?? "0");
   const head = line("head");
@@ -364,6 +378,7 @@ export const workOf = (repo: Repository, branch: string, output: string): Work |
   return {
     change: patch !== null && /^[0-9a-f]{40,64}$/.test(patch) ? { ...placed, patch } : placed,
     patch: cut === -1 ? "" : output.slice(cut + DIFF_MARK.length + 1),
+    commits: lines.flatMap(commitOf),
     problem: line("push"),
   };
 };

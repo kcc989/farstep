@@ -713,6 +713,8 @@ export const PullRequestCheck = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
+  /** When it began, while it runs. Missing: it does not run now, or the host does not say. */
+  startedAt: Schema.optionalKey(Schema.Number),
   /** It is pending and does not run: a person has to approve it on the Git host first. */
   waits: Schema.optionalKey(Schema.Boolean),
   /** The repository of the pull request; a thread can have one in each. */
@@ -758,6 +760,8 @@ const GetThreadDiff = Rpc.make("GetThreadDiff", {
     change: Schema.optional(Schema.String),
     /** `turn`: only what changed since the last message, also while the agent works. */
     scope: Schema.optional(DiffScope),
+    /** For the page of the change: also its text and commits, and the files without their lines. */
+    about: Schema.optional(Schema.Boolean),
   },
   success: ThreadDiff,
   error: ApiError,

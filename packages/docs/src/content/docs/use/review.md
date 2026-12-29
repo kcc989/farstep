@@ -7,6 +7,10 @@ A thread that changes code ends with a pull request on GitHub, or a change reque
 
 A thread can change more than one repository of its project. It then has one change for each, on a branch with the same name. You read and review each one by itself. **Merge all** merges them in the order of the project's repositories, and stops at the first one that does not merge.
 
+## See the whole change
+
+Open the tab **Pull requests** of the thread, or **Change request** for code that is stored in Farstep. The card at the top says if the change is ready or what stops it, and has **Merge**, the checks and the reviews. A check that runs shows for how long. Below the card are the description, the commits and the changed files. Press **Review changes** or a file to open the diff.
+
 ## Read the diff
 
 Press **Review changes** in the thread, or ⌘\\. The diff opens beside the conversation.
