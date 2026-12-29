@@ -28,7 +28,7 @@ description: Sizes, counts and times that Farstep sets.
 | Files in each memory                | 100, up to 16,000 characters each                |
 | **Artifacts**                       |                                                  |
 | Artifacts in a project              | 200, with 50 versions each                       |
-| Size of a page                      | 100,000 characters                               |
+| Size of an artifact                 | 100,000 characters                               |
 | **Environments**                    |                                                  |
 | Setup script, to be cached          | 5 minutes and 4 GB                               |
 | Life of the setup cache             | 2 days                                           |

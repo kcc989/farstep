@@ -697,7 +697,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
         let runs = if several { 0 } else { first.runs.as_ref().map_or(0, Vec::len) + 1 };
         opens(tab.children(counted(runs)).help(says.join("\n")), &here.unwrap_or(first).reviewer_id)
     });
-    let open = page.then(|| tab("page", "Page", icon(&icons::REPORT, 15.0, ink), true));
+    let open = page.then(|| tab("page", "Artifact", icon(&icons::REPORT, 15.0, ink), true));
     let open = open.or_else(|| browser.then(|| tab("browser", "Browser", icon(&icons::GLOBE, 15.0, ink), true)));
     // One tab has nowhere to go.
     if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
@@ -1027,41 +1027,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
             Block::Artifact { artifact_id, title, version, is_document } => {
                 let open = artifact_id.to_owned();
-                let (kind, glyph) =
-                    if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
-                let sub = if version == 1.0 { kind.to_owned() } else { format!("{kind} · version {version}") };
-                let card = elevate(
-                    row()
-                        .w_full()
-                        .max_w(460.0)
-                        .pt(10.0)
-                        .pr(14.0)
-                        .pb(10.0)
-                        .pl(10.0)
-                        .gap(12.0)
-                        .items_center()
-                        .radius(tokens::RADIUS_CARD)
-                        .fill(p.raised.c()),
-                    p.group,
-                )
-                .child(
-                    el().size(40.0, 40.0)
-                        .center()
-                        .radius(tokens::RADIUS_CONTROL)
-                        .fill(p.sunken.c())
-                        .border(1.0, p.line.c())
-                        .child(icon(glyph, 18.0, p.ink2.c())),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
-                )
-                .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-                card.key(format!("artifact-{id}"))
+                super::page::saved_card(p, id, title, version, is_document)
                     .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
             }
             Block::Input(request) => mcp_input::view(s, p, request),

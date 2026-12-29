@@ -41,7 +41,7 @@ const FLOWS = {
     data: { FARSTEP_DEV_BROWSER: "sample" },
   },
   // A file dropped on the panel goes to the project, not to the message of the chat around it.
-  context: { scene: "chat", shows: "Context", size: "1280x1100" },
+  context: { scene: "chat", shows: "Context", size: "1280x1140" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
   document: { scene: "thread", shows: "Read this first." },
   // A file dropped on the open menu of the project chat goes to that chat, also after a press on the
@@ -79,7 +79,7 @@ const FLOWS = {
   // The chat is there with its message while the server still makes it.
   "new-chat": { scene: "home", shows: "Thinking", data: { FARSTEP_DEV_SLOW_NEW: "60000" } },
   "new-chat-answer": { scene: "home", shows: "Updated the task list" },
-  "page-fix": { scene: "page-fault", shows: "The agent corrects this page." },
+  "page-fix": { scene: "page-fault", shows: "The agent corrects this artifact." },
   // A long pasted text goes with the message as a file, and a short one stays in the box.
   paste: { scene: "home", shows: "Pasted text 2.txt" },
   // A project's plugins stay in the window of its settings.

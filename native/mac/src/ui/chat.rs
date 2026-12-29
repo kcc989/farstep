@@ -18,8 +18,8 @@ use super::thread::dock;
 use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
-    AgentEditRef, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton, Reaction, ReplyTo,
-    SentComments, ThreadState, ThreadSummary, WorkerReport,
+    AgentEditRef, ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton,
+    Reaction, ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -60,6 +60,14 @@ enum Item {
     Said(String, String),
     /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
     Tab(String, String, ArtifactTabChange),
+    /// The agent saved a page or a document.
+    Artifact {
+        id: String,
+        artifact_id: String,
+        title: String,
+        version: f64,
+        is_document: bool,
+    },
 }
 
 /// The entry an item shows, and its time.
@@ -168,6 +176,13 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
                 items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
             }
+            Entry::Artifact { id, artifact_id, title, version, format, .. } => items.push(Item::Artifact {
+                id: id.clone(),
+                artifact_id: artifact_id.clone(),
+                title: title.clone(),
+                version: version.0,
+                is_document: *format == Some(ArtifactFormat::Markdown),
+            }),
             _ => {}
         }
     }
@@ -479,6 +494,10 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         Item::Ask(entry) => ask::view(s, p, &entries, &entry),
         Item::Said(of, text) => ask::said_view(s, p, &of, &text),
         Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
+        Item::Artifact { id, artifact_id, title, version, is_document } => {
+            super::page::saved_card(p, &id, &title, version, is_document)
+                .on_press(move |s: &mut State| page::show_listed(s, artifact_id.clone()))
+        }
         Item::Notice(id, text, edit, fault, times) => {
             let notice = Notice { text: &text, edit: edit.as_ref(), fault: fault.as_ref(), times };
             super::notice::view(s, p, &id, notice, index + 1 == count && !working)

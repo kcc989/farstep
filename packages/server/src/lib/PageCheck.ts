@@ -130,7 +130,7 @@ const PROBE = `(() => {
     if (near.length > 0) return near[0];
     const text = [...document.body.querySelectorAll("*")].filter((element) => visible(element) && tidy(element.innerText).toLowerCase() === wanted);
     if (text.length > 0) return text[text.length - 1];
-    throw new Error("nothing on the page is named " + JSON.stringify(target));
+    throw new Error("nothing on the artifact is named " + JSON.stringify(target));
   };
   const fill = (element, value) => {
     element.focus();
@@ -252,7 +252,7 @@ const HOST = `(() => {
       const answer = answers[message.op];
       frame.contentWindow.postMessage(answer
         ? { farstep: 1, id: message.id, ok: true, value: answer(message.params) }
-        : { farstep: 1, id: message.id, ok: false, code: "denied", message: "Not while Farstep checks the page." }, "*");
+        : { farstep: 1, id: message.id, ok: false, code: "denied", message: "Not while Farstep checks the artifact." }, "*");
     });
     frame.setAttribute("sandbox", input.sandbox);
     frame.style.cssText = "border:0;display:block;height:800px;width:" + width + "px";
@@ -328,16 +328,16 @@ const problemsOf = (views: ReadonlyArray<View>) => {
   for (const view of views) {
     if (view.stuck)
       problems.add(
-        "The page did not answer: its code runs without end, or a tag such as <script> is not closed.",
+        "The artifact did not answer: its code runs without end, or a tag such as <script> is not closed.",
       );
 
     for (const { text } of view.faults) problems.add(text);
 
-    if (view.empty) problems.add("The page shows nothing.");
+    if (view.empty) problems.add("The artifact shows nothing.");
 
     if (view.needs > view.width + 4)
       problems.add(
-        `At ${view.width} pixels wide the content is ${view.needs} pixels wide, so the page scrolls sideways${view.widest === "" ? "" : `. The widest element is ${view.widest}`}.`,
+        `At ${view.width} pixels wide the content is ${view.needs} pixels wide, so the artifact scrolls sideways${view.widest === "" ? "" : `. The widest element is ${view.widest}`}.`,
       );
   }
 
@@ -348,14 +348,14 @@ const problemsOf = (views: ReadonlyArray<View>) => {
 export const describeUse = (views: ReadonlyArray<View>, kept: boolean) => {
   const view = views.at(-1);
 
-  if (view === undefined) return "The page did not answer.";
+  if (view === undefined) return "The artifact did not answer.";
 
   const problems = problemsOf(views);
 
   const saved =
     view.changes.length === 0
-      ? "The page saved no data."
-      : `The page saved ${[...new Set(view.changes.map((change) => change.key))].join(", ")}${kept ? "." : " in a copy: nothing was kept."}`;
+      ? "The artifact saved no data."
+      : `The artifact saved ${[...new Set(view.changes.map((change) => change.key))].join(", ")}${kept ? "." : " in a copy: nothing was kept."}`;
 
   return [
     view.failedStep === null
@@ -374,7 +374,7 @@ const scriptLine = ({ script }: View) =>
   script === null ? [] : [`Your script ${script.ok ? "returned" : "failed"}: ${script.text}`];
 
 const shows = ({ text, controls }: View) => [
-  ...(text === "" ? [] : [`The page shows:\n${text}`]),
+  ...(text === "" ? [] : [`The artifact shows:\n${text}`]),
   ...(controls.length === 0 ? [] : [`To click or fill in:\n${controls.join("\n")}`]),
 ];
 
