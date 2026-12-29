@@ -223,7 +223,7 @@ const questionCard = (h: H, question: ToolQuestion) =>
           icon(h, question.message === null ? "lock" : "chat", 15),
           h.span.children(
             question.message === null
-              ? `This page wants to call ${question.tool} on ${question.server}`
+              ? `This artifact wants to call ${question.tool} on ${question.server}`
               : SENDS,
           ),
         ),
