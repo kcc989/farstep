@@ -106,6 +106,7 @@ describe("a preview", () => {
       name: "deploy / install",
       state: "pending",
       seconds: null,
+      startedAt: 1,
     });
   });
 

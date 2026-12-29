@@ -209,7 +209,7 @@ pub struct Pane {
 /// What a job of the pane brought back.
 pub enum News {
     /// The answer to this question.
-    Read(u64, Result<ThreadDiff, ()>),
+    Read(u64, Box<Result<ThreadDiff, ()>>),
     /// The review of this place reached the agent, or not.
     Sent(String, bool),
 }
@@ -341,7 +341,7 @@ pub fn show_now(s: &mut State, client: &Client, scope: DiffScope) {
     {
         pane.scope = scope;
         let answer = ask(client, &pane.thread_id, Place::default(), scope);
-        take(s, News::Read(0, answer));
+        take(s, News::Read(0, Box::new(answer)));
     }
 }
 
@@ -420,7 +420,7 @@ pub fn read(s: &mut State) {
     pane.reading = true;
     pane.asked += 1;
     let (asked, thread_id, place, scope) = (pane.asked, pane.thread_id.clone(), pane.place.clone(), pane.scope);
-    run_job(s, move |client| Update::Review(News::Read(asked, ask(client, &thread_id, place, scope))));
+    run_job(s, move |client| Update::Review(News::Read(asked, Box::new(ask(client, &thread_id, place, scope)))));
 }
 
 /// The screen loads again, so the answers to earlier jobs do not come.
@@ -536,7 +536,7 @@ pub fn take(s: &mut State, news: News) {
     match news {
         News::Read(asked, answer) if asked == pane.asked => {
             pane.reading = false;
-            pane.shown = match answer {
+            pane.shown = match *answer {
                 Err(()) => Shown::Failed,
                 Ok(ThreadDiff { diff: None, problem, .. }) => Shown::Nothing(problem),
                 Ok(ThreadDiff { diff: Some(diff), .. }) => {
