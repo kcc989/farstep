@@ -4,6 +4,7 @@ import {
   type Forwarded,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
+import { sinceText } from "./Report.ts";
 
 /**
  * The most threads the project chat may start or write to for one message of a person. No real
@@ -156,9 +157,9 @@ const threadHead = (summary: Changed & Pick<ThreadSummary, "id" | "state" | "tit
 
 /** One line of the thread list that the project chat and `thread_list` give, with the report. */
 export const threadLine = (
-  summary: Parameters<typeof threadHead>[0] & Pick<ThreadSummary, "report">,
+  summary: Parameters<typeof threadHead>[0] & Pick<ThreadSummary, "report" | "since">,
 ) =>
-  `${threadHead(summary)}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"}`;
+  `${threadHead(summary)}: ${summary.report?.summary.replaceAll(/\s+/g, " ").slice(0, 600) ?? "no report yet"} ${sinceText(summary)}`.trimEnd();
 
 type Listed = Parameters<typeof threadLine>[0] & Pick<ThreadSummary, "updatedAt">;
 

@@ -149,6 +149,7 @@ import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
 import type { PrinciplesFile } from "@farstep/contract/Principles";
 import * as PeerMessages from "./lib/PeerMessages.ts";
+import * as DeployTools from "./lib/DeployTools.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
@@ -2273,6 +2274,8 @@ This project is shared, so it has no general memory: use only the project scope,
         told: boolean,
         /** The projects that the owner just allowed for good, or where messages were turned off. */
         peers: Pick<Settled.Now["messages"], "allowed" | "off"> = { allowed: [], off: [] },
+        /** The deploy to production that just ended. */
+        deploy?: Settled.Now["deploy"],
       ) =>
         Effect.gen(function* () {
           if (chats.length === 0) return;
@@ -2297,6 +2300,7 @@ This project is shared, so it has no general memory: use only the project scope,
               on: takesMessages(project),
               ...peers,
             },
+            deploy,
             at: Date.now(),
           };
 
@@ -3817,6 +3821,17 @@ This project is shared, so it has no general memory: use only the project scope,
                   Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
                   Lifecycle.requestIdOf(ended),
                 );
+
+            // A card can still ask to run an older deploy again.
+            if (decided && DeployTools.decides(pipeline))
+              yield* settleIn(
+                all.filter(
+                  ({ id, state }) => state === "WaitingOnYou" || id === project.orchestratorId,
+                ),
+                false,
+                undefined,
+                { repository: pipeline.repository, live: pipeline.state === "success" },
+              );
 
             // The default branch has what the last merge brought: its thread is the cause.
             const merged = Option.getOrNull(yield* kv.get(ThreadId, landed));

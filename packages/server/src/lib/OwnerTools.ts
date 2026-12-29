@@ -399,7 +399,7 @@ export const CHAT_TOOLS = [
   ),
   tool(
     NETWORK_TOOL,
-    "Ask the owner to open the network access for hosts that were refused. Call it only when the work cannot be finished without them: first look for another way that is allowed, such as ci_log for the log of a check. Give all the hosts you need in one call.",
+    "Ask the owner to open the network access for hosts that were refused. Call it at once when the owner sent a link there or named the site: they want it read. Else call it only when the work cannot be finished without them: first look for another way that is allowed, such as ci_log or deploy_read for a log. Give all the hosts you need in one call.",
     {
       hosts: {
         type: "array",

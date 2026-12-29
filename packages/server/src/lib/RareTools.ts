@@ -18,6 +18,7 @@ const RARE: Lists = new Map([
     "project",
     new Set([
       "app_errors",
+      "app_usage",
       "ask_withdraw",
       "automation_create",
       "automation_list",
@@ -27,6 +28,8 @@ const RARE: Lists = new Map([
       "ci_start",
       "customize",
       "customize_read",
+      "deploy_read",
+      "deploy_start",
       "extension_install",
       "extension_remove",
       "issue_update",
