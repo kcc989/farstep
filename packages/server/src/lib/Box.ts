@@ -207,6 +207,28 @@ export class ToolsMissing extends Schema.TaggedError<ToolsMissing>()("ToolsMissi
   message: Schema.String,
 }) {}
 
+/** Cloudflare asked the workspace to stop: the time, in Unix seconds. */
+const STOPPING_FILE = "/var/farstep/stopping";
+
+/**
+ * The first process of a workspace, in place of the image's own, which never saw a signal. Before
+ * Cloudflare moves a container to another machine it sends SIGTERM, and it waits up to 15 minutes
+ * for the end. The work goes on in that time, and the thread saves it (`stoppingSince`).
+ */
+export const entrypoint = (file = STOPPING_FILE) => [
+  "sh",
+  "-c",
+  `mkdir -p /workspace "$(dirname ${file})"; rm -f ${file}; trap 'date +%s > ${file}' TERM; while :; do sleep infinity & wait $!; done`,
+];
+
+/** When Cloudflare asked the workspace to stop, in Unix milliseconds. Null: it did not. */
+export const stoppingSince = (box: ContainerClient) =>
+  Effect.map(run(box, ["cat", STOPPING_FILE], { limit: SHORT_LIMIT }), (out) => {
+    const seconds = Number(out.stdout.trim());
+
+    return out.exitCode === 0 && seconds > 0 ? seconds * 1000 : null;
+  });
+
 /** How long each part of a start took, for the speed probe. */
 export interface StartTimes {
   /** Registering the outbound intercepts. */
@@ -247,7 +269,12 @@ export const startTimed = (
     const started = !(yield* box.running);
     const t1 = Date.now();
 
-    const plain = { enableInternet: false, instance: instanceFor(size) };
+    const plain = {
+      enableInternet: false,
+      instance: instanceFor(size),
+      entrypoint: entrypoint(),
+    };
+
     let restored = false;
 
     if (started && snapshotId === undefined) yield* box.start(plain);
@@ -316,6 +343,10 @@ const SAVING_FILE = "/var/farstep/saving";
 
 /** Shell: the save that made SAVING_FILE is stored. The file keeps its time. */
 export const MARK_SAVED = `{ mv -f ${SAVING_FILE} ${SAVED_FILE} 2>/dev/null || true; }`;
+
+/** Shell: a save can hold the lock of a git command that ran just then, and nothing would remove it. */
+export const DROP_GIT_LOCKS =
+  "{ find /workspace -maxdepth 4 -path '*/.git/*.lock' -delete 2>/dev/null || true; }";
 
 /** Above this load, a command that the agent left running (a build, a test run) is at work. */
 const BUSY_LOAD = 0.1;

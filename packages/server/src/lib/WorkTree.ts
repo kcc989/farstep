@@ -388,3 +388,33 @@ export const refusedWorkflow = (problem: string | null) =>
   /refusing to allow .* to create or update workflow [`'"]?([^\s`'"]+)[`'"]? without [`'"]?workflows?/.exec(
     problem ?? "",
   )?.[1] ?? null;
+
+export const WORKFLOWS = ".github/workflows";
+
+/**
+ * Print a commit, its root folder, `.github` and `.github/workflows` as git stores them, one on
+ * each line. `lib/WorkflowPush.ts` proves by their hashes that they are parts of the commit.
+ */
+export const workflowTrees = (place: Place, branch: string, head: string) =>
+  [
+    enter(place, branch),
+    ...[
+      ["commit", ""],
+      ["tree", "^{tree}"],
+      ["tree", ":.github"],
+      ["tree", `:${WORKFLOWS}`],
+    ].map(
+      ([kind, part]) =>
+        `echo "object:$(git cat-file ${kind} ${quote(`${head}${part}`)} 2>/dev/null | base64 | tr -d '\\n')"`,
+    ),
+  ].join("\n");
+
+/** Print files by the hashes that git has for them, one on each line, as `workflowTrees` does. */
+export const blobs = (place: Place, branch: string, hashes: ReadonlyArray<string>, limit: number) =>
+  [
+    enter(place, branch),
+    ...hashes.map(
+      (hash) =>
+        `echo "object:$(git cat-file blob ${quote(hash)} 2>/dev/null | head -c ${limit + 1} | base64 | tr -d '\\n')"`,
+    ),
+  ].join("\n");

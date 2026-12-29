@@ -131,6 +131,7 @@ Farstep does not see a push from your own machine, so run the action yourself af
 - **Checks fail on a change:** the thread gets the output and fixes the cause. After three tries it stops and asks you. To turn this off, use **Auto-fix** on the thread's card.
 - **Checks or a deploy fail after a merge:** the project chat tells you, and can start a thread to fix it.
 - **A deploy works:** the project chat shows the live address.
+- **A thread has work to do after the deploy:** it waits for the merge and the deploy, and then goes on by itself. The list of threads says "Waiting for the deploy", with the time so far and, from the second deploy on, about how long is left.
 
 ## Deploy to Cloudflare
 

@@ -80,6 +80,9 @@ export const tasksIn = (
 /** Starts the id of a turn that tells the agent that its work in the background was cut off. */
 const CUT = "cut:";
 
+/** Whether a turn tells of such a cut-off. */
+export const isCut = (requestId: string) => requestId.startsWith(CUT);
+
 /** An agent that starts the same long command each time would go on for ever. */
 const CUTS_LIMIT = 3;
 
@@ -146,13 +149,20 @@ export const staysFor = (use: {
 /** Whether a cut-off may start a turn. */
 export const mayTell = ({ times }: Left) => times < CUTS_LIMIT;
 
-/** What the chat shows when work was cut off. `unknown`: nothing says what the agent waited for. */
-export const cutNotice = (tells: boolean, unknown = false) =>
-  tells
-    ? "The workspace stopped and cut off a command in the background. The agent goes on from there."
-    : unknown
-      ? "The workspace stopped, and with it what the agent waited for. Send a message to go on."
-      : `The workspace stopped and cut off a command in the background, again. The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
+/**
+ * What the chat shows when work was cut off. `why`: what is known of a stop that Farstep did not
+ * make. `unknown`: nothing says what the agent waited for.
+ */
+export const cutNotice = (tells: boolean, why: string | null = null, unknown = false) => {
+  const reason = why === null ? "" : `${why} `;
+
+  if (tells)
+    return `The workspace stopped and cut off a command in the background. ${reason}The agent goes on from there.`;
+
+  return unknown
+    ? `The workspace stopped, and with it what the agent waited for. ${reason}Send a message to go on.`
+    : `The workspace stopped and cut off a command in the background, again. ${reason}The agent does not start by itself after ${CUTS_LIMIT} times in a row: send a message to go on.`;
+};
 
 /** Why a thread waits for its owner when a command ended and nothing came of it. */
 export const ENDED =

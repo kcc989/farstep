@@ -332,6 +332,7 @@ const SCENES: &[Scene] = &[
         s.open_steps.insert("fault-f10".into());
     }),
     // A thread that a usage limit stopped: it goes on by itself.
+    ("deploy-wait", |s| open(s, Route::Thread("proj_farstep".into(), "thr_deploy_wait".into()))),
     ("limit", |s| open(s, Route::Thread("proj_farstep".into(), "thr_limit".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),

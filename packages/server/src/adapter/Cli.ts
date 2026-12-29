@@ -1061,19 +1061,24 @@ const fetchAttachments = (host: CliHost, input: TurnInput) =>
     return files;
   });
 
+const MISSING =
+  "Files that changed shortly before can be missing: compare with your pushed branch and with what you did.";
+
 /**
  * What a turn says to the CLI when the container died under it. A conversation that goes on needs
- * only the news; a turn in a new context has no conversation, so it gets its whole message again.
+ * only the news. One that is new, or was saved before this message came, gets the whole message again.
  */
 export const textAfterRestart = (
   input: Pick<TurnInput, "text" | "newContext">,
   sessionId: string | null,
+  /** The conversation on the disk has this message. */
+  has: boolean,
 ) => {
   if (sessionId === null) return input.text;
 
-  return input.newContext === true
-    ? `<restarted>\nThe container restarted while you worked on the message below. Some of its steps may be done already: check before you repeat one.\n</restarted>\n\n${input.text}`
-    : "The container restarted and the last tool call did not finish. Check the workspace state and continue the task.";
+  return input.newContext === true || !has
+    ? `<restarted>\nThe container restarted while you worked on the message below. Some of its steps may be done already: check before you repeat one. ${MISSING}\n</restarted>\n\n${input.text}`
+    : `The container restarted and the last tool call did not finish. ${MISSING} Then continue the task.`;
 };
 
 /** Mode B: an unmodified vendor CLI in the container, driven through headless stream output. */
@@ -1393,11 +1398,14 @@ const cliAdapter =
               // message itself. Else the container died mid-turn: resume the CLI session by ID.
               const began = (yield* host.offset(turnId)) > 1;
 
+              // The log is on the disk only when the workspace was saved during this turn.
+              const has = yield* hasLog(turnId);
+
               yield* host.saveOffset(turnId, 1);
               // A copy that was not made yet has not read the message either.
               const talk = copyOf !== null && copyOf.sessionId === sessionId ? null : sessionId;
 
-              yield* launch(began ? { ...input, text: textAfterRestart(input, talk) } : input);
+              yield* launch(began ? { ...input, text: textAfterRestart(input, talk, has) } : input);
             }),
           stream,
           join,

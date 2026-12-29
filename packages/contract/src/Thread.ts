@@ -356,6 +356,67 @@ export const BackgroundTask = Schema.Struct({
 
 export type BackgroundTask = typeof BackgroundTask.Type;
 
+/**
+ * The one step that a thread is at now, or what it waits for. The time that it takes is known only
+ * when the same step ended before.
+ */
+export const ThreadNow = Schema.Struct({
+  /** task: of the agent's own list. command: it runs for a while. The others start the next turn. */
+  kind: Schema.Literals(["task", "command", "checks", "deploy", "thread"]),
+  title: Schema.String,
+  startedAt: Schema.Number,
+  /** How long it took before. Missing: not known. */
+  usualMs: Schema.optionalKey(Schema.Number),
+});
+
+export type ThreadNow = typeof ThreadNow.Type;
+
+/** The thread runs no turn: the end of this starts the next one. */
+export const isWait = ({ kind }: ThreadNow) => kind !== "task" && kind !== "command";
+
+/** What a list of threads says of the step now: the agent's, else what goes on in the background. */
+export const stepOf = (thread: {
+  readonly now?: ThreadNow;
+  readonly doing?: string;
+  readonly background?: ReadonlyArray<BackgroundTask>;
+  readonly state: ThreadState;
+}): ThreadNow | null => {
+  if (thread.now !== undefined) return thread.now;
+
+  const [task] = thread.background ?? [];
+
+  return thread.doing === undefined && thread.state === "Working" && task !== undefined
+    ? { kind: "command", title: task.title, startedAt: task.startedAt }
+    : null;
+};
+
+/** "4 min · about 3 min left": the time of a step for a list, which has no seconds. */
+export const stepTime = (step: ThreadNow, now: number) => {
+  const minutes = Math.floor((now - step.startedAt) / 60_000);
+
+  const so = minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+
+  return [minutes < 1 ? null : so, leftText(step, now)].filter((part) => part !== null).join(" · ");
+};
+
+/** "about 3 min left": when a step is expected to end. Null: nobody knows. */
+export const leftText = (
+  { startedAt, usualMs }: Pick<ThreadNow, "startedAt" | "usualMs">,
+  now: number,
+) => {
+  if (usualMs === undefined) return null;
+
+  const left = startedAt + usualMs - now;
+
+  if (left <= 0) return "longer than usual";
+
+  const minutes = Math.ceil(left / 60_000);
+
+  return minutes < 60
+    ? `about ${minutes} min left`
+    : `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
+};
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -411,6 +472,8 @@ export const ThreadSummary = Schema.Struct({
   retry: Schema.optionalKey(Schema.Boolean),
   /** The task that the agent works on now, from its own task list. */
   doing: Schema.optionalKey(Schema.String),
+  /** The step it is at, with its time. Missing: none that is worth a line, or an older deployment. */
+  now: Schema.optionalKey(ThreadNow),
   /** What runs in the background now, oldest first; missing when nothing does. */
   background: Schema.optionalKey(Schema.Array(BackgroundTask)),
   /** The folder on a person's Mac that the thread works in, in place of a workspace. */
