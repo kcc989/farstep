@@ -135,6 +135,9 @@ an agent cannot push one, and `pushWork` in `Thread.ts` decides (`lib/WorkflowPu
 Auto mode does not decide when the owner's rule for this is Ask, or after the owner said no to such a
 push in the chat. A yes here is only for the push: the merge rule still asks for `.github/**`.
 
+A person can also allow all such changes at once: "change the workflows however you need, you don't
+have to ask me". A secret that leaks, or code that hides what it does, still gives the card.
+
 Not checked: the scripts of the repository that a workflow runs. An agent can change those with no
 question, and a workflow that is there already runs them too.
 

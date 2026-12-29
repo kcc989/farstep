@@ -46,7 +46,7 @@ export interface Wanted {
   readonly protectedFiles: ReadonlyArray<string> | null;
 }
 
-/** The files that the model reads. It needs to see what kind they are, not each one. */
+/** The files that the model reads. A longer list counts as not known: a cut one could hide a file. */
 const FILES = 50;
 
 /** The owner's words that ask for a merge. */
@@ -243,7 +243,10 @@ export const wordsFor = <R>(
         messages: lines.map(({ chat, from, at, text }) => ({ chat, from, at, text })),
         change: { input: wanted.input, thread: wanted.thread, task: cut(wanted.task) },
         reviewers: wanted.reviewers,
-        protected_files: wanted.protectedFiles?.slice(0, FILES) ?? null,
+        protected_files:
+          wanted.protectedFiles !== null && wanted.protectedFiles.length <= FILES
+            ? wanted.protectedFiles
+            : null,
       },
       (raw) => parse(raw, lines),
     );
