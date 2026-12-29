@@ -94,7 +94,7 @@ export const ChangeExplanation = Html.component({
             ? h.button
                 .class("button button-quiet button-small")
                 .attr("type", "button")
-                .attr("title", "Ask this thread for a page that explains the change")
+                .attr("title", "Ask this thread for an artifact that explains the change")
                 .disabled(h.isRunning(ExplainChange))
                 .on("click", Message.Clicked())
                 .children(old ? "Update" : "Explain this change")
@@ -103,7 +103,7 @@ export const ChangeExplanation = Html.component({
         old
           ? h.p
               .class("review-agent-note")
-              .children(`The page is about the older commit ${page?.head.slice(0, 7) ?? ""}.`)
+              .children(`The artifact is about the older commit ${page?.head.slice(0, 7) ?? ""}.`)
           : null,
         model.failed
           ? h.p

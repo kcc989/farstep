@@ -2,7 +2,7 @@
 
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, text_input};
 
-use super::parts::{TEXT_BOX, button, elevate, icon, icon_button, label, quiet_button, spinner};
+use super::parts::{TEXT_BOX, button, comment_card, icon, icon_button, label, quiet_button, spinner};
 use crate::app::State;
 use crate::beside::on_side;
 use crate::generated::contract::{BrowserComment, BrowserController, BrowserElement};
@@ -91,8 +91,7 @@ fn page(s: &State, p: &Palette, pane: &Pane, shot: &Shot, width: f32) -> El {
 }
 
 fn card(p: &Palette, element: &BrowserElement) -> El {
-    let look = col().w_full().py(10.0).px(12.0).gap(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
-    elevate(look, p.control).child(hint(&element.label, p).truncate())
+    comment_card(p).gap(8.0).child(label(&element.label, META, p.comment_ink.c()).truncate())
 }
 
 fn comment_box(s: &State, p: &Palette, element: &BrowserElement, text: &TextEdit) -> El {
@@ -125,7 +124,7 @@ fn comment_box(s: &State, p: &Palette, element: &BrowserElement, text: &TextEdit
     });
     let add = button(p, "Add comment", false, 32.0).key(s.at("browser-add"));
     let add = if text.text.trim().is_empty() { add.opacity(0.45) } else { add.on_press(browser::add_comment) };
-    let foot = row().w_full().gap(8.0).items_center().child(hint("⌘ Enter to add", p));
+    let foot = row().w_full().gap(8.0).items_center().child(label("⌘ Enter to add", META, p.comment_ink.c()));
     card(p, element).role(TEXT_BOX).child(input).child(foot.child(el().grow(1.0)).child(cancel).child(add))
 }
 
@@ -133,9 +132,11 @@ fn waiting_card(p: &Palette, comment: &BrowserComment) -> El {
     let id = comment.element.id.clone();
     let edited = comment.clone();
     let edit = quiet_button(p, "Edit")
+        .hover_fill(p.comment_mark.c())
         .key(format!("browser-edit-{id}"))
         .on_press(move |s: &mut State, tx: &mut Tx| browser::edit(s, tx, &edited));
     let remove = quiet_button(p, "Remove")
+        .hover_fill(p.comment_mark.c())
         .key(format!("browser-remove-{id}"))
         .on_press(move |s: &mut State| browser::remove_comment(s, &id));
     card(p, &comment.element)

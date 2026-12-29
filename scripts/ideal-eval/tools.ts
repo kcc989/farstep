@@ -1,4 +1,4 @@
-import { type AgentEdit, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
+import { INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
 import { AutomationId, CredentialId } from "@farstep/contract/Ids";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -261,18 +261,18 @@ const editDeps = (world: World): AgentEdits.Deps => ({
       const before = world.setup.get(target) ?? null;
       const asks = AgentEdits.asksOf(target, after, before, everywhere);
 
-      const edit: AgentEdit = {
+      const edit = AgentEdits.titled({
         id: `edit_${world.edits.length + 1}`,
         at: world.now,
         threadId: "chat",
         threadTitle: "Project chat",
-        title: AgentEdits.titleOf(target),
+        title: "",
         target,
         reason,
         asks,
         state: asks === null ? "applied" : "proposed",
         patch: AgentEdits.patchOf(before, after),
-      };
+      });
 
       world.edits.push({ ...edit, after });
 

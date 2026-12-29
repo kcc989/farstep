@@ -8,6 +8,14 @@ colors:
   notice: "#2F62D9"
   danger: "#C93A27"
   danger-dark: "#F0705E"
+  comment: "#FFF7DB"
+  comment-dark: "#332C14"
+  comment-line: "#E8CB72"
+  comment-line-dark: "#80681F"
+  comment-ink: "#7A5600"
+  comment-ink-dark: "#EBC55C"
+  comment-mark: "#FFE38F"
+  comment-mark-dark: "#5C4B17"
   canvas: "#F3F5F3"
   canvas-dark: "#131413"
   side: "#F3F5F3"
@@ -210,6 +218,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 ### Tertiary
 
 - **Project colors** (gray, violet, blue, teal, green, orange, pink): each project has one. It colors the project's icon, and at 15% over the sheet it fills the owner's messages in that project.
+- **Comment yellow** (card #FFF7DB, dark #332C14; line #E8CB72, dark #80681F; ink #7A5600, dark #EBC55C; mark #FFE38F, dark #5C4B17): a comment on a document, a diff or a page, as a marker pen on paper. The mark goes over the words that the comment is about. A resolved comment is gray again. In the chat, comments that were sent have no yellow: they stand on a card as a page has, and the owner's words in it have the color of their messages.
 - **Alert red** (#C93A27, dark #F0705E): a failure, a lost sign-in or a removal. It colors a small icon or a word, not a whole box.
 - **Code colors** (keyword #7A3E9D, dark #C9A3E6; string #3D6B3A, dark #A3C99B; number #8A5A00, dark #DCB878): only in code and in a diff.
 
@@ -224,7 +233,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 ### Named Rules
 
-**The Three Jobs Rule.** Color has three jobs: Forest for the send button and the logo, blue for what needs the person, and the project's own color for its icon and the owner's messages in it. All else stays gray. Two marks are green, as people know them: the count of added lines, and the check on the answer that the person picked.
+**The Four Jobs Rule.** Color has four jobs: Forest for the send button and the logo, blue for what needs the person, the project's own color for its icon and the owner's messages in it, and yellow for comments. All else stays gray. Two marks are green, as people know them: the count of added lines, and the check on the answer that the person picked.
 
 **The Ink Action Rule.** The main button of a card or a form is ink, not green. Green on a button means send.
 
@@ -328,7 +337,7 @@ A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono
 
 Raised, 12px corners, 16px 18px. A title, one or two lines of gray text, then the actions. A card is for one thing that needs a look or an answer: a change, a question, an offer.
 
-A card that asks for a decision has the question as its title, then the facts, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. The last row takes the person's own words. After the answer the card shrinks to its question and the answer that the person picked or wrote, with a green check. It stands where they gave the answer. A press on the question shows the other answers too.
+A card that asks for a decision has the question as its title, in the size of the prose, then the facts, then a line across the card, then a row for each answer: a number, what the answer is, and in gray what happens after it. No answer is a primary button. The card may say "Recommended" in a gray pill, but never for a command or for something that a check stopped. A card about the work of another thread has the name of that thread above the question, as a link that opens it, also after the answer. Short results, the link to the change and "Exact input" share one row. The last row takes the person's own words, with no box around the field. After the answer the card shrinks to its question and the answer that the person picked or wrote, with a green check. It stands where they gave the answer. A press on the question shows the other answers too.
 
 ### Fields
 

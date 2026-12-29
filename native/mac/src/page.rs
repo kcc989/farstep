@@ -22,8 +22,9 @@ use crate::generated::contract::{
     ArtifactDataRequestV0Op, ArtifactDataRequestV1, ArtifactDataRequestV1Op, ArtifactDataRequestV2,
     ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
-    CommentChangeV3Op as ArtifactDataRequestV2Op, DocumentComment, Entry, GetArtifact, GetArtifactPayload, GetProject,
-    GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
+    CommentChangeV3Op as ArtifactDataRequestV2Op, DeleteArtifact, DeleteArtifactPayload, DocumentComment, Entry,
+    GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab,
+    SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -55,11 +56,23 @@ pub struct Panel {
     pub listed: bool,
     /// The page beside a chat has the place of all chats.
     pub full: bool,
+    /// The passage of the document that the person came for, from a comment in the chat.
+    pub sought: Option<Sought>,
+    /// The page whose Delete was pressed once; a second press deletes it.
+    pub confirm: Option<String>,
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
     /// How many comments the agents of the chat answered.
     answers: usize,
+}
+
+/// Some words of the document on show, to go to and to mark.
+pub struct Sought {
+    pub quote: String,
+    pub nth: usize,
+    /// The text did not go there yet: the document is read first.
+    waits: bool,
 }
 
 /// An MCP tool call of the page, or a message it wants to send.
@@ -271,7 +284,7 @@ pub fn is_escape(message: &Value) -> bool {
 fn fix_text(artifact_id: &str, version: f64, fault: &str) -> String {
     let fault = fault.replace('\n', " ");
     format!(
-        "The page \"{artifact_id}\" (version {version}) shows this error when I use it. Please correct it.\n\n    {fault}"
+        "The artifact \"{artifact_id}\" (version {version}) shows this error when I use it. Please correct it.\n\n    {fault}"
     )
 }
 
@@ -617,13 +630,26 @@ pub fn on_show(s: &State) -> Option<&str> {
     s.page.open.as_deref().filter(|id| s.page.listed || tab_of(s, id).is_some())
 }
 
+/// The mark of the passage that the person came for.
+pub const SOUGHT_KEY: &str = "doc-sought";
+
 /// Shows a page from the list in the Context tab, which stays open behind it, or from a card in a
-/// chat. The diff gives it its place.
+/// chat. The diff gives it its place, and so does a thread beside the project's chat.
 pub fn show_listed(s: &mut State, artifact_id: String) {
+    crate::beside::close(s);
     crate::review::close(s);
     s.page.open = Some(artifact_id);
     s.page.listed = true;
     s.page.full = false;
+    s.page.sought = None;
+    s.page.confirm = None;
+    s.panel_hidden = false;
+}
+
+/// Shows a document at one of its passages.
+pub fn show_passage(s: &mut State, artifact_id: String, quote: String, nth: usize) {
+    show_listed(s, artifact_id);
+    s.page.sought = Some(Sought { quote, nth, waits: true });
 }
 
 /// The page that has the place of all chats. The diff and the browser stand over it.
@@ -660,6 +686,8 @@ pub fn close(s: &mut State) {
     s.page.open = None;
     s.page.listed = false;
     s.page.full = false;
+    s.page.sought = None;
+    s.page.confirm = None;
 }
 
 /// Asks the thread that made the page to correct it.
@@ -697,6 +725,8 @@ pub fn show(s: &mut State, artifact_id: String) {
     s.issues.open = false;
     s.page.open = Some(artifact_id);
     s.page.listed = false;
+    s.page.sought = None;
+    s.page.confirm = None;
 }
 
 /// `show` for a headless scene, which draws once.
@@ -742,6 +772,41 @@ pub fn take(s: &mut State, result: Result<Box<Project>, ()>) {
     }
 }
 
+/// The first press asks, the second deletes the page with its versions and its data (`DeleteArtifact`).
+pub fn delete(s: &mut State, artifact_id: String) {
+    if s.page.confirm.as_ref() != Some(&artifact_id) {
+        s.page.confirm = Some(artifact_id);
+        return;
+    }
+    s.page.confirm = None;
+    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
+    s.send_error = None;
+    let payload = DeleteArtifactPayload { project_id, artifact_id };
+    run_job(s, move |client| {
+        let done = client.call::<DeleteArtifact>(&payload).map_err(|_| ());
+        Update::PageDeleted(payload.artifact_id, done)
+    });
+}
+
+/// Takes a deleted page off the screen, with its tab.
+pub fn deleted(s: &mut State, artifact_id: &str, result: Result<(), ()>) {
+    if result.is_err() {
+        s.send_error = Some("It was not deleted. Try again.".into());
+        return;
+    }
+    s.context.pages.retain(|page| page.id != artifact_id);
+    for project in s.data.project.as_mut().into_iter().chain(s.data.projects.iter_mut()) {
+        if let Some(Some(tabs)) = &mut project.tabs {
+            tabs.retain(|tab| tab.artifact_id != artifact_id);
+        }
+    }
+    if s.page.open.as_deref() == Some(artifact_id) {
+        // An edit that is not saved goes with its document.
+        s.page.frame = None;
+        close(s);
+    }
+}
+
 /// The person's answer to the question under the page.
 pub fn answer(s: &mut State, grant: ArtifactToolGrant) {
     let Some(frame) = &mut s.page.frame else { return };
@@ -782,9 +847,15 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     }
     let changed = frame.read();
     frame.mount(tx);
+    let is_read = frame.document.edit.is_some();
     let leaves = std::mem::take(&mut frame.escaped) && s.page.full;
     s.page.full &= !leaves;
-    changed || leaves
+    let goes = is_read && s.page.sought.as_mut().is_some_and(|sought| std::mem::take(&mut sought.waits));
+    if goes {
+        tx.instant();
+        tx.scroll_center(s.at(SOUGHT_KEY));
+    }
+    changed || leaves || goes
 }
 
 /// How many comments on documents the agents of the chat answered (`dataChanges`).
@@ -1006,7 +1077,7 @@ mod tests {
         assert_eq!(job_of(&fault("script")), None);
         assert_eq!(
             fix_text("books", 2.0, "a\nb"),
-            "The page \"books\" (version 2) shows this error when I use it. Please correct it.\n\n    a b"
+            "The artifact \"books\" (version 2) shows this error when I use it. Please correct it.\n\n    a b"
         );
         assert_eq!(tab_name("  Export timing   after the fix "), "Export timing after the");
     }

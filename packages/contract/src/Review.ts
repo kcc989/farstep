@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { SentComments } from "./Thread.ts";
 
 /**
  * Review of a thread's branch: the diff against its base, and the owner's
@@ -140,6 +141,11 @@ const quoted = (text: string) =>
     .map((line) => `   ${line}`)
     .join("\n");
 
+const placeOf = ({ line, path, side }: ReviewComment) =>
+  `${path} line ${line}${side === "old" ? ", removed line" : ""}`;
+
+const codeOf = ({ code }: ReviewComment) => code.trim().slice(0, 200);
+
 /**
  * The review as the message the agent reads (and the thread shows): one
  * numbered item per comment with its file, line and the line's text.
@@ -158,11 +164,9 @@ export const reviewMessage = (
 
   // Plain text: the thread shows the owner's messages as typed.
   const items = comments.map((comment, index) => {
-    const side = comment.side === "old" ? ", removed line" : "";
-
     return [
-      `${index + 1}. ${comment.path} line ${comment.line}${side}`,
-      `   > ${comment.code.trim().slice(0, 200)}`,
+      `${index + 1}. ${placeOf(comment)}`,
+      `   > ${codeOf(comment)}`,
       quoted(comment.text.trim()),
     ].join("\n");
   });
@@ -178,3 +182,20 @@ export const reviewMessage = (
     .filter((part) => part !== "")
     .join("\n\n");
 };
+
+/** The same comments for the cards in the chat. None: the review is only a note. */
+export const sentFromReview = (
+  comments: ReadonlyArray<ReviewComment>,
+  note: string,
+): SentComments | undefined =>
+  comments.length === 0
+    ? undefined
+    : {
+        on: "change",
+        note: note.trim(),
+        items: comments.map((comment) => ({
+          place: placeOf(comment),
+          quote: codeOf(comment),
+          text: comment.text.trim(),
+        })),
+      };

@@ -7,6 +7,7 @@ import {
   type Fault,
   type Reaction,
   type ReplyTo,
+  type SentComments,
   type WorkerReport,
 } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
@@ -45,6 +46,8 @@ export type ChatItem =
       readonly unanswered: boolean;
       /** The message that it answers. */
       readonly replyTo: ReplyTo | null;
+      /** The comments that it is made of. */
+      readonly comments: SentComments | undefined;
       readonly reactions: ReadonlyArray<Reaction>;
     }
   | {
@@ -237,6 +240,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           author: item.author ?? null,
           unanswered: item.unanswered === true,
           replyTo: item.replyTo ?? null,
+          comments: item.comments,
           reactions: item.reactions ?? [],
         }),
       Assistant: (item) => {

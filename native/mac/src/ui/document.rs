@@ -4,14 +4,13 @@
 
 use std::cell::RefCell;
 
-use pulldown_cmark::Alignment;
 use rune::{
     Align, Block, ClipboardContent, CodeBlockStyle, Cx, El, Icon, InlineImage, InputCause, Key, Mark, Pixels,
     RichStyle, ScrollSpec, Side, Span, TextEdit, TextHighlight, Tx, col, el, row, text_input,
 };
 
-use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button};
-use super::prose::prose;
+use super::parts::{TEXT_BOX, button, comment_card, elevate, hide_button, icon, label, quiet_button};
+use super::prose::{has_long_word, prose, side_of, table_cell, table_grid};
 use crate::app::State;
 use crate::beside::on_side;
 use crate::doc_text::{self, At, DONE_TASK, Island, OPEN_TASK, Table};
@@ -19,6 +18,7 @@ use crate::document::{self, About, Edit, Format, Pane, TableChange};
 use crate::generated::contract::{ArtifactView, DocumentComment, ReactionBy};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::page::SOUGHT_KEY;
 use crate::theme::sans;
 use crate::web::one_line;
 
@@ -37,10 +37,33 @@ pub fn body(s: &State, p: &Palette, pane: &Pane, view: &ArtifactView) -> El {
         .min_h(0.0)
         .children(edit.is_changed().then(|| save_bar(p, pane, edit.is_behind(view))))
         .children(notice)
+        .children(is_gone(s, edit).then(|| gone_bar(p)))
         .child(tools(p, edit))
         .children(edit.link.as_ref().map(|link| link_bar(s, p, link)))
         .child(text(s, p, pane, edit, view))
         .child(foot(p, pane))
+}
+
+/// The passage that the person came for is not in the text now.
+fn is_gone(s: &State, edit: &Edit) -> bool {
+    s.page.sought.as_ref().is_some_and(|sought| edit.doc.flat().find(&sought.quote, sought.nth).is_empty())
+}
+
+fn gone_bar(p: &Palette) -> El {
+    let says = label("The text of this comment is not in the document now.", sans(13.0, 19.5, 400.0), p.ink2.c());
+    let close = quiet_button(p, "Close").h(30.0).key("doc-gone-close");
+    row()
+        .w_full()
+        .py(8.0)
+        .pl(16.0)
+        .pr(10.0)
+        .gap(6.0)
+        .items_center()
+        .fill(p.sunken.c())
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(says.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(close.on_press(|s: &mut State| s.page.sought = None))
 }
 
 /// `.doc-bar`: what a save does now, and the way out of the changes.
@@ -329,6 +352,7 @@ fn dressed(s: &State, p: &Palette, field: El, at: At, marked: Vec<TextHighlight>
             edit.doc.settle();
         })
         .on_input_press(move |s: &mut State, press, tx: &mut Tx| {
+            s.side(right).page.sought = None;
             let Some(field) = document::field(s.side(right), at) else { return false };
             let link = press.glyph_offset().filter(|_| press.mods().cmd).and_then(|offset| {
                 let link =
@@ -362,11 +386,12 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
     let titled = field.blocks().first() == Some(&Block::Heading(1));
     let title =
         (!titled).then(|| label(&view.current.title, sans(tokens::TYPE_TITLE, 31.2, 600.0), p.ink.c()).wrap().mb(20.0));
-    let comments = pane.comments.as_deref().unwrap_or_default();
+    let comments = pane.comments.as_deref().filter(|_| !pane.hidden).unwrap_or_default();
+    let writing = pane.writing.as_ref().filter(|_| !pane.hidden);
     let (closed, open): (Vec<_>, Vec<_>) = comments.iter().partition(|comment| comment.resolved);
 
     // Where each passage stands: what to mark, and the line that its card goes under.
-    let asked = pane.writing.as_ref().and_then(|(about, _)| match about {
+    let asked = writing.and_then(|(about, _)| match about {
         About::Passage(quote, nth) => Some((quote, *nth)),
         _ => None,
     });
@@ -375,7 +400,7 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
     let mut place = |quote: &str, nth: usize| -> Option<usize> {
         let spots = flat.as_ref()?.find(quote, nth);
         for (at, range) in &spots {
-            marked.push((*at, TextHighlight::new(range.clone(), p.track.c()).radius(2.0)));
+            marked.push((*at, TextHighlight::new(range.clone(), p.comment_mark.c()).radius(2.0)));
         }
         let offset = match spots.last()? {
             (At::Body, range) => range.end - 1,
@@ -395,6 +420,19 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         match place(quote, nth) {
             Some(line) => cards.push((line, composer(s, p, pane))),
             None => elsewhere.push(composer(s, p, pane)),
+        }
+    }
+    if let Some(sought) = &s.page.sought {
+        let mut key = Some(s.at(SOUGHT_KEY));
+        for (at, range) in doc.flat().find(&sought.quote, sought.nth) {
+            // It stands in place of the mark of an open comment on the same words.
+            marked.retain(|(own, mark)| {
+                *own != at || mark.end as usize <= range.start || range.end <= mark.start as usize
+            });
+            let mark = TextHighlight::new(range, p.signal.c().alpha(0.22)).radius(2.0).ring(p.signal.c(), 1.5);
+            // The text goes to the first part.
+            let mark = if let Some(key) = key.take() { mark.key(key) } else { mark };
+            marked.push((at, mark));
         }
     }
     let marked_in = |at: At| -> Vec<TextHighlight> {
@@ -505,7 +543,7 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         input = input.line_widget(at, gap, el().key(format!("doc-gap-{line}")).inert());
     }
 
-    let whole = pane.writing.as_ref().filter(|(about, _)| *about == About::Whole).map(|_| composer(s, p, pane));
+    let whole = writing.filter(|(about, _)| *about == About::Whole).map(|_| composer(s, p, pane));
     let count = closed.len();
     let resolved = (count > 0).then(|| {
         let turn = if pane.resolved { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
@@ -536,29 +574,18 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
         .child(col().w_full().items_center().pt(28.0).px(24.0).pb(48.0).child(column))
 }
 
-/// A table with a field in each cell. A column is as wide as its longest text asks for.
+/// A table with a field in each cell.
 fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn Fn(At) -> Vec<TextHighlight>) -> El {
     let right = s.right;
-    let widths: Vec<f32> = (0..table.columns())
-        .map(|at| {
-            let longest = table.rows.iter().filter_map(|row| row.get(at)).map(|cell| cell.text.chars().count()).max();
-            (longest.unwrap_or(0) as f32 * 7.4).clamp(56.0, 320.0) + 20.0
-        })
-        .collect();
-    let rows = table.rows.iter().enumerate().map(|(row_at, cells)| {
-        let cells = cells.iter().enumerate().map(|(column, cell)| {
+    let cells = table.rows.iter().enumerate().flat_map(|(row_at, cells)| {
+        cells.iter().enumerate().map(move |(column, cell)| {
             let head = row_at == 0;
             let at = At::Cell(island, row_at, column);
-            let align = match table.aligns.get(column) {
-                Some(Alignment::Right) => Align::End,
-                Some(Alignment::Center) => Align::Center,
-                _ => Align::Start,
-            };
             let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
             let input = dressed(s, p, text_input(cell, font), at, marked(at))
                 .label(if head { "Head of the column" } else { "Cell" })
                 .color(if head { p.ink.c() } else { p.prose.c() })
-                .align(align)
+                .align(side_of(table.aligns.get(column)))
                 .indent_with_tab(false)
                 .on_input_key(move |s: &mut State, ev, tx: &mut Tx| {
                     on_side(s, right, |s| {
@@ -573,39 +600,35 @@ fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn
                         true
                     })
                 });
-            col()
-                .role(TEXT_BOX)
-                .key(format!("cell-{column}"))
-                .grow(widths[column])
-                .flex_basis(0.0)
-                .min_w(0.0)
-                .py(6.0)
-                .px(10.0)
-                .child(input)
-        });
-        row().w_full().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).border_layout().children(cells)
+            let breaks = has_long_word(&cell.text);
+            let input = if breaks { input.wrap_anywhere() } else { input };
+            table_cell(p, row_at, column, breaks, input).role(TEXT_BOX).key(format!("cell-{row_at}-{column}"))
+        })
     });
-    // A new table has no text yet, so its columns get some room.
-    let width = widths.iter().sum::<f32>().max(widths.len() as f32 * 140.0);
-    col().w_full().max_w(width).children(rows)
+    // As wide as the text (`.doc-table table`), so the columns of a new table have room.
+    table_grid(table.columns(), cells, true)
 }
 
 /* ---------- Comments ---------- */
 
-fn frame(p: &Palette) -> El {
-    col().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()).border(1.0, p.line.c())
+/// The card of a comment. One that is resolved is gray again.
+fn frame(p: &Palette, resolved: bool) -> El {
+    let card = comment_card(p);
+    if resolved { card.fill(p.sheet.c()).border(1.0, p.line.c()) } else { card }
 }
 
-fn said(p: &Palette, by: Option<&str>, text: &str, ink: rune::Color) -> El {
+fn said(by: Option<&str>, text: &str, ink: rune::Color, quiet: rune::Color) -> El {
     col()
         .w_full()
-        .children(by.map(|by| label(by, META, p.ink3.c())))
+        .children(by.map(|by| label(by, META, quiet)))
         .child(label(text, sans(14.0, 21.0, 400.0), ink).wrap_anywhere().selectable(true).w_full())
 }
 
 /// One comment with its answers (`card`).
 fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: bool) -> El {
     let ink = if comment.resolved { p.ink3.c() } else { p.ink.c() };
+    let quiet = if comment.resolved { p.ink3.c() } else { p.comment_ink.c() };
+    let hover = if comment.resolved { p.sunken.c() } else { p.comment_mark.c() };
     let quote = if comment.quote.is_empty() { "The whole document" } else { &comment.quote };
     let author = comment.author.as_ref().map(|author| author.name.as_str());
     let replies = comment.replies.iter().map(|reply| {
@@ -614,10 +637,10 @@ fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: b
             (_, Some(author)) => author.name.as_str(),
             _ => "You",
         };
-        said(p, Some(by), &reply.text, ink).mt(10.0)
+        said(Some(by), &reply.text, ink, quiet).mt(10.0)
     });
     let small = |text: &str, key: &str| {
-        let button = quiet_button(p, text).h(28.0).px(8.0).key(format!("doc-{key}-{}", comment.id));
+        let button = quiet_button(p, text).h(28.0).px(8.0).hover_fill(hover).key(format!("doc-{key}-{}", comment.id));
         if pane.busy { button.opacity(0.45) } else { button }
     };
     let (answered, turned, deleted) = (comment.id.clone(), comment.id.clone(), comment.id.clone());
@@ -626,7 +649,7 @@ fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: b
         .w_full()
         .mt(4.0)
         .items_center()
-        .children((comment.waiting && !comment.resolved).then(|| label("Not sent yet", META, p.ink3.c())))
+        .children((comment.waiting && !comment.resolved).then(|| label("Not sent yet", META, quiet)))
         .child(el().grow(1.0))
         .children((!comment.resolved).then(|| {
             small("Reply", "reply").on_press(move |s: &mut State, tx: &mut Tx| {
@@ -642,24 +665,24 @@ fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: b
                 .size(28.0, 28.0)
                 .center()
                 .radius(tokens::RADIUS_CONTROL)
-                .hover_fill(p.sunken.c())
-                .child(icon(&icons::TRASH, 14.0, p.ink3.c()))
+                .hover_fill(hover)
+                .child(icon(&icons::TRASH, 14.0, quiet))
                 .help("Delete")
                 .key(format!("doc-delete-{}", comment.id))
                 .on_press(move |s: &mut State| document::delete(s, deleted.clone())),
         );
     let answers = pane.writing.as_ref().is_some_and(|(about, _)| *about == About::Comment(comment.id.clone()));
-    frame(p)
+    frame(p, comment.resolved)
         .key(format!("doc-card-{}", comment.id))
-        .children(names.then(|| label(one_line(quote), META, p.ink3.c()).truncate().w_full().mb(4.0)))
-        .child(said(p, author, &comment.text, ink))
+        .children(names.then(|| label(one_line(quote), META, quiet).truncate().w_full().mb(4.0)))
+        .child(said(author, &comment.text, ink, quiet))
         .children(replies)
         .child(if answers { field_of(s, p, pane).mt(10.0) } else { foot })
 }
 
 /// The box for a new comment (`composer`).
 fn composer(s: &State, p: &Palette, pane: &Pane) -> El {
-    frame(p).key("doc-composer").child(field_of(s, p, pane))
+    frame(p, false).key("doc-composer").child(field_of(s, p, pane))
 }
 
 fn field_of(s: &State, p: &Palette, pane: &Pane) -> El {
@@ -733,7 +756,15 @@ fn foot(p: &Palette, pane: &Pane) -> El {
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
         .border_layout()
         .child(icon(&icons::CHAT, 14.0, p.ink2.c()))
-        .child(label(count_of(open), sans(13.0, 16.0, 500.0), p.ink2.c()))
+        .child(label(
+            if pane.hidden { format!("{} hidden", count_of(open)) } else { count_of(open) },
+            sans(13.0, 16.0, 500.0),
+            p.ink2.c(),
+        ))
+        .children(
+            (!comments.is_empty())
+                .then(|| hide_button(p, 30.0, pane.hidden).key("doc-hide").on_press(document::toggle_hidden)),
+        )
         .child(el().grow(1.0))
         .child(
             quiet_button(p, "Add")

@@ -1,8 +1,8 @@
-# Pages that explain a change
+# Artifacts that explain a change
 
 A large change is hard to follow from its diff. So the thread that made it also makes an interactive
-page about it: a picture of the parts, a walk through what happens, what is different, the choices
-with their costs, and what to look at before the merge. The page is a normal artifact. The line
+artifact about it. Its form is free: the agent designs it for the subject. It says what the change
+does, how it works, which choices it has with their costs, and what to look at before the merge. The line
 **Open the explanation** on the change's card and in the review pane opens it beside the chat.
 
 ## When there is one
@@ -23,8 +23,8 @@ turned off with the switch of before 2026-12-24 gets no request for one either; 
 
 ## The skill
 
-`page_guide` with `about` set to `change` gives the text of `lib/ExplainGuide.ts`: what the page has,
-how to write it, and how to show real code. An agent reads it only when it makes such a page, and it
+`page_guide` with `about` set to `change` gives the text of `lib/ExplainGuide.ts`: which questions the
+artifact answers, how to write it, and how to show real code. It sets no layout. An agent reads it only when it makes such a page, and it
 works the same for Claude Code, Pi and Antigravity.
 
 Each piece of code on the page names its file and first line. The skill has a short script that

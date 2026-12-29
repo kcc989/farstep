@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import type { SentComments } from "./Thread.ts";
 
 /**
  * The workspace browser: one headless Chromium in a thread's container that the
@@ -135,6 +136,8 @@ export const isElementId = (id: string) => /^[a-z0-9]{1,40}$/.test(id);
 
 const oneLine = (text: string, limit: number) => text.replace(/\s+/g, " ").trim().slice(0, limit);
 
+const placeOf = ({ label, url }: BrowserElement) => `${oneLine(label, 80)} on ${oneLine(url, 300)}`;
+
 /**
  * The comments as the message that the agent reads and the thread shows. A person's message can
  * permit things, so it has few words of the page: its HTML is in the file that it names.
@@ -144,7 +147,7 @@ export const browserMessage = (comments: ReadonlyArray<BrowserComment>): string 
     `Comments on the running app: ${comments.length === 1 ? "1 comment" : `${comments.length} comments`}`,
     ...comments.map(({ element, text }, index) =>
       [
-        `${index + 1}. ${oneLine(element.label, 80)} on ${oneLine(element.url, 300)}`,
+        `${index + 1}. ${placeOf(element)}`,
         ...text
           .trim()
           .split("\n")
@@ -156,6 +159,17 @@ export const browserMessage = (comments: ReadonlyArray<BrowserComment>): string 
     ),
     "Address each comment, check the result in the browser, then say what you changed for each one.",
   ].join("\n\n");
+
+/** The same comments for the cards in the chat. */
+export const sentFromApp = (comments: ReadonlyArray<BrowserComment>): SentComments => ({
+  on: "app",
+  note: "",
+  items: comments.map(({ element, text }) => ({
+    place: placeOf(element),
+    quote: "",
+    text: text.trim(),
+  })),
+});
 
 /** The browser server's port inside the workspace container. */
 export const BROWSER_PORT = 9230;

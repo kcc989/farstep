@@ -199,6 +199,8 @@ pub struct Pane {
     pub note: TextEdit,
     /// Files whose head was pressed: closed, or open when large.
     toggled: Vec<String>,
+    /// The diff shows with no comments: the person's, and those of the review agents.
+    pub hidden: bool,
     pub sending: bool,
     pub notice: Option<String>,
     opened_at: u64,
@@ -212,9 +214,23 @@ pub enum News {
     Sent(String, bool),
 }
 
+fn hidden_key(place: &str) -> String {
+    format!("review:{place}")
+}
+
 impl Pane {
+    /// Shows the diff with its comments or without them, also the next time.
+    fn hide(&mut self, hidden: bool) {
+        if self.hidden != hidden {
+            self.hidden = hidden;
+            crate::config::hide_comments(hidden_key(&self.name()), hidden);
+        }
+    }
+
     fn new(thread_id: String, place: Place, scope: DiffScope, waiting: Waiting) -> Self {
+        let hidden = crate::config::are_comments_hidden(&hidden_key(&place.name(&thread_id)));
         Self {
+            hidden,
             thread_id,
             place,
             scope,
@@ -430,12 +446,19 @@ pub fn toggle_file(s: &mut State, path: &str) {
     }
 }
 
+pub fn toggle_hidden(s: &mut State) {
+    if let Some(pane) = &mut s.review {
+        pane.hide(!pane.hidden);
+    }
+}
+
 /// Opens the comment box on the line of `comment`, with the comment that waits there.
 pub fn edit(s: &mut State, tx: &mut Tx, comment: ReviewComment) {
     let key = s.at("review-comment");
     let Some(pane) = &mut s.review else { return };
     let saved = pane.comments.iter().find(|item| same_line(item, &comment));
     let text = saved.map(|item| item.text.clone()).unwrap_or_default();
+    pane.hide(false);
     pane.notice = None;
     pane.editing = Some((comment, TextEdit::new(text)));
     tx.focus(key, false);

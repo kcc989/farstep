@@ -131,13 +131,14 @@ pub fn items(s: &State) -> Vec<&InboxItem> {
     s.inbox.now.iter().flat_map(|now| &now.items).filter(|item| !gone(item)).collect()
 }
 
-/// The number on the Inbox row: what waits for the person (`inboxCount`). Suggestions can wait
-/// for ever.
+/// The number on the Inbox row: what waits for the person and what is there to read, each thing once
+/// (`inboxCount`). Suggestions can wait for ever, so one counts only while its answer is unread.
 pub fn count(s: &State) -> usize {
-    items(s).iter().filter(|item| !item.later && item.group != InboxGroup::Suggested).count()
+    let counts = |item: &&InboxItem| !item.later && (item.group != InboxGroup::Suggested || is_new(s, item));
+    unread(s).len() + items(s).into_iter().filter(counts).count()
 }
 
-/// The answers that nobody read yet, the newest first. They ask for nothing, so `count` leaves them out.
+/// The answers that nobody read yet, the newest first. They ask for nothing.
 pub fn unread(s: &State) -> Vec<&InboxUnread> {
     let gone = |one: &InboxUnread| was_read(s, &one.thread_id, one.at);
     s.inbox.now.iter().flat_map(|now| now.unread.iter().flatten()).filter(|one| !gone(one)).collect()
@@ -162,12 +163,6 @@ pub fn is_new(s: &State, item: &InboxItem) -> bool {
 /// There is something for "Mark all as read".
 pub fn has_unread(s: &State) -> bool {
     !unread(s).is_empty() || items(s).into_iter().any(|item| is_new(s, item))
-}
-
-/// The gray number on the Inbox row: answers to read, also those of threads that need the person
-/// (`unreadCount`).
-pub fn unread_count(s: &State) -> usize {
-    unread(s).len() + items(s).into_iter().filter(|item| is_new(s, item) && !item.later).count()
 }
 
 /// What `answered` and `failed` know an unread answer by.

@@ -24,6 +24,7 @@ import {
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { LiveCard } from "./LiveCard.ts";
+import { said } from "./SentComments.ts";
 import {
   type Credential,
   EMPTY_MODEL_SETTINGS,
@@ -147,6 +148,7 @@ import {
 } from "./PendingChat.ts";
 import { ScreenPanel } from "./Screen.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { type Passage, Sought } from "../client/Passage.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
@@ -171,7 +173,7 @@ import {
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
 import { clockOf, MergeButton } from "./Merging.ts";
-import { needYou, ThreadsPanel, unreadIn } from "./ThreadsPanel.ts";
+import { forPerson, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
   ForkThread,
@@ -346,6 +348,13 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedSignIn: {},
   SignedIn: {},
   OpenedArtifact: { artifactId: Schema.String, version: Schema.Number },
+  /** A comment in the chat: its document opens at the passage. */
+  OpenedPassage: {
+    artifactId: Schema.String,
+    version: Schema.Number,
+    quote: Schema.String,
+    nth: Schema.Number,
+  },
   ClosedArtifact: {},
   ToggledArtifactFull: {},
   /** Null: the only change of the thread, or its branch. */
@@ -1804,8 +1813,8 @@ const threadTabs = (h: H, { pane, reviews, shown, thread }: TabsOf) => {
       ? [
           {
             key: pane,
-            name: pane === "page" ? "Page" : "Browser",
-            title: pane === "page" ? "The open page" : "The agent's browser",
+            name: pane === "page" ? "Artifact" : "Browser",
+            title: pane === "page" ? "The open artifact" : "The agent's browser",
             glyph: icon(h, pane === "page" ? "report" : "globe", 15),
             on: true,
             element: h.span,
@@ -2269,6 +2278,15 @@ const originCard = (
     ),
     prose(h, id, text),
   );
+
+/** Opens the document that sent comments are on. */
+const openCommented = (
+  { id, version }: { readonly id: string; readonly version: number },
+  passage: Passage | null,
+) =>
+  passage === null
+    ? ThreadPageMessage.OpenedArtifact({ artifactId: id, version })
+    : ThreadPageMessage.OpenedPassage({ artifactId: id, version, ...passage });
 
 /** Below a message that the project chat passed on: where it is from. It opens to the chat's note. */
 const forwardedLine = (h: H, id: string, forwarded: Forwarded | null | undefined) =>
@@ -3603,14 +3621,11 @@ const railTabName: Record<OwnTab, string> = {
 
 const railTabIcon = { threads: "threads", issues: "report", context: "book" } as const;
 
-/** Opens and closes the side panel. It stays in one place, at the right end of the bar. */
-/** What the threads of a project have for the person: things to do, and answers to read. */
-interface ForPerson {
-  readonly waiting: number;
-  readonly unread: number;
-}
-
-const panelToggle = (h: H, open: boolean, { unread, waiting }: ForPerson) =>
+/**
+ * Opens and closes the side panel. It stays in one place, at the right end of the bar.
+ * `count` is what the threads have for the person: things to do, and answers to read.
+ */
+const panelToggle = (h: H, open: boolean, count: number) =>
   h.button
     .class("icon-button panel-toggle", !open && "panel-toggle-open")
     .attr("type", "button")
@@ -3619,11 +3634,9 @@ const panelToggle = (h: H, open: boolean, { unread, waiting }: ForPerson) =>
     .on("click", ThreadPageMessage.ToggledPanel())
     .children(
       icon(h, "panelRight", 17),
-      open || waiting + unread === 0
+      open || count === 0
         ? null
-        : h.span
-            .class("panel-toggle-dot", waiting === 0 && "unread")
-            .attr("aria-label", waiting === 0 ? `${unread} unread` : `${waiting} need you`),
+        : h.span.class("panel-toggle-dot").attr("aria-label", `${count} need you or are unread`),
     );
 
 /**
@@ -3637,13 +3650,13 @@ const panelHead = (
     pages,
     picked,
     tab,
-    counts,
+    count,
   }: {
     readonly tab: RailTab | null;
     readonly pages: ReadonlyArray<AddedTab>;
     readonly picked: boolean;
     readonly full: boolean;
-    readonly counts: ForPerson;
+    readonly count: number;
   },
 ) => {
   const name = full ? "Show the chat again" : "Full screen";
@@ -3652,7 +3665,7 @@ const panelHead = (
     tab === null
       ? null
       : h.div.class("panel-head", picked && "rail-picked").children(
-          railTabs(h, tab, pages, counts),
+          railTabs(h, tab, pages, count),
           h.span.class("spacer"),
           h.button
             .class("icon-button panel-full-toggle")
@@ -3661,10 +3674,10 @@ const panelHead = (
             .attr("aria-label", name)
             .attr("title", name)
             .children(icon(h, full ? "shrink" : "expand", 16)),
-          panelToggle(h, true, counts),
+          panelToggle(h, true, count),
         ),
     // Shown by the styles while the panel is not on show.
-    panelToggle(h, false, counts),
+    panelToggle(h, false, count),
   ];
 };
 
@@ -3699,12 +3712,7 @@ const RailTabInView = Mount.make("RailTabInView", {}, (row: HTMLElement) =>
 );
 
 /** Threads, Issues and Context, then the added tabs: what the side panel can show. */
-const railTabs = (
-  h: H,
-  tab: RailTab,
-  pages: ReadonlyArray<AddedTab>,
-  { unread, waiting }: ForPerson,
-) =>
+const railTabs = (h: H, tab: RailTab, pages: ReadonlyArray<AddedTab>, count: number) =>
   h.div
     .class(
       "rail-tabs",
@@ -3735,17 +3743,11 @@ const railTabs = (
           .children(
             icon(h, glyph, 15),
             h.span.class("rail-tab-name").children(name),
-            item === "threads" && waiting > 0
+            item === "threads" && count > 0
               ? h.span
                   .class("rail-tab-count")
-                  .attr("aria-label", `${waiting} need you`)
-                  .children(String(waiting))
-              : null,
-            item === "threads" && unread > 0
-              ? h.span
-                  .class("rail-tab-count unread")
-                  .attr("aria-label", `${unread} unread`)
-                  .children(String(unread))
+                  .attr("aria-label", `${count} need you or are unread`)
+                  .children(String(count))
               : null,
           ),
       ),
@@ -3755,6 +3757,7 @@ const railTabs = (
 
 const approvalCard = (
   h: H,
+  projectId: string,
   threadId: string,
   entry: Extract<Entry, { _tag: "Approval" }>,
   done: ApprovalDone | null,
@@ -3768,6 +3771,10 @@ const approvalCard = (
       input: entry.input,
       reason: entry.reason ?? null,
       card: entry.card ?? null,
+      threadHref:
+        entry.card?.thread === undefined
+          ? null
+          : AppRoute.Thread.href({ params: { projectId, threadId: entry.card.thread.id } }),
       done: done === null ? null : endOf(done),
       over: done?.over ?? null,
       said: done?.said ?? null,
@@ -4013,7 +4020,7 @@ const transcript = (
               authorLine(h, block.entry.author, ui.me),
               answeredLine(h, block.entry.replyTo),
               messageAttachments(h, projectId, block.entry.attachments),
-              block.entry.text.trim() === "" ? null : bubble(h, block.entry.id, block.entry.text),
+              said(h, block.entry.id, block.entry, openCommented),
               forwardedLine(h, block.entry.id, block.entry.forwarded),
               block.entry.unanswered === true && index === shown.length - 1
                 ? unansweredLine(h)
@@ -4077,7 +4084,7 @@ const transcript = (
         case "said":
           return h.div.class("bubble").children(block.text);
         case "approval":
-          return approvalCard(h, currentThreadId, block.entry, block.done);
+          return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
         case "input":
           return McpInputCard(h, {
             key: `in-${block.entry.inputId}`,
@@ -4323,7 +4330,7 @@ const waitingMessages = (
             authorLine(h, message.author, me),
             answeredLine(h, message.replyTo),
             stagedFiles(h, projectId, stagedAgain(message.attachments)),
-            message.text.trim() === "" ? null : bubble(h, message.requestId, message.text),
+            said(h, message.requestId, message, openCommented),
           ),
         h.div
           .class("waiting-actions")
@@ -4545,7 +4552,7 @@ const chatTranscript = (
             authorLine(h, item.author, ui.me),
             answeredLine(h, item.replyTo),
             messageAttachments(h, projectId, item.attachments),
-            item.text.trim() === "" ? null : bubble(h, item.id, item.text),
+            said(h, item.id, item, openCommented),
             item.unanswered && index === items.length - 1 ? unansweredLine(h) : null,
             reactionChips(h, item.id, item.reactions, ui.me),
           );
@@ -4625,7 +4632,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("msg")
-          .children(approvalCard(h, currentThreadId, item.entry, item.done));
+          .children(approvalCard(h, projectId, currentThreadId, item.entry, item.done));
       case "input":
         return h.div
           .key(item.id)
@@ -4843,12 +4850,16 @@ export const ThreadPageNoDeps = Html.component({
     menu: Schema.NullOr(Schema.String),
     copied: Schema.NullOr(Schema.String),
     /** The artifact open in the panel beside the chat, or null. */
+    /** How many comments the person pressed, so that the same one works again. */
+    passages: Schema.Number,
     artifact: Schema.NullOr(
       Schema.Struct({
         artifactId: Schema.String,
         version: Schema.Number,
         /** In place of the chat, and of another chat beside it. */
         full: Schema.Boolean,
+        /** The passage of a document that it opened for. */
+        sought: Schema.optional(Sought),
       }),
     ),
     /** The review pane (the branch's diff) is open beside the chat. */
@@ -5028,6 +5039,7 @@ export const ThreadPageNoDeps = Html.component({
     panelFull: false,
     menu: null,
     copied: null,
+    passages: 0,
     artifact: null,
     review: changesIn(hashOf(props)) !== null,
     reviewOf: changesIn(hashOf(props))?.repository ?? null,
@@ -5659,6 +5671,22 @@ export const ThreadPageNoDeps = Html.component({
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
       $.evolve({ artifact: { artifactId, version, full: false }, review: false }),
+    OpenedPassage: ($, { artifactId, version, quote, nth }) => {
+      const open = $.model.artifact;
+      const at = $.model.passages + 1;
+
+      return $.evolve({
+        passages: at,
+        artifact: {
+          artifactId,
+          // The panel stays when it has the document already: the person can be writing in it.
+          version: open?.artifactId === artifactId ? open.version : version,
+          full: false,
+          sought: { quote, nth, at },
+        },
+        review: false,
+      });
+    },
     ClosedArtifact: ($) => $.evolve({ artifact: null }),
     ToggledArtifactFull: ($) =>
       $.evolve({ artifact: (open) => (open === null ? null : { ...open, full: !open.full }) }),
@@ -6015,10 +6043,7 @@ export const ThreadPageNoDeps = Html.component({
                         pages,
                         picked: model.railPicked,
                         full: model.panelFull,
-                        counts: {
-                          waiting: needYou(threads, merges),
-                          unread: unreadIn(threads),
-                        },
+                        count: forPerson(threads, merges),
                       })
                     : orchestrator
                       ? null
@@ -6479,6 +6504,7 @@ export const ThreadPageNoDeps = Html.component({
                         standalone: false,
                         full: model.artifact.full,
                         dataRevision: dataChanges(value.entries),
+                        sought: model.artifact.sought,
                       },
                       onEmit: {
                         Closed: () => ThreadPageMessage.ClosedArtifact(),

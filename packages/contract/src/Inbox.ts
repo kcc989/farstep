@@ -120,8 +120,8 @@ export const Inbox = Schema.Struct({
   /** In the order to show them: group by group, the newest first. */
   items: Schema.Array(InboxItem),
   /**
-   * Answers to read, the newest first. They ask for nothing, so they are no items: the number of
-   * what needs the person leaves them out, and they have no history. Missing on an older deployment.
+   * Answers to read, the newest first. They ask for nothing, so they are no items and
+   * have no history. Missing on an older deployment.
    */
   unread: Schema.optionalKey(Schema.Array(InboxUnread)),
   /** Threads that work now, and in how many projects. */
@@ -151,9 +151,14 @@ export type InboxHistory = typeof InboxHistory.Type;
 /** How long an item stays away, when nothing about it changes. */
 export const LATER_MS = 24 * 60 * 60_000;
 
-/** The number on the Inbox row: what waits for the person. Suggestions can wait for ever. */
-export const inboxCount = (items: ReadonlyArray<InboxItem>) =>
-  items.filter((item) => !item.later && item.group !== "suggested").length;
+/**
+ * The number on the Inbox row: what waits for the person and what is there to read, each thing once.
+ * Suggestions can wait for ever, so one counts only while its answer is unread.
+ */
+export const inboxCount = ({ items, unread = [] }: Pick<Inbox, "items" | "unread">) =>
+  unread.length +
+  items.filter((item) => !item.later && (item.group !== "suggested" || item.unread === true))
+    .length;
 
 /** Finished, and a person says what happens to the change: it is not in the merge queue yet. */
 export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
@@ -169,7 +174,3 @@ export const isForReview = (thread: ThreadSummary, queue: Merges["queue"]) =>
  */
 export const isUnread = (thread: ThreadSummary) =>
   thread.unread !== undefined && thread.state !== "Working" && !isAside(thread);
-
-/** The gray number on the Inbox row: answers to read, also those of threads that need the person. */
-export const unreadCount = ({ items, unread = [] }: Pick<Inbox, "items" | "unread">) =>
-  unread.length + items.filter((item) => item.unread === true && !item.later).length;

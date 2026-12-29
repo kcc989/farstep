@@ -106,11 +106,18 @@ const kindOf = (
   return known ? "keyword" : "plain";
 };
 
-/** `code` in pieces to color. A language that is not named, or is only text, stays one piece. */
-export const codePieces = (code: string, language: string | null): ReadonlyArray<CodePiece> => {
+/** Whether a file or a block is text to read, not code: its long lines wrap. */
+export const isPlain = (language: string | null) => {
   const name = (language ?? "").toLowerCase();
 
-  if (name === "" || PLAIN.has(name)) return [{ kind: "plain", text: code }];
+  return name === "" || PLAIN.has(name);
+};
+
+/** `code` in pieces to color. A language that is not named, or is only text, stays one piece. */
+export const codePieces = (code: string, language: string | null): ReadonlyArray<CodePiece> => {
+  if (isPlain(language)) return [{ kind: "plain", text: code }];
+
+  const name = (language ?? "").toLowerCase();
 
   const pieces: Array<CodePiece> = [];
   let plain = "";

@@ -1,5 +1,5 @@
 import { ProjectId } from "@farstep/contract/Ids";
-import { type Inbox, inboxCount, unreadCount } from "@farstep/contract/Inbox";
+import { type Inbox, inboxCount } from "@farstep/contract/Inbox";
 import type { Credential } from "@farstep/contract/Credential";
 import {
   hueOf,
@@ -25,14 +25,17 @@ import {
 import { UpdateLine } from "./DeploymentUpdate.ts";
 import { FocusField } from "./Focus.ts";
 import * as Session from "../client/Session.ts";
+import { Trail, Way } from "../client/Trail.ts";
 import { AppRoute, Section } from "../routes.ts";
 import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
+import { arrows } from "../ui/Arrows.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
   ClickedCollapse: {},
+  ClickedArrow: { way: Way },
   ClickedSearch: {},
   /** A row's own menu: pin it, rename it, and more. */
   ToggledChatMenu: { id: Schema.String },
@@ -59,6 +62,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
 export const SidebarEvents = UiSchema.TaggedEnum({
   Navigated: {},
   Collapsed: {},
+  Traveled: { way: Way },
   Searched: {},
 });
 
@@ -91,10 +95,8 @@ const navRow = (
     readonly active: boolean;
     /** Starts a new chat: the shortcut presses this row. */
     readonly fresh?: boolean;
-    /** How many things in it need the person. */
+    /** How many things in it need the person or are there to read. */
     readonly count?: number;
-    /** How many answers in it nobody has read. */
-    readonly unread?: number;
   },
 ) =>
   h.a
@@ -111,14 +113,8 @@ const navRow = (
         ? null
         : h.span
             .class("side-count")
-            .attr("aria-label", `${options.count} need you`)
+            .attr("aria-label", `${options.count} need you or are unread`)
             .children(String(options.count)),
-      options.unread === undefined || options.unread === 0
-        ? null
-        : h.span
-            .class("side-count unread")
-            .attr("aria-label", `${options.unread} unread`)
-            .children(String(options.unread)),
     );
 
 /** The mark on a project or chat that works, needs the owner or has work to review. */
@@ -372,6 +368,7 @@ export const SidebarNoDeps = Html.component({
     projectId: Schema.NullOr(Schema.String),
     threadId: Schema.NullOr(Schema.String),
     section: Section,
+    trail: Schema.NullOr(Trail),
   }),
   model: Schema.Struct({
     /** The chat or project whose menu is open, and if it asks to confirm a delete. */
@@ -487,6 +484,7 @@ export const SidebarNoDeps = Html.component({
     ClickedLink: ($) =>
       $.evolve({ chatMenu: null, userMenu: false }).emit(SidebarEvents.Navigated()),
     ClickedCollapse: ($) => $.emit(SidebarEvents.Collapsed()),
+    ClickedArrow: ($, { way }) => $.emit(SidebarEvents.Traveled({ way })),
     ClickedSearch: ($) => $.emit(SidebarEvents.Searched()),
   },
   view: (h, model) => {
@@ -517,12 +515,20 @@ export const SidebarNoDeps = Html.component({
           h.span.class("brand-mark").attr("aria-hidden", "true").children(mark(h, 26)),
           h.span.class("brand-name").children("Farstep"),
         ),
-      h.button
-        .class("icon-button side-collapse")
-        .attr("aria-label", "Collapse sidebar")
-        .on("click", SidebarMessage.ClickedCollapse())
-        .children(icon(h, "panel")),
     );
+
+    const bar = h.div
+      .class("side-bar")
+      .children(
+        h.button
+          .class("icon-button side-collapse")
+          .attr("aria-label", "Collapse sidebar")
+          .on("click", SidebarMessage.ClickedCollapse())
+          .children(icon(h, "panel")),
+        h.div
+          .class("side-arrows")
+          .children(arrows(h, h.props.trail, (way) => SidebarMessage.ClickedArrow({ way }))),
+      );
 
     const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
     const admin = me?.role === "admin";
@@ -560,6 +566,7 @@ export const SidebarNoDeps = Html.component({
     );
 
     return h.div.class("sidebar-inner").children(
+      bar,
       brand,
       h.div.class("side-nav").children(
         navRow(h, {
@@ -582,8 +589,7 @@ export const SidebarNoDeps = Html.component({
           label: "Inbox",
           glyph: "inbox",
           active: section === "inbox",
-          count: inboxCount(inbox?.items ?? []),
-          unread: inbox === null || inbox === undefined ? 0 : unreadCount(inbox),
+          count: inbox === null || inbox === undefined ? 0 : inboxCount(inbox),
         }),
         navRow(h, {
           href: AppRoute.Projects.href(),

@@ -60,7 +60,8 @@ use the caller's own change. The same tools work on both hosts.
 agent's reason and the changed lines. The project (or the person's general storage) keeps it
 with the text from before, so Undo puts that back. Undo and Apply refuse when someone changed
 the text since. The thread and the project chat show a card, and Plugins > Changes by agents
-lists them all.
+lists them all. Its title says what happened or what a yes does, such as “Updated the “verify”
+skill” (`titled`). It is made when the edit is read, so it follows the state.
 
 | Group            | What                                                                                                                                                                                                                           |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -117,8 +118,8 @@ request, and shows "No report" with the agent's last message (`missing` in `Work
 
 ## Questions to a thread
 
-The owner asks in the project chat how a thread's work goes. The project chat does not answer for
-the thread: it calls `message_thread` with `question: true` and writes nothing. The thread gets the
+The owner asks in the project chat how a thread's work goes, doubts its design or wants advice on it.
+The project chat does not answer for the thread: it calls `message_thread` with `question: true` and writes nothing. The thread gets the
 question between two steps of its running turn, or as a new turn when it is idle, with a line on how
 to answer (`forwardedText` in `lib/Routing.ts`). It calls `chat_answer`, and its turn goes on.
 

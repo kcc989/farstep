@@ -1869,14 +1869,14 @@ const program = Effect.gen(function* () {
       // The probe's workspace asked for a skill and a hook, which both wait.
       const at = { projectId: project.id };
       const edits = yield* client.ListAgentEdits(at);
-      const skill = edits.find((edit) => edit.title === "Skill probe");
-      const hook = edits.find((edit) => edit.title === "Hooks and plugins");
-      const button = edits.find((edit) => edit.title === "Buttons in the project chat");
-      const automation = edits.find((edit) => edit.title === "Automation Probe");
+      const skill = edits.find((edit) => edit.target === ".claude/skills/probe/SKILL.md");
+      const hook = edits.find((edit) => edit.target === ".claude/settings.json");
+      const button = edits.find((edit) => edit.target === "buttons");
+      const automation = edits.find((edit) => edit.target.startsWith("automation:"));
       const before = yield* client.ListCustomizations(at);
 
       // The refused request made a card, and Apply puts the host in the environment.
-      const host = edits.find((edit) => edit.title === `Allow ${PROBE_UNLISTED_HOST}`);
+      const host = edits.find((edit) => edit.target === `host:${PROBE_UNLISTED_HOST}`);
 
       const isAllowed = client
         .ListEnvironments()

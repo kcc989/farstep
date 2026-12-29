@@ -476,6 +476,8 @@ pub struct State {
     pub whole: std::cell::Cell<bool>,
     /// Where the person was at the last frame (`beside::arrive`).
     pub spot: Option<crate::beside::Spot>,
+    /// Where the person was before, for back and forward.
+    pub trail: crate::trail::Trail,
     /// The person opened or closed the panel of a thread; `None`: it shows where it has a place.
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
@@ -729,6 +731,7 @@ impl Default for State {
             panel_full: false,
             whole: std::cell::Cell::default(),
             spot: None,
+            trail: crate::trail::Trail::default(),
             details: None,
             pulls: false,
             run: None,
@@ -854,6 +857,8 @@ pub enum Update {
     Inbox(crate::inbox::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
+    /// A page was deleted, or could not be.
+    PageDeleted(String, Result<(), ()>),
     /// What a call on the Plugins page brought back.
     Plugins(crate::plugins::News),
     /// What a call on the changes by agents brought back.
@@ -1884,6 +1889,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let sides = poll_sides(s, clock, tx);
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
+    crate::trail::note(s);
     note_read(s) || sides || viewer || under || signed_in || version
 }
 
@@ -2118,6 +2124,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::AllThreads(threads) => s.data.all_threads = threads,
             Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
+            Update::PageDeleted(id, result) => crate::page::deleted(s, &id, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),

@@ -1,5 +1,6 @@
 import {
   type AgentEdit,
+  AUTOMATION_TARGET,
   BUTTONS_TARGET,
   HOST_TARGET,
   INSTRUCTIONS_TARGET,
@@ -65,24 +66,74 @@ export const targetOf = (raw: string): string | null => {
   return kindOf(path) !== null || SKILL_FILE.test(path) ? path : null;
 };
 
-export const titleOf = (target: string) => {
-  if (target === INSTRUCTIONS_TARGET) return "Project instructions";
+const DONE = {
+  Add: "Added",
+  Update: "Updated",
+  Remove: "Removed",
+  Allow: "Allowed",
+  "Turn on": "Turned on",
+  "Turn off": "Turned off",
+} as const;
 
-  if (target === BUTTONS_TARGET) return "Buttons in the project chat";
+/** What a change does, read from its lines: a file that is new has no lines before. */
+const verbOf = ({ target, patch }: Pick<AgentEdit, "target" | "patch">): keyof typeof DONE => {
+  if (target.startsWith(HOST_TARGET)) return "Allow";
 
-  if (target.startsWith(HOST_TARGET)) return `Allow ${target.slice(HOST_TARGET.length)}`;
+  // A project has one of each of these, so they are never new to a person.
+  if (target === INSTRUCTIONS_TARGET || target === BUTTONS_TARGET || kindOf(target) === "settings")
+    return "Update";
+
+  if (patch.startsWith("@@ -0,0 ")) return "Add";
+
+  if (/^@@ -\S+ \+0,0 @@/.test(patch)) return "Remove";
+
+  const turned = target.startsWith(AUTOMATION_TARGET)
+    ? /^\+ {2}"enabled": (true|false)/m.exec(patch)?.[1]
+    : undefined;
+
+  return turned === undefined ? "Update" : turned === "true" ? "Turn on" : "Turn off";
+};
+
+/** Before the name of an automation in a stored title: its target has only the id. */
+const AUTOMATION_TITLE = "Automation ";
+
+/** What a change is about, to stand after a verb. */
+const thingOf = ({ target, title }: Pick<AgentEdit, "target" | "title">) => {
+  if (target === INSTRUCTIONS_TARGET) return "the project instructions";
+
+  if (target === BUTTONS_TARGET) return "the buttons in the project chat";
+
+  if (target.startsWith(HOST_TARGET)) return `access to ${target.slice(HOST_TARGET.length)}`;
+
+  if (target.startsWith(AUTOMATION_TARGET))
+    return `the “${title.slice(AUTOMATION_TITLE.length)}” automation`;
 
   const kind = kindOf(target);
   const skill = SKILL_FILE.exec(target);
 
-  if (kind === "settings") return "Hooks and plugins";
+  if (kind === "settings") return "the hooks and plugins";
 
   if (skill !== null)
-    return kind === "skill" ? `Skill ${skill[1]}` : `Skill ${skill[1]}: ${skill[2]}`;
+    return kind === "skill" ? `the “${skill[1]}” skill` : `${skill[2]} in the “${skill[1]}” skill`;
 
   const name = target.split("/").slice(2).join(":").replace(/\.md$/, "");
 
-  return kind === "agent" ? `Subagent ${name}` : `Command /${name}`;
+  return kind === "agent" ? `the “${name}” subagent` : `the “/${name}” command`;
+};
+
+/**
+ * An edit with the title that people read: what happened, or what a yes does. A name alone reads
+ * as an order (“Skill verify”). It is made when an edit is read, so that it follows the state and
+ * records from before have it too.
+ */
+export const titled = (edit: AgentEdit): AgentEdit => {
+  if (edit.target.startsWith(AUTOMATION_TARGET) && !edit.title.startsWith(AUTOMATION_TITLE))
+    return edit;
+
+  const verb = verbOf(edit);
+  const happened = edit.state === "applied" || edit.state === "undone";
+
+  return { ...edit, title: `${happened ? DONE[verb] : verb} ${thingOf(edit)}` };
 };
 
 /** Frontmatter that describes a skill, subagent or command, and gives it nothing. */
@@ -200,7 +251,7 @@ export const automationIn = (text: string) =>
 export const automationChange = (before: string | null, after: string | null) => {
   const from = before === null ? null : automationIn(before);
   const to = after === null ? null : automationIn(after);
-  const title = `Automation ${(to ?? from)?.draft.title ?? ""}`.trim();
+  const title = `${AUTOMATION_TITLE}${(to ?? from)?.draft.title ?? ""}`;
 
   if (from === null) return { title, reason: "An agent made it." };
 
@@ -451,7 +502,7 @@ export const TOOLS = [
       reason: {
         type: "string",
         description:
-          "What you saw that asks for this, for the owner: what repeated or was corrected, and when. One or two sentences.",
+          "For the owner, who does not know the file, in one or two plain sentences: what agents do differently with this, then what you saw that asks for it, such as what repeated or was corrected, and when.",
       },
       everywhere,
     },
@@ -546,7 +597,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
     return ok(
       done.edit.state === "proposed"
         ? `Proposed: ${done.edit.title}. The owner has it with your reason, and it takes effect if they agree. Go on with your work.`
-        : `Changed: ${done.edit.title}. The owner sees it and can undo it. New turns use it.`,
+        : `Done: ${done.edit.title}. The owner sees it and can undo it. New turns use it.`,
     );
   });
 

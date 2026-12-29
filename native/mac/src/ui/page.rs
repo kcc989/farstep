@@ -1,5 +1,5 @@
-//! Pages of agents in the side panel (`pageRail` in `ThreadPage.ts`), and the card in the chat
-//! that says a page got a tab or lost it (`tabCard`).
+//! Pages of agents in the side panel (`pageRail` in `ThreadPage.ts`), and their cards in the chat:
+//! an agent saved a page (`pageCard`), or a page got a tab or lost it (`tabCard`).
 
 use rune::{El, ScrollSpec, col, el, row};
 
@@ -20,18 +20,25 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let frame = s.page.frame.as_ref();
     let view = frame.and_then(|frame| frame.view.as_ref()?.as_ref());
-    let id = artifact_id.to_owned();
+    let (id, gone) = (artifact_id.to_owned(), artifact_id.to_owned());
     let on = page::tab_of(s, artifact_id).is_some();
     // A chat with no project has no side panel, so also no tabs.
     let in_chat = crate::app::conversation_on_show(s).is_some();
     let in_thread = matches!(s.route, Route::Thread(..));
     // A page from the list, or beside a thread, has no tab that says its name.
     let named = !on || in_thread;
-    let hint = if in_thread || in_chat { "Close" } else { "All pages" };
-    let back = (named && full.is_none())
-        .then(|| icon_button(p, &icons::BACK).help(hint).key("page-back").on_press(page::close));
+    // Beside a chat it closes, as the diff and the browser do. The one way back is in the bar over it.
+    let closes = in_thread || in_chat;
+    let back = (named && !closes).then(|| {
+        icon_button(p, &icons::BACK)
+            .help(if s.context.open { "All artifacts" } else { "Back" })
+            .key("page-back")
+            .on_press(page::close)
+    });
+    let close = (closes && full.is_none())
+        .then(|| icon_button(p, &icons::CLOSE).help("Close").key("page-close").on_press(page::close));
     // The bar of the project's side panel has this button for all its tabs.
-    let fill = (in_thread || in_chat).then(|| {
+    let fill = closes.then(|| {
         let (glyph, hint) =
             if full.is_some() { (&icons::SHRINK, "Show the chat again") } else { (&icons::EXPAND, "Full screen") };
         icon_button(p, glyph).help(hint).key("page-full").on_press(page::toggle_full)
@@ -43,7 +50,13 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
     let head = row()
         .w_full()
         .h(if full.is_some() { tokens::BAR_HEIGHT } else { 40.0 })
-        .pl(full.unwrap_or(if named { 4.0 } else { 12.0 }))
+        .pl(full.unwrap_or(if back.is_some() {
+            4.0
+        } else if closes {
+            16.0
+        } else {
+            12.0
+        }))
         .pr(10.0)
         .gap(8.0)
         .items_center()
@@ -53,17 +66,25 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
         .children(view.map(|view| label(format!("Updated {}", when(view.current.at.0, s.now)), meta, p.ink3.c())))
         .child(el().grow(1.0))
         .children((!in_chat).then(|| {
-            icon_button(p, &icons::PIN)
-                .help(if on { "Remove the tab" } else { "Show as a tab" })
-                .key(if on { "page-unpin" } else { "page-pin" })
-                .on_press(move |s: &mut State| {
-                    page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
-                })
+            let button = if on {
+                quiet_button(p, "Remove tab").key("page-unpin")
+            } else {
+                icon_button(p, &icons::PIN).help("Show as a tab").key("page-pin")
+            };
+            button.on_press(move |s: &mut State| {
+                page::set_tab(s, id.clone(), (!on).then(|| (name.clone(), ProjectIcon::Chart)));
+            })
         }))
-        .children(fill);
+        .children(view.map(|_| {
+            super::context::delete_look(p, s.page.confirm.as_deref() == Some(artifact_id), 32.0)
+                .key("page-delete")
+                .on_press(move |s: &mut State| page::delete(s, gone.clone()))
+        }))
+        .children(fill)
+        .children(close);
     let body = match frame.map(|frame| (frame, &frame.view)) {
-        None | Some((_, None)) => wait("Loading the page"),
-        Some((_, Some(None))) => wait("This page could not be loaded."),
+        None | Some((_, None)) => wait("Loading the artifact"),
+        Some((_, Some(None))) => wait("This artifact was deleted or could not be loaded."),
         Some((frame, Some(Some(view)))) if document::text_of(view).is_some() => {
             super::document::body(s, p, &frame.document, view)
         }
@@ -86,8 +107,8 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
 /// The page's code failed: the thread that made it can correct it (`faultBar`).
 fn fault_bar(p: &Palette, fault: &str, asked: Asked) -> El {
     let says = match asked {
-        Asked::No => "Something on this page does not work.",
-        Asked::Sent => "The agent corrects this page.",
+        Asked::No => "Something on this artifact does not work.",
+        Asked::Sent => "The agent corrects this artifact.",
         Asked::Failed => "The message could not be sent. Try again.",
     };
     let words = col()
@@ -130,9 +151,9 @@ fn question(p: &Palette, call: &Call) -> El {
         .unwrap_or_else(|_| call.args_json.clone());
     let args = call.message.clone().unwrap_or(args);
     let says = if sends {
-        "This page wants to send a message to the project chat, as you".to_owned()
+        "This artifact wants to send a message to the project chat, as you".to_owned()
     } else {
-        format!("This page wants to call {} on {}", call.tool, call.server)
+        format!("This artifact wants to call {} on {}", call.tool, call.server)
     };
     let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(tokens::TYPE_CODE, 18.75, 400.0) };
     let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
@@ -162,7 +183,8 @@ fn question(p: &Palette, call: &Call) -> El {
                         .key("page-deny"),
                 )
                 .children((!sends).then(|| {
-                    press(button(p, "Always for this page", false, 32.0), ArtifactToolGrant::Always).key("page-always")
+                    press(button(p, "Always for this artifact", false, 32.0), ArtifactToolGrant::Always)
+                        .key("page-always")
                 }))
                 .child(
                     press(button(p, if sends { "Send" } else { "Allow once" }, true, 32.0), ArtifactToolGrant::Once)
@@ -184,8 +206,45 @@ pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
         .child(label(text, font, p.ink.c()).wrap().selectable(true).w_full())
 }
 
+/// An agent saved a page or a document. The chat says what a press does. `id` is the entry's.
+pub fn saved_card(p: &Palette, id: &str, title: &str, version: f64, is_document: bool) -> El {
+    let (kind, glyph) = if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
+    let sub = if version == 1.0 { kind.to_owned() } else { format!("{kind} · version {version}") };
+    let card = row()
+        .w_full()
+        .max_w(460.0)
+        .pt(10.0)
+        .pr(14.0)
+        .pb(10.0)
+        .pl(10.0)
+        .gap(12.0)
+        .items_center()
+        .radius(tokens::RADIUS_CARD)
+        .fill(p.raised.c());
+    elevate(card, p.group)
+        .child(
+            el().size(40.0, 40.0)
+                .center()
+                .radius(tokens::RADIUS_CONTROL)
+                .fill(p.sunken.c())
+                .border(1.0, p.line.c())
+                .child(icon(glyph, 18.0, p.ink2.c())),
+        )
+        .child(
+            col()
+                .grow(1.0)
+                .min_w(0.0)
+                .gap(1.0)
+                .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
+                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
+        )
+        .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+        .key(format!("artifact-{id}"))
+}
+
 /// A thread put a page in the side panel, or took it out. The button turns that around, whoever
-/// changed the tab since: it goes by the tabs the project has now. `id` is the entry's.
+/// changed the tab since: it goes by the tabs the project has now. `id` is
+/// the entry's. `panel`: the card is in the project's own chat, beside the tabs.
 pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &ArtifactTabChange, panel: bool) -> El {
     let on = page::tab_of(s, artifact_id).is_some();
     let added = change.change == ArtifactTabChangeChange::Added;
@@ -220,7 +279,14 @@ pub fn tab_card(s: &State, p: &Palette, id: &str, artifact_id: &str, change: &Ar
         )
         .key(format!("page-open-{id}"));
     let (open, artifact) = (artifact_id.to_owned(), artifact_id.to_owned());
-    let main = if on && panel { main.on_press(move |s: &mut State| page::show(s, open.clone())) } else { main };
+    let main = main.on_press(move |s: &mut State| {
+        if on && panel {
+            crate::beside::close(s);
+            page::show(s, open.clone());
+        } else {
+            page::show_listed(s, open.clone());
+        }
+    });
     let back = (!on).then(|| (change.name.clone(), change.icon));
     let card = row().w_full().max_w(460.0).pr(10.0).items_center().radius(tokens::RADIUS_CARD).fill(p.raised.c());
     elevate(card, p.group).child(main).child(

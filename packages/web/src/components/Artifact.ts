@@ -12,15 +12,17 @@ import { withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
+  DeleteArtifact,
   ForgetArtifactTool,
   GetArtifact,
   GetProject,
   SetArtifactTab,
   AskForFix,
 } from "../client/Rpc.ts";
+import { Sought } from "../client/Passage.ts";
 import { pickedTheme } from "../client/Theme.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
@@ -49,6 +51,12 @@ const Message = UiSchema.TaggedEnum({
   ClickedTab: { on: Schema.Boolean, title: Schema.String, document: Schema.Boolean },
   ChangedTab: {},
   FailedTab: {},
+  /** The first press asks, the second deletes. */
+  ClickedDelete: {},
+  Deleted: {},
+  FailedDelete: {},
+  /** The page of its own that showed the artifact is left. */
+  Left: {},
   ToggledTools: {},
   Asked: { question: ToolQuestion },
   Allowed: { name: Schema.String },
@@ -63,6 +71,8 @@ const Message = UiSchema.TaggedEnum({
   /** Make the page of a change again, at its newest commit. */
   /** The person saved an edit of the document: show the newest version from now on. */
   SavedDocument: {},
+  /** The person came for a passage: the same holds. */
+  CameForPassage: {},
 });
 
 const Events = UiSchema.TaggedEnum({
@@ -74,6 +84,8 @@ const Events = UiSchema.TaggedEnum({
 type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
+
+const Navigation = Router.navigable(AppRoute);
 
 const CopyLink = Command.make("farstep/CopyLink", { args: { text: Schema.String } }, ({ text }) =>
   Effect.promise(() => globalThis.navigator.clipboard.writeText(text)).pipe(Effect.ignore),
@@ -160,7 +172,9 @@ const toolList = (h: H, view: ArtifactView, allowed: ReadonlyArray<string>) =>
     .key("tools")
     .class("artifact-tools")
     .children(
-      h.p.class("artifact-tools-note").children("This page can call these tools and no others."),
+      h.p
+        .class("artifact-tools-note")
+        .children("This artifact can call these tools and no others."),
       ...view.tools.map((tool) => {
         const always = tool.allowed || allowed.includes(nameOf(tool));
 
@@ -190,7 +204,7 @@ const prettyJson = (json: string) => {
   }
 };
 
-const SENDS = "This page wants to send a message to the project chat, as you";
+const SENDS = "This artifact wants to send a message to the project chat, as you";
 
 /**
  * The page wants to call a tool, or to send a message. No number keys and no focus here, unlike an
@@ -201,7 +215,7 @@ const questionCard = (h: H, question: ToolQuestion) =>
     .key(`question-${question.callId}`)
     .class("mcp-input approval artifact-question")
     .attr("role", "alertdialog")
-    .attr("aria-label", question.message === null ? "This page wants to call a tool" : SENDS)
+    .attr("aria-label", question.message === null ? "This artifact wants to call a tool" : SENDS)
     .children(
       h.div
         .class("mcp-input-head")
@@ -227,7 +241,7 @@ const questionCard = (h: H, question: ToolQuestion) =>
               .class("button")
               .attr("type", "button")
               .on("click", Message.Answered({ grant: "always" }))
-              .children("Always for this page")
+              .children("Always for this artifact")
           : null,
         h.button
           .class("button button-primary")
@@ -246,8 +260,8 @@ const eventMessage = (event: BridgeEvent) =>
   });
 
 const FAULT_TEXT = {
-  no: "Something on this page does not work.",
-  sent: "The agent corrects this page.",
+  no: "Something on this artifact does not work.",
+  sent: "The agent corrects this artifact.",
   failed: "The message could not be sent. Try again.",
 } as const;
 
@@ -301,7 +315,7 @@ const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: bo
         : "Show as a tab";
 
   return h.button
-    .class("icon-button", on && "artifact-tab-on")
+    .class(on ? "button button-quiet" : "icon-button")
     .attr("type", "button")
     .attr("aria-label", label)
     .attr("title", label)
@@ -311,8 +325,35 @@ const tabButton = (h: H, project: Project | null, view: ArtifactView, failed: bo
       "click",
       Message.ClickedTab({ on: !on, title: view.summary.title, document: isDocument(view) }),
     )
-    .children(icon(h, "pin", 16));
+    .children(on ? "Remove tab" : icon(h, "pin", 16));
 };
+
+type Deleting = "no" | "asked" | "gone" | "failed";
+
+const DELETE_LABEL: Record<Deleting, string> = {
+  no: "Delete",
+  asked: "Press again to delete it with its versions and its data",
+  gone: "Deleted",
+  failed: "It was not deleted. Try again.",
+};
+
+const DELETE_TEXT: Record<Deleting, string | null> = {
+  no: null,
+  asked: "Delete",
+  gone: null,
+  failed: "Not deleted",
+};
+
+/** Deletes the artifact, with a second press. A failure says so in the same place. */
+const deleteButton = (h: H, state: Deleting) =>
+  h.button
+    .class("icon-button", DELETE_TEXT[state] !== null && "ctx-confirm")
+    .attr("type", "button")
+    .attr("aria-label", DELETE_LABEL[state])
+    .attr("title", DELETE_LABEL[state])
+    .disabled(h.isRunning(DeleteArtifact))
+    .on("click", Message.ClickedDelete())
+    .children(DELETE_TEXT[state] ?? icon(h, "trash", 16));
 
 const fullButton = (h: H, full: boolean) => {
   const label = full ? "Show the chat again" : "Full screen";
@@ -325,6 +366,20 @@ const fullButton = (h: H, full: boolean) => {
     .on("click", Message.ClickedFull())
     .children(icon(h, full ? "shrink" : "expand", 16));
 };
+
+const closeButton = (h: H) =>
+  h.button
+    .class("icon-button artifact-close")
+    .attr("aria-label", "Close")
+    .on("click", Message.ClickedClose())
+    .children(icon(h, "close", 16));
+
+const backLink = (h: H, projectId: string) =>
+  h.a
+    .class("icon-button")
+    .attr("href", AppRoute.Project.href({ params: { projectId } }))
+    .attr("aria-label", "Back to the project")
+    .children(icon(h, "back", 18));
 
 /** The page in its sandboxed frame. Only a page that uses the bridge gets answers. */
 const frame = (
@@ -350,6 +405,12 @@ const frame = (
       }).pipe(Mount.map(eventMessage)),
     );
 
+const Appeared = Mount.make(
+  "ArtifactPassageAppeared",
+  {},
+  (_element: HTMLSpanElement) => Effect.void,
+);
+
 export const ArtifactPanel = Html.component({
   name: "ArtifactPanel",
   props: Schema.Struct({
@@ -365,9 +426,12 @@ export const ArtifactPanel = Html.component({
     full: Schema.optional(Schema.Boolean),
     /** Goes up when an agent of the chat beside it changed the page's data. */
     dataRevision: Schema.optional(Schema.Number),
+    /** The passage of a document to go to, in its newest version. */
+    sought: Schema.optional(Sought),
   }),
   model: Schema.Struct({
     tabFailed: Schema.Boolean,
+    deleting: Schema.Literals(["no", "asked", "gone", "failed"]),
     version: Schema.NullOr(Schema.Number),
     mode: Schema.Literals(["preview", "code"]),
     copied: Schema.Boolean,
@@ -406,7 +470,7 @@ export const ArtifactPanel = Html.component({
 })
   .make({
     init: ($) => ({
-      version: $.props.version,
+      version: $.props.sought === undefined ? $.props.version : null,
       mode: "preview" as const,
       copied: false,
       tools: false,
@@ -414,6 +478,7 @@ export const ArtifactPanel = Html.component({
       answer: null,
       allowed: [],
       tabFailed: false,
+      deleting: "no" as const,
       fault: null,
       asked: "no" as const,
     }),
@@ -434,7 +499,7 @@ export const ArtifactPanel = Html.component({
         $.evolve({ asked: "sent" }).run(
           AskForFix.make({
             threadId: ThreadId.make(threadId),
-            text: `The page "${$.props.artifactId}" (version ${version}) shows this error when I use it. Please correct it.\n\n    ${($.model.fault ?? "").replaceAll("\n", " ")}`,
+            text: `The artifact "${$.props.artifactId}" (version ${version}) shows this error when I use it. Please correct it.\n\n    ${($.model.fault ?? "").replaceAll("\n", " ")}`,
             requestId: globalThis.crypto.randomUUID(),
           }).pipe(
             Command.match({
@@ -462,6 +527,30 @@ export const ArtifactPanel = Html.component({
         ),
       ChangedTab: ($) => $.model,
       FailedTab: ($) => $.evolve({ tabFailed: true }),
+      ClickedDelete: ($) =>
+        $.model.deleting === "asked"
+          ? $.evolve({ deleting: "no" }).run(
+              DeleteArtifact.make({
+                projectId: ProjectId.make($.props.projectId),
+                artifactId: ArtifactId.make($.props.artifactId),
+              }).pipe(
+                Command.match({
+                  onSuccess: () => Message.Deleted(),
+                  onFailure: () => Message.FailedDelete(),
+                }),
+              ),
+            )
+          : $.evolve({ deleting: "asked" }),
+      Deleted: ($) =>
+        $.props.standalone
+          ? $.evolve({ deleting: "gone" }).run(
+              Navigation.Project.replace({ params: { projectId: $.props.projectId } }).pipe(
+                Command.map(() => Message.Left()),
+              ),
+            )
+          : $.evolve({ deleting: "gone" }).emit(Events.Closed()),
+      FailedDelete: ($) => $.evolve({ deleting: "failed" }),
+      Left: ($) => $.model,
       ToggledTools: ($) => $.evolve({ tools: !$.model.tools }),
       Asked: ($, { question }) => $.evolve({ question }),
       Allowed: ($, { name }) => $.evolve({ allowed: [...$.model.allowed, name] }),
@@ -484,6 +573,7 @@ export const ArtifactPanel = Html.component({
           ),
         ),
       SavedDocument: ($) => $.evolve({ version: null }),
+      CameForPassage: ($) => $.evolve({ version: null }),
       Forgot: ($, { name }) =>
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
     },
@@ -495,107 +585,123 @@ export const ArtifactPanel = Html.component({
           h.props.tab === true && "artifact-in-tab",
         )
         .children(
-          AsyncResult.match(h.queries.artifact, {
-            onInitial: () => h.div.class("artifact-loading").children("Loading artifact"),
-            onFailure: () =>
-              h.div.class("artifact-loading").children("This artifact could not be loaded."),
-            onSuccess: ({ value: view }) => [
-              h.header.class("artifact-head").children(
-                h.props.tab === true
-                  ? null
-                  : h.props.standalone
-                    ? h.a
-                        .class("icon-button")
-                        .attr(
-                          "href",
-                          AppRoute.Project.href({ params: { projectId: h.props.projectId } }),
-                        )
-                        .attr("aria-label", "Back to the project")
-                        .children(icon(h, "back", 18))
-                    : icon(h, isDocument(view) ? "file" : "artifact", 16),
-                h.div
-                  .class("artifact-title-block")
-                  .children(
+          h.props.sought === undefined
+            ? null
+            : h.span
+                .key(`sought-${h.props.sought.at}`)
+                .attr("hidden", "")
+                .onMount(Appeared().pipe(Mount.map(() => Message.CameForPassage()))),
+          model.deleting === "gone"
+            ? h.div.class("artifact-loading").children("Deleted")
+            : AsyncResult.match(h.queries.artifact, {
+                onInitial: () => h.div.class("artifact-loading").children("Loading artifact"),
+                onFailure: () => [
+                  h.header
+                    .class("artifact-head")
+                    .children(
+                      h.props.standalone ? backLink(h, h.props.projectId) : null,
+                      h.div.class("artifact-title-block"),
+                      h.span.class("spacer"),
+                      h.props.standalone || h.props.tab === true ? null : closeButton(h),
+                    ),
+                  h.div
+                    .class("artifact-loading")
+                    .children("This artifact was deleted or could not be loaded."),
+                ],
+                onSuccess: ({ value: view }) => [
+                  h.header.class("artifact-head").children(
                     h.props.tab === true
                       ? null
-                      : h.h2.class("artifact-title").children(view.current.title),
-                    h.span.class("artifact-sub").children(ageOf(view)),
-                  ),
-                h.span.class("spacer"),
-                view.tools.length === 0
-                  ? null
-                  : h.button
-                      .class("button button-quiet artifact-tools-button")
-                      .attr("type", "button")
-                      .attr("aria-expanded", model.tools ? "true" : "false")
-                      .on("click", Message.ToggledTools())
+                      : h.props.standalone
+                        ? backLink(h, h.props.projectId)
+                        : icon(h, isDocument(view) ? "file" : "artifact", 16),
+                    h.div
+                      .class("artifact-title-block")
                       .children(
-                        icon(h, "lock", 13),
-                        view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
+                        h.props.tab === true
+                          ? null
+                          : h.h2.class("artifact-title").children(view.current.title),
+                        h.span.class("artifact-sub").children(ageOf(view)),
                       ),
-                view.versions.length > 1 && h.props.tab !== true ? versionStepper(h, view) : null,
-                h.props.tab === true || isDocument(view) ? null : modeSwitch(h, model.mode),
-                tabButton(
-                  h,
-                  AsyncResult.getOrElse(h.queries.project, () => null),
-                  view,
-                  model.tabFailed,
-                ),
-                h.button
-                  .class("icon-button")
-                  .attr("aria-label", model.copied ? "Link copied" : "Copy link")
-                  .attr("title", model.copied ? "Link copied" : "Copy link")
-                  .on("click", Message.ClickedCopy())
-                  .children(icon(h, model.copied ? "check" : "link", 16)),
-                h.a
-                  .class("icon-button")
-                  .attr("href", downloadOf(view))
-                  .attr("download", fileName(view))
-                  .attr("aria-label", "Download")
-                  .attr("title", "Download")
-                  .children(icon(h, "download", 16)),
-                h.props.standalone
-                  ? null
-                  : h.a
-                      .class("icon-button artifact-external")
-                      .attr(
-                        "href",
-                        AppRoute.Artifact.href({
-                          params: { projectId: h.props.projectId, artifactId: h.props.artifactId },
-                        }),
-                      )
-                      .attr("target", "_blank")
-                      .attr("aria-label", "Open in a new tab")
-                      .attr("title", "Open in a new tab")
-                      .children(icon(h, "external", 16)),
-                h.props.standalone || h.props.tab === true
-                  ? null
-                  : fullButton(h, h.props.full === true),
-                h.props.standalone || h.props.tab === true
-                  ? null
-                  : h.button
-                      .class("icon-button artifact-close")
-                      .attr("aria-label", "Close")
-                      .on("click", Message.ClickedClose())
-                      .children(icon(h, "close", 16)),
-              ),
-              model.tools && view.tools.length > 0 ? toolList(h, view, model.allowed) : null,
-              model.fault !== null && view.current.version === view.summary.version
-                ? faultBar(h, view, model.fault, model.asked)
-                : null,
-              isDocument(view)
-                ? DocumentBody(h, {
-                    fallback: untilLoaded(h),
-                    key: `document-${view.summary.id}`,
-                    props: { view, revision: h.props.dataRevision ?? 0 },
-                    onEmit: { Saved: () => Message.SavedDocument() },
-                  })
-                : model.mode === "preview"
-                  ? frame(h, view, h.props.dataRevision ?? 0, model.answer)
-                  : h.pre.class("code artifact-code").children(view.current.html),
-              model.question === null ? null : questionCard(h, model.question),
-            ],
-          }),
+                    h.span.class("spacer"),
+                    view.tools.length === 0
+                      ? null
+                      : h.button
+                          .class("button button-quiet artifact-tools-button")
+                          .attr("type", "button")
+                          .attr("aria-expanded", model.tools ? "true" : "false")
+                          .on("click", Message.ToggledTools())
+                          .children(
+                            icon(h, "lock", 13),
+                            view.tools.length === 1 ? "1 tool" : `${view.tools.length} tools`,
+                          ),
+                    view.versions.length > 1 && h.props.tab !== true
+                      ? versionStepper(h, view)
+                      : null,
+                    h.props.tab === true || isDocument(view) ? null : modeSwitch(h, model.mode),
+                    tabButton(
+                      h,
+                      AsyncResult.getOrElse(h.queries.project, () => null),
+                      view,
+                      model.tabFailed,
+                    ),
+                    h.button
+                      .class("icon-button")
+                      .attr("aria-label", model.copied ? "Link copied" : "Copy link")
+                      .attr("title", model.copied ? "Link copied" : "Copy link")
+                      .on("click", Message.ClickedCopy())
+                      .children(icon(h, model.copied ? "check" : "link", 16)),
+                    h.a
+                      .class("icon-button")
+                      .attr("href", downloadOf(view))
+                      .attr("download", fileName(view))
+                      .attr("aria-label", "Download")
+                      .attr("title", "Download")
+                      .children(icon(h, "download", 16)),
+                    h.props.standalone
+                      ? null
+                      : h.a
+                          .class("icon-button artifact-external")
+                          .attr(
+                            "href",
+                            AppRoute.Artifact.href({
+                              params: {
+                                projectId: h.props.projectId,
+                                artifactId: h.props.artifactId,
+                              },
+                            }),
+                          )
+                          .attr("target", "_blank")
+                          .attr("aria-label", "Open in a new tab")
+                          .attr("title", "Open in a new tab")
+                          .children(icon(h, "external", 16)),
+                    deleteButton(h, model.deleting),
+                    h.props.standalone || h.props.tab === true
+                      ? null
+                      : fullButton(h, h.props.full === true),
+                    h.props.standalone || h.props.tab === true ? null : closeButton(h),
+                  ),
+                  model.tools && view.tools.length > 0 ? toolList(h, view, model.allowed) : null,
+                  model.fault !== null && view.current.version === view.summary.version
+                    ? faultBar(h, view, model.fault, model.asked)
+                    : null,
+                  isDocument(view)
+                    ? DocumentBody(h, {
+                        fallback: untilLoaded(h),
+                        key: `document-${view.summary.id}`,
+                        props: {
+                          view,
+                          revision: h.props.dataRevision ?? 0,
+                          sought: h.props.sought,
+                        },
+                        onEmit: { Saved: () => Message.SavedDocument() },
+                      })
+                    : model.mode === "preview"
+                      ? frame(h, view, h.props.dataRevision ?? 0, model.answer)
+                      : h.pre.class("code artifact-code").children(view.current.html),
+                  model.question === null ? null : questionCard(h, model.question),
+                ],
+              }),
         ),
   })
   .pipe(
@@ -603,6 +709,7 @@ export const ArtifactPanel = Html.component({
       GetArtifact.layer,
       GetProject.layer,
       SetArtifactTab.layer,
+      DeleteArtifact.layer,
       ForgetArtifactTool.layer,
       AskForFix.layer,
       ArtifactHost.layer,

@@ -10,6 +10,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{Layer, is_chat, is_pinned, open_search, rename_chat, row_menu};
 use crate::theme::{UI, sans};
+use crate::trail::{self, Way};
 use crate::version::Older;
 
 const ROW_H: f32 = 34.0;
@@ -20,13 +21,24 @@ const RENEW_WITHIN_MS: f64 = 30.0 * 86_400_000.0;
 pub const TOP_ROW: f32 = tokens::BAR_HEIGHT;
 
 /// `app` is the side in use, which holds the drafts, the open rename field and the update; `s` is
-/// the page.
-pub fn view(app: &State, s: &State, p: &Palette) -> El {
+/// the page. `lead`: where the window's own buttons end.
+pub fn view(app: &State, s: &State, p: &Palette, lead: f32) -> El {
     col()
         .w(crate::sizes::sidebar(app))
         .h_full()
         .fill(p.side.c())
-        .child(top().child(toggle(p, "Hide sidebar")))
+        .child(
+            row()
+                .w_full()
+                .h(TOP_ROW)
+                .pl(lead)
+                .pr(12.0)
+                .items_center()
+                .justify_between()
+                .window_drag()
+                .child(toggle(p, "Hide sidebar"))
+                .child(arrows(app, p)),
+        )
         .child(col().px(12.0).gap(1.0).children(navigation(s, p)))
         .child(
             col()
@@ -43,14 +55,46 @@ pub fn view(app: &State, s: &State, p: &Palette) -> El {
         .child(account(app, s, p))
 }
 
-/// The row of the window's own buttons: it moves the window, and has the button that hides the
-/// sidebar at its far end. The web app has the logo here; on the Mac it would crowd the buttons.
-fn top() -> El {
-    row().w_full().h(TOP_ROW).px(12.0).items_center().justify_end().window_drag()
+/// The width of `controls`.
+pub const CONTROLS: f32 = 36.0 + 2.0 * ARROW;
+/// The narrowest sidebar has just room for two of them past the window's own buttons.
+const ARROW: f32 = 34.0;
+
+/// What stays when the sidebar is hidden: the button that shows it, in its place, and the arrows.
+pub fn controls(s: &State, p: &Palette) -> El {
+    row().h(36.0).items_center().child(toggle(p, "Show sidebar")).child(arrows(s, p))
+}
+
+/// Back and forward, at the far end of the sidebar's top row.
+fn arrows(s: &State, p: &Palette) -> El {
+    row().child(arrow(s, p, &icons::BACK, "Back", Way::Back)).child(arrow(
+        s,
+        p,
+        &icons::FORWARD,
+        "Forward",
+        Way::Forward,
+    ))
+}
+
+/// Dim when there is no place to go to that way.
+fn arrow(s: &State, p: &Palette, glyph: &'static Icon, help: &'static str, way: Way) -> El {
+    let button = el()
+        .size(ARROW, 36.0)
+        .radius(tokens::RADIUS_CONTROL)
+        .center()
+        .child(icon(glyph, 17.0, p.side_ink3.c()))
+        .help(help)
+        .label(help)
+        .key(if way == Way::Back { "go-back" } else { "go-forward" });
+    if trail::can_go(s, way) {
+        button.hover_fill(p.side_hover.c()).on_press(move |s: &mut State| trail::go(s, way))
+    } else {
+        button.opacity(0.45)
+    }
 }
 
 /// The button that hides the sidebar, or shows it again.
-pub fn toggle(p: &Palette, help: &'static str) -> El {
+fn toggle(p: &Palette, help: &'static str) -> El {
     el().size(36.0, 36.0)
         .radius(tokens::RADIUS_CONTROL)
         .center()
@@ -208,24 +252,18 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
-/// What needs the person, of all projects: the one blue mark in the navigation (`.side-count`).
+/// What needs the person or is there to read, of all projects: the one blue mark in the navigation (`.side-count`).
 /// An older deployment has no inbox, and then no row.
 fn inbox_row(s: &State, p: &Palette) -> Option<El> {
     s.inbox.now.as_ref()?;
-    let pill = |count: usize, fill: rune::Color, ink: rune::Color| {
-        (count > 0).then(|| {
-            row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(fill).child(label(
-                count.to_string(),
-                sans(tokens::TYPE_MICRO, 18.0, 600.0),
-                ink,
-            ))
-        })
-    };
-    let needs = pill(crate::inbox::count(s), p.notice.c(), p.on_notice.c());
-    // What is there to read is gray: it asks for nothing.
-    let unread = pill(crate::inbox::unread_count(s), p.sunken.c(), p.ink2.c());
-    let count =
-        (needs.is_some() || unread.is_some()).then(|| row().gap(4.0).items_center().children(needs).children(unread));
+    let count = crate::inbox::count(s);
+    let count = (count > 0).then(|| {
+        row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.notice.c()).child(label(
+            count.to_string(),
+            sans(tokens::TYPE_MICRO, 18.0, 600.0),
+            p.on_notice.c(),
+        ))
+    });
     let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);
     Some(link(line, Route::Inbox).key("side-inbox"))
 }

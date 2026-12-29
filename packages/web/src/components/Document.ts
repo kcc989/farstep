@@ -21,6 +21,7 @@ import {
   openDraft,
   readDocumentDraft,
 } from "../client/DocumentDrafts.ts";
+import { KeepHidden, readHidden } from "../client/HiddenComments.ts";
 import {
   ChangeDocumentComment,
   ListDocumentComments,
@@ -29,6 +30,7 @@ import {
   SendDocumentComments,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { Sought } from "../client/Passage.ts";
 import { DocumentEditor, DocumentEvent } from "./DocumentEditor.ts";
 import { FocusText } from "./Focus.ts";
 
@@ -42,6 +44,8 @@ const Message = UiSchema.TaggedEnum({
   Placed: { ids: Schema.Array(Schema.String) },
   Asked: { quote: Schema.String, nth: Schema.Number },
   Picked: { id: Schema.String },
+  Sought: { found: Schema.Boolean },
+  ClickedGone: {},
   Typed: { markdown: Schema.String },
   /** `over`: the person saw that there is a newer version. */
   ClickedSave: { over: Schema.Boolean },
@@ -54,6 +58,7 @@ const Message = UiSchema.TaggedEnum({
   },
   ClickedDrop: {},
   ToggledList: {},
+  ToggledHidden: {},
   ToggledResolved: {},
   ClickedComment: {},
   ChangedComment: { value: Schema.String },
@@ -102,6 +107,11 @@ const idsOf = (view: ArtifactView) => ({
   projectId: ProjectId.make(view.summary.projectId),
   artifactId: ArtifactId.make(view.summary.id),
 });
+
+const placeOf = ({ summary }: ArtifactView) => `document.${summary.projectId}.${summary.id}`;
+
+const keepHidden = (view: ArtifactView, hidden: boolean) =>
+  KeepHidden.make({ place: placeOf(view), hidden }).pipe(Command.asNoop);
 
 const textOf = (view: ArtifactView) => view.current.markdown ?? "";
 
@@ -152,6 +162,7 @@ const eventMessage = (event: DocumentEvent) =>
     Placed: ({ ids }) => Message.Placed({ ids }),
     Asked: ({ quote, nth }) => Message.Asked({ quote, nth }),
     Picked: ({ id }) => Message.Picked({ id }),
+    Sought: ({ found }) => Message.Sought({ found }),
     Saves: () => Message.ClickedSave({ over: false }),
   });
 
@@ -263,6 +274,8 @@ const DocumentBodyBase = Html.component({
     view: ArtifactView,
     /** Goes up when an agent of the chat beside it answered a comment. */
     revision: Schema.Number,
+    /** The passage that the person came for, from a comment in the chat. */
+    sought: Schema.optional(Sought),
   }),
   model: Schema.Struct({
     draft: Schema.NullOr(DocumentDraft),
@@ -270,9 +283,13 @@ const DocumentBodyBase = Html.component({
     /** The comments whose passage is in the text, in its order. */
     placed: Schema.Array(Schema.String),
     picked: Schema.NullOr(Schema.String),
+    /** The passage that the person came for is not in the text now. */
+    gone: Schema.Boolean,
     writing: Schema.NullOr(Writing),
     /** The list is open in a narrow panel. */
     list: Schema.Boolean,
+    /** The text shows with no comments and no marks. */
+    hidden: Schema.Boolean,
     resolved: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
   }),
@@ -287,16 +304,24 @@ const DocumentBodyBase = Html.component({
     resets: 0,
     placed: [],
     picked: null,
+    gone: false,
     writing: null,
     list: false,
+    hidden: readHidden(placeOf($.props.view)),
     resolved: false,
     error: null,
   }),
   update: {
     Placed: ($, { ids }) => $.evolve({ placed: ids }),
     Asked: ($, { quote, nth }) =>
-      $.evolve({ writing: { id: null, quote, nth, text: "" }, picked: null }),
+      $.evolve({
+        writing: { id: null, quote, nth, text: "" },
+        picked: null,
+        hidden: false,
+      }).run(keepHidden($.props.view, false)),
     Picked: ($, { id }) => $.evolve({ picked: id }),
+    Sought: ($, { found }) => $.evolve({ gone: !found }),
+    ClickedGone: ($) => $.evolve({ gone: false }),
     Typed: ($, { markdown }) => {
       const { view } = $.props;
       const open = draftOf($.model.draft, view);
@@ -349,9 +374,19 @@ const DocumentBodyBase = Html.component({
           draft: null,
         }).pipe(Command.asNoop),
       ),
-    ToggledList: ($) => $.evolve({ list: !$.model.list }),
+    ToggledList: ($) =>
+      $.model.hidden
+        ? $.evolve({ list: true, hidden: false }).run(keepHidden($.props.view, false))
+        : $.evolve({ list: !$.model.list }),
+    ToggledHidden: ($) =>
+      $.evolve({ hidden: !$.model.hidden, picked: null }).run(
+        keepHidden($.props.view, !$.model.hidden),
+      ),
     ToggledResolved: ($) => $.evolve({ resolved: !$.model.resolved }),
-    ClickedComment: ($) => $.evolve({ writing: { id: null, quote: "", nth: 0, text: "" } }),
+    ClickedComment: ($) =>
+      $.evolve({ writing: { id: null, quote: "", nth: 0, text: "" }, hidden: false }).run(
+        keepHidden($.props.view, false),
+      ),
     ChangedComment: ($, { value }) =>
       $.model.writing === null
         ? $.model
@@ -467,60 +502,87 @@ const DocumentBodyBase = Html.component({
           version: draft?.base ?? view.current.version,
           resets: model.resets,
           editable: latest,
-          marks: open
+          marks: (model.hidden ? [] : open)
             .filter((comment) => comment.quote !== "")
             .map(({ id, quote, nth }) => ({ id, quote, nth })),
           picked: model.picked,
           asked:
-            asked === null || asked.quote === "" ? null : { quote: asked.quote, nth: asked.nth },
+            asked === null || asked.quote === "" || model.hidden
+              ? null
+              : { quote: asked.quote, nth: asked.nth },
+          // An older version can be on show until the newest one is there.
+          sought: latest ? h.props.sought : undefined,
         }).pipe(Mount.map(eventMessage)),
       );
 
     const side = h.aside
       .key("comments")
-      .class("doc-side", model.list && "open")
+      .class("doc-side", model.list && "open", model.hidden && "hidden")
       .attr("aria-label", "Comments")
       .children(
-        h.div.class("doc-cards").children(
-          asked === null ? null : composer(h, asked, busy),
-          ...cards(open.toSorted((a, b) => order(a) - order(b))),
-          closed.length === 0
-            ? null
-            : h.button
-                .key("resolved")
-                .class("button button-quiet doc-resolved")
-                .attr("type", "button")
-                .attr("aria-expanded", model.resolved ? "true" : "false")
-                .on("click", Message.ToggledResolved())
-                .children(
-                  icon(h, model.resolved ? "chevronDown" : "chevronRight", 13),
-                  `${closed.length} resolved`,
-                ),
-          ...(model.resolved ? cards(closed) : []),
-        ),
-        h.div.class("doc-side-foot").children(
-          h.button
-            .class("button button-quiet doc-count")
-            .attr("type", "button")
-            .attr("aria-expanded", model.list ? "true" : "false")
-            .on("click", Message.ToggledList())
-            .children(icon(h, "chat", 14), countOf(open.length)),
-          h.span.class("spacer"),
-          h.button
-            .class("button button-quiet")
-            .attr("type", "button")
-            .on("click", Message.ClickedComment())
-            .children("Add"),
-          waiting === 0
-            ? null
-            : h.button
-                .class("button button-primary")
-                .attr("type", "button")
-                .disabled(behind || h.isRunning(SendDocumentComments) || h.isRunning(SaveDocument))
-                .on("click", Message.ClickedSend())
-                .attr("title", "Send to the agent as one message")
-                .children(`Send ${countOf(waiting)}`),
-        ),
+        model.hidden
+          ? null
+          : h.div
+              .key("cards")
+              .class("doc-cards")
+              .children(
+                asked === null ? null : composer(h, asked, busy),
+                ...cards(open.toSorted((a, b) => order(a) - order(b))),
+                closed.length === 0
+                  ? null
+                  : h.button
+                      .key("resolved")
+                      .class("button button-quiet doc-resolved")
+                      .attr("type", "button")
+                      .attr("aria-expanded", model.resolved ? "true" : "false")
+                      .on("click", Message.ToggledResolved())
+                      .children(
+                        icon(h, model.resolved ? "chevronDown" : "chevronRight", 13),
+                        `${closed.length} resolved`,
+                      ),
+                ...(model.resolved ? cards(closed) : []),
+              ),
+        h.div
+          .key("foot")
+          .class("doc-side-foot")
+          .children(
+            h.button
+              .class("button button-quiet doc-count")
+              .attr("type", "button")
+              .attr("aria-expanded", model.list && !model.hidden ? "true" : "false")
+              .on("click", Message.ToggledList())
+              .children(
+                icon(h, "chat", 14),
+                model.hidden ? `${countOf(open.length)} hidden` : countOf(open.length),
+              ),
+            comments.length === 0
+              ? null
+              : h.button
+                  .key("hide")
+                  .class("icon-button doc-hide")
+                  .attr("type", "button")
+                  .attr("aria-label", model.hidden ? "Show comments" : "Hide comments")
+                  .attr("title", model.hidden ? "Show comments" : "Hide comments")
+                  .on("click", Message.ToggledHidden())
+                  .children(icon(h, model.hidden ? "eyeOff" : "eye", 15)),
+            h.span.class("spacer"),
+            h.button
+              .class("button button-quiet")
+              .attr("type", "button")
+              .on("click", Message.ClickedComment())
+              .children("Add"),
+            waiting === 0
+              ? null
+              : h.button
+                  .class("button button-primary")
+                  .attr("type", "button")
+                  .disabled(
+                    behind || h.isRunning(SendDocumentComments) || h.isRunning(SaveDocument),
+                  )
+                  .on("click", Message.ClickedSend())
+                  .attr("title", "Send to the agent as one message")
+                  .children(`Send ${countOf(waiting)}`),
+          ),
       );
 
     return h.div.class("doc").children(
@@ -531,6 +593,22 @@ const DocumentBodyBase = Html.component({
             .attr("hidden", "")
             .onMount(Appeared().pipe(Mount.map(() => Message.SawReplies()))),
       bar,
+      model.gone && h.props.sought !== undefined
+        ? h.div
+            .key("gone")
+            .class("doc-bar")
+            .attr("role", "status")
+            .children(
+              h.span
+                .class("doc-bar-text")
+                .children("The text of this comment is not in the document now."),
+              h.button
+                .class("button button-quiet")
+                .attr("type", "button")
+                .on("click", Message.ClickedGone())
+                .children("Close"),
+            )
+        : null,
       model.error === null
         ? null
         : h.p.key("error").class("doc-error").attr("role", "alert").children(model.error),

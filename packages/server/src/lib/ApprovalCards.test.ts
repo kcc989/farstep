@@ -80,6 +80,7 @@ const merge = (over: Partial<Merge>) =>
     {
       title: "Move Plugins",
       link: null,
+      thread: null,
       base: "main",
       commit: SHA,
       checks: "success",

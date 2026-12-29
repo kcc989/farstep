@@ -8,6 +8,7 @@
 # A turn whose log has not changed for FARSTEP_TURN_IDLE_SECONDS (30 minutes) is hung: no tool
 # of the CLI runs that long without output (Claude Code stops a command after 10 minutes).
 # It is ended with `stop-turn` and exit code 124, which the caller shows as a hung turn.
+# A turn whose process is gone writes no exit file. It is ended at once, with code 137.
 set -u
 exec 2>/dev/null
 id="$1"; from="$2"; wait_ms="${3:-0}"
@@ -26,9 +27,15 @@ if [ ! -f "$done_file" ] && [ -f "$log" ]; then
   [ -n "$changed" ] && [ $(($(date +%s) - changed)) -ge "$idle" ] &&
     "$(dirname "$0")/stop-turn" "$id" 124
 fi
+pid="$(cat "$dir/turn-$id.pid")"
+if [ -n "$pid" ] && { [ ! -d "/proc/$pid" ] || grep -q '^State:.*Z' "/proc/$pid/status"; }; then
+  # It writes the exit file before it ends, so a file that is missing now stays missing.
+  [ -f "$done_file" ] || "$(dirname "$0")/stop-turn" "$id" 137
+fi
 # The exit code is read first, so a log read after it is complete.
 code=""
 [ -f "$done_file" ] && code="$(cat "$done_file")"
+[ "$code" = 137 ] && "$(dirname "$0")/stop-turn" --rest
 [ -f "$log" ] && tail -n "+$from" "$log"
 [ -n "$code" ] && printf '\n{"type":"farstep_exit","code":%s}\n' "$code"
 exit 0

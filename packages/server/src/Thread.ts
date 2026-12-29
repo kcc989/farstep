@@ -51,6 +51,7 @@ import {
   type Fault as FaultShown,
   NO_SPEND,
   ReplyTo,
+  SentComments,
   RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
@@ -204,12 +205,14 @@ import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Replies from "./lib/Replies.ts";
+import * as Sent from "./lib/SentComments.ts";
 import * as Runs from "./lib/Runs.ts";
 import type { DiffScope } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
 import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
+import * as Stalled from "./lib/Stalled.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
 import { aroundMessage, carried, conversationLines, earlierText, recentOf } from "./lib/Recent.ts";
@@ -385,6 +388,7 @@ const Queued = Schema.Struct({
   /** `text` is a person's message to the project chat. */
   forwarded: Schema.optionalKey(Forwarded),
   replyTo: Schema.optionalKey(ReplyTo),
+  comments: Schema.optionalKey(SentComments),
   /** An owner message that is not in the transcript yet: it goes in when the agent gets it. */
   waiting: Schema.optionalKey(Schema.Boolean),
   /** Farstep's own news that the running agent gets like a waiting message. Its notice is shown. */
@@ -484,6 +488,10 @@ const Meta = Schema.Struct({
   rewoundForward: Schema.optionalKey(Forwarded),
   /** The same for the message that it answered. */
   rewoundReply: Schema.optionalKey(ReplyTo),
+  /** Its comments, with its words: a message with other words does not have them. */
+  rewoundComments: Schema.optionalKey(
+    Schema.Struct({ text: Schema.String, comments: SentComments }),
+  ),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -694,6 +702,12 @@ const SNAP_KEY = "box:snap";
 /** After a turn, the workspace is saved this much later: a quick next message comes first. */
 const SNAP_AFTER_MS = 20_000;
 
+/** For a command that starts, reads or stops a CLI. They take seconds, also with files to fetch. */
+const CLI_LIMIT = Duration.minutes(3);
+
+/** A workspace that did not answer this many looks in a row hangs. */
+const SILENT_LOOKS = 3;
+
 /** At most one save in this time; each one is a new stored filesystem. */
 const SNAP_EVERY_MS = 5 * 60 * 1000;
 
@@ -839,6 +853,7 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
             attachments: item.attachments ?? [],
             ...Runs.authored(item.author),
             ...Replies.kept(item.replyTo),
+            ...Sent.kept(item.comments),
           },
         ]
       : [],
@@ -1223,6 +1238,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn that ended with an error, by its request. */
       let faulted: string | null = null;
 
+      /** Why something in the workspace stopped that turn, or null (lib/Stalled.ts). */
+      let stalled: string | null = null;
+
       /** The turn whose agent heard that its questions are still open. */
       let askedAbout: string | null = null;
 
@@ -1347,6 +1365,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         prepared = null;
 
         return box.destroy().pipe(Effect.ignore);
+      });
+
+      /** Stop a workspace that hangs, so that the next start goes on from its last save. */
+      const dropHung = Effect.gen(function* () {
+        if (!(yield* Box.hangs(box))) return false;
+
+        yield* Effect.logWarning("thread: the workspace answers nothing, so it restarts");
+        yield* dropBox;
+        yield* append(Fault.notice(Fault.HUNG));
+
+        return true;
       });
 
       const loadMeta = kv.get(Meta, "meta");
@@ -2705,7 +2734,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const cliHost: CliHost = {
           grant: grantOf(credentialId),
           ensureContainer: ensureContainer(provider),
-          sh: shIn,
+          sh: (script, more) => shIn(script, more, CLI_LIMIT),
           offset: (turnId) =>
             state.storage.get<number>(`off:${turnId}`).pipe(
               Effect.map((value) => value ?? 1),
@@ -3162,6 +3191,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The agent or its model ended the turn with an error. */
       const showEnded = (error: string) =>
         Effect.gen(function* () {
+          if (Stalled.isStall(error)) stalled = error;
+
           if (!UsageLimit.isUsageLimit(error)) return yield* showFault(Fault.ended(error));
 
           const current = yield* meta;
@@ -3563,6 +3594,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ...Runs.authored(item.author),
             ...passedOn(item.forwarded),
             ...Replies.kept(item.replyTo),
+            ...Sent.kept(item.comments),
             ...relayedFrom(sourceOf(item), item.forwarded),
           }),
         ).pipe(Effect.andThen(setSummary({})), Effect.asVoid);
@@ -4271,6 +4303,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
 
+          const why = failed ? stalled : null;
+
+          stalled = null;
+
+          // Before the push and the save, which would wait for it.
+          const restarted = why !== null && (yield* dropHung);
+
           // A failed or stopped turn may not have reached the model: the next one tells it again.
           // A summary keeps the first prompt only, so what came later is told again too.
           if (keeps && !failed && (yield* stands(turn))) {
@@ -4389,6 +4428,49 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
           }
 
+          const goOnId =
+            why !== null &&
+            current.summary.kind === "worker" &&
+            (yield* meta).queue.length === 0 &&
+            // It had finished, or it waits for the owner.
+            (yield* reportedIn((yield* meta).turn ?? turn)) === null &&
+            (yield* approvals.open).length === 0 &&
+            (yield* selfWake.questions).length === 0
+              ? Stalled.goOnAfter(turn.requestId)
+              : null;
+
+          if (why !== null && goOnId !== null) {
+            // A workspace that restarts has nothing to push now: the next turn does it.
+            if (!restarted) {
+              const { changes, problems } = yield* ship(current, null, null);
+
+              yield* Effect.forEach(problems, noted, { discard: true });
+              yield* setChanges(changes);
+            }
+
+            if (!(yield* stands(turn))) return;
+
+            yield* noted(Stalled.NOTICE);
+
+            const after = yield* meta;
+
+            // The next turn is this one's repair, so this one is not kept to run again.
+            faulted = null;
+            yield* saveMeta({
+              ...after,
+              queue: [
+                {
+                  requestId: goOnId,
+                  source: "tool-result",
+                  text: Stalled.goOnText(why, restarted),
+                },
+                ...after.queue,
+              ],
+            });
+
+            return;
+          }
+
           // What it waits for starts its next turn: a thread, checks, or a command in the background.
           // Until then the work goes on, so the state stays Working and nobody is asked for anything.
           if (waitsByItself) {
@@ -4476,7 +4558,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (age !== boxAge) return;
 
           yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
-          yield* Box.sh(box, Box.MARK_SAVED).pipe(Effect.ignore);
+          yield* Box.sh(box, Box.MARK_SAVED, {}, Box.SHORT_LIMIT).pipe(Effect.ignore);
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace saved ${JSON.stringify({ bytes: made.bytes, ms: Date.now() - from })}`,
           );
@@ -4522,7 +4604,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const restBox = (saved: boolean) =>
         Effect.gen(function* () {
           const from = Date.now();
-          const ready = yield* Box.run(box, ["test", "-f", READY_FILE]);
+
+          const ready = yield* Box.run(box, ["test", "-f", READY_FILE], {
+            limit: Box.SHORT_LIMIT,
+          });
 
           // A workspace without the mark was never set up (a merge started it): a save of it
           // would replace the save that has the agent's work.
@@ -4608,6 +4693,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false));
         });
 
+      /** The looks in a row that got no answer. */
+      let silentLooks = 0;
+
       /**
        * Stop the workspace after its idle time. The platform's own timer starts only when
        * this object goes quiet, and an open chat, the CI watch or auto-fix keeps it awake.
@@ -4641,11 +4729,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // Too busy to answer, for example. With no next look, the platform stops it soon.
           if (Option.isNone(seen)) {
+            silentLooks++;
+
+            // What it waited for will not come, so the agent hears of it now, not after hours.
+            if (silentLooks >= SILENT_LOOKS && (yield* dropHung)) {
+              silentLooks = 0;
+
+              return yield* tellCut(false);
+            }
+
             if (yield* stays({ busy: true, waits: true }))
               yield* idleArm.look(BUSY_AGAIN_MS, since);
 
             return;
           }
+
+          silentLooks = 0;
 
           const { busy, saved, waits, gone } = seen.value;
 
@@ -4979,6 +5078,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
           Effect.catchTag("AdapterError", (error) =>
             Effect.gen(function* () {
+              // Another try in a workspace that hangs would wait and fail the same way.
+              if (/^(exec|container): /.test(error.message)) yield* dropHung;
+
               const now = yield* meta;
               const failures = (now.turn?.failures ?? 0) + 1;
 
@@ -5107,11 +5209,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Close the cards of this chat that ask to merge this change. Gives how many. */
-      const closeMergeCards = (
-        threadId: string,
-        repository: string | null,
-        end: Omit<Settled.Over, "id">,
-      ) =>
+      const closeMergeCards = (threadId: string, repository: string | null, end: Settled.End) =>
         Effect.gen(function* () {
           const about = (yield* openAsks).filter(
             ({ merge }) =>
@@ -6739,6 +6837,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           /** End the running turn, whose work nobody needs any more, and run this one next. */
           instead = false,
           replyTo?: ReplyTo,
+          comments?: SentComments,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -6763,6 +6862,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const passed = {
               ...passedOn(forwarded ?? (source === "person" ? before.rewoundForward : undefined)),
               ...Replies.kept(replyTo ?? (source === "person" ? before.rewoundReply : undefined)),
+              ...Sent.kept(
+                comments ??
+                  (source === "person" ? Sent.again(before.rewoundComments, text) : undefined),
+              ),
             };
 
             // An owner message waits for the turn before it, and can be taken back until then.
@@ -6788,7 +6891,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const current = yield* meta;
             const model = current.override ?? context.model;
 
-            const { rewoundForward: _used, rewoundReply: _too, ...rest } = current;
+            const {
+              rewoundForward: _used,
+              rewoundReply: _too,
+              rewoundComments: _also,
+              ...rest
+            } = current;
 
             yield* saveMeta({
               ...rest,
@@ -7273,12 +7381,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** Nobody wants this change merged now: no card asks for it. Gives how many did. */
-        callOffMerge: (threadId: ThreadId) =>
-          closeMergeCards(threadId, null, {
-            done: false,
-            how: "The merge was called off.",
-            tell: null,
-          }),
+        callOffMerge: (threadId: ThreadId, end: Settled.End) =>
+          closeMergeCards(threadId, null, end),
 
         /** The agent takes one of its questions back. */
         withdrawAsk: (id: string) =>
@@ -7954,10 +8058,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const {
               rewoundForward: _older,
               rewoundReply: _too,
+              rewoundComments: _also,
               ...current
             } = replaced(yield* meta);
 
-            const { forwarded, replyTo } = target.value;
+            const { comments, forwarded, replyTo, text } = target.value;
             const generation = (current.generation ?? 0) + 1;
             const copy = point === null ? null : copyOf(point, generation);
 
@@ -7978,6 +8083,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ...rewound,
               ...(forwarded !== undefined && { rewoundForward: forwarded }),
               ...(replyTo !== undefined && { rewoundReply: replyTo }),
+              ...(comments !== undefined && { rewoundComments: { text, comments } }),
             });
             yield* PubSub.publish(events, ThreadEvent.cases.Rewound.make({ from: String(from) }));
             yield* Effect.all([setState("Idle"), running?.stop ?? Effect.void], {

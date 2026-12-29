@@ -10,9 +10,9 @@ use super::merging::grant_asked;
 use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button, underlined, user_message};
 use super::prose::prose;
 use crate::app::{State, answer_approval, answer_with};
-use crate::beside::on_side;
+use crate::beside::{self, on_side};
 use crate::generated::contract::{
-    AskCard, AskChoice, AskFact, AskFactTone, Entry, EntryApprovalDoneDecision, EntryMcpInputDoneAction,
+    AskCard, AskCardThread, AskChoice, AskFact, AskFactTone, Entry, EntryApprovalDoneDecision, EntryMcpInputDoneAction,
     McpInputRequest,
 };
 use crate::generated::icons;
@@ -98,7 +98,7 @@ fn said(entry: &Entry) -> Option<(&str, &str)> {
 }
 
 pub fn said_view(s: &State, p: &Palette, id: &str, text: &str) -> El {
-    col().w_full().child(user_message(s, p, text, &[], None).key(s.at(&format!("said-{id}"))))
+    col().w_full().child(user_message(s, p, text, &[], None, None).key(s.at(&format!("said-{id}"))))
 }
 
 /// The words for a question from a server that did not write them (`plainCard`).
@@ -110,6 +110,7 @@ fn plain_card(tool: &str, stopped: bool) -> AskCard {
     AskCard {
         question: if plan { "Start this plan?".into() } else { format!("Allow: {name}?") },
         link: None,
+        thread: None,
         facts: Vec::new(),
         code: None,
         covered: plan,
@@ -321,6 +322,25 @@ pub fn facts(p: &Palette, facts: &[AskFact]) -> Option<El> {
     (!facts.is_empty()).then(|| col().w_full().gap(4.0).children(facts.iter().map(line)))
 }
 
+const SHORT_FACT: usize = 60;
+
+/// `inOneRow`: only short sentences, such as the results of checks. They fit beside each other.
+fn in_one_row(facts: &[AskFact]) -> bool {
+    facts.iter().all(|fact| fact.label.is_none() && fact.text.chars().count() <= SHORT_FACT)
+}
+
+/// `.ask-row .ask-fact`
+fn short_fact(p: &Palette, fact: &AskFact) -> El {
+    let glyph = match fact.tone {
+        AskFactTone::Good => icon(&icons::CHECK_W2, 15.0, p.ink3.c()),
+        AskFactTone::Bad => icon(&icons::FAILED_W2, 15.0, p.danger.c()),
+        AskFactTone::Plain => icon(&icons::INFO, 15.0, p.ink3.c()),
+    };
+    row().gap(6.0).items_center().child(glyph).child(
+        label(&fact.text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink2.c()).wrap().selectable(true).min_w(0.0),
+    )
+}
+
 /// A mark in the first line of the text beside it.
 fn mark(glyph: El) -> El {
     el().size(15.0, 21.0).center().child(glyph)
@@ -328,35 +348,61 @@ fn mark(glyph: El) -> El {
 
 /// `.ask-link`
 pub fn link(p: &Palette, key: String, text: &str, url: &str) -> El {
+    link_of(p, key, text, url, tokens::TYPE_UI)
+}
+
+fn link_of(p: &Palette, key: String, text: &str, url: &str, size: f32) -> El {
     let url = url.to_owned();
     row()
         .key(key)
         .self_start()
         .gap(6.0)
         .items_center()
-        .child(underlined(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()))
+        .child(underlined(text, sans(size, size * 1.5, 400.0), p.ink.c()))
         .child(icon(&icons::EXTERNAL, 13.0, p.ink3.c()))
         .on_press(move |_: &mut State, tx: &mut Tx| {
             let _ = tx.open_url_redacted(&url);
         })
 }
 
+/// `threadLink`: the thread that a question is about. A press opens it.
+pub fn thread_link(p: &Palette, key: String, project_id: &str, thread: &AskCardThread) -> El {
+    let (project_id, thread_id) = (project_id.to_owned(), thread.id.clone());
+    row()
+        .key(key)
+        .self_start()
+        .gap(6.0)
+        .items_center()
+        .child(icon(&icons::THREAD, 14.0, p.ink3.c()))
+        .child(
+            underlined(&thread.title, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink.c())
+                .truncate()
+                .max_lines(1)
+                .min_w(0.0),
+        )
+        .child(icon(&icons::CHEVRON_RIGHT_W2, 12.0, p.ink3.c()))
+        .help(format!("Open the thread “{}”", thread.title))
+        .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
+}
+
+fn thread_of(s: &State, p: &Palette, id: &str, card: &AskCard) -> Option<El> {
+    let project_id = s.route.project_id()?;
+    card.thread.as_ref().map(|thread| thread_link(p, s.at(&format!("ask-{id}-thread")), project_id, thread))
+}
+
 /// `.ask-key`
 fn tile(p: &Palette, content: El) -> El {
-    el().size(24.0, 24.0).center().radius(6.0).fill(p.sunken.c()).border(1.0, p.line.c()).child(content)
+    el().size(24.0, 24.0).center().radius(6.0).border(1.0, p.line.c()).child(content)
 }
 
 fn choice_row(s: &State, p: &Palette, entry: &Entry, index: usize, choice: &AskChoice) -> El {
     let number = label((index + 1).to_string(), sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c());
     let best = (choice.recommended == Some(true)).then(|| {
-        row()
-            .h(18.0)
-            .px(7.0)
-            .center()
-            .radius(tokens::RADIUS_PILL)
-            .fill(p.sunken.c())
-            .border(1.0, p.line.c())
-            .child(label("Recommended", sans(tokens::TYPE_MICRO, 14.0, 400.0), p.ink2.c()))
+        row().h(18.0).px(7.0).center().radius(tokens::RADIUS_PILL).border(1.0, p.line.c()).child(label(
+            "Recommended",
+            sans(tokens::TYPE_MICRO, 14.0, 400.0),
+            p.ink3.c(),
+        ))
     });
     let head = row()
         .w_full()
@@ -384,8 +430,8 @@ fn choice_row(s: &State, p: &Palette, entry: &Entry, index: usize, choice: &AskC
         })
 }
 
-/// The row for the person's own words.
-fn own_row(s: &State, p: &Palette, entry: &Entry, hint: &str) -> El {
+/// The row for the person's own words. `end` stands at its end while nothing is written.
+fn own_row(s: &State, p: &Palette, entry: &Entry, hint: &str, end: Option<El>) -> El {
     let id = id_of(entry).to_owned();
     let empty = rune::TextEdit::default();
     let text = s.own_answer.as_ref().filter(|(of, _)| *of == id).map_or(&empty, |(_, text)| text);
@@ -399,53 +445,59 @@ fn own_row(s: &State, p: &Palette, entry: &Entry, hint: &str) -> El {
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
-        .h(36.0)
-        .py(7.0)
-        .px(12.0)
-        .radius(tokens::RADIUS_BUTTON)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
+        .h(28.0)
+        .py(3.5)
         .on_edit(move |s: &mut State| s.side(right).own_text(&edit))
         .on_submit(move |s: &mut State, _| on_side(s, right, |s| send_own(s, &submit)));
     let send = (!text.text.trim().is_empty()).then(|| {
-        button(p, "Send", true, 36.0)
+        button(p, "Send", true, 32.0)
             .key(s.at(&format!("ask-{id}-send")))
             .on_press(move |s: &mut State| send_own(s, &press))
     });
     row()
         .role(TEXT_BOX)
         .w_full()
-        .padding(8.0)
+        .min_h(40.0)
+        .py(4.0)
+        .px(8.0)
         .gap(12.0)
         .items_center()
+        .radius(tokens::RADIUS_BUTTON)
+        .hover_fill(p.sunken.c())
         .child(tile(p, icon(&icons::PEN, 13.0, p.ink3.c())))
         .child(input)
-        .children(send)
+        .children(send.or(end))
 }
 
-/// The rows stand 8px out of the text above, so that a number is in line with it.
-fn rows(s: &State, p: &Palette, entry: &Entry, choices: &[AskChoice], hint: &str) -> El {
-    col()
-        .mx(-8.0)
-        .children(choices.iter().enumerate().map(|(index, choice)| choice_row(s, p, entry, index, choice)))
-        .child(own_row(s, p, entry, hint))
+/// The answers, under a line across the card. A number is in line with the text above.
+fn rows(s: &State, p: &Palette, entry: &Entry, choices: &[AskChoice], hint: &str, end: Option<El>) -> El {
+    col().mx(-16.0).mt(6.0).child(el().w_full().h(1.0).fill(p.line.c())).child(
+        col()
+            .w_full()
+            .pt(8.0)
+            .px(8.0)
+            .children(choices.iter().enumerate().map(|(index, choice)| choice_row(s, p, entry, index, choice)))
+            .child(own_row(s, p, entry, hint, end)),
+    )
 }
 
 fn question(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_HEADING, 25.2, 600.0), p.ink.c()).wrap().selectable(true).w_full()
+    label(text, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wrap().selectable(true).w_full()
+}
+
+/// What a card that has its answer still says of its question.
+struct Asked<'a> {
+    text: &'a str,
+    /// The command that the question was about.
+    ran: Option<&'a str>,
+    /// `thread_link`
+    thread: Option<El>,
 }
 
 /// `answeredCard`: what was asked, and the answer that the person picked or wrote. A press on the
 /// question shows the other answers too.
-fn answered_card(
-    s: &State,
-    p: &Palette,
-    id: &str,
-    text: &str,
-    ran: Option<&str>,
-    choices: &[AskChoice],
-    said: &str,
-) -> El {
+fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[AskChoice], said: &str) -> El {
+    let Asked { text, ran, thread } = asked;
     let picked = choices.iter().position(|choice| choice.label == said);
     let more = choices.len() > usize::from(picked.is_some());
     let key = format!("ask-{id}-answers");
@@ -520,6 +572,7 @@ fn answered_card(
         .radius(tokens::RADIUS_CARD)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
+        .children(thread.map(|thread| row().w_full().pt(6.0).px(10.0).child(thread)))
         .child(head)
         .children(ran)
         .children(lines.map(|(index, choice)| line(Some(index), choice)))
@@ -529,7 +582,8 @@ fn answered_card(
 }
 
 /// `.ask.closed`: only what was asked, for a question with no answer on its card.
-fn closed_card(p: &Palette, text: &str, ran: Option<&str>, ended: Option<&str>) -> El {
+fn closed_card(p: &Palette, asked: Asked<'_>, ended: Option<&str>) -> El {
+    let Asked { text, ran, thread } = asked;
     let small = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
     col()
         .w_full()
@@ -539,6 +593,7 @@ fn closed_card(p: &Palette, text: &str, ran: Option<&str>, ended: Option<&str>) 
         .radius(tokens::RADIUS_CARD)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
+        .children(thread)
         .child(label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wrap().w_full())
         .children(
             ran.map(|ran| {
@@ -552,28 +607,23 @@ fn failed(p: &Palette, text: &str) -> El {
     label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.danger.c()).wrap()
 }
 
-/// `Exact input`: what the call sends, on demand. Open when the card does not say all of it.
-fn exact_input(s: &State, p: &Palette, id: &str, input: &str, covered: bool) -> El {
-    let key = format!("ask-{id}-input");
-    // A press turns it round from where it starts.
-    let open = s.open_steps.contains(&key) == covered;
-    let glyph = if open { &icons::CHEVRON_DOWN } else { &icons::CHEVRON_RIGHT };
-    let of = key.clone();
-    let head = row()
-        .key(s.at(&key))
-        .self_start()
-        .gap(5.0)
+/// `.ask-input`: shows what the call sends, or hides it.
+fn input_toggle(s: &State, p: &Palette, key: &str, open: bool) -> El {
+    let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
+    let of = key.to_owned();
+    row()
+        .key(s.at(key))
+        .gap(4.0)
         .items_center()
+        .child(label("Exact input", sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()))
         .child(icon(glyph, 12.0, p.ink3.c()))
-        .child(label("Exact input", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         .on_press(move |s: &mut State, tx: &mut Tx| {
             // All of it at once, as in `steps::toggle`.
             tx.instant();
             if !s.open_steps.remove(&of) {
                 s.open_steps.insert(of.clone());
             }
-        });
-    col().w_full().gap(8.0).child(head).children(open.then(|| code(p, s.at(&format!("{key}-code")), &exact(input))))
+        })
 }
 
 /// `ApprovalCard`: the words of the call, what it does exactly, and the answers.
@@ -587,14 +637,16 @@ fn approval(
 ) -> Option<El> {
     let Entry::Approval { approval_id, tool, input, reason, card, .. } = entry else { return None };
     let words = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
+    let thread = thread_of(s, p, approval_id, &words);
+    let asked = |thread| Asked { text: &words.question, ran: words.code.as_deref(), thread };
     if let Some(said) = said {
         let choices: Vec<AskChoice> = answers_of(&words).into_iter().map(|(_, choice)| choice).collect();
-        return Some(answered_card(s, p, approval_id, &words.question, words.code.as_deref(), &choices, said));
+        return Some(answered_card(s, p, approval_id, asked(thread), &choices, said));
     }
     if ended.is_some() {
         // A yes in the person's own message is not said again here.
         let ended = ended.filter(|_| card.is_none() || withdrawn);
-        return Some(closed_card(p, &words.question, words.code.as_deref(), ended));
+        return Some(closed_card(p, asked(thread), ended));
     }
     let plan = tool == PLAN_KEY;
     let stopped = reason.as_ref().map(|reason| {
@@ -622,19 +674,35 @@ fn approval(
     let choices: Vec<AskChoice> = answers_of(&words).into_iter().map(|(_, choice)| choice).collect();
     // A command shows already, with all that the call sets.
     let whole = plan || (words.code.is_some() && words.covered);
+    let input_key = format!("ask-{approval_id}-input");
+    // Open from the start when the card does not say all of it. A press turns it round.
+    let input_open = !whole && s.open_steps.contains(&input_key) == words.covered;
+    let in_row = in_one_row(&told);
+    let short: &[AskFact] = if in_row { &told } else { &[] };
+    let beside = (!short.is_empty() || words.link.is_some() || !whole).then(|| {
+        row()
+            .w_full()
+            .gap(4.0)
+            .flex_wrap()
+            .items_center()
+            .children(short.iter().map(|fact| short_fact(p, fact).mr(12.0)))
+            .children(words.link.as_ref().map(|to| {
+                link_of(p, s.at(&format!("ask-{approval_id}-link")), &to.label, &to.url, tokens::TYPE_CONTROL).mr(12.0)
+            }))
+            .children((!whole).then(|| input_toggle(s, p, &input_key, input_open)))
+    });
     let error = s.approval_error.as_ref().filter(|(id, _)| id == approval_id);
     Some(
         open_card(p)
+            .children(thread)
             .child(question(p, &words.question))
             .children(stopped)
             .children(shown)
-            .children(facts(p, &told))
+            .children(if in_row { None } else { facts(p, &told) })
             .children(words.code.as_ref().map(|text| code(p, s.at(&format!("ask-{approval_id}-code")), text)))
-            .children(
-                words.link.as_ref().map(|to| link(p, s.at(&format!("ask-{approval_id}-link")), &to.label, &to.url)),
-            )
-            .children((!whole).then(|| exact_input(s, p, approval_id, input, words.covered)))
-            .child(rows(s, p, entry, &choices, if plan { "Say what to change" } else { "No, do this instead" }))
+            .children(beside)
+            .children(input_open.then(|| code(p, s.at(&format!("{input_key}-code")), &exact(input))))
+            .child(rows(s, p, entry, &choices, if plan { "Say what to change" } else { "No, do this instead" }, None))
             .children(error.map(|(_, text)| failed(p, text))),
     )
 }
@@ -644,30 +712,29 @@ fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, sa
     let Entry::McpInput { input_id, requests, .. } = entry else { return None };
     let request = requests.first()?;
     let choices = choices_of(request);
+    let asked = Asked { text: &request.message, ran: None, thread: None };
     if let Some(said) = said {
-        return Some(answered_card(s, p, input_id, &request.message, None, &choices, said));
+        return Some(answered_card(s, p, input_id, asked, &choices, said));
     }
     if ended.is_some() {
-        return Some(closed_card(p, &request.message, None, None));
+        return Some(closed_card(p, asked, None));
     }
     let error = s.inputs.get(input_id).and_then(|answering| answering.error.as_deref());
     let (id, all) = (input_id.clone(), requests.clone());
     let skip = quiet_button(p, "Skip")
         .key(s.at(&format!("ask-{input_id}-skip")))
         .on_press(move |s: &mut State| decline(s, &id, &all));
-    let foot = row()
-        .w_full()
-        .gap(8.0)
-        .items_center()
-        .children(error.map(|text| failed(p, text)))
-        .child(el().grow(1.0))
-        .child(skip);
     let hint = if choices.is_empty() { "Write your answer" } else { "Something else" };
-    Some(open_card(p).child(question(p, &request.message)).child(rows(s, p, entry, &choices, hint)).child(foot))
+    Some(
+        open_card(p)
+            .child(question(p, &request.message))
+            .child(rows(s, p, entry, &choices, hint, Some(skip)))
+            .children(error.map(|text| failed(p, text))),
+    )
 }
 
 fn open_card(p: &Palette) -> El {
-    elevate(col().w_full().padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
+    elevate(col().w_full().pt(14.0).px(16.0).pb(8.0).gap(8.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
 }
 
 /// The card of an entry that `asks`, open or closed.

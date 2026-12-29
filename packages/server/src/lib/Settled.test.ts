@@ -5,7 +5,7 @@ import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY } from "@farstep/contract/Network";
 import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
 import { expect, it } from "vitest";
-import { type Now, type Open, overOf } from "./Settled.ts";
+import { type Now, ofReply, type Open, overOf } from "./Settled.ts";
 
 const change: ThreadChange = {
   repository: "acme/app",
@@ -92,6 +92,15 @@ it("ends the question to merge a change that merged, closed or is gone", () => {
   const threads = [threadWith("merged")];
 
   expect(end(card, { chat, threads })?.tell).toContain("The change was merged.");
+});
+
+const inChat = (id: string, kind: "worker" | "orchestrator") =>
+  ofReply({ id: ThreadId.make(id), kind }, "thr_a").tell;
+
+it("tells only another thread that a reply ended its question to merge", () => {
+  expect(inChat("thr_chat", "orchestrator")).toBeNull();
+  expect(inChat("thr_a", "worker")).toBeNull();
+  expect(inChat("thr_b", "worker")).toContain("do not call change_merge");
 });
 
 it("leaves every other question open", () => {

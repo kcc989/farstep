@@ -29,7 +29,7 @@ use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
     ThreadState, ThreadSummary,
 };
-use crate::generated::contract::{Forwarded, ReplyTo};
+use crate::generated::contract::{Forwarded, ReplyTo, SentComments};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
@@ -44,7 +44,14 @@ use crate::web::steps_live;
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
     /// The fourth: where it came from, when a person did not write it.
-    User(&'a str, &'a [Attachment], Option<&'a Forwarded>, Option<&'a str>, Option<&'a ReplyTo>),
+    User(
+        &'a str,
+        &'a [Attachment],
+        Option<&'a Forwarded>,
+        Option<&'a str>,
+        Option<&'a ReplyTo>,
+        Option<&'a SentComments>,
+    ),
     Agent(&'a str, &'a [Attachment]),
     /// Tool calls and thoughts in a row, folded into one summary line.
     Steps(Vec<Call<'a>>),
@@ -135,7 +142,7 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                     ask::Answer::Words(of, text) => (id, Block::Said(of, text)),
                 }))
             }
-            Entry::User { text, attachments, forwarded, relayed, reply_to, .. } => blocks.push((
+            Entry::User { text, attachments, forwarded, relayed, reply_to, comments, .. } => blocks.push((
                 id,
                 Block::User(
                     text,
@@ -143,6 +150,7 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                     forwarded.as_ref(),
                     relayed.as_deref(),
                     reply_to.as_ref(),
+                    comments.as_ref(),
                 ),
             )),
             Entry::Assistant { text, attachments, .. } => {
@@ -689,7 +697,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
         let runs = if several { 0 } else { first.runs.as_ref().map_or(0, Vec::len) + 1 };
         opens(tab.children(counted(runs)).help(says.join("\n")), &here.unwrap_or(first).reviewer_id)
     });
-    let open = page.then(|| tab("page", "Page", icon(&icons::REPORT, 15.0, ink), true));
+    let open = page.then(|| tab("page", "Artifact", icon(&icons::REPORT, 15.0, ink), true));
     let open = open.or_else(|| browser.then(|| tab("browser", "Browser", icon(&icons::GLOBE, 15.0, ink), true)));
     // One tab has nowhere to go.
     if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
@@ -896,8 +904,8 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         let view = match block {
             // Before reviewers were read only, a person could write to one: that is a message like any other.
-            Block::User(text, _, _, Some(_), _) if read_only => brief_card(s, p, id, text),
-            Block::User(text, _, _, relayed, _) if let Some(origin) = origin_of(relayed, text) => {
+            Block::User(text, _, _, Some(_), ..) if read_only => brief_card(s, p, id, text),
+            Block::User(text, _, _, relayed, ..) if let Some(origin) = origin_of(relayed, text) => {
                 let tools = [
                     turn_time(p, at_of(id)),
                     reactions::button(s, p, id, reactions_of(id)),
@@ -910,7 +918,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .children(reactions::chips(s, p, id, reactions_of(id)).map(|chips| chips.self_end()))
                     .child(turn_tools(false, tools).mt(0.0).pin(None, None, Some(0.0), Some(-28.0)))
             }
-            Block::User(text, attachments, forwarded, _, reply_to) => {
+            Block::User(text, attachments, forwarded, _, reply_to, comments) => {
                 match s.editing.as_ref().filter(|(edited, _)| edited == id) {
                     Some((_, draft)) => row().w_full().justify_end().child(edit_box(s, p, draft)),
                     None => {
@@ -926,7 +934,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .w_full()
                             .items_end()
                             .hover_group()
-                            .child(user_message(s, p, text, attachments, reply_to))
+                            .child(user_message(s, p, text, attachments, reply_to, comments))
                             .children(forwarded.map(|forwarded| forwarded_line(s, p, id, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .children((!unsent).then(|| {
@@ -1019,41 +1027,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Tab { artifact_id, change } => super::page::tab_card(s, p, id, artifact_id, change, false),
             Block::Artifact { artifact_id, title, version, is_document } => {
                 let open = artifact_id.to_owned();
-                let (kind, glyph) =
-                    if is_document { ("Document", &icons::FILE) } else { ("Artifact", &icons::ARTIFACT) };
-                let sub = if version == 1.0 { kind.to_owned() } else { format!("{kind} · version {version}") };
-                let card = elevate(
-                    row()
-                        .w_full()
-                        .max_w(460.0)
-                        .pt(10.0)
-                        .pr(14.0)
-                        .pb(10.0)
-                        .pl(10.0)
-                        .gap(12.0)
-                        .items_center()
-                        .radius(tokens::RADIUS_CARD)
-                        .fill(p.raised.c()),
-                    p.group,
-                )
-                .child(
-                    el().size(40.0, 40.0)
-                        .center()
-                        .radius(tokens::RADIUS_CONTROL)
-                        .fill(p.sunken.c())
-                        .border(1.0, p.line.c())
-                        .child(icon(glyph, 18.0, p.ink2.c())),
-                )
-                .child(
-                    col()
-                        .grow(1.0)
-                        .min_w(0.0)
-                        .gap(1.0)
-                        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
-                )
-                .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
-                card.key(format!("artifact-{id}"))
+                super::page::saved_card(p, id, title, version, is_document)
                     .on_press(move |s: &mut State| crate::page::show_listed(s, open.clone()))
             }
             Block::Input(request) => mcp_input::view(s, p, request),

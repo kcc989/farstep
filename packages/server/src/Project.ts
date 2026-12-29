@@ -84,8 +84,10 @@ import {
   type Forwarded,
   type Notification,
   type ReplyTo,
+  type SentComments,
   changesOf,
   sameRepo,
+  shellCommand,
   fromOutside,
   taskFrom,
 } from "@farstep/contract/Thread";
@@ -325,7 +327,7 @@ const CLOSED_KEY = "closed";
 
 const NO_BROWSER = {
   ok: false,
-  text: "The browser is not available now, so the page was not opened. Try again later.",
+  text: "The browser is not available now, so the artifact was not opened. Try again later.",
 };
 
 const newId = (prefix: string) =>
@@ -887,7 +889,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           return {
             ok: true,
-            text: `Saved version ${saved.summary.version}. ${views === null ? "The browser is not available now, so the page was not opened." : PageCheck.describe(views, false)}`,
+            text: `Saved version ${saved.summary.version}. ${views === null ? "The browser is not available now, so the artifact was not opened." : PageCheck.describe(views, false)}`,
           };
         });
 
@@ -1161,7 +1163,11 @@ This project is shared, so it has no general memory: use only the project scope,
       /** What agents changed or proposed in how agents work, newest first. */
       const agentEdits = kv
         .list(AgentEdit, "edit:")
-        .pipe(Effect.map((rows) => rows.map(([, edit]) => edit).toSorted((a, b) => b.at - a.at)));
+        .pipe(
+          Effect.map((rows) =>
+            rows.map(([, edit]) => AgentEdits.titled(edit)).toSorted((a, b) => b.at - a.at),
+          ),
+        );
 
       const namedPages = kv
         .get(PageList, "web:pages")
@@ -2209,6 +2215,39 @@ This project is shared, so it has no general memory: use only the project scope,
           );
         });
 
+      /** Close the cards of all chats that ask to merge this thread's changes. Gives how many. */
+      const endMergeCards = (threadId: string, endIn: (chat: ThreadSummary) => Settled.End) =>
+        Effect.gen(function* () {
+          const { orchestratorId } = yield* info;
+
+          const chats = (yield* summaries).filter(
+            ({ id, state }) => state === "WaitingOnYou" || id === orchestratorId || id === threadId,
+          );
+
+          const closed = yield* Effect.forEach(
+            chats,
+            (chat) =>
+              threads
+                .getByName(chat.id)
+                .callOffMerge(ThreadId.make(threadId), endIn(chat))
+                .pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("project: a merge card stays open", cause).pipe(Effect.as(0)),
+                  ),
+                ),
+            { concurrency: 4 },
+          );
+
+          return closed.reduce((sum, cards) => sum + cards, 0);
+        });
+
+      /**
+       * The owner's words reached the thread of a change, there or through the project chat: the
+       * question to merge it is answered. If the words ask for the merge, the agent merges by them.
+       */
+      const repliedTo = (threadId: string) =>
+        endMergeCards(threadId, (chat) => Settled.ofReply(chat, threadId));
+
       /** Close the questions of these chats that something else answered (lib/Settled.ts). */
       const settleIn = (chats: ReadonlyArray<ThreadSummary>, told: boolean) =>
         Effect.gen(function* () {
@@ -2877,11 +2916,7 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       /** Keep an edit, and show its card in the thread and in the project chat. */
-      const recordEdit = Effect.fn(function* (
-        edit: AgentEdit,
-        texts: AgentEdits.Texts,
-        text: string,
-      ) {
+      const recordEdit = Effect.fn(function* (edit: AgentEdit, texts: AgentEdits.Texts) {
         const project = yield* info;
 
         yield* addAgentEdit(edit, texts);
@@ -2889,7 +2924,7 @@ This project is shared, so it has no general memory: use only the project scope,
         const note = Entry.cases.Notice.make({
           id: "",
           at: 0,
-          text,
+          text: `${AgentEdits.titled(edit).title}. ${edit.reason}`,
           edit: { projectId: project.id, editId: edit.id },
         });
 
@@ -2939,7 +2974,6 @@ This project is shared, so it has no general memory: use only the project scope,
               patch: AgentEdits.patchOf(before, after).slice(0, AgentEdits.PATCH_LIMIT),
             },
             { before, after },
-            `${said.title}. ${said.reason}`,
           );
 
           return result;
@@ -2972,20 +3006,20 @@ This project is shared, so it has no general memory: use only the project scope,
 
         if (after === null || after.length > AgentEdits.TEXT_LIMIT) return;
 
-        const edit: AgentEdit = {
+        const edit = AgentEdits.titled({
           id: newId("edt"),
           at: Date.now(),
           threadId: thread.id,
           threadTitle: thread.title,
-          title: AgentEdits.titleOf(INSTRUCTIONS_TARGET),
+          title: "",
           target: INSTRUCTIONS_TARGET,
           reason: Learn.reasonOf(open),
           asks: AgentEdits.asksOf(INSTRUCTIONS_TARGET, after, before, false),
           state: "proposed",
           patch: AgentEdits.patchOf(before, after),
-        };
+        });
 
-        yield* recordEdit(edit, { before, after }, `Proposed: ${edit.title}. ${edit.reason}`);
+        yield* recordEdit(edit, { before, after });
       });
 
       /** Learn from a thread that went quiet, off the thread's turn: a pass can take a minute. */
@@ -3191,6 +3225,9 @@ This project is shared, so it has no general memory: use only the project scope,
                 false,
                 replyTo,
               );
+
+            // A question about the work changes nothing in it, and a note alone is not the owner's.
+            if (passesOn && !question) yield* repliedTo(target.id);
           }
 
           const thread =
@@ -4100,24 +4137,14 @@ This project is shared, so it has no general memory: use only the project scope,
         leaveQueue: (threadId: ThreadId, byAgent = false) =>
           Effect.gen(function* () {
             const { count, sent } = yield* merges.leave(threadId, byAgent);
-            const { orchestratorId } = yield* info;
 
-            const chats = (yield* summaries).filter(
-              ({ id, state }) =>
-                state === "WaitingOnYou" || id === orchestratorId || id === threadId,
-            );
+            const closed = yield* endMergeCards(threadId, () => ({
+              done: false,
+              how: "The merge was called off.",
+              tell: null,
+            }));
 
-            const closed = yield* Effect.forEach(
-              chats,
-              ({ id }) =>
-                threads
-                  .getByName(id)
-                  .callOffMerge(threadId)
-                  .pipe(Effect.catchCause(() => Effect.succeed(0))),
-              { concurrency: 4 },
-            );
-
-            return { count: closed.reduce((sum, cards) => sum + cards, count), sent };
+            return { count: count + closed, sent };
           }),
 
         pressMerge: (threadId: ThreadId, by: Author | null) =>
@@ -4258,6 +4285,7 @@ This project is shared, so it has no general memory: use only the project scope,
           sender?: { readonly author: Author; readonly space: string },
           source: MessageSource = "person",
           replyTo?: ReplyTo,
+          sent?: SentComments,
         ) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -4288,7 +4316,12 @@ This project is shared, so it has no general memory: use only the project scope,
                 undefined,
                 false,
                 replyTo,
+                sent,
               );
+
+            // A command with "!" is no answer.
+            if (kind === "worker" && source === "person" && shellCommand(text) === null)
+              yield* repliedTo(threadId);
           }),
 
         /** The project chat is done with a message, so nothing asks again where it went. */
@@ -5308,7 +5341,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(AgentEdit, `edit:${id}`, next);
 
-            return next;
+            return AgentEdits.titled(next);
           }),
 
         pinFile: (path: string, pinned: boolean, text: string | null) =>
@@ -5397,7 +5430,7 @@ This project is shared, so it has no general memory: use only the project scope,
               return { ok: false, text: "A plain chat has no side panel for tabs." };
 
             if (page === null)
-              return { ok: false, text: `The project has no artifact ${id}. Save its page first.` };
+              return { ok: false, text: `The project has no artifact ${id}. Save it first.` };
 
             if (request === null && had === undefined)
               return { ok: true, text: `${id} has no tab.` };
@@ -5443,7 +5476,7 @@ This project is shared, so it has no general memory: use only the project scope,
               ok: true,
               text:
                 tab === null
-                  ? `Took the tab of ${id} away. The page is still there.`
+                  ? `Took the tab of ${id} away. The artifact is still there.`
                   : had === undefined
                     ? `${id} is now the tab "${tab.name}".`
                     : `The tab of ${id} is now "${tab.name}".`,

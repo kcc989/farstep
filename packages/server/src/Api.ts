@@ -91,8 +91,13 @@ import {
   repositoriesIn,
   repositoriesProblem,
 } from "@farstep/contract/GitHosts";
-import { browserMessage, isElementId, MAX_BROWSER_COMMENT } from "@farstep/contract/Browser";
-import { MAX_REVIEW_TEXT, reviewMessage } from "@farstep/contract/Review";
+import {
+  browserMessage,
+  isElementId,
+  MAX_BROWSER_COMMENT,
+  sentFromApp,
+} from "@farstep/contract/Browser";
+import { MAX_REVIEW_TEXT, reviewMessage, sentFromReview } from "@farstep/contract/Review";
 import {
   MAX_REVIEW_AGENTS,
   type Proof,
@@ -113,6 +118,7 @@ import { issueProblem } from "@farstep/contract/Issue";
 import {
   type Author,
   type ReplyTo,
+  type SentComments,
   Entry,
   type ThreadSummary,
   ATTACHMENTS_FOLDER,
@@ -184,6 +190,7 @@ import {
   ARTIFACT_HTML_LIMIT,
   ArtifactId,
   commentsMessage,
+  sentFromDocument,
   isArtifactId,
   type PageChecks,
   waitingComments,
@@ -2362,11 +2369,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
             page: (id) => projects.getByName(projectId).artifactPage(id),
             write: (block) =>
               threadId === undefined
-                ? Effect.succeed({ ok: false, text: "Only a thread can save a page." })
+                ? Effect.succeed({ ok: false, text: "Only a thread can save an artifact." })
                 : projects.getByName(projectId).writeArtifact(threadId, block),
             edit: (id, change) =>
               threadId === undefined
-                ? Effect.succeed({ ok: false, text: "Only a thread can change a page." })
+                ? Effect.succeed({ ok: false, text: "Only a thread can change an artifact." })
                 : projects.getByName(projectId).editArtifact(threadId, id, change),
             writeDocument: (block, read) =>
               threadId === undefined
@@ -4097,18 +4104,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ? "An automation started this work, not a person."
             : null);
 
-        const edit: AgentEdit = {
+        const edit = AgentEdits.titled({
           id: newId("edt"),
           at: Date.now(),
           threadId: thread.id,
           threadTitle: thread.title,
-          title: AgentEdits.titleOf(target),
+          title: "",
           target,
           reason,
           asks,
           state: asks === null ? "applied" : "proposed",
           patch,
-        };
+        });
 
         // The record comes first: no change is without its Undo.
         yield* stub.addAgentEdit(edit, { before, after });
@@ -4126,7 +4133,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const note = Entry.cases.Notice.make({
           id: "",
           at: 0,
-          text: `${asks === null ? "Changed" : "Proposed"}: ${edit.title}. ${reason}`,
+          text: `${edit.title}. ${reason}`,
           edit: { projectId: everywhere ? GENERAL_SCOPE : project.id, editId: edit.id },
         });
 
@@ -4198,7 +4205,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // Someone may have changed the same text since. That work is not overwritten.
         if ((yield* targetText(scope, target)) !== (undo ? after : before))
           return yield* new Invalid({
-            message: `${found.edit.title} changed since then, so this would overwrite newer text. Edit it by hand.`,
+            message:
+              "The text changed since then, so this would overwrite newer text. Edit it by hand.",
           });
 
         const moved = yield* move(undo ? "undone" : "applied");
@@ -4980,12 +4988,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly forAgent?: true;
         /** The entry of this thread that it answers. */
         readonly replyTo?: string | undefined;
+        readonly comments?: SentComments;
       },
     ) =>
       Effect.gen(function* () {
         yield* refuseReadOnly(summary);
 
-        const { attachments, requestId, source, text } = message;
+        const { attachments, comments, requestId, source, text } = message;
 
         // An entry that is gone, as after a rewind, does not hold the message back.
         const replyTo =
@@ -4997,7 +5006,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const sharing = yield* project.sharing();
 
         if (sharing === null)
-          yield* project.send(summary.id, text, requestId, attachments, undefined, source, replyTo);
+          yield* project.send(
+            summary.id,
+            text,
+            requestId,
+            attachments,
+            undefined,
+            source,
+            replyTo,
+            comments,
+          );
         else {
           // These ids are for messages that Farstep makes, which carry no name.
           if (isReserved(requestId))
@@ -5018,6 +5036,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               { author, space: who.space },
               source,
               replyTo,
+              comments,
             );
           else yield* stub.hear(text, requestId, attachments, author, replyTo);
         }
@@ -6318,7 +6337,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 return yield* projects
                   .getByName(summary.projectId)
-                  .send(payload.threadId, browserMessage(page), payload.requestId, []);
+                  .send(
+                    payload.threadId,
+                    browserMessage(page),
+                    payload.requestId,
+                    [],
+                    undefined,
+                    "person",
+                    undefined,
+                    sentFromApp(page),
+                  );
               }
 
               const comments = payload.comments.filter((comment) => comment.text.trim() !== "");
@@ -6350,6 +6378,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   reviewMessage(comments, payload.note, place),
                   payload.requestId,
                   [],
+                  undefined,
+                  "person",
+                  undefined,
+                  sentFromReview(comments, payload.note),
                 );
             }).pipe(asApiError),
 
@@ -6901,6 +6933,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               yield* deliver(yield* threadOf(document.threadId), {
                 text: commentsMessage(document, waiting),
+                comments: sentFromDocument(document, waiting),
                 requestId: payload.requestId,
                 attachments: [],
                 source: "person",

@@ -35,9 +35,10 @@ file is silent, the Claude Code Projects design applies.
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
   worker thread, route to an existing thread, or direct answer. A question about one open
-  thread's work goes to that thread, which answers in the project chat itself
-  ([agent-tools.md](agent-tools.md#questions-to-a-thread)). The thread gets the person's
-  message word for word, and at most a short note from the project chat. It reads worker
+  thread's work, also a doubt or a wish for advice, goes to that thread, which answers in the
+  project chat itself ([agent-tools.md](agent-tools.md#questions-to-a-thread)). A decision that the
+  owner makes in the project chat goes at once to each open thread whose work it changes. The
+  thread gets the person's message word for word, and at most a short note from the project chat. It reads worker
   reports, and a thread's messages when a report is not enough. When a thread ends, it gets a
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
@@ -79,16 +80,16 @@ threads, merges, reviews and checks that are there, so an item goes away when it
 
 A thread keeps its own open questions, so something must tell it when another place answered one:
 
-| Waits for the person                                  | Also ends when                                                                                                                     |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Card to merge a change                                | the change is merged or closed anywhere, its thread is resolved or deleted, the merge is called off, or a newer card asks the same |
-| Card for hosts, settings, a secret or a time to merge | the settings say it already, or the time is over                                                                                   |
-| Card for a tool                                       | a rule or "Allow in this chat" on another card answers it                                                                          |
-| Question of an agent                                  | the person's words reach the thread, also through the project chat, or the agent takes it back (`ask_withdraw`)                    |
-| Thread that stopped because of its change             | the change is merged or closed; its checks pass; its findings are closed                                                           |
-| Lost sign-in, spend limit                             | the sign-in works again, or the limit is over: each thread that waits goes on                                                      |
-| Merge that broke the default branch                   | what failed (checks or deploy) passes there again                                                                                  |
-| Proposal of an agent                                  | someone made the same change by hand                                                                                               |
+| Waits for the person                                  | Also ends when                                                                                                                                                                        |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Card to merge a change                                | the change is merged or closed anywhere, its thread is resolved or deleted, the merge is called off, the person's words reach its thread (`repliedTo`), or a newer card asks the same |
+| Card for hosts, settings, a secret or a time to merge | the settings say it already, or the time is over                                                                                                                                      |
+| Card for a tool                                       | a rule or "Allow in this chat" on another card answers it                                                                                                                             |
+| Question of an agent                                  | the person's words reach the thread, also through the project chat, or the agent takes it back (`ask_withdraw`)                                                                       |
+| Thread that stopped because of its change             | the change is merged or closed; its checks pass; its findings are closed                                                                                                              |
+| Lost sign-in, spend limit                             | the sign-in works again, or the limit is over: each thread that waits goes on                                                                                                         |
+| Merge that broke the default branch                   | what failed (checks or deploy) passes there again                                                                                                                                     |
+| Proposal of an agent                                  | someone made the same change by hand                                                                                                                                                  |
 
 `lib/Settled.ts` has the rules for cards. `Project.settleFor` runs them when a change ends, and
 `settleAll` when someone looks at the inbox or the project, at most each 15 seconds. That look also
@@ -96,12 +97,13 @@ finds what an event missed. A card that ends so is `withdrawn`, and its `over` s
 permission, and it does not count as a no of the person. A new kind of question needs its rule there.
 
 - The number in the sidebar and the number on the Threads tab have one rule: what waits for the
-  person, and changes for review that are not in the merge queue. Proposals of agents do not count.
+  person, changes for review that are not in the merge queue, and unread answers. A thread that is both
+  counts once. Proposals of agents do not count, unless their answer is unread.
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
-  history and no Later. A thread that has an item is not in that list: the item says `unread`. The gray
-  number beside the blue one counts both. Older apps do not see them.
+  history and no Later. A thread that has an item is not in that list: the item says `unread`. Older
+  apps do not see them.
 - **Mark as read** is in the menu of a row (right click) here and in the Threads panel. **Mark all as
   read** (`ReadAllThreads`) covers every thread of every project that the person can open, also those that the
   inbox does not list, such as one that works again. An answer that comes after the press stays unread.
@@ -499,6 +501,13 @@ permission, and the text of a page must not give any. The file of a component co
 Vue, Svelte and Astro put in the page in development; a production build has only the selector.
 
 A browser server that started before an update does not know the path `/element`, and the app says so.
+
+A message made of comments (from a document, a diff or the running app) has them twice: in `text`, which
+the agent reads, and as data in `comments` (`SentComments`), which both apps draw as one card with
+each comment under its quote. A message with no `comments`, such as one from before this field or a very
+long one, shows as text.
+A press on a document comment opens the newest version at the quote. The apps look for the words again
+(`nth` says which ones), and say so when the document does not have them any more.
 Both parts use calls that were there before, because TypeScript cannot check a larger `Api` group.
 
 ## MCP
@@ -566,6 +575,7 @@ happens after it. The last row takes the person's own words.
 
 - The server writes the card of a call from its input (`lib/ApprovalCards.ts`). The card is only
   words. The yes is for the exact tool and input, which the approval also holds.
+- A merge that another chat asks about names its thread (`AskCard.thread`), and a press opens it.
 - A card never hides what runs. A command shows word for word. `covered` is false when the input
   has something that the card does not say, and then the exact input is open on the card, as names
   and values.
@@ -819,9 +829,12 @@ versions, opens in a panel beside the chat or in full screen in its place, and h
   counts as their own words.
 - **Tabs.** A project has up to five pages as tabs in its side panel (`Project.tabs`). An agent
   gives a new page a tab with the `tab` and `icon` arguments of `page_write`, or an existing one
-  with the `tab_set` tool. A person uses the pin in the page's header. A change by an agent is
+  with the `tab_set` tool. A person uses the pin and **Remove tab** in the page's header. A change by an agent is
   noted in the transcript (`tab` on the `Artifact` entry), and its card has Undo. A new version
   does not bring back a tab that a person removed.
+- **Deleting.** A person deletes an artifact in its header or in the Context tab (`DeleteArtifact`).
+  Its versions, data, comments, tool grants and tab go too. A card in a chat stays, and says on a
+  press that the page was deleted.
 - **The Mac app** shows a page in a tab with `src/page.rs`: a `WKWebView` holds a page of
   Farstep's own (`scripts/native/artifact-host.ts`), which holds the artifact in the same
   sandboxed frame as the web app. `farstep-mac --try-page` checks that sandbox on a real Mac.

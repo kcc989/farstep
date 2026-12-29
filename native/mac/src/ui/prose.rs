@@ -6,7 +6,7 @@ use rune::{Align, El, GridTrack, Link, Span, TextHighlight, Tx, col, el, rich, r
 
 use super::parts::{icon, label};
 use crate::app::{State, copy};
-use crate::code::{Kind, pieces};
+use crate::code::{Kind, is_plain, language_of_path, pieces};
 use crate::generated::color::Rgba;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -143,15 +143,16 @@ impl Inline {
         }
     }
 
-    /// The text so far as an element, and an empty run after it.
-    fn flush(&mut self, look: Look<'_>, font: rune::tok::TextStyle, ink: Rgba) -> Option<El> {
+    /// The text so far as an element, and an empty run after it. With `breaks`, a word that is wider
+    /// than the line goes on in the next one.
+    fn flush(&mut self, look: Look<'_>, font: rune::tok::TextStyle, ink: Rgba, breaks: bool) -> Option<El> {
         let run = std::mem::take(self);
         if run.text.trim().is_empty() {
             return None;
         }
         let linked = !run.links.is_empty();
-        // A long address breaks where the line ends, or it covers the next column of a table.
-        let text = rich(run.text, run.spans).font(font).color(ink.c()).wrap_anywhere().text_highlights(run.boxes);
+        let text = rich(run.text, run.spans).font(font).color(ink.c()).text_highlights(run.boxes);
+        let text = if breaks { text.wrap_anywhere() } else { text.wrap() };
         let mut text = run.links.into_iter().fold(text, El::link);
         if linked {
             text = text.on_link(|_: &mut State, url: &str, tx: &mut Tx| {
@@ -188,10 +189,11 @@ pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
     view(markdown, Look { p, size, live: false, copied: None, typed: false })
 }
 
-/// A whole file of code, colored by the language its name says.
+/// A whole file, colored by the language its name says. Text to read wraps; code keeps its lines.
 pub fn code(source: &str, name: &str, p: &Palette) -> El {
-    let language = name.rsplit_once('.').map_or(name, |(_, extension)| extension).to_lowercase();
-    code_block(source, &language, Look { p, size: SIZE, live: false, copied: None, typed: false })
+    let language = language_of_path(name);
+    let wraps = is_plain(&language);
+    code_block(source, &language, wraps, Look { p, size: SIZE, live: false, copied: None, typed: false })
 }
 
 fn view(markdown: &str, look: Look<'_>) -> El {
@@ -228,7 +230,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
         }
         let is_heading = matches!(event, Event::End(TagEnd::Heading(_)));
         let (font, ink) = if is_heading { (heading, p.ink) } else { (body, p.prose) };
-        if let Some(view) = inline.flush(look, font, ink) {
+        if let Some(view) = inline.flush(look, font, ink, true) {
             let (above, below) = if is_heading { (18.0, 6.0) } else { (0.0, gap) };
             blocks.push(Block { view, above, below });
             ends_with_list = false;
@@ -240,7 +242,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
                     CodeBlockKind::Fenced(info) => info.split([' ', ',', '{']).next().unwrap_or_default(),
                     CodeBlockKind::Indented => "",
                 };
-                (code_block(&text_to_end(events), language, look), CODE_GAP)
+                (code_block(&text_to_end(events), language, false, look), CODE_GAP)
             }
             Event::Start(Tag::List(first)) => (list(events, first, look), gap),
             Event::Start(Tag::BlockQuote(_)) => {
@@ -255,7 +257,7 @@ fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -
         };
         blocks.push(Block { view, above: 0.0, below });
     }
-    if let Some(view) = inline.flush(look, body, p.prose) {
+    if let Some(view) = inline.flush(look, body, p.prose, true) {
         blocks.push(Block { view, above: 0.0, below: gap });
         ends_with_list = false;
     }
@@ -303,8 +305,7 @@ fn list<'e>(events: &mut impl Iterator<Item = Event<'e>>, first: Option<u64>, lo
     col().w_full().gap(size * 0.75).children(rows)
 }
 
-/// A table: 13.5px, a hairline under each row. A column is as wide as its longest text. When the
-/// table has no place for that, the widest columns give way first, so short words stay whole.
+/// A table: 13.5px, a hairline under each row.
 fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment], look: Look<'_>) -> El {
     let p = look.p;
     let mut rows: Vec<Vec<El>> = Vec::new();
@@ -317,9 +318,12 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
             Event::End(TagEnd::TableCell) => {
                 let head = rows.len() == 1;
                 let font = sans(tokens::TYPE_UI, 23.1, if head { 600.0 } else { 400.0 });
-                let cell = inline.flush(look, font, if head { p.ink } else { p.prose }).unwrap_or_else(el);
+                let breaks = has_long_word(&inline.text);
+                let text = inline.flush(look, font, if head { p.ink } else { p.prose }, breaks).unwrap_or_else(el);
+                let line = rows.len().saturating_sub(1);
                 if let Some(row) = rows.last_mut() {
-                    row.push(cell);
+                    let align = side_of(aligns.get(row.len()));
+                    row.push(table_cell(p, line, row.len(), breaks, text.w_full().align(align)));
                 }
             }
             Event::End(TagEnd::Table) => break,
@@ -327,25 +331,43 @@ fn table<'e>(events: &mut impl Iterator<Item = Event<'e>>, aligns: &[Alignment],
         }
     }
     let columns = rows.iter().map(Vec::len).max().unwrap_or(0);
-    let cells = rows.into_iter().enumerate().flat_map(|(line, cells)| {
-        cells.into_iter().enumerate().map(move |(at, cell)| {
-            let align = match aligns.get(at) {
-                Some(Alignment::Right) => Align::End,
-                Some(Alignment::Center) => Align::Center,
-                _ => Align::Start,
-            };
-            col()
-                .grid_place(at, 1, line, 1)
-                .min_w(0.0)
-                .py(6.0)
-                .px(10.0)
-                .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
-                .border_layout()
-                .child(cell.w_full().align(align))
-        })
-    });
-    let grid = el().grid_columns(&vec![GridTrack::auto(); columns]).shrink().min_w(0.0).children(cells);
-    row().w_full().child(grid)
+    table_grid(columns, rows.into_iter().flatten(), false)
+}
+
+/// The columns of a table. Each is as wide as its longest text. When the table has no place for that,
+/// the widest columns give way first, down to their longest word. A table that is still too wide
+/// scrolls sideways, so no text covers the next column. With `full`, it is as wide as the page.
+pub fn table_grid(columns: usize, cells: impl IntoIterator<Item = El>, full: bool) -> El {
+    let grid = el().grid_columns(&vec![GridTrack::auto(); columns]).shrink().children(cells);
+    let grid = if full { grid.grow(1.0) } else { grid };
+    // A row that scrolls gives its child all the width that it asks for, and then no text wraps. A
+    // track is as wide as the page, or as the longest words when they need more.
+    el().w_full().scroll_x().grid_columns(&[GridTrack::auto()]).child(row().child(grid))
+}
+
+/// A cell of `table_grid`. One whose text `breaks` inside a word keeps some width of its own.
+pub fn table_cell(p: &Palette, line: usize, column: usize, breaks: bool, text: El) -> El {
+    col()
+        .grid_place(column, 1, line, 1)
+        .min_w(if breaks { 160.0 } else { 0.0 })
+        .py(6.0)
+        .px(10.0)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
+        .border_layout()
+        .child(text)
+}
+
+/// A word, such as an address, that must break in a table, or its column gets too wide to read.
+pub fn has_long_word(text: &str) -> bool {
+    text.split_whitespace().any(|word| word.chars().count() > 24)
+}
+
+pub fn side_of(align: Option<&Alignment>) -> Align {
+    match align {
+        Some(Alignment::Right) => Align::End,
+        Some(Alignment::Center) => Align::Center,
+        _ => Align::Start,
+    }
 }
 
 /// `.code-comment` and the others, for the light and the dark sheet.
@@ -359,7 +381,7 @@ pub fn color_of(kind: Kind, p: &Palette) -> rune::Color {
 }
 
 /// `.prose pre`: a sunken box in Geist Mono 12.5px / 1.7, with a copy button on hover.
-fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
+fn code_block(source: &str, language: &str, wraps: bool, look: Look<'_>) -> El {
     let p = look.p;
     let source = source.trim_end_matches('\n');
     let spans = pieces(source, language)
@@ -368,7 +390,11 @@ fn code_block(source: &str, language: &str, look: Look<'_>) -> El {
         .collect();
     let text = rich(source.to_owned(), spans).font(mono(tokens::TYPE_CODE, 21.25, 400.0)).color(p.prose.c());
     let text = if look.live { text } else { text.selectable(true) };
-    let pane = row().w_full().scroll_x().child(text.py(12.0).px(14.0));
+    let pane = if wraps {
+        el().w_full().py(12.0).px(14.0).child(text.wrap_anywhere().w_full())
+    } else {
+        row().w_full().scroll_x().child(text.py(12.0).px(14.0))
+    };
     let block =
         col().w_full().hover_group().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c()).child(pane);
     let Some(copied) = look.copied else { return block };

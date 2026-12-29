@@ -1,6 +1,7 @@
-import type { AskChoice, AskFact } from "@farstep/contract/Ask";
+import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
 import * as Effect from "effect/Effect";
 import { Component, Mount } from "effect/ui";
+import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { icon } from "./Icons.ts";
 
@@ -35,6 +36,8 @@ interface Own<M> {
   readonly text: string;
   readonly changed: (text: string) => M;
   readonly send: M;
+  /** What stands at the end of the row while nothing is written. */
+  readonly end?: View.Content<M, never>;
 }
 
 export const choiceRows = <M>(
@@ -88,7 +91,7 @@ export const choiceRows = <M>(
             { preventDefault: true },
           ),
         own.text.trim() === ""
-          ? null
+          ? (own.end ?? null)
           : h.button
               .class("button button-small button-primary")
               .attr("type", "button")
@@ -96,6 +99,21 @@ export const choiceRows = <M>(
               .children("Send"),
       ),
   );
+
+/** The thread that a question is about. A press opens it. */
+export const threadLink = <M>(h: Html.H<M>, thread: AskCard["thread"], href: string | null) =>
+  thread === undefined || href === null
+    ? null
+    : h.a
+        .key("thread")
+        .class("ask-thread")
+        .attr("href", href)
+        .attr("title", `Open the thread “${thread.title}”`)
+        .children(
+          icon(h, "thread", 14, 1.7),
+          h.span.children(thread.title),
+          icon(h, "chevronRight", 12, 2),
+        );
 
 /**
  * A question with its answer: what was asked, and the answer that the person picked or wrote. A
@@ -109,6 +127,7 @@ export const answeredCard = <M>(
     question,
     ran,
     said,
+    thread = null,
     toggled,
   }: {
     readonly question: string;
@@ -118,6 +137,8 @@ export const answeredCard = <M>(
     /** The label of the choice, or the person's own words. */
     readonly said: string;
     readonly open: boolean;
+    /** `threadLink` */
+    readonly thread?: View.Content<M, never> | null;
     readonly toggled: M;
   },
 ) => {
@@ -150,6 +171,7 @@ export const answeredCard = <M>(
       );
 
   return h.div.class("ask closed answered").children(
+    thread,
     more
       ? h.button
           .class("ask-head")
@@ -175,6 +197,12 @@ export const answeredCard = <M>(
 const NAME_BESIDE = 24;
 
 const TONE_ICON = { good: "check", bad: "failed", plain: "info" } as const;
+
+const SHORT_FACT = 60;
+
+/** Only short sentences, such as the results of checks: they fit beside each other. */
+export const inOneRow = (facts: ReadonlyArray<AskFact>) =>
+  facts.every(({ label, text }) => label === null && text.length <= SHORT_FACT);
 
 export const factRows = <M>(h: Html.H<M>, facts: ReadonlyArray<AskFact>) =>
   facts.length === 0

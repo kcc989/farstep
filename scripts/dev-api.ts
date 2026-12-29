@@ -17,11 +17,12 @@ import {
   buttonsIn,
   buttonsText,
   patchOf,
-  titleOf,
+  titled,
 } from "../packages/server/src/lib/AgentEdits.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
+import * as Sent from "../packages/server/src/lib/SentComments.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
-import { type DiffFile, reviewMessage } from "@farstep/contract/Review";
+import { type DiffFile, reviewMessage, sentFromReview } from "@farstep/contract/Review";
 import { type Review, type RunNotes, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { DEFAULT_PREFERENCES, type Preferences } from "@farstep/contract/Preferences";
 import {
@@ -69,6 +70,8 @@ import {
   type ArtifactTool,
   type ArtifactVersion,
   type DocumentComment,
+  commentsMessage,
+  sentFromDocument,
   waitingComments,
   type PageChecks,
 } from "@farstep/contract/Artifact";
@@ -114,6 +117,7 @@ import {
   type BrowserElement,
   type BrowserFrame,
   browserMessage,
+  sentFromApp,
   type BrowserState,
 } from "@farstep/contract/Browser";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
@@ -1329,16 +1333,23 @@ addThread(
       at: now - 1 * MINUTE,
       text: "The side panel now has a Release tab: the threads and issues that are open, and whether their checks passed.",
     }),
+    Entry.cases.Artifact.make({
+      id: "e9p",
+      at: now - 1 * MINUTE,
+      artifactId: "export-timing",
+      title: "Export timing after the fix",
+      version: 2,
+    }),
     Entry.cases.Notice.make({
       id: "e10",
       at: now - 1 * MINUTE,
-      text: "Proposed: Project instructions.",
+      text: "Update the project instructions.",
       edit: { projectId, editId: "edt_rule" },
     }),
     Entry.cases.Notice.make({
       id: "e11",
       at: now - 1 * MINUTE,
-      text: "Proposed: Buttons in the project chat.",
+      text: "Update the buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
   ],
@@ -1368,18 +1379,18 @@ const agentEdit = (
   return {
     before,
     after,
-    edit: {
+    edit: titled({
       id: editId,
       at: now - minutes * MINUTE,
       threadId: "thr_safari",
       threadTitle: "Fix Safari export button",
-      title: titleOf(target),
+      title: "",
       target,
       reason,
       asks,
       state: asks === null || applied ? ("applied" as const) : ("proposed" as const),
       patch: patchOf(before, after),
-    },
+    }),
   };
 };
 
@@ -1841,6 +1852,7 @@ addAsking(
       {
         title: "Move Plugins to the main sidebar",
         link: { label: "View pull request 224", url: "https://github.com/acme/app/pull/224" },
+        thread: null,
         base: "main",
         commit: PLUGINS_COMMIT,
         checks: "success",
@@ -2668,6 +2680,7 @@ const MERGE_CARD = {
     {
       title: "Rename the notes endpoint",
       link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+      thread: { id: "thr_two", title: "Rename the notes endpoint" },
       base: "main",
       commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
       checks: "success",
@@ -3186,6 +3199,7 @@ const take = (threadId: string, message: WaitingMessage): Effect.Effect<void> =>
         requestId: message.requestId,
         ...(message.author && { author: message.author }),
         ...Replies.kept(message.replyTo),
+        ...Sent.kept(message.comments),
         ...(!answers && { unanswered: true }),
       }),
     );
@@ -5380,7 +5394,13 @@ const handlers = Api.toLayer({
 
       yield* append(
         threadId,
-        Entry.cases.User.make({ id: id("e"), at: Date.now(), text, attachments: [] }),
+        Entry.cases.User.make({
+          id: id("e"),
+          at: Date.now(),
+          text,
+          attachments: [],
+          ...Sent.kept(page === undefined ? sentFromReview(comments, note) : sentFromApp(page)),
+        }),
       );
       yield* Effect.forkDetach(reply(threadId, text));
     }),
@@ -5674,10 +5694,20 @@ const handlers = Api.toLayer({
 
       return changed.comments;
     }),
-  SendDocumentComments: ({ artifactId }) =>
-    Effect.sync(() => {
+  SendDocumentComments: ({ artifactId, requestId }) =>
+    Effect.gen(function* () {
       const all = documentComments.get(artifactId) ?? [];
-      const sent = Documents.markSent(all, waitingComments(all));
+      const waiting = waitingComments(all);
+      const sent = Documents.markSent(all, waiting);
+      const document = artifactSummaries.get(artifactId);
+
+      if (document !== undefined)
+        yield* take(document.threadId, {
+          requestId,
+          text: commentsMessage(document, waiting),
+          attachments: [],
+          ...Sent.kept(sentFromDocument(document, waiting)),
+        });
 
       documentComments.set(artifactId, sent);
 
@@ -5987,10 +6017,10 @@ const handlers = Api.toLayer({
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
-      found.edit = {
+      found.edit = titled({
         ...found.edit,
         state: EDIT_STATE[action],
-      };
+      });
 
       if (action !== "undo") acted(Inbox.editAct(editId, action));
 

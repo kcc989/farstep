@@ -8,7 +8,7 @@ const EASE_MS = 110;
 const TALLEST = 180;
 
 /** What opens a tool call. The reader asked for all of it, so it does not glide. */
-const TOOL_CALL = ".steps summary, .ask-input summary";
+const TOOL_CALL = ".steps summary, .ask-input";
 
 /** The mark over the first row on the page (`Older.ts`). Each step of older rows has its own. */
 const oldestOf = (transcript: HTMLElement) =>

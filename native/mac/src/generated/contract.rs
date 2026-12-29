@@ -605,6 +605,50 @@ pub struct ReplyTo {
     pub text: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum SentCommentsOn {
+    #[serde(rename = "document")]
+    Document,
+    #[serde(rename = "change")]
+    Change,
+    #[serde(rename = "app")]
+    App,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentCommentsDocument {
+    pub id: String,
+    pub title: String,
+    pub version: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentCommentReplies {
+    #[serde(rename = "fromAgent")]
+    pub from_agent: bool,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentComment {
+    pub place: String,
+    pub quote: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nth: Option<Num>,
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replies: Option<Vec<SentCommentReplies>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SentComments {
+    pub on: SentCommentsOn,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub document: Option<SentCommentsDocument>,
+    pub note: String,
+    pub items: Vec<SentComment>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WaitingMessage {
     #[serde(rename = "requestId")]
@@ -615,6 +659,8 @@ pub struct WaitingMessage {
     pub author: Option<Author>,
     #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<ReplyTo>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comments: Option<SentComments>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -631,6 +677,12 @@ pub enum ThreadAskKind {
 pub struct AskCardLink {
     pub label: String,
     pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskCardThread {
+    pub id: String,
+    pub title: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -664,6 +716,8 @@ pub struct AskCard {
     pub question: String,
     #[serde(default)]
     pub link: Option<AskCardLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<AskCardThread>,
     pub facts: Vec<AskFact>,
     #[serde(default)]
     pub code: Option<String>,
@@ -1078,6 +1132,8 @@ pub enum Entry {
         forwarded: Option<Forwarded>,
         #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
         reply_to: Option<ReplyTo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        comments: Option<SentComments>,
         #[serde(rename = "requestId", default, skip_serializing_if = "Option::is_none")]
         request_id: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]

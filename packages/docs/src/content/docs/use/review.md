@@ -15,7 +15,7 @@ Choose **Last turn** to see only what changed since your last message. It also s
 
 When the thread opened several pull requests, choose one from the list above the diff. The merged and closed ones are there too. Comments on one of those go to the agent as new work.
 
-Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub.
+Click a line to comment on it. Comments wait in the pane until you press **Send review**, and then the agent gets them as one message and works on them. A review holds up to 100 comments. Farstep sends them to the agent only. It does not post them to GitHub. The eye above the diff hides all comments, also those of the review agents, and shows them again.
 
 With nothing to say, merge from the same pane. The button is there when the change is ready and you have no comment that waits.
 
@@ -97,9 +97,9 @@ When a thread finishes a large change (500 lines or more in at least 4 files, wi
 
 The agent that made the change writes the page and copies the code from the commit. It checks the copied code, but its words can be wrong: compare them with the code beside them.
 
-- For a smaller change, press **Explain this change** on its card. This asks the thread for a page.
+- For a smaller change, press **Explain this change** on its card. This asks the thread for an artifact that explains it.
 - After new commits, the card says that the page is about an older commit. Press **Update** to ask for a new one.
-- To get a page about a part of your code, ask for it in a chat.
+- To get an artifact about a part of your code, ask for it in a chat.
 
 The page uses the same model as the thread. If you do not want these pages, say so in the instructions of the project.
 

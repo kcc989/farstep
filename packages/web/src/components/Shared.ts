@@ -6,7 +6,7 @@ import { Component, Query, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { accessHeaders, apiUrl } from "../client/Session.ts";
 import { icon } from "../ui/Icons.ts";
-import { bubble } from "./Bubble.ts";
+import { said } from "./SentComments.ts";
 import { pictureLinks } from "./Picture.ts";
 
 /**
@@ -78,7 +78,7 @@ const linesOf = (h: H, entries: ReadonlyArray<SharedEntry>) => {
           h.div
             .key(value.id)
             .class("block block-user")
-            .children(bubble(h, value.id, value.text)),
+            .children(said(h, value.id, value, null)),
         Assistant: (value) =>
           h.div
             .key(value.id)
