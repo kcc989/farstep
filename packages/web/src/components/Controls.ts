@@ -28,7 +28,15 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { AnswerApproval, GetControls, SetControls } from "../client/Rpc.ts";
-import { answeredCard, choiceRows, factRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
+import {
+  answeredCard,
+  choiceRows,
+  factRows,
+  FocusQuestion,
+  inOneRow,
+  pickedBy,
+  threadLink,
+} from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { readable } from "../ui/Readable.ts";
 import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
@@ -630,6 +638,7 @@ const ApprovalMessage = UiSchema.TaggedEnum({
   ChangedOwn: { text: Schema.String },
   /** All answers of a question that has its answer, or only that one. */
   Toggled: {},
+  ToggledInput: {},
   Sent: { ok: Schema.Boolean },
 });
 
@@ -749,6 +758,8 @@ export const ApprovalCard = Html.component({
     /** Why auto mode stopped the call; null when a rule asks. */
     reason: Schema.NullOr(Schema.String),
     card: Schema.NullOr(AskCard),
+    /** The page of the thread that the card is about. */
+    threadHref: Schema.NullOr(Schema.String),
     done: Schema.NullOr(Ended),
     /** For a withdrawn one: how it was settled in another place. */
     over: Schema.NullOr(Schema.String),
@@ -762,14 +773,24 @@ export const ApprovalCard = Html.component({
     failed: Schema.Boolean,
     own: Schema.String,
     open: Schema.Boolean,
+    /** The person opened the exact input, or closed the one that was open. */
+    inputTurned: Schema.Boolean,
   }),
   message: ApprovalMessage,
 })
   .make({
-    init: () => ({ sent: null, picked: null, failed: false, own: "", open: false }),
+    init: () => ({
+      sent: null,
+      picked: null,
+      failed: false,
+      own: "",
+      open: false,
+      inputTurned: false,
+    }),
     update: {
       ChangedOwn: ($, { text }) => $.evolve({ own: text }),
       Toggled: ($) => $.evolve({ open: (open) => !open }),
+      ToggledInput: ($) => $.evolve({ inputTurned: (turned) => !turned }),
       SentOwn: ($) =>
         $.evolve({ sent: "deny", picked: $.model.own.trim(), failed: false }).run(
           send($.props, "deny", $.model.own),
@@ -794,6 +815,7 @@ export const ApprovalCard = Html.component({
       const card = cardFor(props);
       const answers = answersOf(card);
       const head = h.p.class("ask-question").children(card.question);
+      const thread = threadLink(h, card.thread, props.threadHref);
 
       const said = props.said ?? (props.done === null ? model.picked : null);
 
@@ -804,11 +826,13 @@ export const ApprovalCard = Html.component({
           choices: answers.map(({ choice }) => choice),
           said,
           open: model.open,
+          thread,
           toggled: ApprovalMessage.Toggled(),
         });
 
       if (done !== null)
         return h.div.class("ask closed").children(
+          thread,
           head,
           card.code === null ? null : h.code.class("ask-ran").children(card.code),
           // A yes in the person's own message is not said again here.
@@ -816,6 +840,13 @@ export const ApprovalCard = Html.component({
             ? h.p.class("ask-ended").children(props.over ?? decisionText[done])
             : null,
         );
+
+      const facts = [...card.facts, ...grantFacts(props.tool, props.input)];
+      const inRow = inOneRow(facts);
+      // A command shows already, with all that the call sets.
+      const whole = plan || (card.code !== null && card.covered);
+      // Open from the start when the card does not say all of it.
+      const inputOpen = !whole && model.inputTurned === card.covered;
 
       return h.div
         .class("ask")
@@ -833,6 +864,7 @@ export const ApprovalCard = Html.component({
           { preventDefault: true },
         )
         .children(
+          thread,
           head,
           props.reason === null
             ? null
@@ -852,26 +884,33 @@ export const ApprovalCard = Html.component({
                 { views: pictureLinks() },
               ).class("prose approval-plan")
             : null,
-          factRows(h, [...card.facts, ...grantFacts(props.tool, props.input)]),
+          inRow ? null : factRows(h, facts),
           card.code === null ? null : h.pre.class("approval-input").children(card.code),
-          card.link === null
-            ? null
-            : h.a
-                .class("ask-link")
-                .attr("href", card.link.url)
-                .attr("target", "_blank")
-                .attr("rel", "noreferrer")
-                .children(card.link.label, icon(h, "external", 13)),
-          // A command shows already, with all that the call sets.
-          plan || (card.code !== null && card.covered)
-            ? null
-            : h.details
-                .class("ask-input")
-                .attr("open", card.covered ? undefined : "")
-                .children(
-                  h.summary.children("Exact input"),
-                  h.pre.class("approval-input").children(inputText(props.input)),
-                ),
+          (inRow && facts.length > 0) || card.link !== null || !whole
+            ? h.div.class("ask-row").children(
+                inRow ? factRows(h, facts) : null,
+                card.link === null
+                  ? null
+                  : h.a
+                      .class("ask-link")
+                      .attr("href", card.link.url)
+                      .attr("target", "_blank")
+                      .attr("rel", "noreferrer")
+                      .children(card.link.label, icon(h, "external", 13)),
+                whole
+                  ? null
+                  : h.button
+                      .class("ask-input")
+                      .attr("type", "button")
+                      .attr("aria-expanded", inputOpen ? "true" : "false")
+                      .on("click", ApprovalMessage.ToggledInput())
+                      .children(
+                        "Exact input",
+                        icon(h, inputOpen ? "chevronDown" : "chevronRight", 12, 2),
+                      ),
+              )
+            : null,
+          inputOpen ? h.pre.class("approval-input").children(inputText(props.input)) : null,
           choiceRows(
             h,
             answers.map(({ choice }) => choice),

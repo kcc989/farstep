@@ -27,6 +27,8 @@ export const AskCard = Schema.Struct({
   question: Schema.String,
   /** Where the person can look at what it is about. */
   link: Schema.NullOr(Schema.Struct({ label: Schema.String, url: Schema.String })),
+  /** The thread that it is about, when another chat asks. Not on a card from an older server. */
+  thread: Schema.optionalKey(Schema.Struct({ id: Schema.String, title: Schema.String })),
   facts: Schema.Array(AskFact),
   /** The command or program, word for word. It always shows. */
   code: Schema.NullOr(Schema.String),

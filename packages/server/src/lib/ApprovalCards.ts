@@ -720,6 +720,8 @@ export interface Merge {
   readonly title: string;
   /** Its page on the Git host; null for a change stored in Farstep. */
   readonly link: AskCard["link"];
+  /** The thread that made it; null when it is the one that asks, or no thread made it. */
+  readonly thread: { readonly id: string; readonly title: string } | null;
   /** The branch that it goes into. */
   readonly base: string;
   readonly commit: string;
@@ -802,6 +804,9 @@ export const mergeCard = (merge: Merge, now: number): AskCard => {
   return {
     question: `Merge “${short(merge.title)}” into ${base}?`,
     link: merge.link,
+    ...(merge.thread === null
+      ? undefined
+      : { thread: { id: merge.thread.id, title: short(merge.thread.title) } }),
     facts: [
       ...(merge.changed === null ? [] : [fact(null, `Since your yes: ${merge.changed}`)]),
       CHECKS[checks],

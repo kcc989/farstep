@@ -6311,6 +6311,22 @@
                           }
                         ]
                       },
+                      "thread": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      },
                       "facts": {
                         "type": "array",
                         "items": {
@@ -7732,6 +7748,22 @@
                           }
                         ]
                       },
+                      "thread": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "additionalProperties": false
+                      },
                       "facts": {
                         "type": "array",
                         "items": {
@@ -8155,6 +8187,22 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "thread": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "title"
+                                ],
+                                "additionalProperties": false
                               },
                               "facts": {
                                 "type": "array",
@@ -8890,6 +8938,22 @@
                                         "type": "null"
                                       }
                                     ]
+                                  },
+                                  "thread": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "title"
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   "facts": {
                                     "type": "array",
@@ -10773,6 +10837,22 @@
                                 }
                               ]
                             },
+                            "thread": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title"
+                              ],
+                              "additionalProperties": false
+                            },
                             "facts": {
                               "type": "array",
                               "items": {
@@ -12217,6 +12297,22 @@
                                   "type": "null"
                                 }
                               ]
+                            },
+                            "thread": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title"
+                              ],
+                              "additionalProperties": false
                             },
                             "facts": {
                               "type": "array",
@@ -13926,6 +14022,22 @@
                                     }
                                   ]
                                 },
+                                "thread": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 "facts": {
                                   "type": "array",
                                   "items": {
@@ -15370,6 +15482,22 @@
                                       "type": "null"
                                     }
                                   ]
+                                },
+                                "thread": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "title": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "title"
+                                  ],
+                                  "additionalProperties": false
                                 },
                                 "facts": {
                                   "type": "array",
@@ -17076,6 +17204,22 @@
                                   }
                                 ]
                               },
+                              "thread": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "title"
+                                ],
+                                "additionalProperties": false
+                              },
                               "facts": {
                                 "type": "array",
                                 "items": {
@@ -18520,6 +18664,22 @@
                                     "type": "null"
                                   }
                                 ]
+                              },
+                              "thread": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "title": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "title"
+                                ],
+                                "additionalProperties": false
                               },
                               "facts": {
                                 "type": "array",
@@ -33067,6 +33227,22 @@
                         }
                       ]
                     },
+                    "thread": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    },
                     "facts": {
                       "type": "array",
                       "items": {
@@ -38074,6 +38250,22 @@
                             "type": "null"
                           }
                         ]
+                      },
+                      "thread": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "title": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "title"
+                        ],
+                        "additionalProperties": false
                       },
                       "facts": {
                         "type": "array",
@@ -57727,6 +57919,22 @@
                         }
                       ]
                     },
+                    "thread": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title"
+                      ],
+                      "additionalProperties": false
+                    },
                     "facts": {
                       "type": "array",
                       "items": {
@@ -59273,6 +59481,22 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "thread": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "title": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "title"
+                      ],
+                      "additionalProperties": false
                     },
                     "facts": {
                       "type": "array",

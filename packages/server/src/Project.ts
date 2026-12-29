@@ -1162,7 +1162,11 @@ This project is shared, so it has no general memory: use only the project scope,
       /** What agents changed or proposed in how agents work, newest first. */
       const agentEdits = kv
         .list(AgentEdit, "edit:")
-        .pipe(Effect.map((rows) => rows.map(([, edit]) => edit).toSorted((a, b) => b.at - a.at)));
+        .pipe(
+          Effect.map((rows) =>
+            rows.map(([, edit]) => AgentEdits.titled(edit)).toSorted((a, b) => b.at - a.at),
+          ),
+        );
 
       const namedPages = kv
         .get(PageList, "web:pages")
@@ -2878,11 +2882,7 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       /** Keep an edit, and show its card in the thread and in the project chat. */
-      const recordEdit = Effect.fn(function* (
-        edit: AgentEdit,
-        texts: AgentEdits.Texts,
-        text: string,
-      ) {
+      const recordEdit = Effect.fn(function* (edit: AgentEdit, texts: AgentEdits.Texts) {
         const project = yield* info;
 
         yield* addAgentEdit(edit, texts);
@@ -2890,7 +2890,7 @@ This project is shared, so it has no general memory: use only the project scope,
         const note = Entry.cases.Notice.make({
           id: "",
           at: 0,
-          text,
+          text: `${AgentEdits.titled(edit).title}. ${edit.reason}`,
           edit: { projectId: project.id, editId: edit.id },
         });
 
@@ -2940,7 +2940,6 @@ This project is shared, so it has no general memory: use only the project scope,
               patch: AgentEdits.patchOf(before, after).slice(0, AgentEdits.PATCH_LIMIT),
             },
             { before, after },
-            `${said.title}. ${said.reason}`,
           );
 
           return result;
@@ -2973,20 +2972,20 @@ This project is shared, so it has no general memory: use only the project scope,
 
         if (after === null || after.length > AgentEdits.TEXT_LIMIT) return;
 
-        const edit: AgentEdit = {
+        const edit = AgentEdits.titled({
           id: newId("edt"),
           at: Date.now(),
           threadId: thread.id,
           threadTitle: thread.title,
-          title: AgentEdits.titleOf(INSTRUCTIONS_TARGET),
+          title: "",
           target: INSTRUCTIONS_TARGET,
           reason: Learn.reasonOf(open),
           asks: AgentEdits.asksOf(INSTRUCTIONS_TARGET, after, before, false),
           state: "proposed",
           patch: AgentEdits.patchOf(before, after),
-        };
+        });
 
-        yield* recordEdit(edit, { before, after }, `Proposed: ${edit.title}. ${edit.reason}`);
+        yield* recordEdit(edit, { before, after });
       });
 
       /** Learn from a thread that went quiet, off the thread's turn: a pass can take a minute. */
@@ -5311,7 +5310,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* kv.put(AgentEdit, `edit:${id}`, next);
 
-            return next;
+            return AgentEdits.titled(next);
           }),
 
         pinFile: (path: string, pinned: boolean, text: string | null) =>

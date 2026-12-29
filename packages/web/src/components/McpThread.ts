@@ -424,20 +424,16 @@ export const McpInputCard = Html.component({
               text: model.own,
               changed: (text) => InputMessage.ChangedOwn({ text }),
               send: InputMessage.Picked({ option: model.own.trim() }),
+              end: h.button
+                .class("button button-small button-quiet")
+                .attr("type", "button")
+                .attr("title", "The agent goes on with its best judgment")
+                .on("click", InputMessage.Declined())
+                .children("Skip"),
             }),
-            h.div
-              .class("ask-foot")
-              .children(
-                model.error === null
-                  ? null
-                  : h.p.class("ask-error bad").attr("role", "alert").children(model.error),
-                h.button
-                  .class("button button-small button-quiet")
-                  .attr("type", "button")
-                  .attr("title", "The agent goes on with its best judgment")
-                  .on("click", InputMessage.Declined())
-                  .children("Skip"),
-              ),
+            model.error === null
+              ? null
+              : h.p.class("ask-error bad").attr("role", "alert").children(model.error),
           );
       }
 

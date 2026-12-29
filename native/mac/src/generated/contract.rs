@@ -677,6 +677,12 @@ pub struct AskCardLink {
     pub url: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AskCardThread {
+    pub id: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AskFactTone {
     #[serde(rename = "plain")]
@@ -708,6 +714,8 @@ pub struct AskCard {
     pub question: String,
     #[serde(default)]
     pub link: Option<AskCardLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<AskCardThread>,
     pub facts: Vec<AskFact>,
     #[serde(default)]
     pub code: Option<String>,

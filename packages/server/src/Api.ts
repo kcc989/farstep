@@ -4104,18 +4104,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ? "An automation started this work, not a person."
             : null);
 
-        const edit: AgentEdit = {
+        const edit = AgentEdits.titled({
           id: newId("edt"),
           at: Date.now(),
           threadId: thread.id,
           threadTitle: thread.title,
-          title: AgentEdits.titleOf(target),
+          title: "",
           target,
           reason,
           asks,
           state: asks === null ? "applied" : "proposed",
           patch,
-        };
+        });
 
         // The record comes first: no change is without its Undo.
         yield* stub.addAgentEdit(edit, { before, after });
@@ -4133,7 +4133,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const note = Entry.cases.Notice.make({
           id: "",
           at: 0,
-          text: `${asks === null ? "Changed" : "Proposed"}: ${edit.title}. ${reason}`,
+          text: `${edit.title}. ${reason}`,
           edit: { projectId: everywhere ? GENERAL_SCOPE : project.id, editId: edit.id },
         });
 
@@ -4205,7 +4205,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         // Someone may have changed the same text since. That work is not overwritten.
         if ((yield* targetText(scope, target)) !== (undo ? after : before))
           return yield* new Invalid({
-            message: `${found.edit.title} changed since then, so this would overwrite newer text. Edit it by hand.`,
+            message:
+              "The text changed since then, so this would overwrite newer text. Edit it by hand.",
           });
 
         const moved = yield* move(undo ? "undone" : "applied");

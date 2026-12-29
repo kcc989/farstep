@@ -17,7 +17,7 @@ import {
   buttonsIn,
   buttonsText,
   patchOf,
-  titleOf,
+  titled,
 } from "../packages/server/src/lib/AgentEdits.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import * as Sent from "../packages/server/src/lib/SentComments.ts";
@@ -1336,13 +1336,13 @@ addThread(
     Entry.cases.Notice.make({
       id: "e10",
       at: now - 1 * MINUTE,
-      text: "Proposed: Project instructions.",
+      text: "Update the project instructions.",
       edit: { projectId, editId: "edt_rule" },
     }),
     Entry.cases.Notice.make({
       id: "e11",
       at: now - 1 * MINUTE,
-      text: "Proposed: Buttons in the project chat.",
+      text: "Update the buttons in the project chat.",
       edit: { projectId, editId: "edt_button" },
     }),
   ],
@@ -1372,18 +1372,18 @@ const agentEdit = (
   return {
     before,
     after,
-    edit: {
+    edit: titled({
       id: editId,
       at: now - minutes * MINUTE,
       threadId: "thr_safari",
       threadTitle: "Fix Safari export button",
-      title: titleOf(target),
+      title: "",
       target,
       reason,
       asks,
       state: asks === null || applied ? ("applied" as const) : ("proposed" as const),
       patch: patchOf(before, after),
-    },
+    }),
   };
 };
 
@@ -1845,6 +1845,7 @@ addAsking(
       {
         title: "Move Plugins to the main sidebar",
         link: { label: "View pull request 224", url: "https://github.com/acme/app/pull/224" },
+        thread: null,
         base: "main",
         commit: PLUGINS_COMMIT,
         checks: "success",
@@ -2672,6 +2673,7 @@ const MERGE_CARD = {
     {
       title: "Rename the notes endpoint",
       link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+      thread: { id: "thr_two", title: "Rename the notes endpoint" },
       base: "main",
       commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
       checks: "success",
@@ -6008,10 +6010,10 @@ const handlers = Api.toLayer({
         else putFile(key, target, new TextEncoder().encode(text), "text/markdown");
       }
 
-      found.edit = {
+      found.edit = titled({
         ...found.edit,
         state: EDIT_STATE[action],
-      };
+      });
 
       if (action !== "undo") acted(Inbox.editAct(editId, action));
 
