@@ -1282,7 +1282,8 @@ button.side-row {
 /* An owner message stands off the turn before it, and has its tools in the space below it. */
 .transcript > .block:not(.block-agent) + .block-user,
 .transcript > .block-middle + .block-user,
-.transcript > .block-user + .block {
+.transcript > .block-user + .block,
+.transcript > .block-user + .banner {
   margin-top: 12px;
 }
 
@@ -3047,11 +3048,23 @@ button.model-picker {
 }
 
 .rail-thread-change {
+  display: flex;
   overflow: hidden;
   color: var(--ink-3);
   font-size: var(--text-meta);
-  text-overflow: ellipsis;
+  gap: 4px;
   white-space: nowrap;
+}
+
+.rail-thread-step {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+/* A long step is cut, and its time never. */
+.rail-thread-time {
+  flex: none;
 }
 
 .rail-thread-title {

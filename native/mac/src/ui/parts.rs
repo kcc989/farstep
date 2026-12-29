@@ -9,7 +9,7 @@ use crate::beside::go;
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
-use crate::generated::contract::{ModelChoice, ReplyTo, ReplyToFrom, ThreadState};
+use crate::generated::contract::{ModelChoice, ReplyTo, ReplyToFrom, ThreadNow, ThreadNowKind, ThreadState};
 use crate::generated::contract::{SentComments, SentCommentsOn};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -175,10 +175,32 @@ fn turn_start(entries: &[Entry]) -> Option<f64> {
     entries.iter().rev().find(starts).map(entry_at)
 }
 
+/// "about 3 min left": when a step is expected to end, if anyone knows (`leftText`).
+pub fn left_text(step: &ThreadNow, now: f64) -> Option<String> {
+    let left = step.started_at.0 + step.usual_ms?.0 - now;
+    if left <= 0.0 {
+        return Some("longer than usual".into());
+    }
+    let minutes = (left / 60_000.0).ceil() as i64;
+    Some(match minutes {
+        ..60 => format!("about {minutes} min left"),
+        _ => format!("about {} h {} min left", minutes / 60, minutes % 60),
+    })
+}
+
 /// `.working-line`: what the agent does now, and how long it has worked.
 pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
     let style = sans(14.0, 21.0, 400.0);
-    let time = turn_start(&s.data.entries).map(|since| label(duration(s.now - since), style, p.ink3.c()));
+    // The task list says which task it is. A long command, or a wait, is what the line is for.
+    let step = s.data.thread.as_ref().and_then(|thread| thread.now.as_ref());
+    let step = step.filter(|step| step.kind != ThreadNowKind::Task);
+    let text = step.map_or(text, |step| step.title.as_str());
+    let since = step.map(|step| step.started_at.0).or_else(|| turn_start(&s.data.entries));
+    let left = step.and_then(|step| left_text(step, s.now));
+    let time = since.map(|since| {
+        let time = duration(s.now - since);
+        label(left.map_or(time.clone(), |left| format!("{time} · {left}")), style, p.ink3.c())
+    });
     row()
         .key("working-line")
         .h(24.0)

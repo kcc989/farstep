@@ -21,6 +21,7 @@ import {
   artifactsNamespace,
 } from "../packages/server/src/lib/DeployConfig.ts";
 import { buildImages } from "./cloud-build.ts";
+import { putEvalWorker } from "./guard-eval/worker.ts";
 import { putStandIn } from "./stand-in.ts";
 import { guarded } from "./test-guard/client.ts";
 import { AUDIENCE } from "./test-guard/keys.ts";
@@ -537,6 +538,35 @@ const removeOnStop = (stage: string) => {
 /** These use the web app in a browser. The others talk to the server. */
 const PLAYS = new Set(["scenarios", "search"]);
 
+/** The eval of auto mode asks the models itself, so it needs no Farstep. */
+const isEval = ({ name }: TestConfig["checks"][number]) => name === "guard-eval";
+
+const evaluate = async (config: TestConfig, stage: string) => {
+  const worker = await putEvalWorker({
+    account: `${CF}/accounts/${accountId}`,
+    token,
+    name: `${RESOURCE_PREFIX}-eval-${stage}-ai`,
+  });
+
+  if (inCi) say(`::add-mask::${worker.key}`);
+
+  await settle(worker.address);
+
+  const failed: Array<string> = [];
+
+  for (const { name, only } of config.checks) {
+    const passed = await bun(["scripts/guard-eval.ts", "--set", only || "all", "--wait"], {
+      ...process.env,
+      FARSTEP_EVAL_WORKER: worker.address,
+      FARSTEP_EVAL_KEY: worker.key,
+    });
+
+    if (!passed) failed.push(name);
+  }
+
+  if (failed.length > 0) throw new Error(`Failed: ${failed.join(", ")}`);
+};
+
 /** The guard lets no test make a token. */
 const NEEDS_TOKEN = new Set(["preview"]);
 
@@ -585,6 +615,8 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
 };
 
 const run = async (config: TestConfig, stage: string) => {
+  if (config.checks.some(isEval)) return evaluate(config, stage).finally(() => down(stage));
+
   const deployment = await up(config, stage);
   let failed: ReadonlyArray<string> = [];
 
@@ -648,6 +680,9 @@ const configOf = () => {
 
   if (startsUnclaimed(config) && (config.checks.length > 1 || config.keep))
     throw new Error("first-run needs a deployment with no owner: it runs alone, and is not kept.");
+
+  if (config.checks.some(isEval) && (!config.checks.every(isEval) || config.keep))
+    throw new Error("guard-eval deploys no Farstep: it runs alone, and is not kept.");
 
   // With the usual key in the environment, a model answers without a word in the settings.
   return (process.env["OPENROUTER_API_KEY"] ?? "") === ""

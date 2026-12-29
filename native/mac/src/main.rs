@@ -226,6 +226,8 @@ const SCENES: &[Scene] = &[
     // A message to another project waits for a yes, and the switch for such messages.
     ("project-ask", |s| open(s, Route::Project("proj_server".into()))),
     ("project-messages", |s| open(s, Route::ProjectSettings("proj_server".into()))),
+    // The model's account is signed out.
+    ("signed-out-model", |s| open(s, Route::Thread("proj_farstep".into(), "thr_auth".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("key-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_key".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
@@ -332,6 +334,7 @@ const SCENES: &[Scene] = &[
         s.open_steps.insert("fault-f10".into());
     }),
     // A thread that a usage limit stopped: it goes on by itself.
+    ("deploy-wait", |s| open(s, Route::Thread("proj_farstep".into(), "thr_deploy_wait".into()))),
     ("limit", |s| open(s, Route::Thread("proj_farstep".into(), "thr_limit".into()))),
     // A standalone chat that searched the web, closed and with its steps open.
     ("conversation", |s| open(s, Route::Project("chat_safari".into()))),

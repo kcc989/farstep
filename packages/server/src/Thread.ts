@@ -13,6 +13,7 @@ import {
   linearAccess,
   PROXY_KEYS,
   resolveControls,
+  ruleFor,
   serverOn,
   skillOn,
   type EffectiveControls,
@@ -52,10 +53,10 @@ import {
   NO_SPEND,
   ReplyTo,
   SentComments,
-  RESUMED_NOTICE,
   ThreadEvent,
   ThreadKind,
   ThreadAsk,
+  type ThreadNow,
   ThreadSummary,
   type ThreadState,
   type McpCatalog,
@@ -118,7 +119,7 @@ import {
   sample,
 } from "./adapter/Pi.ts";
 import type { MovedCommand } from "./adapter/PiCommands.ts";
-import Credential from "./Credential.ts";
+import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
 import Owner from "./Owner.ts";
@@ -129,10 +130,12 @@ import { BUTTONS_TARGET } from "@farstep/contract/AgentEdit";
 import { CUSTOMIZE_TOOL } from "./lib/AgentEdits.ts";
 import * as AgyHook from "./lib/AgyHook.ts";
 import * as BackgroundWork from "./lib/BackgroundWork.ts";
+import * as ApprovalCards from "./lib/ApprovalCards.ts";
 import * as Approvals from "./lib/Approvals.ts";
 import * as Asks from "./lib/Asks.ts";
 import * as AutoMode from "./lib/AutoMode.ts";
 import * as Doing from "./lib/Doing.ts";
+import * as Pace from "./lib/Pace.ts";
 import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
@@ -188,6 +191,7 @@ import {
 import { HAND_BACK } from "./lib/HandBack.ts";
 import * as UsageLimit from "./lib/UsageLimit.ts";
 import * as WorkTree from "./lib/WorkTree.ts";
+import * as WorkflowPush from "./lib/WorkflowPush.ts";
 import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
@@ -205,6 +209,7 @@ import * as Prompt from "./lib/Prompt.ts";
 import * as Conversation from "./lib/Conversation.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as Share from "./lib/Share.ts";
+import * as Restart from "./lib/Restart.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Sent from "./lib/SentComments.ts";
@@ -376,6 +381,8 @@ const LAST_STEPS = 60;
 /** How often a waiting message is offered to an agent in the middle of a step. */
 const OFFER_EVERY = "3 seconds";
 
+const ACCOUNT_GONE = "This model account is not in Settings any more. Choose another model.";
+
 /** How long the owner's message then waits for a command, before that goes on in the background. */
 const COMMAND_PATIENCE = 5000;
 
@@ -529,15 +536,17 @@ const needsNumber = (change: ThreadChange) =>
 const isNewPull = (summary: ThreadSummary, { url }: ThreadChange) =>
   ![...changesOf(summary), ...earlierOf(summary)].some((item) => item.url === url);
 
-/** The names that `change` tools know a thread's own changes by (`ChangeTools.refOf`). */
+/** The names that `change` tools know one of a thread's own changes by (`ChangeTools.refOf`). */
+const namesOf = (threadId: string, change: ThreadChange) => {
+  if (change.url === null) return [threadId, `${threadId}:${change.repository}`];
+
+  const at = changeAt(change.url);
+
+  return at === null ? [] : [`${at.repository}#${at.number}`];
+};
+
 const refsOf = (summary: ThreadSummary) =>
-  changesOf(summary).flatMap((change) => {
-    if (change.url === null) return [summary.id, `${summary.id}:${change.repository}`];
-
-    const at = changeAt(change.url);
-
-    return at === null ? [] : [`${at.repository}#${at.number}`];
-  });
+  changesOf(summary).flatMap((change) => namesOf(summary.id, change));
 
 /** The verifier: the reviewer that has a shell and runs the change. */
 const runsChange = (current: Meta) => ReviewAgents.hasShell(current.context?.review);
@@ -583,11 +592,24 @@ const CiAnswer = Schema.Struct({
     content: Schema.Array(Schema.Struct({ text: Schema.String })),
     structuredContent: Schema.Struct({
       state: Schema.Literals(["none", "pending", "success", "failure"]),
+      waits: Schema.optionalKey(Schema.Boolean),
+      startedAt: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+      usualMs: Schema.optionalKey(Schema.NullOr(Schema.Number)),
       running: Schema.optional(Schema.Boolean),
       over: Schema.optional(Schema.Boolean),
     }),
   }),
 });
+
+/** Why a thread that waits for a deploy needs a person. */
+const DEPLOY_WAITS =
+  "The deploy waits for an approval on the Git host. The agent goes on by itself after the deploy.";
+
+const WAIT_TITLE = {
+  checks: "Waiting for the checks",
+  deploy: "Waiting for the deploy",
+  thread: "Waiting for another thread",
+};
 
 const MAX_FAILURES = 5;
 
@@ -721,6 +743,21 @@ const CLI_LIMIT = Duration.minutes(3);
 
 /** A workspace that did not answer this many looks in a row hangs. */
 const SILENT_LOOKS = 3;
+
+/** What is known of the end of the workspace (`Restart.Stop`), until the next one starts. */
+const STOP_KEY = "box:stop";
+
+/** The image that the running workspace has. An update of Farstep changes the image of the next one. */
+const IMAGE_KEY = "box:image";
+
+/** How long the thread's commands and checks took (`Pace.Paces`). */
+const PACES_KEY = "paces";
+
+/** How often a turn looks if a command runs for a while. */
+const STEP_EVERY = "5 seconds";
+
+/** How often a turn looks if its workspace has to be saved. */
+const GUARD_EVERY = "30 seconds";
 
 /** At most one save in this time; each one is a new stored filesystem. */
 const SNAP_EVERY_MS = 5 * 60 * 1000;
@@ -1044,6 +1081,14 @@ const controlsPrompt = (controls: EffectiveControls) => {
     : `# Controls\nThe owner set these limits. Work within them; never try to get around them.\n${lines.map((line) => `- ${line}`).join("\n")}`;
 };
 
+const UNREAD_WORKFLOWS = {
+  opinion: {
+    kind: "unsure",
+    reason: "Farstep could not read the change, so it could not check it.",
+  },
+  paths: [],
+} as const;
+
 /** How the agent reaches GitHub, and what this chat lets it do there. */
 const githubPrompt = (controls: EffectiveControls) => {
   const access = githubAccess(controls);
@@ -1054,7 +1099,7 @@ const githubPrompt = (controls: EffectiveControls) => {
   return [
     "# GitHub",
     "The `gh` CLI and git are signed in to GitHub through the network proxy. Never print, ask for or set a token. Use `gh issue list/view/comment`, `gh pr view/diff/checks/review/comment` and `gh api` for issues, pull requests and reviews. They reach the repositories of this project, and public data of others.",
-    "A push that changes a file in `.github/workflows` needs the owner's yes, because workflows run with the repository's secrets, so your own `git push` of one is refused. Commit it and call `change_open`: it asks the owner. When they said yes, call it again and change nothing in between.",
+    "A push that changes a file in `.github/workflows` is checked first, because workflows run with the repository's secrets, so your own `git push` of one is refused. Commit it and call `change_open`: it pushes a change with no risk at once, and asks the owner about another one. When they said yes, call it again and change nothing in between.",
     access.write === "allow"
       ? ""
       : "GitHub is read-only for this chat: do not comment, review, open issues or pull requests yourself; tell the owner what you would do and ask.",
@@ -1230,18 +1275,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         .getByName(credentialId)
         .access()
         .pipe(
-          Effect.mapError(
-            (error) =>
-              new AdapterError({
-                message: Schema.decodeUnknownOption(Schema.Struct({ reason: Schema.String }))(
-                  error,
-                ).pipe(
-                  Option.map((value) => value.reason),
-                  Option.getOrElse(() => "The credential is not available."),
-                ),
-                retryable: false,
+          Effect.mapError((error) => {
+            const said = Schema.decodeUnknownOption(
+              Schema.Struct({
+                reason: Schema.String,
+                temporary: Schema.optional(Schema.Boolean),
               }),
-          ),
+            )(error).pipe(Option.getOrUndefined);
+
+            return new AdapterError({
+              message: said?.reason ?? "The credential is not available.",
+              retryable: said?.temporary === true,
+            });
+          }),
         );
 
     return Effect.gen(function* () {
@@ -1325,6 +1371,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The size the speed probe asked for; a thread's own workspace has the default size. */
       let probeSize: WorkspaceSize | undefined;
+
+      /** The save that the last start of the workspace went on from. Undefined: none started yet. */
+      let startedFrom: Box.Snapshot | null | undefined;
 
       /** Set by the speed probe for its start from a snapshot. */
       let probeRestore = false;
@@ -1651,10 +1700,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           if (doing === undefined || doing === ((yield* meta).summary.doing ?? null)) return;
 
-          yield* changeSummary(({ doing: _before, ...summary }) =>
-            doing === null ? summary : { ...summary, doing },
+          yield* changeSummary(({ doing: _before, now: _then, ...summary }) =>
+            doing === null
+              ? summary
+              : { ...summary, doing, now: { kind: "task", title: doing, startedAt: Date.now() } },
           );
         });
+
+      /** Show the step that the thread is at, or what it waits for. */
+      const setNow = (now: ThreadNow | null) =>
+        Effect.gen(function* () {
+          const before = (yield* meta).summary.now ?? null;
+
+          if (JSON.stringify(before) === JSON.stringify(now)) return;
+
+          yield* changeSummary(
+            ({ now: _before, ...summary }) => (now === null ? summary : { ...summary, now }),
+            true,
+          );
+        });
+
+      const paces = kv.get(Pace.Paces, PACES_KEY).pipe(Effect.map(Option.getOrElse(() => ({}))));
+
+      const notePace = (key: string, ms: number) =>
+        Effect.flatMap(paces, (all) => kv.put(Pace.Paces, PACES_KEY, Pace.noted(all, key, ms)));
 
       /** Show what runs in the background now. */
       const setBackground = (tasks: ReadonlyArray<BackgroundTask>) =>
@@ -1797,7 +1866,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
 
           return yield* changeSummary(
-            ({ ask: _asked, background, doing: _did, retry: _again, reminder, ...summary }) => {
+            ({
+              ask: _asked,
+              background,
+              doing: _did,
+              now: _step,
+              retry: _again,
+              reminder,
+              ...summary
+            }) => {
               // A thread that starts to need the person comes back early.
               const over =
                 next === "Resolved" || (next === "WaitingOnYou" && summary.state !== next);
@@ -2544,7 +2621,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The speed probe measures starts from the image, unless it asks for a restore.
           const saved = probeSize === undefined || probeRestore ? yield* savedSnapshot : null;
           const image = yield* box.image;
-          const own = saved !== null && saved.image === image ? saved : null;
+
+          // The end of a turn pushes its work, so a thread at rest takes the new image. What a turn
+          // or a command in the background was doing is only in the save, whatever its image.
+          const midWork =
+            current.turn?.running === true ||
+            BackgroundWork.isCut(current.turn?.requestId ?? current.queue[0]?.requestId ?? "");
+
+          const own = saved !== null && (saved.image === image || midWork) ? saved : null;
           const spec = own === null && probeSize === undefined ? readySpec(current) : null;
 
           // Nothing of a ready workspace is needed to go on: without one the thread clones.
@@ -2595,7 +2679,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             disk?.id,
           );
 
-          if (started) yield* kv.put(Meter.Reading, METER_KEY, Meter.begin(machine, startsAt));
+          if (started) {
+            yield* kv.put(Meter.Reading, METER_KEY, Meter.begin(machine, startsAt));
+            yield* kv.remove(STOP_KEY);
+            yield* state.storage
+              .put(IMAGE_KEY, restored && own !== null ? own.image : image)
+              .pipe(Effect.orDie);
+          }
 
           const preparing = Date.now();
 
@@ -2618,8 +2708,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             own !== null &&
             (yield* Box.sh(
               box,
-              `test -f ${READY_FILE} && rm -rf /var/farstep/chat /var/farstep/turn-*.pid && ${Box.MARK_SAVED}`,
+              `test -f ${READY_FILE} && rm -rf /var/farstep/chat /var/farstep/turn-*.pid && ${Box.DROP_GIT_LOCKS} && ${Box.MARK_SAVED}`,
             )).exitCode === 0;
+
+          if (started) startedFrom = kept ? own : null;
+
+          if (started && saved !== null && own === null && current.summary.kind === "worker")
+            yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: Restart.NEW_IMAGE }));
 
           yield* writeConfig;
 
@@ -3413,9 +3508,111 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       }
 
       /**
+       * The workflow files that a commit in the workspace changes, proved by the hash of the commit.
+       * Null: they cannot be read.
+       */
+      const changedWorkflows = (
+        place: WorkTree.Place,
+        { base, branch }: ThreadChange,
+        head: string,
+      ) =>
+        Effect.gen(function* () {
+          const { slug: repository } = place.repo;
+          const host = hostOf("system", place.repo);
+
+          const hashesOf = (path: string) =>
+            host
+              .folder(repository, path, WorkTree.WORKFLOWS)
+              .pipe(Effect.map((rows) => new Map(rows.map((row) => [row.path, row.hash]))));
+
+          const [trees, main, own] = yield* Effect.all(
+            [
+              shIn(WorkTree.workflowTrees(place, branch, head)),
+              hashesOf(base),
+              // Empty when the branch is not on the host yet.
+              hashesOf(branch),
+            ],
+            { concurrency: 3 },
+          );
+
+          const files = yield* WorkflowPush.filesAt(head, trees.output);
+
+          if (files === null) return null;
+
+          const paths = WorkflowPush.changedFrom(own.size === 0 ? [main] : [main, own], files);
+
+          const hashes = paths.flatMap((path) => files.get(path) ?? []);
+
+          const read =
+            hashes.length === 0
+              ? []
+              : yield* shIn(WorkTree.blobs(place, branch, hashes, WorkflowPush.TEXT_LIMIT)).pipe(
+                  Effect.flatMap(({ output }) => WorkflowPush.textsOf(hashes, output)),
+                );
+
+          if (read === null) return null;
+
+          return yield* Effect.forEach(
+            paths,
+            (path) =>
+              Effect.gen(function* () {
+                const ref = own.has(path) ? branch : main.has(path) ? base : null;
+                const before = ref === null ? null : yield* host.text(repository, ref, path);
+                const hash = files.get(path);
+                const after = hash === undefined ? null : (read[hashes.indexOf(hash)] ?? null);
+
+                return { path, before, after };
+              }),
+            { concurrency: 4 },
+          );
+        });
+
+      /** What auto mode thinks of the workflow files that this commit changes. Never fails. */
+      const judgeWorkflows = (place: WorkTree.Place, change: ThreadChange, head: string) =>
+        Effect.gen(function* () {
+          const files = yield* changedWorkflows(place, change, head);
+
+          if (files === null) return UNREAD_WORKFLOWS;
+
+          // Only newer work of the default branch, which may run already.
+          if (files.length === 0) return { opinion: { kind: "run" }, paths: [] } as const;
+
+          const { grants } = yield* meta;
+
+          const opinion = yield* WorkflowPush.judge(
+            yield* checkModel,
+            yield* evidenceFor({ allowed: [], denied: grants?.denied ?? [] }),
+            place.repo.slug,
+            files,
+          );
+
+          return { opinion, paths: files.map(({ path }) => path) };
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("The changed workflow files could not be checked", cause).pipe(
+              Effect.as(UNREAD_WORKFLOWS),
+            ),
+          ),
+        );
+
+      /** Whether auto mode may decide on a push of workflow files, or only the owner. */
+      const mayJudgeWorkflows = meta.pipe(
+        Effect.map((current) => {
+          const rule = ruleFor(controlsOf(current), WORKFLOW_PUSH);
+
+          return (
+            rule !== "ask" &&
+            rule !== "deny" &&
+            !(current.grants?.denied ?? []).some(({ tool }) => tool === WORKFLOW_PUSH)
+          );
+        }),
+      );
+
+      /**
        * Push the branch. GitHub refuses changed workflow files, because a workflow runs with the
-       * repository's secrets as soon as it is pushed. Then the owner is asked, once for each
-       * commit, and with their yes exactly that commit goes out.
+       * repository's secrets as soon as it is pushed. Then auto mode reads the change. When it sees a
+       * risk or is not sure, the owner is asked, once for each commit. With a yes of either one,
+       * exactly that commit goes out.
        */
       const pushWork = (place: WorkTree.Place, branch: string) =>
         Effect.gen(function* () {
@@ -3434,10 +3631,56 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const askedKey = `workflow-asked:${repository.toLowerCase()}`;
           const asked = Option.getOrNull(yield* kv.get(Schema.String, askedKey));
 
+          const about = { repository, branch, commit: head, file };
+          const input = JSON.stringify(about);
+
+          // The owner has the question about this commit, or answered it: that answer counts.
+          const judged =
+            asked === head ||
+            (yield* approvals.hasYes(WORKFLOW_PUSH, input)) ||
+            !(yield* mayJudgeWorkflows)
+              ? null
+              : yield* judgeWorkflows(place, work.change, head);
+
+          const opinion = judged?.opinion ?? null;
+
+          if (judged !== null && opinion?.kind === "run") {
+            const pushed = yield* push({ repository, head });
+
+            if (pushed?.problem === null) {
+              const older = yield* approvals.open;
+
+              yield* approvals.close(
+                older.flatMap((item) =>
+                  item.tool === WORKFLOW_PUSH && ApprovalCards.isPushTo(repository, item.input)
+                    ? [
+                        {
+                          id: item.approvalId,
+                          done: false,
+                          how: "A newer commit needs no question.",
+                          tell: null,
+                        },
+                      ]
+                    : [],
+                ),
+              );
+
+              if (judged.paths.length > 0)
+                yield* noted(
+                  `The change to ${judged.paths.join(", ")} was pushed without a question: auto mode read it and saw no risk.`,
+                );
+            }
+
+            return pushed;
+          }
+
           const verdict = yield* approvals.approve(
             WORKFLOW_PUSH,
-            JSON.stringify({ repository, branch, commit: head, file }),
+            input,
             asked !== head,
+            opinion !== null && "reason" in opinion
+              ? ApprovalCards.workflowPushCard(about, opinion.reason)
+              : undefined,
           );
 
           // A push that fails after a yes may ask again.
@@ -4235,6 +4478,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const boxStopped =
             turn.running === true && !(yield* box.running.pipe(Effect.orElseSucceed(() => true)));
 
+          // The next start of the workspace forgets both.
+          const stop = boxStopped ? Option.getOrNull(yield* kv.get(Restart.Stop, STOP_KEY)) : null;
+          const savedBefore = boxStopped ? yield* savedSnapshot : null;
+
+          if (boxStopped) startedFrom = undefined;
+
           const { session, provider, promptKey } = yield* sessionFor(current);
 
           active = session;
@@ -4276,11 +4525,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (choice !== null) {
             if (!(yield* mayUse(current, choice.credentialId)))
               return yield* new CredentialRejected({
-                reason: "This model account is not in Settings any more. Choose another model.",
+                reason: ACCOUNT_GONE,
               });
 
             yield* grantOf(choice.credentialId).pipe(
-              Effect.mapError((error) => new CredentialRejected({ reason: error.message })),
+              // The provider did not answer: the turn tries again, and the sign-in stands.
+              Effect.mapError((error) =>
+                error.retryable ? error : new CredentialRejected({ reason: error.message }),
+              ),
             );
           }
 
@@ -4323,7 +4575,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* setRunning(true);
           } else {
             if (boxStopped) {
-              yield* append(Entry.cases.Notice.make({ id: "", at: 0, text: RESUMED_NOTICE }));
+              // Our own agent starts it only with its next command.
+              const from = startedFrom === undefined ? savedBefore : startedFrom;
+
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: Restart.notice(stop, from?.at ?? null, Date.now()),
+                }),
+              );
               yield* setRunning(false);
             }
 
@@ -4361,7 +4622,65 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           compacted = compacting;
 
           /** The tool calls with no result yet. */
-          const open = new Set<string>();
+          const open = new Map<string, { readonly call: AgentEvent; readonly at: number }>();
+
+          // A command that runs for a while is the step that people wait for. A short one is no news.
+          const showSteps = Effect.gen(function* () {
+            let task: ThreadNow | null = null;
+
+            while (true) {
+              yield* Effect.sleep(STEP_EVERY);
+
+              const long = [...open].flatMap(([, { at, call }]) => {
+                if (Date.now() - at < Pace.SHOWN_AFTER_MS || !AgentEvent.guards.ToolCall(call))
+                  return [];
+
+                const about = call.parent === undefined ? Pace.callOf(call.name, call.input) : null;
+
+                return about === null ? [] : [{ at, ...about }];
+              })[0];
+
+              const before = (yield* meta).summary.now ?? null;
+
+              if (before?.kind === "task") task = before;
+
+              // An entry that is written at the same moment can undo this, so each look compares.
+              if (long === undefined) {
+                if (before?.kind === "command")
+                  yield* setNow(task?.title === (yield* meta).summary.doing ? task : null);
+              } else {
+                const usualMs = long.key === null ? null : Pace.usual(yield* paces, long.key);
+
+                yield* setNow({
+                  kind: "command",
+                  title: long.title,
+                  startedAt: long.at,
+                  ...(usualMs !== null && { usualMs }),
+                });
+              }
+            }
+          });
+
+          /** Keep how long a command took, for the next time that it runs. */
+          const closeCall = (result: AgentEvent) =>
+            Effect.gen(function* () {
+              if (!AgentEvent.guards.ToolResult(result)) return;
+
+              const begun = open.get(result.callId);
+
+              open.delete(result.callId);
+
+              if (begun === undefined || !AgentEvent.guards.ToolCall(begun.call)) return;
+
+              const ms = Date.now() - begun.at;
+
+              // One that failed can have ended early.
+              if (ms < Pace.SHOWN_AFTER_MS || result.isError) return;
+
+              const key = Pace.callOf(begun.call.name, begun.call.input)?.key ?? null;
+
+              if (key !== null) yield* notePace(key, ms);
+            });
 
           // A message that comes during a long step goes to the agent then, not one step late.
           // The pause leaves its sender time to take it back or to send it at once.
@@ -4388,9 +4707,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const reading = session.stream.pipe(
             Stream.runForEach((event) => {
-              if (AgentEvent.guards.ToolCall(event)) open.add(event.callId);
-
-              if (AgentEvent.guards.ToolResult(event)) open.delete(event.callId);
+              if (AgentEvent.guards.ToolCall(event))
+                open.set(event.callId, { call: event, at: Date.now() });
 
               // The agent of a dropped turn talks until its stop arrives. Its cost still counts.
               if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
@@ -4409,7 +4727,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 worked = true;
 
               if (AgentEvent.guards.ToolResult(event))
-                return record(event).pipe(
+                return closeCall(event).pipe(
+                  Effect.andThen(record(event)),
                   Effect.andThen(joinWaiting(session, turn)),
                   Effect.andThen(tellFull(session, turn)),
                   Effect.andThen(tellMerges(session, turn)),
@@ -4429,7 +4748,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }),
           );
 
-          yield* session.join === undefined ? reading : Effect.raceFirst(reading, offerDuringSteps);
+          // The end of the turn ends these too.
+          const beside = [
+            ...(session.join === undefined ? [] : [offerDuringSteps]),
+            ...(inBox ? [guardFiles(turn), noteEnd] : []),
+            showSteps,
+          ];
+
+          yield* Effect.raceFirst(reading, Effect.all(beside, { concurrency: "unbounded" }));
 
           const why = failed ? stalled : null;
 
@@ -4682,7 +5008,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /**
-       * Save the workspace while the thread is quiet. The platform gives a stopped
+       * Save the workspace. The platform gives a stopped
        * workspace a fresh disk; the next start restores this in place of a clone and a
        * setup, and the vendor CLI still has its conversation.
        */
@@ -4695,11 +5021,87 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           // The project was shared meanwhile: these are files of the time before.
           if (age !== boxAge) return;
 
-          yield* state.storage.put(SNAP_KEY, made).pipe(Effect.orDie);
+          const image = yield* state.storage.get<string>(IMAGE_KEY).pipe(Effect.orDie);
+
+          yield* state.storage
+            .put(SNAP_KEY, { ...made, image: image ?? made.image })
+            .pipe(Effect.orDie);
           yield* Box.sh(box, Box.MARK_SAVED, {}, Box.SHORT_LIMIT).pipe(Effect.ignore);
           yield* Effect.logInfo(
             `thread ${current.summary.id}: workspace saved ${JSON.stringify({ bytes: made.bytes, ms: Date.now() - from })}`,
           );
+        });
+
+      /** Keep what the platform says when the workspace ends under a turn. */
+      const noteEnd = box.monitor().pipe(
+        Effect.catch((error) =>
+          Effect.gen(function* () {
+            const known = Option.getOrNull(yield* kv.get(Restart.Stop, STOP_KEY));
+
+            yield* kv.put(Restart.Stop, STOP_KEY, {
+              moved: known?.moved === true,
+              said: error.message,
+            });
+          }),
+        ),
+        Effect.ignore,
+        // The turn sees the end by itself.
+        Effect.andThen(Effect.never),
+      );
+
+      /** Save the workspace in the middle of its work when it is time (`Restart.next`). */
+      const guardOnce = (
+        /** When the last save was made or tried. */
+        savedAt: number,
+        /** The work may be cut now, because it goes on by itself after a start. */
+        mayMove: boolean,
+      ) =>
+        Effect.gen(function* () {
+          if (!(yield* box.running)) return savedAt;
+
+          const stoppingAt = yield* Box.stoppingSince(box);
+
+          if (stoppingAt !== null)
+            yield* kv.put(Restart.Stop, STOP_KEY, { moved: true, said: null });
+
+          const step = Restart.next({ now: Date.now(), savedAt, stoppingAt });
+
+          if (step === "wait") return savedAt;
+
+          const from = Date.now();
+
+          const saved = yield* saveBox(yield* meta).pipe(
+            Effect.as(true),
+            Effect.catch((error) =>
+              Effect.logWarning("workspace not saved during its work", error).pipe(
+                Effect.as(false),
+              ),
+            ),
+          );
+
+          if (step === "move" && mayMove && saved) {
+            yield* Effect.logInfo("thread: the workspace moves before Cloudflare ends it");
+            yield* dropBox;
+          }
+
+          return from;
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning("workspace not looked at during its work", error).pipe(
+              Effect.as(savedAt),
+            ),
+          ),
+        );
+
+      /** Look after the files of a turn while it runs: a stop of the workspace must not lose them. */
+      const guardFiles = (turn: Turn) =>
+        Effect.gen(function* () {
+          let savedAt = Math.max(turn.grantedAt ?? Date.now(), (yield* savedSnapshot)?.at ?? 0);
+
+          while (true) {
+            yield* Effect.sleep(GUARD_EVERY);
+            savedAt = yield* guardOnce(savedAt, true);
+          }
         });
 
       const snap = yield* Alchemy.makeCallback(
@@ -4808,7 +5210,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         );
 
       /** What the agent waited for in the background was cut off: it hears so, and goes on. */
-      const tellCut = (unused: boolean) =>
+      const tellCut = (unused: boolean, why: string | null = null) =>
         Effect.gen(function* () {
           yield* setBackground([]);
 
@@ -4816,7 +5218,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           // The workspace was too busy to say what it left, or it had nothing.
           if (left === null)
-            return yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false, true));
+            return yield* endWait("WaitingOnYou", BackgroundWork.cutNotice(false, why, true));
 
           if ((yield* meta).summary.state !== "Resolved") {
             const tells = BackgroundWork.mayTell(left);
@@ -4824,7 +5226,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const notice = Entry.cases.Notice.make({
               id: "",
               at: 0,
-              text: BackgroundWork.cutNotice(tells),
+              text: BackgroundWork.cutNotice(tells, why),
             });
 
             if (tells)
@@ -4850,7 +5252,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const current = yield* meta;
 
           // A turn that runs or comes hears of a stop in its own way.
-          if (!up) return needsBox(current) ? undefined : yield* tellCut(false);
+          if (!up) {
+            if (needsBox(current)) return;
+
+            const stop = Option.getOrNull(yield* kv.get(Restart.Stop, STOP_KEY));
+
+            return yield* tellCut(false, Restart.whyText(stop));
+          }
 
           // Its end starts the idle time again; this is for a turn that ends in no usual way.
           if (needsBox(current)) return yield* touch;
@@ -4906,6 +5314,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* Effect.logInfo(
               `thread ${current.summary.id}: workspace unused, but still at work`,
             );
+
+            // The results of a long command are nowhere else.
+            if (!saved) yield* guardOnce((yield* savedSnapshot)?.at ?? since, false);
 
             return yield* idleArm.look(BUSY_AGAIN_MS, since);
           }
@@ -5207,17 +5618,31 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 return false;
               }
 
-              if (choice !== null)
-                yield* credentials
-                  .getByName(choice.credentialId)
-                  .reject(error.reason, failed.turn?.grantedAt ?? began);
+              // Nothing to sign in to: the account may even work, but not for this person.
+              if (choice === null || error.reason === ACCOUNT_GONE) {
+                if (yield* stands(turn)) yield* setState("WaitingOnYou", error.reason);
+
+                return false;
+              }
+
+              const credential = credentials.getByName(choice.credentialId);
+
+              yield* credential.reject(error.reason, failed.turn?.grantedAt ?? began);
+
+              const account = yield* credential.info();
 
               if (!(yield* stands(turn))) return true;
 
               yield* setState(
                 "WaitingOnYou",
-                `The credential failed: ${error.reason}`,
-                choice === null ? null : `/settings#credential-${choice.credentialId}`,
+                account === null
+                  ? ACCOUNT_GONE
+                  : Fault.signedOut(
+                      PROVIDER_CLI[account.provider],
+                      account.provider.endsWith("-key"),
+                      error.byProvider === true ? error.reason : null,
+                    ),
+                `/settings#credential-${choice.credentialId}`,
               );
 
               return false;
@@ -5283,6 +5708,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const idle = now.queue.length === 0 && now.summary.state !== "Resolved";
 
           if (idle && (yield* waitWithQuestion)) return ended;
+
+          yield* showWait;
 
           if (
             idle &&
@@ -5767,6 +6194,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Calls that `permit` let through and that did not reach `mcpBridge` yet. */
       const permitted = Approvals.permits();
 
+      /** What auto mode knows of this chat now, with the owner's answers about earlier calls. */
+      const evidenceFor = (answers: Pick<AutoMode.Evidence, "allowed" | "denied">, app?: string) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+
+          // Read only what is new: a long chat has thousands of entries.
+          for (;;) {
+            const page = yield* entriesAfter(chatRecord.upTo, 500);
+
+            if (page.length === 0) break;
+
+            chatRecord = AutoMode.recorded(chatRecord, page);
+          }
+
+          // What woke the agent is not in the transcript in full. An answer on a card is, as the
+          // person's own words.
+          const { turn } = current;
+
+          const woken =
+            turn === null ||
+            ["person", "answer"].includes(sourceOf(turn)) ||
+            turn.forwarded !== undefined
+              ? []
+              : [{ from: sourceOf(turn), text: turn.text }];
+
+          return {
+            repositories: (current.context?.repositories ?? []).map(
+              (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
+            ),
+            folder: current.summary.folder?.path,
+            said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
+            actions: chatRecord.actions,
+            ...answers,
+          };
+        });
+
       const approvals = Approvals.make({
         kv,
         controls: meta.pipe(Effect.map(controlsOf)),
@@ -5778,42 +6241,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         judge: (tool, input, answers, app) =>
           Effect.gen(function* () {
             const run = yield* checkModel;
-            const current = yield* meta;
 
-            // Read only what is new: a long chat has thousands of entries.
-            for (;;) {
-              const page = yield* entriesAfter(chatRecord.upTo, 500);
-
-              if (page.length === 0) break;
-
-              chatRecord = AutoMode.recorded(chatRecord, page);
-            }
-
-            // What woke the agent is not in the transcript in full. An answer on a card is, as the
-            // person's own words.
-            const { turn } = current;
-
-            const woken =
-              turn === null ||
-              ["person", "answer"].includes(sourceOf(turn)) ||
-              turn.forwarded !== undefined
-                ? []
-                : [{ from: sourceOf(turn), text: turn.text }];
-
-            return yield* AutoMode.judge(
-              run,
-              {
-                repositories: (current.context?.repositories ?? []).map(
-                  (repo) => `${repo.slug} (default branch ${repo.defaultBranch})`,
-                ),
-                folder: current.summary.folder?.path,
-                said: [...chatRecord.said, ...woken, ...(app === undefined ? [] : [pageOf(app)])],
-                actions: chatRecord.actions,
-                ...answers,
-              },
-              tool,
-              input,
-            );
+            return yield* AutoMode.judge(run, yield* evidenceFor(answers, app), tool, input);
           }),
         enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
@@ -5865,7 +6294,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
 
       /** What `ci_status` says about a change of the project, whoever made it. */
-      const askCi = (change: string) =>
+      const askCi = (change: string, deploy = false) =>
         Effect.gen(function* () {
           const current = yield* meta;
 
@@ -5883,7 +6312,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   jsonrpc: "2.0",
                   id: 1,
                   method: "tools/call",
-                  params: { name: "ci_status", arguments: { change } },
+                  params: { name: "ci_status", arguments: { change, ...(deploy && { deploy }) } },
                 }),
                 "application/json",
               ),
@@ -5901,12 +6330,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * The checks of a change that the agent waits for. The thread reads its own pull requests;
        * the project tool server knows the changes of other threads and those stored in Farstep.
        */
-      const ciNow = (change: string) =>
+      const ciNow = (change: string, deploy: boolean) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const { summary: thread } = current;
 
-          for (const { url } of changesOf(thread)) {
+          for (const { url } of deploy ? [] : changesOf(thread)) {
             const found = pullAt(hostsFor("agent", current), url);
 
             if (found === null || `${found.slug}#${found.number}` !== change) continue;
@@ -5917,7 +6346,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return { state: ci.state, text: ChangeTools.describeCi({ ...found, thread }, ci) };
           }
 
-          return yield* askCi(change);
+          return yield* askCi(change, deploy);
         }).pipe(Effect.catch(() => Effect.succeed(null)));
 
       const selfWake = SelfWake.make({
@@ -5930,6 +6359,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         startCi: ciJob.schedule("ci", { every: "1 minute", payload: null }).pipe(Effect.orDie),
         stopCi: ciJob.cancel("ci").pipe(Effect.ignore),
         ciNow,
+        unmerged: (change) =>
+          meta.pipe(
+            Effect.map(({ summary }) =>
+              changesOf(summary).some(
+                (item) => item.state !== "merged" && namesOf(summary.id, item).includes(change),
+              ),
+            ),
+          ),
         mergeNow: (change) => askCi(change).pipe(Effect.catch(() => Effect.succeed(null))),
         autoFixes: (change) =>
           meta.pipe(
@@ -5937,11 +6374,55 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
       });
 
+      /** Between two turns: say what the thread waits for, and if a person has to act for it. */
+      const showWait = Effect.gen(function* () {
+        const { queue, summary, turn } = yield* meta;
+
+        if (turn !== null || queue.length > 0) return;
+
+        const item = yield* selfWake.waitsFor;
+        const deploy = item?.kind === "deploy";
+        const asks = summary.state === "WaitingOnYou" && summary.waitingReason === DEPLOY_WAITS;
+
+        // Nothing runs then, so it must not look like work.
+        if (deploy && item.waits) {
+          if (summary.state === "Working" || summary.state === "Idle")
+            yield* setState("WaitingOnYou", DEPLOY_WAITS);
+
+          return;
+        }
+
+        // A thread that reported its work as done still goes on after the deploy.
+        if (asks || (deploy && summary.state === "Idle"))
+          yield* setState(item === null ? "Idle" : "Working");
+
+        const now = (yield* meta).summary;
+
+        if (now.state !== "Working") return;
+
+        if (item !== null)
+          return yield* setNow({
+            kind: item.kind,
+            title: WAIT_TITLE[item.kind],
+            startedAt: item.startedAt,
+            ...(item.usualMs !== null && { usualMs: item.usualMs }),
+          });
+
+        if ((yield* selfWake.awaited).length === 0) return yield* setNow(null);
+
+        yield* setNow(
+          now.now?.kind === "thread"
+            ? now.now
+            : { kind: "thread", title: WAIT_TITLE.thread, startedAt: Date.now() },
+        );
+      });
+
       waking.ring = selfWake.ring;
       // Auto-fix takes a failure of its own changes, and only of a thread that does not work.
       waking.ci = autoFixArm.begin.pipe(
         Effect.andThen(selfWake.lookAtCi),
         Effect.andThen(endWait("Idle")),
+        Effect.andThen(showWait),
       );
 
       // The poll callback is made before the MCP host that it runs, so it reads it here.
@@ -6218,6 +6699,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** A merge ended with the change in: what the thread does next. */
       const closeLanded = Effect.gen(function* () {
+        // Its deploy can begin now, and the thread goes on after it.
+        const waits = yield* selfWake.merged;
+
         // An agent asked to merge one change, and another one still waits for the owner.
         const rest = changesOf((yield* meta).summary).some((change) => change.state === "open");
 
@@ -6230,6 +6714,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         if (rest) {
           yield* setState("ReadyForReview");
+
+          return;
+        }
+
+        if (waits) {
+          yield* setState("Working");
+          yield* showWait;
 
           return;
         }
@@ -9085,7 +9576,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         remind: (minutes: number, note: string) => selfWake.remind(minutes, note),
 
-        watchCi: (change: string) => selfWake.watch(change),
+        watchCi: (change: string, deploy = false) => selfWake.watch(change, deploy),
 
         /** Wake this thread when the owner can be asked to merge these. A string: ask them now. */
         askLater: (changes: ReadonlyArray<SelfWake.Asking>) => selfWake.askLater(changes),

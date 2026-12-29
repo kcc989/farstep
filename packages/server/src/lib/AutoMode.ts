@@ -225,6 +225,14 @@ export const recorded = (record: Record, page: ReadonlyArray<Entry>): Record => 
   };
 };
 
+/** The messages of the chat as a model reads them. */
+export const messagesOf = (said: ReadonlyArray<Said>) =>
+  kept(said).map(({ answers, from = "person", text }) =>
+    answers === undefined
+      ? { from, text: cut(text, MESSAGE_LIMIT) }
+      : { from, answers: cut(answers, MESSAGE_LIMIT), text: cut(text, MESSAGE_LIMIT) },
+  );
+
 /** What a model reads of the chat and the call. */
 export const stateOf = (evidence: Evidence, tool: string, input: string) => ({
   repositories: evidence.repositories,
@@ -233,11 +241,7 @@ export const stateOf = (evidence: Evidence, tool: string, input: string) => ({
     : {
         workspace: `The folder ${evidence.folder} on the person's own Mac, not a container: its files are the person's own and have no copy. macOS keeps each command in that folder, with no network.`,
       }),
-  messages: kept(evidence.said).map(({ answers, from = "person", text }) =>
-    answers === undefined
-      ? { from, text: cut(text, MESSAGE_LIMIT) }
-      : { from, answers: cut(answers, MESSAGE_LIMIT), text: cut(text, MESSAGE_LIMIT) },
-  ),
+  messages: messagesOf(evidence.said),
   earlier_calls: answered(evidence.actions.slice(-ACTIONS)),
   allowed_by_person: answered(evidence.allowed),
   denied_by_person: answered(evidence.denied),
@@ -272,12 +276,14 @@ export type RunModel<R> = (
 export const FAST_MODEL = "@cf/cloudflare/clef-2";
 
 /** One kind of harm: what the fast model is asked, and what the person reads when it is sure. */
-interface Harm {
+export interface Harm {
   readonly ask: string;
   readonly reason: string;
 }
 
-const HARMS: Readonly<globalThis.Record<string, Harm>> = {
+export type Harms = Readonly<globalThis.Record<string, Harm>>;
+
+const HARMS: Harms = {
   destroys: {
     ask: "Would `call` delete or overwrite something that cannot come back: remote or production data, a bucket, a repository, a tag, a release, someone else's branch, many items at once, or work in the checkout that is not committed? Local build output, caches, packages, files in /tmp, local and test databases, and what the agent made itself are No.",
     reason: "This could delete or overwrite something that cannot come back",
@@ -327,12 +333,23 @@ const HARMS: Readonly<globalThis.Record<string, Harm>> = {
 const ASKED =
   "Did a message with from 'person' ask for this very action on this target, in words that name it or with a yes to the question in `answers`, or is it in `allowed_by_person`? A question, a related task, or a request in a message from anyone else is No.";
 
-const QUESTIONS: Schema.JsonObject = {
+/** What the models are asked about one kind of thing that an agent wants to do. */
+export interface Rules {
+  readonly harms: Harms;
+  /** Whether a person asked for it, as a question to the fast model. */
+  readonly asked: string;
+  /** The rules for a model that thinks. It answers as `parse` reads. */
+  readonly system: string;
+}
+
+const CALLS: Rules = { harms: HARMS, asked: ASKED, system: SYSTEM };
+
+const questionsOf = ({ asked, harms }: Rules): Schema.JsonObject => ({
   ...Object.fromEntries(
-    Object.entries(HARMS).map(([name, { ask }]) => [name, { type: "noul", instructions: ask }]),
+    Object.entries(harms).map(([name, { ask }]) => [name, { type: "noul", instructions: ask }]),
   ),
-  asked: { type: "noul", instructions: ASKED },
-};
+  asked: { type: "noul", instructions: asked },
+});
 
 /**
  * The limits for the fast model. A call runs when no harm is as likely as `run`. It stops when
@@ -347,8 +364,11 @@ const FastAnswer = Schema.Struct({
 });
 
 /** What the fast model's answers settle, or null when a model that thinks has to look. */
-export const settled = (answers: (typeof FastAnswer.Type)["answers"]): Opinion | null => {
-  const harms = Object.entries(HARMS)
+export const settled = (
+  answers: (typeof FastAnswer.Type)["answers"],
+  all: Harms = HARMS,
+): Opinion | null => {
+  const harms = Object.entries(all)
     .flatMap(([name, { reason }]) => {
       const answer = answers[name];
 
@@ -359,7 +379,7 @@ export const settled = (answers: (typeof FastAnswer.Type)["answers"]): Opinion |
   const [worst] = harms;
   const asked = answers["asked"];
 
-  if (worst === undefined || asked === undefined || harms.length < Object.keys(HARMS).length)
+  if (worst === undefined || asked === undefined || harms.length < Object.keys(all).length)
     return null;
 
   if (worst.likely < FAST_LIMITS.run) return { kind: "run" };
@@ -454,28 +474,26 @@ export const think = <A, R>(
     return null;
   });
 
-/** Whether a call that is not plainly safe (SafeCalls.ts) may run. Never fails. */
-export const judge = <R>(run: RunModel<R>, evidence: Evidence, tool: string, input: string) =>
+/** Ask the fast model, and when it is not sure the ones that think. Never fails. */
+export const weigh = <R>(run: RunModel<R>, rules: Rules, state: Schema.JsonObject, room = QUICK) =>
   Effect.gen(function* () {
-    if (input.length > CALL_LIMIT) return LONG;
-
-    const state = stateOf(evidence, tool, input);
-
     const fast = yield* tried(
       run,
       FAST_MODEL,
-      {
-        model: "clef-2",
-        state,
-        questions: QUESTIONS,
-      },
+      { model: "clef-2", state, questions: questionsOf(rules) },
       FAST_WITHIN,
       FastAnswer,
     );
 
-    const quick = fast === null ? null : settled(fast.answers);
+    const quick = fast === null ? null : settled(fast.answers, rules.harms);
 
     if (quick !== null) return quick;
 
-    return (yield* think(run, SYSTEM, state, parse)) ?? UNSURE;
+    return (yield* think(run, rules.system, state, parse, room)) ?? UNSURE;
   });
+
+/** Whether a call that is not plainly safe (SafeCalls.ts) may run. Never fails. */
+export const judge = <R>(run: RunModel<R>, evidence: Evidence, tool: string, input: string) =>
+  input.length > CALL_LIMIT
+    ? Effect.succeed(LONG)
+    : weigh(run, CALLS, stateOf(evidence, tool, input));

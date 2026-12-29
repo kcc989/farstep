@@ -638,7 +638,7 @@ const program = Effect.gen(function* () {
             routed.threadId,
             0,
             5 * MINUTE,
-            (entry) => Entry.guards.Notice(entry) && entry.text === RESUMED_NOTICE,
+            (entry) => Entry.guards.Notice(entry) && entry.text.startsWith(RESUMED_NOTICE),
           ).pipe(Effect.option);
 
           const settledThread = yield* untilSettled(routed.threadId, 30 * MINUTE).pipe(

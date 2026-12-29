@@ -158,14 +158,14 @@ export const money = (usd: number) => {
 export const creditCount = (credits: number) => Math.round(credits).toLocaleString("en-US");
 
 /** The state pill in a thread header. */
-export const statePill = <Msg>(h: Html.H<Msg>, state: ThreadState) =>
+export const statePill = <Msg>(h: Html.H<Msg>, state: ThreadState, label = stateLabel[state]) =>
   h.span
     .class("pill", `pill-${state}`)
     .children(
       state === "WaitingOnYou"
         ? h.span.class("dot-signal")
         : icon(h, state === "ReadyForReview" ? "ready" : "clock", 12, 2.2),
-      stateLabel[state],
+      label,
     );
 
 export const field = <Msg>(

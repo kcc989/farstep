@@ -27,7 +27,7 @@ use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
-    ThreadState, ThreadSummary,
+    ThreadNow, ThreadNowKind, ThreadState, ThreadSummary,
 };
 use crate::generated::contract::{Forwarded, ProjectRef, ReplyTo, SentComments};
 use crate::generated::icons;
@@ -319,6 +319,12 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .collect()
 }
 
+/// The state in words (`labelOf`). A thread that runs no turn says what it waits for.
+fn said_state(thread: &ThreadSummary) -> &str {
+    let waits = |now: &&ThreadNow| !matches!(now.kind, ThreadNowKind::Task | ThreadNowKind::Command);
+    thread.now.as_ref().filter(waits).map_or(state_label(thread.state), |now| now.title.as_str())
+}
+
 pub fn state_label(state: ThreadState) -> &'static str {
     match state {
         ThreadState::WaitingOnYou => "Waiting on you",
@@ -487,7 +493,7 @@ fn header(
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(glyph)
-        .child(label(state_label(thread.state), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink));
+        .child(label(said_state(thread), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
     let look = s.data.project.as_ref().filter(|project| !is_chat(project));
@@ -1051,19 +1057,20 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let activity = (working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity));
     let loading = loading_line(s, p).filter(|_| !past);
     let banner = waiting_banner(s, p).filter(|_| !past && s.settled);
-    let kinds: Vec<Turn> = banner.iter().map(|_| Turn::Other).chain(kinds.iter().copied()).collect();
     let sending = sending_messages(s, p);
-    let ahead =
-        kinds.len() + usize::from(activity.is_some()) + usize::from(loading.is_some()) + waiting_messages(s, p).len();
+    let ahead = kinds.len()
+        + usize::from(activity.is_some())
+        + usize::from(loading.is_some())
+        + waiting_messages(s, p).len()
+        + usize::from(banner.is_some());
     // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
-    let rows = banner
-        .map(|banner| ("banner".to_owned(), banner))
-        .into_iter()
-        .chain(transcript)
+    let rows = transcript
         .chain(activity.map(|line| ("activity".to_owned(), line)))
         .chain(loading.map(|line| ("loading".to_owned(), line)))
         .chain(waiting_messages(s, p))
+        // Under the last message, where the person looks for the answer.
+        .chain(banner.map(|banner| ("banner".to_owned(), banner)))
         .chain(sending)
         .enumerate()
         .map(|(index, (id, row))| {
@@ -1237,11 +1244,11 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
         .child(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()))
         .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
     if let Some(url) = thread.reauth_url.clone() {
-        banner = banner.child(button(p, "Sign in again", false, 32.0).key("banner-sign-in").on_press(
-            move |_: &mut State, tx: &mut Tx| {
-                let _ = tx.open_url_redacted(&url);
-            },
-        ));
+        banner = banner.child(
+            button(p, "Sign in again", false, 32.0)
+                .key("banner-sign-in")
+                .on_press(move |s: &mut State| super::accounts::sign_in_again(s, &url)),
+        );
     }
     Some(banner.key("waiting-banner"))
 }

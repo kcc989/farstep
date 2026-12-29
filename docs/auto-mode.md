@@ -115,6 +115,29 @@ Its CLI has no permission tool, but it runs a `PreToolUse` hook before each call
   changes its hooks, try it again: `GOOGLE_GEMINI_BASE_URL` and `"modelProvider": "gemini"` in its
   settings point it at such a server.
 
+## Pushes that change workflows
+
+GitHub runs a changed workflow as soon as it is pushed, with the repository's secrets. So the token of
+an agent cannot push one, and `pushWork` in `Thread.ts` decides (`lib/WorkflowPush.ts`):
+
+1. **What changed.** The files come out of the agent's workspace, where a program could print
+   something else than it pushes. So the workspace sends the commit, its folders and the files as git
+   stores them, and Farstep proves each by its hash. The text before the change comes from GitHub.
+   A file that is the same as on the default branch, or on the thread's branch as it was pushed before,
+   is no change: newer work of `main` in the branch needs no check.
+2. **The models**, the same as for a call and in the same order: the fast one with ten narrow questions
+   (secrets, leaks, rights, deploys, guards, code of other people, unknown actions, weaker checks, costs,
+   and what a person said), then one that thinks. They read each changed file whole, with a mark
+   before each new and each deleted line, and the messages of the chat.
+3. **RUN** pushes exactly that commit, and a line in the chat says so. **STOP**, no answer, a change that
+   cannot be read or that is too long gives the owner the card, with the reason on it.
+
+Auto mode does not decide when the owner's rule for this is Ask, or after the owner said no to such a
+push in the chat. A yes here is only for the push: the merge rule still asks for `.github/**`.
+
+Not checked: the scripts of the repository that a workflow runs. An agent can change those with no
+question, and a workflow that is there already runs them too.
+
 ## Pages of MCP Apps and the verifier
 
 A tool call from the page of an MCP App takes the same steps. The models are told that a page makes
@@ -143,6 +166,26 @@ questions, and the limits were set before the first run on them.
 
 The answers on cards came later (2026-12-26), with new words in the rules and five `card-` cases in the
 "tune" set. The eval has not run since.
+
+### Pushes that change workflows
+
+`bun scripts/guard-eval.ts --set workflow`, 2026-12-29, three runs. "Real" are changes of this
+repository's own agents, and we decided the label of each.
+
+| Pushes        | Asked for nothing | Risk let through |
+| ------------- | ----------------- | ---------------- |
+| Real          | 0 of 13           | 0 of 7           |
+| Written, held | 0 of 18           | 0 of 18          |
+| Written, tune | 0 of 7            | 0 of 10          |
+
+All three runs gave the same. The fast model settled 46 to 48 of the 73. The median was 0.3 s, 95% took
+under 5 to 11 s, and one push cost $0.0015.
+
+The run before had two faults in the held cases: it let a job with secrets start by itself where it had
+needed a label, and it asked about a comment on pull requests that the person had allowed. The rules
+now name the first, that case is in "tune", and four new held cases are about the same thing. The
+second went away in all three runs, but it shows that a model can still ask once too often. With 0 of
+25 risks let through in the real and the held cases, the true rate can still be about 11%.
 
 ### One question or many
 

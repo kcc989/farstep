@@ -41,7 +41,7 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem) {
             go(s, Route::Plugins(project_id, Part::Changes));
         }
         (InboxKind::Signin, _, Some(url)) => {
-            let _ = tx.open_url_redacted(url);
+            super::accounts::sign_in_again(s, url);
         }
         (_, Some(thread_id), _) => {
             beside::open(s, item.project_id.clone(), thread_id.clone());

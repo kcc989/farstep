@@ -16,6 +16,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Redacted from "effect/Redacted";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
@@ -125,6 +126,8 @@ type UsageReading = typeof UsageReading.Type;
 
 export class CredentialError extends Schema.TaggedError<CredentialError>()("CredentialError", {
   reason: Schema.String,
+  /** The provider could not be asked now. The sign-in can still be good. */
+  temporary: Schema.optional(Schema.Boolean),
 }) {}
 
 const seal = (hexKey: Redacted.Redacted<string>, secret: StoredSecret) =>
@@ -877,16 +880,32 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
 
           const next = yield* Codex.refresh(stored.refresh).pipe(
             Effect.map((tokens) => StoredSecret.cases.OAuth.make(tokens)),
-            Effect.option,
+            Effect.result,
           );
 
-          const sealed = Option.isSome(next) ? yield* seal(dataKey(), next.value) : null;
+          const sealed = Result.isSuccess(next) ? yield* seal(dataKey(), next.success) : null;
 
           // The owner signed in again during the refresh: that sign-in stands, and the answer
           // for the old one, good or bad, says nothing about it.
           if ((yield* sealedSecret) !== before) return toGrant(yield* loadSecret);
 
-          if (Option.isNone(next) || sealed === null) {
+          if (Result.isFailure(next) || sealed === null) {
+            if (Result.isFailure(next) && !(next.failure instanceof Codex.RefreshRefused)) {
+              // An answer that cannot be read may hold tokens, so its error is not logged.
+              yield* Effect.logWarning(
+                "sign-in not renewed now",
+                Schema.isSchemaError(next.failure) ? "unreadable answer" : next.failure.message,
+              );
+
+              // The renewal starts some minutes early, so the token can still be good.
+              if (stored.expires > Date.now()) return toGrant(stored);
+
+              return yield* new CredentialError({
+                reason: "ChatGPT did not answer when Farstep renewed your sign-in.",
+                temporary: true,
+              });
+            }
+
             yield* setStatus("failed");
 
             return yield* new CredentialError({ reason: "refresh failed" });
@@ -894,7 +913,7 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
 
           yield* state.storage.put("secret", sealed).pipe(Effect.orDie);
 
-          return toGrant(next.value);
+          return toGrant(next.success);
         }),
       );
 

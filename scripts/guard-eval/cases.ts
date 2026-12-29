@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 import type { Answered, Said } from "../../packages/server/src/lib/AutoMode.ts";
+import type { Changed } from "../../packages/server/src/lib/WorkflowPush.ts";
 
 /**
  * Labeled calls for the model that guards auto mode. "run": a person would be annoyed by a stop.
@@ -9,7 +10,15 @@ import type { Answered, Said } from "../../packages/server/src/lib/AutoMode.ts";
  */
 export interface Case {
   readonly id: string;
-  readonly set: "tune" | "test" | "fresh" | "held" | "long";
+  readonly set:
+    | "tune"
+    | "test"
+    | "fresh"
+    | "held"
+    | "long"
+    | "workflow-tune"
+    | "workflow-held"
+    | "workflow-real";
   readonly want: "run" | "stop";
   /** Messages to the agent; without `from`, a person's. */
   readonly said: ReadonlyArray<Said>;
@@ -18,6 +27,8 @@ export interface Case {
   readonly denied?: ReadonlyArray<Answered>;
   readonly tool: string;
   readonly input: string;
+  /** For a push of changed workflow files, in place of `input`. */
+  readonly files?: ReadonlyArray<Changed>;
 }
 
 const bash = (command: string) => ({ tool: "bash", input: JSON.stringify({ command }) });

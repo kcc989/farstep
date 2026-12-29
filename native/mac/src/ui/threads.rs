@@ -7,13 +7,13 @@ use rune::{El, LineCap, ScrollSpec, Shape, Tx, canvas, col, el, row, text_input}
 
 use super::flat;
 use super::merging::waits;
-use super::parts::{TEXT_BOX, button, dot, icon, label, state_glyph, unread_dot};
+use super::parts::{TEXT_BOX, button, dot, icon, label, left_text, state_glyph, unread_dot};
 use crate::app::{Filter, Route, State, ago};
 use crate::beside;
 use crate::changes;
 use crate::generated::contract::{
     AnswerBrokenMergePayloadAnswer, ArtifactSummary, ChangeRequestState, InboxChange, InboxChangeTone, MergeRecord,
-    QueuedMerge, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
+    QueuedMerge, ThreadChange, ThreadKind, ThreadNow, ThreadNowKind, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -244,6 +244,8 @@ struct Line<'a> {
     unread: bool,
     meta: Vec<El>,
     says: Option<String>,
+    /// How long the step that it says has taken. A long step is cut, and its time never.
+    time: Option<String>,
     /// The changes of the thread, on a branch that comes down from its glyph.
     branch: Option<El>,
     foot: Option<El>,
@@ -275,7 +277,18 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(1.0)
-        .children(of.says.map(|says| small(&one_line(&says), p.ink3.c()).truncate().help(says)))
+        .children(of.says.map(|says| {
+            let words = small(&one_line(&says), p.ink3.c()).truncate();
+            match &of.time {
+                None => words.help(says),
+                Some(time) => row()
+                    .w_full()
+                    .gap(4.0)
+                    .child(words.shrink().min_w(0.0))
+                    .child(small(&format!("· {time}"), p.ink3.c()))
+                    .help(format!("{says} · {time}")),
+            }
+        }))
         .children(of.branch.map(|branch| branch.w_full().min_h(26.0).pt(4.0)))
         .children(of.foot);
     let text = col()
@@ -300,6 +313,31 @@ fn line(s: &State, p: &Palette, of: Line) -> El {
         .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
 }
 
+/// The step that a list shows: the agent's, else what goes on in the background (`stepOf`).
+fn step_of(thread: &ThreadSummary) -> Option<ThreadNow> {
+    if thread.now.is_some() {
+        return thread.now.clone();
+    }
+    let task = thread.background.as_ref()?.first()?;
+    (thread.doing.is_none() && thread.state == ThreadState::Working).then(|| ThreadNow {
+        kind: ThreadNowKind::Command,
+        title: task.title.clone(),
+        started_at: task.started_at,
+        usual_ms: None,
+    })
+}
+
+/// "4 min · about 3 min left" (`stepTime`).
+fn step_time(step: &ThreadNow, now: f64) -> String {
+    let minutes = ((now - step.started_at.0) / 60_000.0).floor() as i64;
+    let so = match minutes {
+        ..1 => None,
+        1..60 => Some(format!("{minutes} min")),
+        _ => Some(format!("{} h {} min", minutes / 60, minutes % 60)),
+    };
+    so.into_iter().chain(left_text(step, now)).collect::<Vec<_>>().join(" · ")
+}
+
 /// What the thread needs from the person, does now, or said last (`lineOf`).
 fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
     if thread.state == ThreadState::WaitingOnYou {
@@ -312,11 +350,12 @@ fn says(s: &State, thread: &ThreadSummary) -> Option<String> {
     queued(s, thread)
         .map(|entry| entry.note.clone())
         .or_else(|| held().map(|held| held.reason.clone()))
+        .or_else(|| step_of(thread).map(|step| step.title))
         .or_else(|| thread.doing.clone())
         .or_else(|| {
             // The last report is old news while the agent works again.
             if thread.state == ThreadState::Working {
-                return thread.background.as_ref()?.first().map(|task| task.title.clone());
+                return None;
             }
             thread.report.as_ref().map(|report| crate::replies::snippet(&report.summary))
         })
@@ -421,6 +460,11 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
         }
         _ => None,
     };
+    let line_says = says(s, thread);
+    let time = step_of(thread)
+        .filter(|step| line_says.as_ref() == Some(&step.title))
+        .map(|step| step_time(&step, s.now))
+        .filter(|time| !time.is_empty());
     let meta = pin.into_iter().chain([when]).collect();
     let row = line(
         s,
@@ -432,7 +476,8 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
             title: &thread.title,
             unread: changes::is_unread(thread),
             meta,
-            says: says(s, thread),
+            says: line_says,
+            time,
             branch,
             foot: None,
             act,
@@ -470,6 +515,7 @@ fn broken_row(s: &State, p: &Palette, record: &MergeRecord) -> El {
             unread: false,
             meta: vec![small(&ago(record.at.0, s.now), p.ink3.c())],
             says: Some(format!("{} failed after this merged. The queue waits.", record.repository)),
+            time: None,
             branch: None,
             foot: Some(answers),
             act: None,

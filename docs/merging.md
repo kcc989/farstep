@@ -31,8 +31,9 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 - Farstep's git steps in the workspace (clone, fetch, push the thread's branch) send a key that
   works only while the step runs. With it a request may read the project's repositories and push the
   thread's own branch, also when the chat's controls are stricter. It allows nothing else.
-- A push that changes a file in `.github/workflows` waits for the owner's yes, for exactly that
-  commit (see [github.md](github.md)).
+- A push that changes a file in `.github/workflows` goes out only for exactly the commit that auto
+  mode or the owner let through (see [github.md](github.md)). The merge of such a change still asks,
+  as the rule for paths says.
 
 ## The rule
 
