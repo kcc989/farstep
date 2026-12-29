@@ -1,4 +1,4 @@
-import { CI_FILE, type Pipeline } from "@farstep/contract/Checks";
+import { CI_FILE, isPreviewStep, type Pipeline, stepName } from "@farstep/contract/Checks";
 import type { ThreadChange } from "@farstep/contract/Thread";
 import { afterChecks, Decision, type Seen } from "./AutoFix.ts";
 
@@ -80,7 +80,18 @@ export const requestIdOf = (ended: Ended) => `ci:pipeline:${ended.pipeline.id}`;
 
 const failedStep = (pipeline: Pipeline) => pipeline.steps.find((step) => step.state === "failure");
 
-export const nameOf = (pipeline: Pipeline) => failedStep(pipeline)?.name ?? "the pipeline";
+export const nameOf = (pipeline: Pipeline) => {
+  const step = failedStep(pipeline);
+
+  return step === undefined ? "the pipeline" : stepName(pipeline, step);
+};
+
+/** What failed is only the preview of a change. */
+export const isPreviewFailure = (pipeline: Pipeline) => {
+  const step = failedStep(pipeline);
+
+  return step !== undefined && isPreviewStep(pipeline, step);
+};
 
 /** What failed, and the end of its output. */
 export const failureText = ({ pipeline, output }: Pick<Ended, "pipeline" | "output">) => {
@@ -135,7 +146,7 @@ export const forThread = (
 
   if (step === "giveUp") return Decision.GiveUp({ seen });
 
-  const preview = failedStep(pipeline)?.kind === "preview";
+  const preview = isPreviewFailure(pipeline);
 
   return Decision.Fix({
     seen,

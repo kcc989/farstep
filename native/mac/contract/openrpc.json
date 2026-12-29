@@ -25782,6 +25782,9 @@
                   "cancelled"
                 ]
               },
+              "preview": {
+                "type": "boolean"
+              },
               "steps": {
                 "type": "array",
                 "items": {
@@ -26044,6 +26047,9 @@
                 "failure",
                 "cancelled"
               ]
+            },
+            "preview": {
+              "type": "boolean"
             },
             "steps": {
               "type": "array",
@@ -26432,6 +26438,9 @@
                 "failure",
                 "cancelled"
               ]
+            },
+            "preview": {
+              "type": "boolean"
             },
             "steps": {
               "type": "array",

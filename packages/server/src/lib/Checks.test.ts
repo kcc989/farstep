@@ -79,7 +79,36 @@ describe("a pipeline as it runs", () => {
   });
 });
 
+const started = (name: string) => startStep([], { name, kind: "check", command: "x" }, 1);
+
 describe("a preview", () => {
+  it("has all steps of its own, and is never called a deploy", () => {
+    const pipeline = {
+      id: "p",
+      repository: "shop",
+      sha: SHA,
+      branch: "farstep/x",
+      trigger: "push",
+      state: "running",
+      steps: [...started("checks / test"), ...started("deploy / install")],
+      note: null,
+      createdAt: 1,
+      startedAt: 1,
+      endedAt: null,
+    } satisfies Pipeline;
+
+    expect(summaryOf({ ...pipeline, preview: true }).checks).toMatchObject([
+      { name: "checks / test" },
+      { name: "preview / install", preview: true },
+    ]);
+    // After the merge it is a deploy.
+    expect(summaryOf(pipeline).checks[1]).toEqual({
+      name: "deploy / install",
+      state: "pending",
+      seconds: null,
+    });
+  });
+
   const farstep = { slug: "shop", defaultBranch: "main", host: "farstep" } as const;
   const github = { slug: "acme/shop", defaultBranch: "main", host: "github" } as const;
   const change = { deploys: true, repository: farstep, branch: "farstep/x", fork: "thr_1" };

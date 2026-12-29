@@ -14,7 +14,7 @@ export const Check = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
-  /** It deploys the change's preview and tests nothing, so nobody has to wait for it. */
+  /** It serves only the change's preview and tests nothing, so nobody has to wait for it. */
   preview: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -152,6 +152,8 @@ export const Pipeline = Schema.Struct({
   /** The one action a person asked for; missing: every action that listens to the trigger. */
   action: Schema.optionalKey(Schema.String),
   state: PipelineState,
+  /** It runs for a change: its action "deploy" deploys the change's preview, not production. */
+  preview: Schema.optionalKey(Schema.Boolean),
   /** In the order they started. A step is added when the pipeline's code asks for it. */
   steps: Schema.Array(PipelineStep),
   /** Why the pipeline has no steps or did not finish; null when there is nothing to say. */
@@ -164,6 +166,28 @@ export const Pipeline = Schema.Struct({
 });
 
 export type Pipeline = typeof Pipeline.Type;
+
+const IN_DEPLOY = `${DEPLOY_ACTION.name} / `;
+
+/** The step only serves the preview of a change, such as the install of its action "deploy". */
+export const isPreviewStep = (
+  pipeline: Pick<Pipeline, "preview">,
+  step: Pick<PipelineStep, "kind" | "name">,
+) => step.kind === "preview" || (pipeline.preview === true && step.name.startsWith(IN_DEPLOY));
+
+/** The name of a step for people. For a change, "deploy / ship" would read as a deploy to production. */
+export const stepName = (
+  pipeline: Pick<Pipeline, "preview">,
+  step: Pick<PipelineStep, "kind" | "name">,
+) => {
+  if (!isPreviewStep(pipeline, step)) return step.name;
+
+  if (step.name === DEPLOY_ACTION.name) return "preview";
+
+  return step.name.startsWith(IN_DEPLOY)
+    ? `preview / ${step.name.slice(IN_DEPLOY.length)}`
+    : step.name;
+};
 
 /** The output of one step. `truncated`: only the end of the output was kept. */
 export const PipelineLog = Schema.Struct({ text: Schema.String, truncated: Schema.Boolean });

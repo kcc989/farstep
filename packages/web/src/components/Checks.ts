@@ -4,6 +4,8 @@ import {
   type LifecycleEvent,
   type Pipeline,
   type PipelineStep,
+  isPreviewStep,
+  stepName,
 } from "@farstep/contract/Checks";
 import { ProjectId } from "@farstep/contract/Ids";
 import { repositoryHost } from "@farstep/contract/Project";
@@ -76,7 +78,10 @@ const isLive = (pipeline: Pipeline) => pipeline.state === "queued" || pipeline.s
 
 /** "Deployed", "3 of 4 checks passed": what a finished pipeline did. */
 const outcome = (pipeline: Pipeline) => {
-  const checks = pipeline.steps.filter((step) => step.kind === "check");
+  const checks = pipeline.steps.filter(
+    (step) => step.kind === "check" && !isPreviewStep(pipeline, step),
+  );
+
   const passed = checks.filter((step) => step.state === "success").length;
   const deploy = pipeline.steps.find((step) => step.kind === "deploy");
 
@@ -173,8 +178,9 @@ const stepRow = (h: H, pipeline: Pipeline, step: PipelineStep, index: number, sh
       .on("click", Message.ClickedStep({ id: pipeline.id, step: index }))
       .children(
         icon(h, STEP_GLYPH[step.state], 13, 2),
-        h.span.class("pr-check-name").children(step.name),
-        step.kind === "preview" || (step.kind === "deploy" && step.name !== "deploy")
+        h.span.class("pr-check-name").children(stepName(pipeline, step)),
+        (step.kind === "preview" || step.kind === "deploy") &&
+          !stepName(pipeline, step).startsWith(step.kind)
           ? h.span.class("repo-host").children(step.kind)
           : null,
         h.span
