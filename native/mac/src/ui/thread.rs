@@ -697,7 +697,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
         let runs = if several { 0 } else { first.runs.as_ref().map_or(0, Vec::len) + 1 };
         opens(tab.children(counted(runs)).help(says.join("\n")), &here.unwrap_or(first).reviewer_id)
     });
-    let open = page.then(|| tab("page", "Page", icon(&icons::REPORT, 15.0, ink), true));
+    let open = page.then(|| tab("page", "Artifact", icon(&icons::REPORT, 15.0, ink), true));
     let open = open.or_else(|| browser.then(|| tab("browser", "Browser", icon(&icons::GLOBE, 15.0, ink), true)));
     // One tab has nowhere to go.
     if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {

@@ -152,5 +152,5 @@ export const starterPrompts = (github: boolean): ReadonlyArray<string> => [
     ? [
         "List the GitHub repositories you can reach and suggest one small, useful improvement for the most active one.",
       ]
-    : ["Make me a page to track my habits this week, with boxes I can check."]),
+    : ["Make me an artifact to track my habits this week, with boxes I can check."]),
 ];

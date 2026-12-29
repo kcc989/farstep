@@ -22,7 +22,7 @@ import * as Client from "./McpClient.ts";
  * can carry text from anywhere, and it runs each time the owner opens the
  * page, so a page gets less than an agent, never more:
  *
- * 1. A page can call only the tools its latest version declares.
+ * 1. An artifact can call only the tools its latest version declares.
  * 2. The project's controls apply as they do to an agent: a tool or server
  *    that is denied or off is refused.
  * 3. The owner allows each tool for each page, once or from then on. A
@@ -75,7 +75,7 @@ export const verdictOf = (input: {
 
   if (!input.declared.some((tool) => tool.server === call.server && tool.tool === call.tool))
     return refused(
-      `This page did not declare ${nameOf(call)}. A page can call only the tools in its tools attribute.`,
+      `This artifact did not declare ${nameOf(call)}. An artifact can call only the tools in its tools attribute.`,
     );
 
   if (!input.connected)
@@ -198,7 +198,7 @@ export const make = <R>(host: Host<R>) => {
       if (outcome.kind !== "complete")
         return reply(
           "refused",
-          `${nameOf(wanted)} needs ${outcome.kind === "task" ? "a long-running task" : "more input from the owner"}, which a page cannot give. Ask the agent in a chat to run it.`,
+          `${nameOf(wanted)} needs ${outcome.kind === "task" ? "a long-running task" : "more input from the owner"}, which an artifact cannot give. Ask the agent in a chat to run it.`,
         );
 
       const resultJson = JSON.stringify(outcome.result);

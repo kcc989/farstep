@@ -22,8 +22,9 @@ use crate::generated::contract::{
     ArtifactDataRequestV0Op, ArtifactDataRequestV1, ArtifactDataRequestV1Op, ArtifactDataRequestV2,
     ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
-    CommentChangeV3Op as ArtifactDataRequestV2Op, DocumentComment, Entry, GetArtifact, GetArtifactPayload, GetProject,
-    GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab, SetArtifactTab, SetArtifactTabPayload,
+    CommentChangeV3Op as ArtifactDataRequestV2Op, DeleteArtifact, DeleteArtifactPayload, DocumentComment, Entry,
+    GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab,
+    SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -57,6 +58,8 @@ pub struct Panel {
     pub full: bool,
     /// The passage of the document that the person came for, from a comment in the chat.
     pub sought: Option<Sought>,
+    /// The page whose Delete was pressed once; a second press deletes it.
+    pub confirm: Option<String>,
     pub frame: Option<Frame>,
     /// The newest artifact card of the chat, once the chat was read.
     seen: Option<Option<String>>,
@@ -281,7 +284,7 @@ pub fn is_escape(message: &Value) -> bool {
 fn fix_text(artifact_id: &str, version: f64, fault: &str) -> String {
     let fault = fault.replace('\n', " ");
     format!(
-        "The page \"{artifact_id}\" (version {version}) shows this error when I use it. Please correct it.\n\n    {fault}"
+        "The artifact \"{artifact_id}\" (version {version}) shows this error when I use it. Please correct it.\n\n    {fault}"
     )
 }
 
@@ -631,13 +634,15 @@ pub fn on_show(s: &State) -> Option<&str> {
 pub const SOUGHT_KEY: &str = "doc-sought";
 
 /// Shows a page from the list in the Context tab, which stays open behind it, or from a card in a
-/// chat. The diff gives it its place.
+/// chat. The diff gives it its place, and so does a thread beside the project's chat.
 pub fn show_listed(s: &mut State, artifact_id: String) {
+    crate::beside::close(s);
     crate::review::close(s);
     s.page.open = Some(artifact_id);
     s.page.listed = true;
     s.page.full = false;
     s.page.sought = None;
+    s.page.confirm = None;
     s.panel_hidden = false;
 }
 
@@ -645,14 +650,6 @@ pub fn show_listed(s: &mut State, artifact_id: String) {
 pub fn show_passage(s: &mut State, artifact_id: String, quote: String, nth: usize) {
     show_listed(s, artifact_id);
     s.page.sought = Some(Sought { quote, nth, waits: true });
-}
-
-/// `show_listed` for a card in the project's chat: the side panel can be closed, or a thread can have
-/// its place.
-pub fn show_from_chat(s: &mut State, artifact_id: String) {
-    crate::beside::close(s);
-    s.panel_hidden = false;
-    show_listed(s, artifact_id);
 }
 
 /// The page that has the place of all chats. The diff and the browser stand over it.
@@ -690,6 +687,7 @@ pub fn close(s: &mut State) {
     s.page.listed = false;
     s.page.full = false;
     s.page.sought = None;
+    s.page.confirm = None;
 }
 
 /// Asks the thread that made the page to correct it.
@@ -728,6 +726,7 @@ pub fn show(s: &mut State, artifact_id: String) {
     s.page.open = Some(artifact_id);
     s.page.listed = false;
     s.page.sought = None;
+    s.page.confirm = None;
 }
 
 /// `show` for a headless scene, which draws once.
@@ -770,6 +769,41 @@ pub fn take(s: &mut State, result: Result<Box<Project>, ()>) {
     for project in shown.filter(|project| project.id == now.id) {
         project.tabs = now.tabs.clone();
         project.screens = now.screens.clone();
+    }
+}
+
+/// The first press asks, the second deletes the page with its versions and its data (`DeleteArtifact`).
+pub fn delete(s: &mut State, artifact_id: String) {
+    if s.page.confirm.as_ref() != Some(&artifact_id) {
+        s.page.confirm = Some(artifact_id);
+        return;
+    }
+    s.page.confirm = None;
+    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
+    s.send_error = None;
+    let payload = DeleteArtifactPayload { project_id, artifact_id };
+    run_job(s, move |client| {
+        let done = client.call::<DeleteArtifact>(&payload).map_err(|_| ());
+        Update::PageDeleted(payload.artifact_id, done)
+    });
+}
+
+/// Takes a deleted page off the screen, with its tab.
+pub fn deleted(s: &mut State, artifact_id: &str, result: Result<(), ()>) {
+    if result.is_err() {
+        s.send_error = Some("It was not deleted. Try again.".into());
+        return;
+    }
+    s.context.pages.retain(|page| page.id != artifact_id);
+    for project in s.data.project.as_mut().into_iter().chain(s.data.projects.iter_mut()) {
+        if let Some(Some(tabs)) = &mut project.tabs {
+            tabs.retain(|tab| tab.artifact_id != artifact_id);
+        }
+    }
+    if s.page.open.as_deref() == Some(artifact_id) {
+        // An edit that is not saved goes with its document.
+        s.page.frame = None;
+        close(s);
     }
 }
 
@@ -1043,7 +1077,7 @@ mod tests {
         assert_eq!(job_of(&fault("script")), None);
         assert_eq!(
             fix_text("books", 2.0, "a\nb"),
-            "The page \"books\" (version 2) shows this error when I use it. Please correct it.\n\n    a b"
+            "The artifact \"books\" (version 2) shows this error when I use it. Please correct it.\n\n    a b"
         );
         assert_eq!(tab_name("  Export timing   after the fix "), "Export timing after the");
     }

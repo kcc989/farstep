@@ -857,6 +857,8 @@ pub enum Update {
     Inbox(crate::inbox::News),
     /// The project after a change of the tabs in its side panel, or the change failed.
     Tabs(Result<Box<Project>, ()>),
+    /// A page was deleted, or could not be.
+    PageDeleted(String, Result<(), ()>),
     /// What a call on the Plugins page brought back.
     Plugins(crate::plugins::News),
     /// What a call on the changes by agents brought back.
@@ -2122,6 +2124,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::AllThreads(threads) => s.data.all_threads = threads,
             Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
+            Update::PageDeleted(id, result) => crate::page::deleted(s, &id, result),
             Update::Plugins(news) => crate::plugins::take(s, news),
             Update::Edits(news) => crate::edits::take(s, news),
             Update::Reviews(news) => crate::reviews::take(s, news),

@@ -53,11 +53,11 @@ export const isLargeSize = (output: string) =>
 
 /** What an agent reads, once, when it reports a large change as done. */
 export const ASK =
-  'The report is saved, but your turn goes on: this change is large, so the owner gets a page that explains it. Commit all your work, then read page_guide of the "artifacts" MCP server with `about` set to "change", make the page, and call work_report again. If the owner said that they want no such page, or the project has one for this change, only call work_report again.';
+  'The report is saved, but your turn goes on: this change is large, so the owner gets an artifact that explains it. Commit all your work, then read page_guide of the "artifacts" MCP server with `about` set to "change", make the artifact, and call work_report again. If the owner said that they want no such artifact, or the project has one for this change, only call work_report again.';
 
 /** What the button on a change's card sends to its thread, in the person's name. */
 export const request = (repository: string | null) =>
-  `Make a page that explains this change${repository === null ? "" : ` in ${repository}`}, at its newest commit.`;
+  `Make an artifact that explains this change${repository === null ? "" : ` in ${repository}`}, at its newest commit.`;
 
 export const make = (
   kv: Store,

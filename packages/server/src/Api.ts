@@ -2369,11 +2369,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
             page: (id) => projects.getByName(projectId).artifactPage(id),
             write: (block) =>
               threadId === undefined
-                ? Effect.succeed({ ok: false, text: "Only a thread can save a page." })
+                ? Effect.succeed({ ok: false, text: "Only a thread can save an artifact." })
                 : projects.getByName(projectId).writeArtifact(threadId, block),
             edit: (id, change) =>
               threadId === undefined
-                ? Effect.succeed({ ok: false, text: "Only a thread can change a page." })
+                ? Effect.succeed({ ok: false, text: "Only a thread can change an artifact." })
                 : projects.getByName(projectId).editArtifact(threadId, id, change),
             writeDocument: (block, read) =>
               threadId === undefined

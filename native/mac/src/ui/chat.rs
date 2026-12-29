@@ -496,7 +496,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
         Item::Artifact { id, artifact_id, title, version, is_document } => {
             super::page::saved_card(p, &id, &title, version, is_document)
-                .on_press(move |s: &mut State| page::show_from_chat(s, artifact_id.clone()))
+                .on_press(move |s: &mut State| page::show_listed(s, artifact_id.clone()))
         }
         Item::Notice(id, text, edit, fault, times) => {
             let notice = Notice { text: &text, edit: edit.as_ref(), fault: fault.as_ref(), times };

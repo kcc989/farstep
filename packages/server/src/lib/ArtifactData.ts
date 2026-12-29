@@ -117,7 +117,7 @@ export const make = (kv: Store) => {
           const all = yield* kv.list(Count, "artn:");
 
           if (all.length >= ARTIFACT_COUNT_LIMIT)
-            return refuse(`Too many artifacts hold data. Save the page of ${id} first.`);
+            return refuse(`Too many artifacts hold data. Save the artifact ${id} first.`);
         }
 
         if (held >= ARTIFACT_DATA_COUNT_LIMIT)
@@ -149,7 +149,7 @@ export const make = (kv: Store) => {
   const run = (id: string, request: ArtifactDataRequest, known: boolean) =>
     Effect.gen(function* () {
       // Not saved data: the Api answers it from the whole project (lib/PageProject.ts).
-      if (request.op === "project") return refuse("Only a page can read its project.");
+      if (request.op === "project") return refuse("Only an artifact can read its project.");
 
       if (request.op === "list")
         return yield* list(id, request.prefix, request.after, request.limit);

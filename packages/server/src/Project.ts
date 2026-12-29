@@ -327,7 +327,7 @@ const CLOSED_KEY = "closed";
 
 const NO_BROWSER = {
   ok: false,
-  text: "The browser is not available now, so the page was not opened. Try again later.",
+  text: "The browser is not available now, so the artifact was not opened. Try again later.",
 };
 
 const newId = (prefix: string) =>
@@ -889,7 +889,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
           return {
             ok: true,
-            text: `Saved version ${saved.summary.version}. ${views === null ? "The browser is not available now, so the page was not opened." : PageCheck.describe(views, false)}`,
+            text: `Saved version ${saved.summary.version}. ${views === null ? "The browser is not available now, so the artifact was not opened." : PageCheck.describe(views, false)}`,
           };
         });
 
@@ -5430,7 +5430,7 @@ This project is shared, so it has no general memory: use only the project scope,
               return { ok: false, text: "A plain chat has no side panel for tabs." };
 
             if (page === null)
-              return { ok: false, text: `The project has no artifact ${id}. Save its page first.` };
+              return { ok: false, text: `The project has no artifact ${id}. Save it first.` };
 
             if (request === null && had === undefined)
               return { ok: true, text: `${id} has no tab.` };
@@ -5476,7 +5476,7 @@ This project is shared, so it has no general memory: use only the project scope,
               ok: true,
               text:
                 tab === null
-                  ? `Took the tab of ${id} away. The page is still there.`
+                  ? `Took the tab of ${id} away. The artifact is still there.`
                   : had === undefined
                     ? `${id} is now the tab "${tab.name}".`
                     : `The tab of ${id} is now "${tab.name}".`,
