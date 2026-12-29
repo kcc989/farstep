@@ -148,7 +148,16 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
       const save = (stored: Stored) => kv.put(Stored, `p:${stored.pipeline.id}`, stored);
 
-      const watch = Effect.suspend(() => state.storage.setAlarm(Date.now() + WATCH_MS));
+      /**
+       * Look again later, unless a sooner alarm is set. A push can ask for its start while the alarm
+       * of another pipeline still works, and must not wait for this look.
+       */
+      const watch = Effect.gen(function* () {
+        const at = Date.now() + WATCH_MS;
+        const set = yield* state.storage.getAlarm();
+
+        if (set === null || set > at) yield* state.storage.setAlarm(at);
+      });
 
       const previewAt = (line: string) =>
         kv.get(StoredPreview, `preview:${line}`).pipe(Effect.map(Option.getOrNull));

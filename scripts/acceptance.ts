@@ -2404,7 +2404,10 @@ git push -q origin HEAD:change`,
             }),
           );
 
-          return pipeline.state === "success";
+          const waited = (pipeline.steps[0]?.startedAt ?? 0) - pipeline.createdAt;
+
+          // `main` takes turns, so only a branch must start at once.
+          return pipeline.state === "success" && (branch === "main" || waited < 30_000);
         });
 
       const pass =
