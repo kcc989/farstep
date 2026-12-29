@@ -320,9 +320,11 @@ pub fn merge_chip(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> 
 /// What allowed a merge (`allowedLabel`).
 pub fn allowed(by: &MergeAllowed) -> String {
     match by {
-        MergeAllowed::Person { by: None } => "Merged by hand".into(),
+        MergeAllowed::Person { by: None } => "Merged by the owner".into(),
         MergeAllowed::Person { by: Some(by) } => format!("Merged by {}", by.name),
-        MergeAllowed::Approval { .. } => "Approved in the chat".into(),
+        MergeAllowed::Approval { by: None, .. } => "Approved in the chat".into(),
+        MergeAllowed::Approval { by: Some(None), .. } => "Approved by the owner".into(),
+        MergeAllowed::Approval { by: Some(Some(by)), .. } => format!("Approved by {}", by.name),
         MergeAllowed::Rule => "Allowed by the merge rule".into(),
         MergeAllowed::Grant { by: None, .. } => "Allowed by a time grant".into(),
         MergeAllowed::Grant { by: Some(by), .. } => format!("Allowed by the time grant of {}", by.name),

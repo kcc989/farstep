@@ -45,6 +45,7 @@ const MergeRequest = Schema.Struct({
   /** A merge leaves one of these two, or with a straight line only `sha` itself. */
   merge_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
   squash_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
+  merge_user: Schema.optional(Schema.NullOr(Schema.Struct({ username: Schema.String }))),
   detailed_merge_status: Schema.optional(Schema.NullOr(Schema.String)),
   head_pipeline: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.Number }))),
 });
@@ -426,6 +427,7 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
             found.state === "merged"
               ? (found.merge_commit_sha ?? found.squash_commit_sha ?? found.sha)
               : null,
+          mergedBy: found.merge_user?.username ?? null,
         })),
       ),
 

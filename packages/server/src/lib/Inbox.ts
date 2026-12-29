@@ -14,6 +14,7 @@ import {
 } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { LIMIT_TITLE } from "./Fault.ts";
+import { CANCELED } from "./MergeQueue.ts";
 import { waitingReasonOf } from "./Report.ts";
 
 /** What needs the person: one list from all the places where something can wait for them. */
@@ -109,10 +110,12 @@ const changeAsks = (
   deploying: boolean,
 ) => {
   const them = count === 1 ? "this change" : `these ${count} changes`;
-  const because = held === null ? "" : ` ${held}`;
+  // Who said yes already must see first why Farstep asks again.
+  const canceled = held?.startsWith(CANCELED) === true ? `${held} ` : "";
+  const because = held === null || canceled !== "" ? "" : ` ${held}`;
 
   if (ready)
-    return `Merge ${them} into ${base}? ${
+    return `${canceled}Merge ${them} into ${base}? ${
       status === "Ready to merge"
         ? "The checks passed."
         : deploying
@@ -515,13 +518,21 @@ export interface Act {
   /** The question or the call: a thread can have more than one open. */
   readonly askId?: string;
   readonly how: string;
+  /** Why a yes to a merge does not count. */
+  readonly lost?: string | null;
   /** The button of a card about a call: its own words say more than `how`. */
   readonly decision?: Decision;
   /** Their own words, which show for a question of an agent, not for a form of a server. */
   readonly answer?: string;
 }
 
-export const approvalAct = (threadId: string, askId: string, decision: Decision): Act => ({
+export const approvalAct = (
+  threadId: string,
+  askId: string,
+  decision: Decision,
+  lost: string | null = null,
+): Act => ({
+  lost,
   id: `thread:${threadId}`,
   askId,
   decision,
@@ -557,12 +568,13 @@ export const inputAct = (
 const ANSWER_LIMIT = 200;
 
 /** `how` for this item, or null when the act was about something else. */
-export const howOf = ({ ask }: InboxItem, { answer, askId, decision, how }: Act) => {
+export const howOf = ({ ask }: InboxItem, { answer, askId, decision, how, lost = null }: Act) => {
   if (askId !== undefined && ask?.id !== askId) return null;
 
-  const pressed = decision === undefined ? undefined : ask?.card?.[decision]?.label;
+  const choice = decision === undefined ? undefined : ask?.card?.[decision];
 
-  if (pressed !== undefined) return `You chose "${pressed}".`;
+  if (choice !== undefined && choice !== null)
+    return `You chose "${choice.said ?? choice.label}".${lost === null ? "" : ` It did not count: ${lost}`}`;
 
   return answer === undefined || ask?.kind !== "question"
     ? how

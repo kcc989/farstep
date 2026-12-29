@@ -2753,34 +2753,80 @@ addThread(both, [
 /**
  * `FARSTEP_DEV_MERGE=asked`: the project chat has a card about the merge of that thread's change.
  * `over`: that card ended, because the change was merged in another place. `auto`: finished changes
- * merge by themselves.
+ * merge by themselves. `group`: one card about two changes. `canceled`: a new commit canceled the yes on
+ * a card, and a new card asks again.
  */
+const DEV_CHANGE: ApprovalCards.Merge = {
+  title: "Rename the notes endpoint",
+  link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
+  thread: { id: "thr_two", title: "Rename the notes endpoint" },
+  base: "main",
+  commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
+  checks: "success",
+  reviews: [],
+  reviewable: false,
+  queued: true,
+  changed: null,
+};
+
 const MERGE_CARD = {
   approvalId: "appr_merge",
   threadId: ThreadId.make("thr_two"),
   tool: "mcp__project__change_merge",
   input: JSON.stringify({ change: "kcc989/farstep#18", title: "Rename the notes endpoint" }),
-  card: ApprovalCards.mergeCard(
-    {
-      title: "Rename the notes endpoint",
-      link: { label: "View pull request 18", url: "https://github.com/kcc989/farstep/pull/18" },
-      thread: { id: "thr_two", title: "Rename the notes endpoint" },
-      base: "main",
-      commit: "4f9c2d17a0b3e5d6c7f8091a2b3c4d5e6f708192",
-      checks: "success",
-      reviews: [],
-      reviewable: true,
-      queued: true,
-      changed: null,
-    },
-    now,
-  ),
+  card:
+    process.env["FARSTEP_DEV_MERGE"] === "group"
+      ? ApprovalCards.mergesCard(
+          [
+            { ...DEV_CHANGE, ref: "kcc989/farstep#18" },
+            {
+              ...DEV_CHANGE,
+              title: "Read notes from the new endpoint",
+              thread: { id: "thr_csv", title: "Read notes from the new endpoint" },
+              ref: "field-notes#3",
+            },
+          ],
+          now,
+        )
+      : ApprovalCards.mergeCard(
+          process.env["FARSTEP_DEV_MERGE"] === "canceled"
+            ? { ...DEV_CHANGE, changed: "It now also deletes the old endpoint." }
+            : { ...DEV_CHANGE, reviewable: true },
+          now,
+        ),
 };
 
 const chatAsks = threads.get(orchestratorId);
 
-if (process.env["FARSTEP_DEV_MERGE"] === "asked" && chatAsks !== undefined) {
+if (
+  ["asked", "group", "canceled"].includes(process.env["FARSTEP_DEV_MERGE"] ?? "") &&
+  chatAsks !== undefined
+) {
   const { approvalId, card, input, tool } = MERGE_CARD;
+
+  if (process.env["FARSTEP_DEV_MERGE"] === "canceled")
+    chatAsks.entries.push(
+      Entry.cases.Approval.make({
+        id: "yes1",
+        at: now - 3 * MINUTE,
+        approvalId: "appr_before",
+        tool,
+        input,
+        card: ApprovalCards.mergeCard(DEV_CHANGE, now),
+      }),
+      Entry.cases.ApprovalDone.make({
+        id: "yes2",
+        at: now - 2 * MINUTE,
+        approvalId: "appr_before",
+        decision: "once",
+        said: "Merge it",
+      }),
+      Entry.cases.Notice.make({
+        id: "yes3",
+        at: now - 2 * MINUTE,
+        text: "Your yes did not count: “Rename the notes endpoint” has a new commit since the card. Nothing was merged.",
+      }),
+    );
 
   chatAsks.entries.push(
     Entry.cases.Approval.make({ id: "merge1", at: now - MINUTE, approvalId, tool, input, card }),

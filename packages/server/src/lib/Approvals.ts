@@ -62,11 +62,22 @@ const PendingApproval = Schema.Struct({
   card: Schema.optionalKey(AskCard),
   /** The change that a yes merges. Farstep then does it, and the agent need not call again. */
   merge: Schema.optionalKey(MergeAsked),
+  /** The changes that the same yes merges after that one, in this order. */
+  rest: Schema.optionalKey(Schema.Array(MergeAsked)),
   /** A person answered, and Farstep still does what that answer allows. */
   taken: Schema.optionalKey(
     Schema.Struct({ decision: Schema.Literals(["once", "always", "deny"]), at: Schema.Number }),
   ),
 });
+
+/** The changes that a yes merges, in order. */
+const mergesOf = ({ merge, rest = [] }: typeof PendingApproval.Type) =>
+  merge === undefined ? [] : [merge, ...rest];
+
+type ChangeRef = Pick<MergeAsked, "threadId" | "repository">;
+
+const sameChange = (a: ChangeRef, b: ChangeRef) =>
+  a.threadId === b.threadId && a.repository === b.repository;
 
 type Cards = ReadonlyArray<typeof PendingApproval.Type>;
 
@@ -393,7 +404,7 @@ export const make = (deps: Deps) => {
     app: string | null = null,
     reason: string | null = null,
     about?: AskCard,
-    merge?: MergeAsked,
+    merges: ReadonlyArray<MergeAsked> = [],
   ) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
@@ -406,7 +417,12 @@ export const make = (deps: Deps) => {
       const card = { ...whole, code: whole.code === null ? null : shownOf(whole.code) };
 
       const asked = { approvalId, tool, input: shown, grant, app, card };
-      const pending = merge === undefined ? asked : { ...asked, merge };
+      const [merge, ...rest] = merges;
+
+      const pending =
+        merge === undefined
+          ? asked
+          : { ...asked, merge, ...(rest.length === 0 ? undefined : { rest }) };
 
       const entry = { id: "", at: 0, approvalId, tool, input: shown, card };
 
@@ -414,7 +430,7 @@ export const make = (deps: Deps) => {
       if (merge !== undefined)
         yield* closeCards(
           (yield* waits).flatMap((item) =>
-            item.merge?.threadId === merge.threadId && item.merge.repository === merge.repository
+            mergesOf(item).some((one) => merges.some((other) => sameChange(one, other)))
               ? [{ id: item.approvalId, done: false, how: "A newer card asks this.", tell: null }]
               : [],
           ),
@@ -605,14 +621,15 @@ export const make = (deps: Deps) => {
    * Ask the owner about a tool in ALWAYS_ASKED, for every provider. One
    * yes is good for one call with exactly this input. With `mayAsk` false only a yes that
    * is there counts: the owner had the question already. `about` is a card that says more than
-   * the input does; the yes still holds for the input only. `merge` is the change that a yes merges.
+   * the input does; the yes still holds for the input only. `merges` are the changes that a yes
+   * merges, in this order.
    */
   const approve = (
     tool: string,
     input: string,
     mayAsk = true,
     about?: AskCard,
-    merge?: MergeAsked,
+    merges?: ReadonlyArray<MergeAsked>,
   ) =>
     Effect.gen(function* () {
       const off = refusal(yield* deps.controls, tool);
@@ -644,7 +661,7 @@ export const make = (deps: Deps) => {
           "The owner has several open questions from this chat. End your turn and wait.",
         );
 
-      return yield* ask(tool, input, single, null, null, about, merge);
+      return yield* ask(tool, input, single, null, null, about, merges);
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
 
   /** File the question about a call of a page: one at a time for each App. */
@@ -762,7 +779,10 @@ export const make = (deps: Deps) => {
       });
 
       return {
-        merge: decision === "deny" ? null : (pending.merge ?? null),
+        /** The changes that a yes merges, in order; none for a card about something else. */
+        merges: decision === "deny" ? [] : mergesOf(pending),
+        /** For a no: the changes of a card for several. One can have had its own yes before. */
+        refused: decision === "deny" && pending.rest !== undefined ? mergesOf(pending) : [],
         /** The project that an "always" lets this one message. */
         peer:
           decision === "always" && pending.tool === MESSAGE_PROJECT
@@ -771,7 +791,8 @@ export const make = (deps: Deps) => {
       };
     }).pipe(Effect.orDie);
 
-  const answer = (approvalId: string, given: Decision, reason = "") =>
+  /** `lost`: why a yes to a merge does not count, such as a new commit since the card. */
+  const answer = (approvalId: string, given: Decision, reason = "", lost: string | null = null) =>
     Effect.gen(function* () {
       const stored = yield* deps.kv.get(PendingApproval, key(approvalId));
 
@@ -800,6 +821,33 @@ export const make = (deps: Deps) => {
       // A plan that already waited when plan mode was removed.
       if (pending.tool === PLAN_KEY)
         return yield* deps.enqueue(`appr-${approvalId}`, planAnswer(decision, reason), done);
+
+      if (pending.merge !== undefined) {
+        const what = standsAlone(pending.card, decision);
+
+        if (decision !== "deny" && lost !== null) {
+          // The person sees their yes on the card, so the chat must say that nothing merges by it.
+          yield* deps.append(done);
+
+          return yield* deps.enqueue(
+            `appr-${approvalId}`,
+            `The owner said yes ("${what}"), but that yes does not count: ${lost} Nothing merges by it, and the owner sees that. If the merge is still right, call change_merge again: it asks them anew.`,
+            Entry.cases.Notice.make({
+              id: "",
+              at: 0,
+              text: `Your yes did not count: ${lost} Nothing was merged.`,
+            }),
+          );
+        }
+
+        return yield* deps.enqueue(
+          `appr-${approvalId}`,
+          decision === "deny"
+            ? `The owner said no to this merge ("${what}"). Do not ask for it again${reason.trim() === "" ? ". Go on another way, or ask what they want." : `; the owner says: ${reason.trim()}`}`
+            : merging(what),
+          done,
+        );
+      }
 
       const grants = yield* deps.grants;
 
@@ -908,14 +956,27 @@ export const make = (deps: Deps) => {
   /**
    * A person said yes to the merge of this change, on a card or with a Merge button: the open
    * cards about it are answered. With `repository` null, all changes of the thread. Without
-   * `wake` the agent gets no turn for it.
+   * `wake` the agent gets no turn for it. A card for several changes is answered when each of the
+   * others is in `settled`: it has a yes too, or merged. Until then it still asks.
    */
-  const merging = (threadId: ThreadId, repository: string | null, wake: boolean) =>
-    Effect.gen(function* () {
-      for (const { approvalId, card, merge } of yield* waits) {
-        if (merge?.threadId !== threadId) continue;
+  const mergeAllowed = (
+    threadId: ThreadId,
+    repository: string | null,
+    wake: boolean,
+    settled: ReadonlyArray<ChangeRef> = [],
+  ) => {
+    const isThis = (one: ChangeRef) =>
+      one.threadId === threadId && (repository === null || one.repository === repository);
 
-        if (repository !== null && merge.repository !== repository) continue;
+    return Effect.gen(function* () {
+      for (const item of yield* waits) {
+        const { approvalId, card } = item;
+        const asked = mergesOf(item);
+
+        if (!asked.some(isThis)) continue;
+
+        if (!asked.every((one) => isThis(one) || settled.some((other) => sameChange(one, other))))
+          continue;
 
         const done = Entry.cases.ApprovalDone.make({
           id: "",
@@ -926,9 +987,12 @@ export const make = (deps: Deps) => {
         });
 
         yield* deps.kv.remove(key(approvalId));
-        yield* wake ? deps.enqueue(`appr-${approvalId}`, MERGING, done) : deps.append(done);
+        yield* wake
+          ? deps.enqueue(`appr-${approvalId}`, merging(standsAlone(card, "once")), done)
+          : deps.append(done);
       }
     }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+  };
 
   /** The questions that the agent waits for. */
   const open = waits.pipe(Effect.orDie);
@@ -972,7 +1036,7 @@ export const make = (deps: Deps) => {
     saidYes,
     hasYes,
     take,
-    merging,
+    merging: mergeAllowed,
     leftOver,
     withdraw,
     open,
@@ -1004,8 +1068,8 @@ const ANSWERED =
 const NO_ANSWER =
   "Farstep did not run this call: its check of risky calls did not answer. The owner was not asked. Go on with other work, or wait a minute, and then make the same call once more.";
 
-const MERGING =
-  "The owner said yes to the merge that you asked for. Farstep does it now: it merges by itself when its checks and reviews pass, and its thread shows the result. Do not call change_merge for it again, and do not wait for it. If it is your own change, change nothing more in it. Go on with what is left of your task, or end your turn.";
+const merging = (what: string) =>
+  `The owner said yes ("${what}"). Farstep does it now: it merges by itself when its checks and reviews pass, and its thread shows the result. Do not call change_merge for it again, and do not wait for it. If it is your own change, change nothing more in it. Go on with what is left of your task, or end your turn.`;
 
 const PLAIN_ANSWERS: Readonly<Record<Decision, string>> = {
   once: "Allow it once",
@@ -1018,6 +1082,10 @@ const saidOf = (card: AskCard | undefined, decision: Decision, reason: string) =
   decision === "deny" && reason.trim() !== ""
     ? reason.trim()
     : (card?.[decision]?.label ?? PLAIN_ANSWERS[decision]);
+
+/** The answer with what it is about, for a reader who does not see the card. */
+const standsAlone = (card: AskCard | undefined, decision: Decision) =>
+  card?.[decision]?.said ?? saidOf(card, decision, "");
 
 const ONE_QUESTION =
   "This call needs the owner's approval too, but they already have a question about another call of this program. End your turn and wait for that answer, then run a program for the calls that are left.";

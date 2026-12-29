@@ -9,6 +9,7 @@ import {
 import {
   changesOf,
   type ChangeDiff,
+  sameRepo,
   type ThreadChange,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
@@ -25,11 +26,12 @@ import { MergeAllowed } from "@farstep/contract/Merge";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
-import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
+import { type Host, HostRefused, type Pull, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
 import type { MergeAsked } from "./MergeQueue.ts";
 import { NO_PROOF, NOT_DONE } from "./MergeRule.ts";
@@ -47,7 +49,13 @@ export interface Result {
   readonly text: string;
   readonly isError: boolean;
   /** For Farstep's own reader: the CI watch reads the state, not the words. */
-  readonly structured?: { readonly state: CiState };
+  readonly structured?: {
+    readonly state: CiState;
+    /** A check, a review or the thread of the change still works. */
+    readonly running: boolean;
+    /** The change is merged or closed. */
+    readonly over: boolean;
+  };
 }
 
 export const ok = (text: string): Result => ({ text, isError: false });
@@ -73,8 +81,8 @@ export interface Deps {
     tool: string,
     input: string,
     about?: AskCard,
-    /** The change that a yes puts in the merge queue. */
-    merge?: MergeAsked,
+    /** The changes that a yes puts in the merge queue, in this order. */
+    merges?: ReadonlyArray<MergeAsked>,
   ) => Effect.Effect<Verdict, never, RuntimeContext>;
   /**
    * The words with which the owner asked for this merge, in the caller's chat, the project chat
@@ -134,6 +142,25 @@ export interface Deps {
     afterReviews: boolean,
     /** When the words that allow it were read. */
     heardAt?: number,
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /**
+   * Put several changes in the merge queue, to merge in this order. All or none go in: a string is
+   * why not. `ruled`: the rule or a grant allows them, and not the owner's words.
+   */
+  readonly queueMerges: (
+    merges: ReadonlyArray<MergeAsked>,
+    options: {
+      readonly afterReviews: boolean;
+      readonly ruled: boolean;
+      /** When the words that allow them were read. */
+      readonly heardAt?: number;
+    },
+  ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /**
+   * Wake the caller when the owner can be asked about these merges. A string is why it asks now.
+   */
+  readonly askLater: (
+    changes: ReadonlyArray<{ readonly change: string; readonly commit: string }>,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
   /**
    * Take a thread's changes out of the merge queue. Gives how many were in it. `sent`: the merge
@@ -215,6 +242,9 @@ export const tool = (
 
 export const MERGE_TOOL = "change_merge";
 
+/** Changes that one question can be about. */
+const GROUP_LIMIT = 10;
+
 export const REVIEW_TOOL = "change_review";
 
 export const TOOLS = [
@@ -270,9 +300,15 @@ export const TOOLS = [
   ),
   tool(
     MERGE_TOOL,
-    `Merge a change. Call it as soon as the owner wants the merge ("merge it when it passes"), also while checks still run: the merge queue waits for them, and brings in the base itself, so do not push again for that. When neither the owner's words, the merge rule nor a grant allows it, the owner gets a card. A conflict or a failed check that comes up there goes to the change's thread, and the change merges after the repair with no new question. A repair that the owner asks for first goes to that thread before this call. It is refused when a check failed or a review finding of high severity is open. It waits for reviews only when the owner's words say so; for a change that is in the queue already, call it with \`stop\` and then again. When the owner wants to wait after all, call it at once with \`stop\`. It never merges before the checks end. Only a person can force that, and only for a change stored in Farstep: when they want it, tell them to choose "Force merge" in the menu beside Merge, in the thread's Change request tab.`,
+    `Merge a change. Call it as soon as the owner wants the merge ("merge it when it passes"), also while checks still run: the merge queue waits for them, and brings in the base itself, so do not push again for that. When neither the owner's words, the merge rule nor a grant allows it, the owner gets a card, but only after its checks and reviews ended: until then the answer says that you are woken to call it again. When changes depend on each other, ask once with \`changes\`. A conflict or a failed check that comes up there goes to the change's thread, and the change merges after the repair with no new question. A repair that the owner asks for first goes to that thread before this call. It is refused when a check failed or a review finding of high severity is open. It waits for reviews only when the owner's words say so; for a change that is in the queue already, call it with \`stop\` and then again. When the owner wants to wait after all, call it at once with \`stop\`. It never merges before the checks end. Only a person can force that, and only for a change stored in Farstep: when they want it, tell them to choose "Force merge" in the menu beside Merge, in the thread's Change request tab.`,
     {
       change,
+      changes: {
+        type: "array",
+        items: { type: "string" },
+        description:
+          "In place of `change`: 2 to 10 changes that depend on each other, named in the same way, in the order to merge them. The owner gets one card for all, and each merges after the one before it.",
+      },
       stop: { type: "boolean", description: "True: do not merge it, take it out of the queue." },
     },
     [],
@@ -310,6 +346,7 @@ export const TOOLS = [
 
 export const Args = Schema.Struct({
   change: Schema.optional(Schema.String),
+  changes: Schema.optional(Schema.Array(Schema.String)),
   offset: Schema.optional(Schema.Number),
   title: Schema.optional(Schema.String),
   body: Schema.optional(Schema.String),
@@ -648,6 +685,17 @@ const describeMerge = (deps: Deps, target: Target, ci: Ci) =>
         ];
   });
 
+/** The record on the thread's change says more than the host: Farstep merges for a person. */
+const mergedByOf = ({ thread }: Target, { mergedBy = null, url }: Pull) =>
+  (thread === undefined
+    ? undefined
+    : changesOf(thread).find((item) => item.url === url)?.mergedBy) ??
+  (mergedBy === null ? null : `Merged by ${mergedBy}`);
+
+/** Who merged a change, when that is known. */
+const describeMerged = (by: string | null | undefined) =>
+  by === null || by === undefined ? [] : [`${by}.`];
+
 const read = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const found = ReviewAgents.describe(yield* reviewsOf(deps, target), Date.now());
@@ -662,7 +710,9 @@ const read = (deps: Deps, target: Target) =>
           `${thread.title} (change request${item.number === undefined ? "" : ` #${item.number}`}, ${item.state})\n${item.repository}: ${item.branch} into ${item.base}, ${item.commits} commits, ${item.files} files, +${item.insertions} -${item.deletions}`,
           thread.report?.summary ?? "No report yet.",
           describeCi(target, ci),
-          ...(item.state === "open" ? yield* describeMerge(deps, target, ci) : []),
+          ...(item.state === "open"
+            ? yield* describeMerge(deps, target, ci)
+            : describeMerged(item.mergedBy)),
           ...agents,
         ].join("\n\n"),
       );
@@ -684,7 +734,9 @@ const read = (deps: Deps, target: Target) =>
         `${pull.title} (${host.noun}, ${pull.state})\n${pull.url}\n${pull.branch} into ${pull.base}, by ${pull.author}`,
         pull.body.trim() || "(no description)",
         describeCi(target, ci),
-        ...(pull.state === "open" ? yield* describeMerge(deps, target, ci) : []),
+        ...(pull.state === "open"
+          ? yield* describeMerge(deps, target, ci)
+          : describeMerged(mergedByOf(target, pull))),
         ...agents,
         ...remarks.map(describeRemark),
       ].join("\n\n"),
@@ -762,46 +814,246 @@ const stopMerge = (deps: Deps, target: Target) =>
         );
   });
 
-const patchOf = (target: Target) => (target.host === null ? (target.change.patch ?? null) : null);
-
-const merge = (deps: Deps, target: Target) =>
+/** What stands against a merge now, or what a question about it needs to say. */
+const mergeable = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
     const pull = target.host !== null ? yield* target.host.pull(target.slug, target.number) : null;
 
     const isOpen = target.host !== null ? pull?.state === "open" : target.change.state === "open";
 
-    if (!isOpen) return fail(`${refOf(target)} is not open for a merge.`);
+    if (!isOpen) return `${refOf(target)} is not open for a merge.`;
 
     const ci = yield* ciOf(deps, target);
 
     if (ci.state === "failure")
-      return fail(
-        `${describeCi(target, ci)}\nFix them first. The owner can still merge in the app.`,
-      );
+      return `${describeCi(target, ci)}\nFix them first. The owner can still merge in the app.`;
 
-    if (ci.problem !== null) return fail(`${ci.problem}\nThe owner can still merge in the app.`);
+    if (ci.problem !== null) return `${ci.problem}\nThe owner can still merge in the app.`;
 
     const reviews = yield* reviewsOf(deps, target);
     const findings = mergeProblem(reviews);
 
-    if (findings !== null) return fail(findings);
+    if (findings !== null) return findings;
 
     if (ci.sha === "")
-      return fail("The change's newest commit is not known. The owner can merge it in the app.");
+      return "The change's newest commit is not known. The owner can merge it in the app.";
 
-    const { thread } = target;
-    const repository = target.host === null ? target.change.repository : target.slug;
+    const title = pull?.title ?? target.thread?.title ?? "";
 
     // The commit is in what the owner approves. Only a substantial change after it asks again.
-    const input = JSON.stringify({
+    const input = {
       change: refOf(target),
-      title: pull?.title ?? thread?.title ?? "",
+      title,
       // The owner can say "merge #12".
       ...(target.host === null && target.change.number !== undefined
         ? { number: target.change.number }
         : undefined),
       commit: ci.sha,
-    });
+    };
+
+    return { ci, input, pull, reviews, target, title };
+  });
+
+type Mergeable = Exclude<Effect.Success<ReturnType<typeof mergeable>>, string>;
+
+/**
+ * Its thread, a check or a review still works: what the owner would read now can still change. The
+ * thread that asks does not count: it shows as working while it waits for this.
+ */
+const stillRuns = (
+  { caller }: Deps,
+  thread: ThreadSummary | undefined,
+  ci: Ci,
+  reviews: ReadonlyArray<AgentReview>,
+) =>
+  (thread?.state === "Working" && thread.id !== caller) ||
+  (ci.state === "pending" && ci.waits !== true) ||
+  reviews.some((item) => isRunning(item, Date.now()));
+
+/** The answer while something still runs: the owner gets no question yet. Null: ask now. */
+const askedLater = (deps: Deps, all: ReadonlyArray<Mergeable>) =>
+  Effect.gen(function* () {
+    if (!all.some(({ ci, reviews, target }) => stillRuns(deps, target.thread, ci, reviews)))
+      return null;
+
+    const now = yield* deps.askLater(
+      all.map(({ ci, target }) => ({ change: refOf(target), commit: ci.sha })),
+    );
+
+    return now === null
+      ? ok(
+          `Not merged, and the owner has no question yet: they get one only when the checks and reviews of ${all.map(({ target }) => refOf(target)).join(", ")} ended. You are woken then, to call change_merge again. Do not ask them in words before that, and do not poll: go on with what is left, or end your turn.`,
+        )
+      : null;
+  });
+
+/** What a card says about one change. */
+const cardFacts = (
+  { ci, pull, reviews, target, title }: Mergeable,
+  caller: string,
+  reviewable: boolean,
+  changed: string | null,
+): ApprovalCards.Merge => ({
+  title: title === "" ? refOf(target) : title,
+  link:
+    target.host === null || pull === null
+      ? null
+      : { label: `View ${target.host.noun} ${target.number}`, url: pull.url },
+  thread: target.thread === undefined || target.thread.id === caller ? null : target.thread,
+  base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
+  commit: ci.sha,
+  checks: ci.state,
+  waits: ci.waits === true,
+  reviews,
+  reviewable,
+  queued: target.thread !== undefined,
+  changed,
+});
+
+const patchOf = (target: Target) => (target.host === null ? (target.change.patch ?? null) : null);
+
+/** Several changes with one yes, in the order that the agent gives. */
+const mergeAll = (deps: Deps, names: ReadonlyArray<string>) =>
+  Effect.gen(function* () {
+    if (names.length < 2 || names.length > GROUP_LIMIT)
+      return fail(`Give 2 to ${GROUP_LIMIT} changes, or one with \`change\`.`);
+
+    const all: Array<Mergeable & { readonly thread: ThreadSummary }> = [];
+
+    for (const name of names) {
+      const target = yield* targetOf(deps, name);
+      const { thread } = target;
+
+      if (thread === undefined)
+        return fail(
+          `No thread of this project made ${refOf(target)}, so it cannot merge in an order with others. Merge it alone.`,
+        );
+
+      if (all.some((one) => refOf(one.target) === refOf(target)))
+        return fail(`${refOf(target)} is there twice.`);
+
+      const found = yield* mergeable(deps, target);
+
+      if (Predicate.isString(found))
+        return fail(`None of them merges now, because of ${refOf(target)}: ${found}`);
+
+      all.push({ ...found, thread });
+    }
+
+    const merges = all.map(({ ci, target, thread, title }): MergeAsked => ({
+      threadId: thread.id,
+      repository: repositoryOf(target),
+      head: ci.sha,
+      patch: patchOf(target),
+      title,
+    }));
+
+    const refs = all.map(({ target }) => refOf(target)).join(", then ");
+
+    const queue = (why: string, options: Parameters<Deps["queueMerges"]>[1]) =>
+      Effect.gen(function* () {
+        for (const { thread } of all)
+          if (thread.state === "Resolved") yield* deps.reopenForMerge(thread.id);
+
+        const problem = yield* deps.queueMerges(merges, options);
+
+        return problem === null
+          ? ok(
+              `${why}. They are in the merge queue and merge in this order: ${refs}. Each waits for its ${options.afterReviews ? "reviews and checks" : "checks"}, and for the one before it. Their threads show the result. Do not wait for them.`,
+            )
+          : fail(`Not merged: ${problem}`);
+      });
+
+    const allowed = yield* Effect.forEach(all, ({ target, thread }) =>
+      deps.mergeAllowed(thread.id, repositoryOf(target)),
+    );
+
+    if (!allowed.includes(false))
+      return ok(
+        "The owner allowed these merges before, and the changes are in the merge queue, in the order of that yes: this call changed nothing. Their threads show the result. Do not wait for them. If the order must be another one, call this with `stop`, then again in the new order.",
+      );
+
+    const ruled = yield* Effect.forEach(all, ({ ci, target, thread }) =>
+      deps.mergeProblem(thread.id, repositoryOf(target), ci.state !== "none"),
+    );
+
+    if (ruled.every((problem) => problem === null))
+      return yield* queue("The project's merge rule allows these changes", {
+        afterReviews: true,
+        ruled: true,
+      });
+
+    const heard: Array<Words & { readonly heardAt: number }> = [];
+    // One that the owner did not ask for makes it a card for all.
+    let inWords = true;
+    const changed: Array<string | null> = [];
+
+    for (const [index, { input, target, thread }] of all.entries()) {
+      const repository = repositoryOf(target);
+      const since = yield* deps.changedSince(thread.id, repository);
+
+      changed.push(since?.reason ?? null);
+
+      if (allowed[index] === true || !inWords) continue;
+
+      const words = yield* deps.asked(thread, repository, JSON.stringify(input), since?.since ?? 0);
+
+      if (words === null) inWords = false;
+      else heard.push(words);
+    }
+
+    if (inWords)
+      return yield* queue(
+        `The owner asked for these merges in words ("${heard[0]?.words ?? ""}")`,
+        {
+          afterReviews: heard.some((words) => words.afterReviews),
+          ruled: false,
+          ...(heard.length === 0
+            ? undefined
+            : { heardAt: Math.min(...heard.map((words) => words.heardAt)) }),
+        },
+      );
+
+    const later = yield* askedLater(deps, all);
+
+    if (later !== null) return later;
+
+    const on = yield* deps.reviewAgents;
+
+    const card = ApprovalCards.mergesCard(
+      all.map((one, index) => ({
+        ...cardFacts(one, deps.caller, on.length > 0, changed[index] ?? null),
+        ref: refOf(one.target),
+      })),
+      Date.now(),
+    );
+
+    const verdict = yield* deps.approve(
+      MERGE_TOOL,
+      JSON.stringify({
+        changes: all.map(({ input }) => input.change),
+        titles: all.map(({ title }) => title),
+        commits: all.map(({ ci }) => ci.sha),
+      }),
+      card,
+      merges,
+    );
+
+    return verdict.ok
+      ? yield* queue("Approved", { afterReviews: false, ruled: false })
+      : fail(verdict.message);
+  });
+
+const merge = (deps: Deps, target: Target) =>
+  Effect.gen(function* () {
+    const found = yield* mergeable(deps, target);
+
+    if (Predicate.isString(found)) return fail(found);
+
+    const { ci, pull, reviews } = found;
+    const { thread } = target;
+    const repository = repositoryOf(target);
+    const input = JSON.stringify(found.input);
 
     if (thread?.state === "Resolved") yield* deps.reopenForMerge(thread.id);
 
@@ -899,23 +1151,12 @@ const merge = (deps: Deps, target: Target) =>
           );
       }
 
+      const later = yield* askedLater(deps, [found]);
+
+      if (later !== null) return later;
+
       const card = ApprovalCards.mergeCard(
-        {
-          title: pull?.title ?? thread?.title ?? refOf(target),
-          link:
-            target.host === null || pull === null
-              ? null
-              : { label: `View ${target.host.noun} ${target.number}`, url: pull.url },
-          thread: thread === undefined || thread.id === deps.caller ? null : thread,
-          base: target.host === null ? target.change.base : (pull?.base ?? "the default branch"),
-          commit: ci.sha,
-          checks: ci.state,
-          waits: ci.waits === true,
-          reviews,
-          reviewable: on.length > 0,
-          queued: thread !== undefined,
-          changed: changed?.reason ?? null,
-        },
+        cardFacts(found, deps.caller, on.length > 0, changed?.reason ?? null),
         Date.now(),
       );
 
@@ -925,7 +1166,15 @@ const merge = (deps: Deps, target: Target) =>
         card,
         thread === undefined
           ? undefined
-          : { threadId: thread.id, repository, head: ci.sha, patch: patchOf(target) },
+          : [
+              {
+                threadId: thread.id,
+                repository,
+                head: ci.sha,
+                patch: patchOf(target),
+                title: found.title,
+              },
+            ],
       );
 
       if (!verdict.ok) return fail(verdict.message);
@@ -967,12 +1216,28 @@ const merge = (deps: Deps, target: Target) =>
   });
 
 const status = (deps: Deps, target: Target) =>
-  ciOf(deps, target).pipe(
-    Effect.map((ci): Result => ({
+  Effect.gen(function* () {
+    const ci = yield* ciOf(deps, target);
+    const { thread } = target;
+
+    const made =
+      target.host === null
+        ? target.change
+        : thread === undefined
+          ? undefined
+          : changesOf(thread).find((item) => sameRepo(item.repository, target.slug));
+
+    const result: Result = {
       ...ok(describeCi(target, ci)),
-      structured: { state: ci.state },
-    })),
-  );
+      structured: {
+        state: ci.state,
+        running: stillRuns(deps, thread, ci, yield* reviewsOf(deps, target)),
+        over: made !== undefined && made.state !== "open",
+      },
+    };
+
+    return result;
+  });
 
 const LOG_LIMIT = 30_000;
 
@@ -1046,6 +1311,8 @@ const start = (deps: Deps, target: Target) =>
     return ok("The failed jobs run again. Use ci_wait to hear the result.");
   });
 
+const isForced = ({ force }: Args) => force !== undefined && force !== false;
+
 /** Run one change or CI tool. */
 export const call = (deps: Deps, name: string, args: Args) =>
   Effect.gen(function* () {
@@ -1057,6 +1324,19 @@ export const call = (deps: Deps, name: string, args: Args) =>
       return title === ""
         ? fail("Give a title.")
         : yield* deps.open(title.slice(0, 200), args.body ?? "", args.repository?.trim() || null);
+    }
+
+    if (name === MERGE_TOOL && args.changes !== undefined) {
+      if (args.stop !== true && !isForced(args)) return yield* mergeAll(deps, args.changes);
+
+      if (args.stop === true) {
+        const lines: Array<string> = [];
+
+        for (const one of args.changes)
+          lines.push((yield* stopMerge(deps, yield* targetOf(deps, one))).text);
+
+        return ok(lines.join("\n"));
+      }
     }
 
     const target = yield* targetOf(deps, args.change ?? "");
@@ -1071,7 +1351,7 @@ export const call = (deps: Deps, name: string, args: Args) =>
       case REVIEW_TOOL:
         return yield* review(deps, target);
       case MERGE_TOOL:
-        if (args.force !== undefined && args.force !== false)
+        if (isForced(args))
           return fail(
             "Not merged: only a person can force a merge, in the thread's Change request tab. Without `force`, the change merges when its checks pass.",
           );
