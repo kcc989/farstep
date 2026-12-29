@@ -2361,42 +2361,46 @@ git push -q origin HEAD:change`,
         return (await child.exited) === 0;
       });
 
-      const runs = pushed ? ["main", "main", "change"] : [];
-      let pass = pushed;
+      const at = { projectId: project.id, repository: name };
 
-      for (const branch of runs) {
-        const at = { projectId: project.id, repository: name };
-        const started = yield* client.StartPipeline({ ...at, branch });
-        let pipeline = started;
+      const timed = (branch: string) =>
+        Effect.gen(function* () {
+          const started = yield* client.StartPipeline({ ...at, branch });
+          let pipeline = started;
 
-        while (pipeline.state === "queued" || pipeline.state === "running") {
-          yield* Effect.sleep("2 seconds");
-          pipeline = yield* client.GetPipeline({ ...at, pipelineId: started.id });
-        }
+          while (pipeline.state === "queued" || pipeline.state === "running") {
+            yield* Effect.sleep("2 seconds");
+            pipeline = yield* client.GetPipeline({ ...at, pipelineId: started.id });
+          }
 
-        const steps = yield* Effect.forEach(pipeline.steps, (item, step) =>
-          client.GetPipelineLog({ ...at, pipelineId: started.id, step }).pipe(
-            Effect.map(({ text }) => ({
-              name: item.name,
-              state: item.state,
-              seconds: ((item.endedAt ?? 0) - (item.startedAt ?? 0)) / 1000,
-              log: text.slice(-250),
-            })),
-          ),
-        );
+          const steps = yield* Effect.forEach(pipeline.steps, (item, step) =>
+            client.GetPipelineLog({ ...at, pipelineId: started.id, step }).pipe(
+              Effect.map(({ text }) => ({
+                name: item.name,
+                state: item.state,
+                seconds: ((item.endedAt ?? 0) - (item.startedAt ?? 0)) / 1000,
+                log: text.slice(-250),
+              })),
+            ),
+          );
 
-        pass &&= pipeline.state === "success";
+          console.log(
+            JSON.stringify({
+              branch,
+              state: pipeline.state,
+              note: pipeline.note,
+              seconds: ((pipeline.endedAt ?? 0) - pipeline.createdAt) / 1000,
+              steps,
+            }),
+          );
 
-        console.log(
-          JSON.stringify({
-            branch,
-            state: pipeline.state,
-            note: pipeline.note,
-            seconds: ((pipeline.endedAt ?? 0) - pipeline.createdAt) / 1000,
-            steps,
-          }),
-        );
-      }
+          return pipeline.state === "success";
+        });
+
+      const pass =
+        pushed &&
+        (yield* timed("main")) &&
+        (yield* Effect.all([timed("main"), timed("change")], { concurrency: 2 })).every(Boolean);
 
       console.log(JSON.stringify({ pushed, pass }));
 
