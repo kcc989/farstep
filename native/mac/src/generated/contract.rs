@@ -485,6 +485,8 @@ pub enum ThreadChangeChecksState {
 pub struct ThreadChangeChecks {
     pub sha: String,
     pub state: ThreadChangeChecksState,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<bool>,
     pub at: Num,
 }
 
@@ -1533,6 +1535,8 @@ pub struct MergeRecord {
     pub allowed: MergeAllowed,
     pub at: Num,
     pub after: MergeRecordAfter,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<bool>,
     #[serde(default)]
     pub problem: Option<String>,
     #[serde(rename = "revertThreadId", default)]
@@ -1674,6 +1678,8 @@ pub struct Check {
     pub state: CheckState,
     #[serde(default)]
     pub seconds: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2206,6 +2212,8 @@ pub struct PullRequestCheck {
     pub state: CheckState,
     #[serde(default)]
     pub seconds: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub repository: Option<Option<String>>,
 }

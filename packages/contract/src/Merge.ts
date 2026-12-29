@@ -209,6 +209,8 @@ export const MergeRecord = Schema.Struct({
   at: Schema.Number,
   /** The checks and the deploy of the default branch after it. unknown: none, or not seen. */
   after: Schema.Literals(["pending", "passed", "failed", "unknown"]),
+  /** For "pending": nothing runs, and a person has to approve the rest on the Git host. */
+  waits: Schema.optionalKey(Schema.Boolean),
   /** What failed, for "failed". */
   problem: Schema.NullOr(Schema.String),
   /** The thread that reverts it, once there is one. */
@@ -253,8 +255,12 @@ const AFTER: Record<MergeRecord["after"], string> = {
 };
 
 /** Who or what allowed a merge, and what the checks of the default branch said after it. */
-export const recordLabel = ({ after, allowed }: Pick<MergeRecord, "after" | "allowed">) =>
-  `${allowedLabel(allowed)}${AFTER[after]}`;
+export const recordLabel = ({
+  after,
+  allowed,
+  waits,
+}: Pick<MergeRecord, "after" | "allowed" | "waits">) =>
+  `${allowedLabel(allowed)}${after === "pending" && waits === true ? ", waits for approval" : AFTER[after]}`;
 
 export const Merges = Schema.Struct({
   rules: MergeRules,

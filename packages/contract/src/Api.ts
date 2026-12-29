@@ -711,6 +711,8 @@ export const PullRequestCheck = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
+  /** It is pending and does not run: a person has to approve it on the Git host first. */
+  waits: Schema.optionalKey(Schema.Boolean),
   /** The repository of the pull request; a thread can have one in each. */
   repository: Schema.optional(Schema.String),
 });

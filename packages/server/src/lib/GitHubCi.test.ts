@@ -50,6 +50,21 @@ it("sees a failure that a service reports as a commit status", async () => {
   expect(ci.checks[2]?.title).toBe("3 tests failed");
 });
 
+it("does not call a deploy that waits for an approval running, and lets a failure show beside it", async () => {
+  const waiting = { name: "ship", status: "waiting", conclusion: null };
+
+  const ciWith = (...others: ReadonlyArray<object>) =>
+    read([
+      ["/check-runs", { check_runs: [waiting, ...others] }],
+      ["/status", { statuses: [] }],
+    ]);
+
+  expect(await ciWith(run("test", "success"))).toMatchObject({ state: "pending", waits: true });
+  expect(await ciWith(run("test", null))).toMatchObject({ state: "pending", waits: false });
+  expect((await ciWith(run("test", "failure"))).state).toBe("failure");
+  expect((await ciWith(run("test", "failure"), run("lint", null))).state).toBe("pending");
+});
+
 it("reads every page", async () => {
   const ci = await read([
     [

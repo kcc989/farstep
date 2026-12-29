@@ -4,6 +4,7 @@
  * few minutes, also for review comments; the end of a pipeline in Farstep comes by itself
  * (Lifecycle.ts). This file holds the pure decision for both.
  */
+import { onlyWaits } from "@farstep/contract/Checks";
 import * as Data from "effect/Data";
 import * as Schema from "effect/Schema";
 import type { Pull, Remark } from "./GitHost.ts";
@@ -114,7 +115,9 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   const ci = afterChecks(
     seen,
     sha,
-    input.checks.length === 0 || input.checks.some((check) => check.state === "pending")
+    input.checks.length === 0 ||
+      (input.checks.some((check) => check.state === "pending") &&
+        !(failed.length > 0 && onlyWaits(input.checks)))
       ? "pending"
       : failed.length > 0
         ? "failure"

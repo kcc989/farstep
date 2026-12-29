@@ -38,6 +38,7 @@ export const isNewResult = (known: Known | undefined, read: Known) =>
   known === undefined ||
   known.sha !== read.sha ||
   known.state !== read.state ||
+  (known.waits === true) !== (read.waits === true) ||
   (read.state !== "pending" && read.at - known.at > CHECKS_MS);
 
 export interface News {

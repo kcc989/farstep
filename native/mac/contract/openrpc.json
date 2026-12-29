@@ -5499,6 +5499,9 @@
                             "failure"
                           ]
                         },
+                        "waits": {
+                          "type": "boolean"
+                        },
                         "at": {
                           "anyOf": [
                             {
@@ -5674,6 +5677,9 @@
                             "success",
                             "failure"
                           ]
+                        },
+                        "waits": {
+                          "type": "boolean"
                         },
                         "at": {
                           "anyOf": [
@@ -6951,6 +6957,9 @@
                             "failure"
                           ]
                         },
+                        "waits": {
+                          "type": "boolean"
+                        },
                         "at": {
                           "anyOf": [
                             {
@@ -7126,6 +7135,9 @@
                             "success",
                             "failure"
                           ]
+                        },
+                        "waits": {
+                          "type": "boolean"
                         },
                         "at": {
                           "anyOf": [
@@ -11531,6 +11543,9 @@
                                   "failure"
                                 ]
                               },
+                              "waits": {
+                                "type": "boolean"
+                              },
                               "at": {
                                 "anyOf": [
                                   {
@@ -11706,6 +11721,9 @@
                                   "success",
                                   "failure"
                                 ]
+                              },
+                              "waits": {
+                                "type": "boolean"
                               },
                               "at": {
                                 "anyOf": [
@@ -14746,6 +14764,9 @@
                                       "failure"
                                     ]
                                   },
+                                  "waits": {
+                                    "type": "boolean"
+                                  },
                                   "at": {
                                     "anyOf": [
                                       {
@@ -14921,6 +14942,9 @@
                                       "success",
                                       "failure"
                                     ]
+                                  },
+                                  "waits": {
+                                    "type": "boolean"
                                   },
                                   "at": {
                                     "anyOf": [
@@ -17958,6 +17982,9 @@
                                     "failure"
                                   ]
                                 },
+                                "waits": {
+                                  "type": "boolean"
+                                },
                                 "at": {
                                   "anyOf": [
                                     {
@@ -18133,6 +18160,9 @@
                                     "success",
                                     "failure"
                                   ]
+                                },
+                                "waits": {
+                                  "type": "boolean"
                                 },
                                 "at": {
                                   "anyOf": [
@@ -20638,6 +20668,9 @@
                       "unknown"
                     ]
                   },
+                  "waits": {
+                    "type": "boolean"
+                  },
                   "problem": {
                     "anyOf": [
                       {
@@ -21412,6 +21445,9 @@
                       "failed",
                       "unknown"
                     ]
+                  },
+                  "waits": {
+                    "type": "boolean"
                   },
                   "problem": {
                     "anyOf": [
@@ -22211,6 +22247,9 @@
                       "unknown"
                     ]
                   },
+                  "waits": {
+                    "type": "boolean"
+                  },
                   "problem": {
                     "anyOf": [
                       {
@@ -22955,6 +22994,9 @@
                       "unknown"
                     ]
                   },
+                  "waits": {
+                    "type": "boolean"
+                  },
                   "problem": {
                     "anyOf": [
                       {
@@ -23686,6 +23728,9 @@
                       "failed",
                       "unknown"
                     ]
+                  },
+                  "waits": {
+                    "type": "boolean"
                   },
                   "problem": {
                     "anyOf": [
@@ -24771,6 +24816,9 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "preview": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -24930,6 +24978,9 @@
                           "type": "null"
                         }
                       ]
+                    },
+                    "preview": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -29075,6 +29126,9 @@
                   }
                 ]
               },
+              "waits": {
+                "type": "boolean"
+              },
               "repository": {
                 "anyOf": [
                   {
@@ -32535,6 +32589,9 @@
                           "failure"
                         ]
                       },
+                      "waits": {
+                        "type": "boolean"
+                      },
                       "at": {
                         "anyOf": [
                           {
@@ -32710,6 +32767,9 @@
                           "success",
                           "failure"
                         ]
+                      },
+                      "waits": {
+                        "type": "boolean"
                       },
                       "at": {
                         "anyOf": [
@@ -37574,6 +37634,9 @@
                             "failure"
                           ]
                         },
+                        "waits": {
+                          "type": "boolean"
+                        },
                         "at": {
                           "anyOf": [
                             {
@@ -37749,6 +37812,9 @@
                             "success",
                             "failure"
                           ]
+                        },
+                        "waits": {
+                          "type": "boolean"
                         },
                         "at": {
                           "anyOf": [
@@ -57257,6 +57323,9 @@
                           "failure"
                         ]
                       },
+                      "waits": {
+                        "type": "boolean"
+                      },
                       "at": {
                         "anyOf": [
                           {
@@ -57432,6 +57501,9 @@
                           "success",
                           "failure"
                         ]
+                      },
+                      "waits": {
+                        "type": "boolean"
                       },
                       "at": {
                         "anyOf": [
@@ -58835,6 +58907,9 @@
                           "failure"
                         ]
                       },
+                      "waits": {
+                        "type": "boolean"
+                      },
                       "at": {
                         "anyOf": [
                           {
@@ -59010,6 +59085,9 @@
                           "success",
                           "failure"
                         ]
+                      },
+                      "waits": {
+                        "type": "boolean"
                       },
                       "at": {
                         "anyOf": [

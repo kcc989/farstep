@@ -14,6 +14,8 @@ export const Check = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
+  /** It deploys the change's preview and tests nothing, so nobody has to wait for it. */
+  preview: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Check = typeof Check.Type;
@@ -180,12 +182,39 @@ export const PIPELINES_KEPT = 50;
 /** One check of a change, as far as its result goes. */
 interface CheckResult {
   readonly state: "pending" | "success" | "failure" | "neutral";
+  readonly preview?: boolean | undefined;
+  readonly waits?: boolean | undefined;
 }
+
+/** What a check, a list and the inbox say while a person has to approve a deploy on the Git host. */
+export const WAITS_FOR_APPROVAL = "Waits for approval";
+
+/** The check does not run: a person has to approve it on the Git host first. */
+export const isWaiting = (check: CheckResult) => check.waits === true && check.state === "pending";
+
+/** Nothing runs: all checks that did not end wait for a person. */
+export const onlyWaits = (checks: ReadonlyArray<CheckResult>) =>
+  checks.some(isWaiting) && checks.every((check) => check.state !== "pending" || isWaiting(check));
+
+/** The preview of a change deploys now. A person can look at the change and merge it meanwhile. */
+export const isDeploying = (check: CheckResult) =>
+  check.preview === true && check.state === "pending";
+
+/** Nothing of a commit's checks runs or failed but the deploy of its preview, which has begun. */
+export const onlyPreviewLeft = ({ checks, state }: Pick<CheckSummary, "checks" | "state">) =>
+  state === "pending" &&
+  checks.some((check) => check.preview === true) &&
+  checks.every(
+    (check) => check.state !== "failure" && (check.state !== "pending" || isDeploying(check)),
+  );
 
 /** The checks of one change in a few words: what failed, then what runs, then what passed. */
 export const checksResult = (checks: ReadonlyArray<CheckResult>) => {
   const count = (state: CheckResult["state"]) =>
-    checks.filter((check) => check.state === state).length;
+    checks.filter((check) => check.state === state && !isDeploying(check) && !isWaiting(check))
+      .length;
+
+  const waiting = checks.filter(isWaiting).length;
 
   if (count("failure") > 0)
     return { state: "failure" as const, label: `${count("failure")} of ${checks.length} failed` };
@@ -193,10 +222,16 @@ export const checksResult = (checks: ReadonlyArray<CheckResult>) => {
   if (count("pending") > 0)
     return { state: "pending" as const, label: `${count("pending")} of ${checks.length} running` };
 
+  if (checks.length > 0 && checks.every(isDeploying))
+    return { state: "pending" as const, label: "Deploying preview" };
+
   const parts = [
     ...(count("success") > 0 ? [`${count("success")} passed`] : []),
     ...(count("neutral") > 0 ? [`${count("neutral")} skipped`] : []),
+    ...(waiting > 0 ? [`${waiting} ${waiting === 1 ? "waits" : "wait"} for approval`] : []),
   ];
+
+  if (waiting > 0) return { state: "pending" as const, label: parts.join(", ") };
 
   return {
     state: count("success") > 0 ? ("success" as const) : ("neutral" as const),

@@ -201,7 +201,9 @@ export const make = (deps: Deps) => {
 
         const soon = checks?.state === "none" && waited < NO_CHECKS_MS;
 
-        running ||= checks?.state === "pending" || soon || review.running;
+        const waits = checks?.state === "pending" && checks.waits === true;
+
+        running ||= (checks?.state === "pending" && !waits) || soon || review.running;
         failed ||= checks?.state === "failure";
 
         lines.push(
@@ -210,7 +212,9 @@ export const make = (deps: Deps) => {
               ? "Its checks could not be read."
               : {
                   none: "It has no checks.",
-                  pending: "Its checks still run.",
+                  pending: waits
+                    ? "None of its checks runs: a deploy waits for an approval on GitHub, which only a person gives."
+                    : "Its checks still run.",
                   success: "Its checks passed.",
                   failure: `Checks failed:\n${cut(checks.text)}`,
                 }[checks.state]

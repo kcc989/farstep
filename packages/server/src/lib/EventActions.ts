@@ -464,7 +464,11 @@ type State = "none" | "pending" | "success" | "failure";
 
 /** The checks of a commit with those of the code. A passed one alone is not "the checks passed". */
 export const withActions = <
-  C extends { readonly state: State; readonly checks: ReadonlyArray<Check> },
+  C extends {
+    readonly state: State;
+    readonly waits?: boolean;
+    readonly checks: ReadonlyArray<Check>;
+  },
 >(
   ci: C,
   actions: ReadonlyArray<ActionCheck>,
@@ -477,6 +481,7 @@ export const withActions = <
   return {
     ...ci,
     state,
+    waits: ci.waits === true && !has("pending"),
     checks: [
       ...ci.checks,
       ...actions.map((item): Check => ({ name: item.name, state: item.state, seconds: null })),

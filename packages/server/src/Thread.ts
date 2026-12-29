@@ -158,6 +158,7 @@ import * as Extensions from "./lib/Extensions.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as FolderMcp from "./lib/FolderMcp.ts";
+import type { CommitCi } from "./lib/GitHubCi.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -710,6 +711,11 @@ const SILENT_LOOKS = 3;
 
 /** At most one save in this time; each one is a new stored filesystem. */
 const SNAP_EVERY_MS = 5 * 60 * 1000;
+
+/** The checks of a commit, from its Git host or from Farstep's own pipeline. */
+type SomeCi = Pick<CommitCi, "state" | "waits"> & {
+  readonly checks: ReadonlyArray<Pick<CommitCi["checks"][number], "name" | "state">>;
+};
 
 /** A workspace where a command still runs is looked at again after this time. */
 const BUSY_AGAIN_MS = 5 * 60 * 1000;
@@ -6149,7 +6155,13 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             yield* actionChecks((yield* meta).summary.projectId, at.slug, sha),
           );
 
-          const checks = { sha, state: ci.state, at: Date.now() };
+          const checks = {
+            sha,
+            state: ci.state,
+            at: Date.now(),
+            ...(ci.state === "pending" && ci.waits ? { waits: true } : undefined),
+          };
+
           const change = openAt((yield* meta).summary, url);
 
           if (change !== undefined && PullNews.isNewResult(change.checks, checks))
@@ -6340,18 +6352,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const { projectId } = (yield* meta).summary;
           const pull = pullAt(hostsFor("system", yield* meta), url);
 
-          const { state: found, checks } =
-            pull === null
-              ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(CheckSummary))(
-                  yield* upcallAsk(
-                    projectId,
-                    UpcallBody.cases.CommitChecks.make({ repository, sha }),
-                  ),
-                )
-              : yield* readChecks(pull, url, sha);
+          const {
+            state: found,
+            checks,
+            waits,
+          }: SomeCi = pull === null
+            ? yield* Schema.decodeUnknownEffect(Schema.fromJsonString(CheckSummary))(
+                yield* upcallAsk(
+                  projectId,
+                  UpcallBody.cases.CommitChecks.make({ repository, sha }),
+                ),
+              )
+            : yield* readChecks(pull, url, sha);
 
           return {
             state: found,
+            waits: waits === true,
             text: checks
               .filter((check) => check.state === "failure")
               .map((check) => `- ${check.name} failed`)
@@ -9181,6 +9197,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     state: check.state,
                     seconds: check.seconds,
                     repository: found.slug,
+                    ...(check.waits === true ? { waits: true } : undefined),
                   }));
                 }).pipe(Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => [])),
               { concurrency: 4 },

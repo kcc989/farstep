@@ -4,7 +4,7 @@ import { Review } from "./ReviewAgent.ts";
 import { type ThreadChange, ThreadSummary } from "./Thread.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { changeStatus, chipStatus } from "./ChangeStatus.ts";
+import { changeStatus, chipStatus, openChangeOf } from "./ChangeStatus.ts";
 
 const threadWith = (url: string | null, checks: ThreadChange["checks"] | null = null) =>
   Schema.decodeUnknownSync(ThreadSummary)({
@@ -89,6 +89,38 @@ it("says ready to merge only when the checks passed and no serious problem is op
   expect(says(stored, checks("success"), [review("low", "running")], 2)).toBe("In review");
   expect(says(stored, checks("failure"), [], 2)).toBe("Checks failed");
   expect(says(stored, checks("none"), [], 2)).toBe("Ready for review");
+});
+
+/** A commit whose test stands like this while its preview deploys. */
+const during = (test: string) => [
+  Schema.decodeUnknownSync(CheckSummary)({
+    repository: "notes",
+    sha: "abc",
+    state: "pending",
+    checks: [
+      { name: "test", state: test, seconds: null },
+      { name: "ship", state: "pending", seconds: null, preview: true },
+    ],
+    pipelineId: null,
+    updatedAt: 1,
+  }),
+];
+
+it("does not wait for the preview of a change, but for its tests", () => {
+  expect(says(threadWith(null), during("success"), [], 2)).toBe("Ready for review");
+  expect(says(threadWith(null), during("pending"), [], 2)).toBe("Checks running");
+});
+
+it("says that a deploy waits for an approval, and offers no merge before it", () => {
+  const url = "https://github.com/acme/notes/pull/3";
+  const thread = threadWith(url, { sha: "abc", state: "pending", at: 1, waits: true });
+
+  expect(openChangeOf(thread, [], [], 2)).toMatchObject({
+    status: "Waits for approval",
+    tone: "signal",
+    ready: false,
+  });
+  expect(chipStatus(thread, [], [], [], 2)?.text).toBe("Waits for approval");
 });
 
 it("says over the message box that a change merges, whatever its checks and reviews say", () => {
