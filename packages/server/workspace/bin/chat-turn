@@ -130,7 +130,11 @@ const serve = (first, command) => {
   let missed = [];
   let missedSize = 0;
   let behind = false;
-  const child = spawn(command[0], command.slice(1), { stdio: ["pipe", "pipe", "pipe"] });
+  const child = spawn(command[0], command.slice(1), {
+    stdio: ["pipe", "pipe", "pipe"],
+    // `stop-turn` finds by this what the agent started.
+    env: { ...process.env, FARSTEP_AGENT: ROOT },
+  });
 
   const endTurn = (code) => {
     if (turn === null) return;
@@ -333,7 +337,8 @@ const serve = (first, command) => {
     process.exit(0);
   };
 
-  child.on("exit", (code) => quit(code === 0 || code === null ? 1 : code));
+  // No code: something killed it, most often the kernel because the memory was full.
+  child.on("exit", (code) => quit(code === null ? 137 : code === 0 ? 1 : code));
   child.on("error", () => quit(127));
   child.stdin.on("error", () => {});
 

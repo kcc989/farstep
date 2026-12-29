@@ -13,6 +13,8 @@ rm -f "$done_file" "$pid_file" "$log"
 rm -rf "/var/farstep/turn-$id.mail" "/var/farstep/turn-$id.given"
 # For `agy-mail`, which the Antigravity CLI runs as its hook.
 export FARSTEP_TURN="$id"
+# For `stop-turn`: what the agent starts has this too.
+export FARSTEP_AGENT="/var/farstep"
 # The background job must not keep this command's output open: the caller waits for the output to
 # close, so it would wait for the whole turn and see every step only at the end.
 # stdin is /dev/null: a CLI that waits for piped input (Claude Code waits 3 s) starts at once.

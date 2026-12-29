@@ -16,6 +16,7 @@ import * as BackgroundWork from "../lib/BackgroundWork.ts";
 import * as Prompt from "../lib/Prompt.ts";
 import { AccessGrant } from "../lib/Secrets.ts";
 import * as ShellText from "../lib/ShellText.ts";
+import * as Stalled from "../lib/Stalled.ts";
 import {
   AdapterError,
   AgentEvent,
@@ -92,13 +93,6 @@ export const findWork = (turnId: string, dir = "/var/farstep") => {
 
 const EXIT_MARK = '\n{"type":"farstep_exit"';
 
-/** The exit code that `read-turn` gives a turn whose log did not change for 30 minutes. */
-const HUNG = 124;
-
-/** One short line, so the chat shows it as it is (`lib/Fault.ts`). */
-export const HUNG_TEXT =
-  "It wrote nothing for 30 minutes, so Farstep stopped it. Its last command or tool call hung.";
-
 /**
  * One `read-turn` answer: the log's complete new lines, and the exit line once the turn
  * is over. A line the CLI is still writing has no newline yet and waits for the next read.
@@ -116,6 +110,15 @@ export const parseTurnRead = (text: string) => {
         lines: open === "" ? pieces : [...pieces, open],
         exit: (text.slice(mark + 1).split("\n")[0] ?? "").trim(),
       };
+};
+
+/** The error of a turn that ended with this exit code, or null. */
+const endOf = (code: number | undefined) => {
+  if (code === 0) return null;
+
+  if (code === Stalled.HUNG) return Stalled.HUNG_TEXT;
+
+  return code === Stalled.KILLED ? Stalled.KILLED_TEXT : `exit ${code ?? -1}`;
 };
 
 /** How long one `read-turn` waits in the container for a new line. */
@@ -676,8 +679,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
         events.push(
           AgentEvent.cases.TurnEnded.make({
             stopReason: line.code === 0 ? "end" : "interrupted",
-            error:
-              line.code === 0 ? null : line.code === HUNG ? HUNG_TEXT : `exit ${line.code ?? -1}`,
+            error: endOf(line.code),
           }),
         );
       }
@@ -793,7 +795,7 @@ export const turnReader = (joins: boolean) => {
 
 /** What the chat shows when the CLI stopped without a result: its exit and its last words. */
 export const exitMessage = (exit: string, stderr: string) =>
-  exit === HUNG_TEXT
+  Stalled.isStall(exit)
     ? exit
     : stderr === ""
       ? `The agent's CLI stopped (${exit}).`
