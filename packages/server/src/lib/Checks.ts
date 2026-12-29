@@ -463,6 +463,9 @@ const checkOf = (item: PipelineStep, live: boolean): Check => ({
     item.startedAt !== null && item.endedAt !== null
       ? Math.max(0, Math.round((item.endedAt - item.startedAt) / 1000))
       : null,
+  ...(live && item.state === "running" && item.startedAt !== null
+    ? { startedAt: item.startedAt }
+    : undefined),
   ...(item.kind === "preview" ? { preview: true } : undefined),
 });
 

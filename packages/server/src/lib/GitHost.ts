@@ -1,5 +1,5 @@
 import type { MergeMethod } from "@farstep/contract/Project";
-import type { BranchDiff } from "@farstep/contract/Review";
+import type { BranchDiff, ChangeCommit } from "@farstep/contract/Review";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -100,6 +100,8 @@ export interface Host {
   /** Whether everybody can read the repository. */
   readonly isPublic: (slug: string) => Answer<boolean>;
   readonly pullDiff: (slug: string, number: number) => Answer<BranchDiff>;
+  /** The commits of a change, oldest first, at most 100. */
+  readonly commits: (slug: string, number: number) => Answer<ReadonlyArray<ChangeCommit>>;
   /** A pushed branch against the default branch of its repository. */
   readonly branchDiff: (slug: string, base: string, branch: string) => Answer<BranchDiff>;
   /** The paths that are not the same in two commits. Null: not known, or too many. */

@@ -145,7 +145,7 @@ import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
-import { type Host, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
+import { type Host, type HostRefused, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
@@ -208,7 +208,7 @@ import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Sent from "./lib/SentComments.ts";
 import * as Runs from "./lib/Runs.ts";
-import type { DiffScope } from "@farstep/contract/Review";
+import { ChangeCommit, type DiffScope, type ThreadDiff } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
 import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
@@ -1135,7 +1135,13 @@ const diffKey = (repository: string) => `${OLD_DIFF}:${repository}`;
 /** The diff of a stored change that ended, from when newer work took its place. */
 const endedDiffKey = (repository: string, change: string) => `ended-diff:${repository}:${change}`;
 
-const StoredDiff = Schema.Struct({ patch: Schema.String, truncated: Schema.Boolean });
+const StoredDiff = Schema.Struct({
+  patch: Schema.String,
+  truncated: Schema.Boolean,
+  /** What the page of the change shows (`ChangeAbout`). Missing on diffs from before it was kept. */
+  description: Schema.optionalKey(Schema.String),
+  commits: Schema.optionalKey(Schema.Array(ChangeCommit)),
+});
 
 /**
  * One thread: transcript, queue, provider session ID, and the durable turn
@@ -3294,6 +3300,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       interface Draft {
         readonly title: string;
         readonly body: string;
+        /** The agent wrote `body` for this change. Else it is its last report, a text for want of one. */
+        readonly written: boolean;
         /** The agent asks for it by name: work of a closed pull request then gets a new one. */
         readonly again?: boolean;
         readonly still: Effect.Effect<boolean, never, RuntimeContext>;
@@ -3417,6 +3425,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return { ...known, state: news.state };
         }).pipe(Effect.catchTag("HostRefused", () => Effect.succeed(known)));
 
+      /** Keep the diff of a stored repository's change, with what the page of the change shows. */
+      const keepDiff = (
+        repository: string,
+        { commits, patch }: WorkTree.Work,
+        description: string | undefined,
+      ) =>
+        kv.put(StoredDiff, diffKey(repository), {
+          patch: patch.slice(0, WorkTree.DIFF_LIMIT),
+          truncated: patch.length > WorkTree.DIFF_LIMIT,
+          commits,
+          ...(description === undefined ? undefined : { description }),
+        });
+
       /** Commit, push and propose the work in one repository. */
       const shipOne = (
         current: Meta,
@@ -3447,7 +3468,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (work.problem !== null)
             return { ...unchanged, problem: `The push to ${repo.slug} failed: ${work.problem}` };
 
-          const { change, patch } = work;
+          const { change } = work;
 
           const known = isStored(repo) ? last : yield* asOnHost(repo, last);
           const before: Shipped = { change: known ?? null, problem: null };
@@ -3464,10 +3485,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 yield* storedDiffOf(repo.slug),
               );
 
-            yield* kv.put(StoredDiff, diffKey(repo.slug), {
-              patch: patch.slice(0, WorkTree.DIFF_LIMIT),
-              truncated: patch.length > WorkTree.DIFF_LIMIT,
-            });
+            // A later answer with no text of its own, such as "It merges now", leaves the one there is.
+            const keptDescription =
+              last?.state === "open" ? (yield* storedDiffOf(repo.slug)).description : undefined;
+
+            yield* keepDiff(
+              repo.slug,
+              work,
+              draft?.written === true ? draft.body : (keptDescription ?? draft?.body),
+            );
 
             return { change, problem: null };
           }
@@ -3834,6 +3860,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? {
                   title: submitted?.title?.trim().slice(0, 200) || current.summary.title,
                   body: (submitted?.body?.trim() || extracted.summary).slice(0, 60_000),
+                  written: (submitted?.body?.trim() ?? "") !== "",
                   still: stands(turn),
                 }
               : null,
@@ -6267,15 +6294,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         });
 
       /** Keep what a push said about the change to one repository. */
-      const keepWork = (repo: Repository, url: string | null, { change, patch }: WorkTree.Work) =>
+      const keepWork = (repo: Repository, url: string | null, work: WorkTree.Work) =>
         Effect.gen(function* () {
           if (isStored(repo))
-            yield* kv.put(StoredDiff, diffKey(repo.slug), {
-              patch: patch.slice(0, WorkTree.DIFF_LIMIT),
-              truncated: patch.length > WorkTree.DIFF_LIMIT,
-            });
+            yield* keepDiff(repo.slug, work, (yield* storedDiffOf(repo.slug)).description);
 
-          yield* editChange(repo.slug, { ...change, url });
+          yield* editChange(repo.slug, { ...work.change, url });
         });
 
       /** Bring a change up to date with its base, in the thread's own checkout. */
@@ -6542,7 +6566,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return Option.getOrElse(
             Option.isSome(kept) ? kept : yield* kv.get(StoredDiff, OLD_DIFF),
-            () => ({ patch: "", truncated: false }),
+            (): typeof StoredDiff.Type => ({ patch: "", truncated: false }),
           );
         });
 
@@ -6640,6 +6664,53 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
 
           return { diff, problem: null };
+        });
+
+      /** `readDiff` for the page of the change: its text and commits, and the files without lines. */
+      const readAbout = (current: Meta, repository: string | undefined, key: string | undefined) =>
+        Effect.gen(function* () {
+          const read = yield* readDiff(current, repository, key);
+          const files = read.diff?.files.map((file) => ({ ...file, patch: null })) ?? [];
+          const answer = { ...read, diff: read.diff === null ? null : { ...read.diff, files } };
+
+          const earlier = earlierOf(current.summary).find((item) => changeKey(item) === key);
+
+          const change =
+            key === undefined
+              ? changeIn(current, repository)
+              : (earlier ?? changesOf(current.summary).find((item) => changeKey(item) === key));
+
+          if (change === undefined) return answer;
+
+          const pull = pullAt(hostsFor("agent", current), change.url);
+
+          if (pull !== null) {
+            const [found, commits] = yield* Effect.all(
+              [
+                pull.host.pull(pull.slug, pull.number),
+                pull.host.commits(pull.slug, pull.number).pipe(Effect.orElseSucceed(() => [])),
+              ],
+              { concurrency: 2 },
+            );
+
+            return { ...answer, about: { description: found.body, commits } };
+          }
+
+          const stored =
+            earlier === undefined
+              ? yield* storedDiffOf(change.repository)
+              : Option.getOrNull(
+                  yield* kv.get(StoredDiff, endedDiffKey(change.repository, changeKey(change))),
+                );
+
+          const { report } = current.summary;
+          // A change from before its text was kept has the words of the thread's last report.
+          const said = earlier === undefined && report?.outcome === "done" ? report.summary : "";
+
+          return {
+            ...answer,
+            about: { description: stored?.description ?? said, commits: stored?.commits ?? [] },
+          };
         });
 
       /** Do what auto-fix decided about one change, and remember it. "stop": `ended` says why. */
@@ -8395,6 +8466,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               shipOne(current, branch, place, null, {
                 title,
                 body,
+                written: body.trim() !== "",
                 again: true,
                 still: Effect.succeed(true),
               }),
@@ -9203,6 +9275,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                     seconds: check.seconds,
                     repository: found.slug,
                     ...(check.waits === true ? { waits: true } : undefined),
+                    ...(check.startedAt === undefined ? undefined : { startedAt: check.startedAt }),
                   }));
                 }).pipe(Effect.orElseSucceed((): ReadonlyArray<PullRequestCheck> => [])),
               { concurrency: 4 },
@@ -9310,12 +9383,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           ),
 
         /** The branch's diff for the review pane; a problem instead when it cannot be read. */
-        diff: (repository?: string, scope?: DiffScope, change?: string) =>
+        diff: (repository?: string, scope?: DiffScope, change?: string, about?: boolean) =>
           meta.pipe(
-            Effect.flatMap((current) =>
+            Effect.flatMap((current): Effect.Effect<ThreadDiff, HostRefused, RuntimeContext> =>
               scope === "turn"
                 ? turnDiff(current, repository)
-                : readDiff(current, repository, change),
+                : about === true
+                  ? readAbout(current, repository, change)
+                  : readDiff(current, repository, change),
             ),
             Effect.catch(() =>
               Effect.succeed({

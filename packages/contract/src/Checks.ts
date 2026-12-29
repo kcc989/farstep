@@ -14,6 +14,8 @@ export const Check = Schema.Struct({
   state: Schema.Literals(["pending", "success", "failure", "neutral"]),
   /** Seconds the check ran, when it finished. */
   seconds: Schema.NullOr(Schema.Number),
+  /** When it began, while it runs. Missing: it does not run now, or nobody said. */
+  startedAt: Schema.optionalKey(Schema.Number),
   /** It deploys the change's preview and tests nothing, so nobody has to wait for it. */
   preview: Schema.optionalKey(Schema.Boolean),
 });

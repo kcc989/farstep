@@ -399,6 +399,7 @@ fn ask(client: &Client, thread_id: &str, place: Place, scope: DiffScope) -> Resu
         repository: place.repository.map(Some),
         change: place.change.clone().map(Some),
         scope: Some(Some(scope)),
+        about: None,
     };
     let answer = client.call::<GetThreadDiff>(&payload).map_err(drop)?;
     // A deployment from before `change` gives the diff of the newest one.
@@ -408,7 +409,7 @@ fn ask(client: &Client, thread_id: &str, place: Place, scope: DiffScope) -> Resu
     };
     if answer.diff.as_ref().is_some_and(other) {
         let problem = Some("Update Farstep to read this one here.".into());
-        return Ok(ThreadDiff { diff: None, problem });
+        return Ok(ThreadDiff { diff: None, problem, about: None });
     }
     Ok(answer)
 }
@@ -537,7 +538,7 @@ pub fn take(s: &mut State, news: News) {
             pane.reading = false;
             pane.shown = match answer {
                 Err(()) => Shown::Failed,
-                Ok(ThreadDiff { diff: None, problem }) => Shown::Nothing(problem),
+                Ok(ThreadDiff { diff: None, problem, .. }) => Shown::Nothing(problem),
                 Ok(ThreadDiff { diff: Some(diff), .. }) => {
                     let rows = diff.files.iter().map(|file| rows_of(file.patch.as_deref().unwrap_or_default()));
                     let rows = rows.collect();

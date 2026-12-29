@@ -24838,6 +24838,21 @@
                       }
                     ]
                   },
+                  "startedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
                   "preview": {
                     "type": "boolean"
                   }
@@ -24997,6 +25012,21 @@
                         },
                         {
                           "type": "null"
+                        }
+                      ]
+                    },
+                    "startedAt": {
+                      "anyOf": [
+                        {
+                          "type": "number"
+                        },
+                        {
+                          "type": "string",
+                          "enum": [
+                            "Infinity",
+                            "-Infinity",
+                            "NaN"
+                          ]
                         }
                       ]
                     },
@@ -29147,6 +29177,21 @@
                   }
                 ]
               },
+              "startedAt": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  }
+                ]
+              },
               "waits": {
                 "type": "boolean"
               },
@@ -29373,6 +29418,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "about",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -29522,6 +29581,54 @@
                   "type": "null"
                 }
               ]
+            },
+            "about": {
+              "type": "object",
+              "properties": {
+                "description": {
+                  "type": "string"
+                },
+                "commits": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "sha": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "sha",
+                      "title",
+                      "at"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "description",
+                "commits"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -29565,6 +29672,16 @@
                   "all",
                   "turn"
                 ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "about": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"

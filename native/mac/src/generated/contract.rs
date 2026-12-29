@@ -1689,6 +1689,8 @@ pub struct Check {
     pub state: CheckState,
     #[serde(default)]
     pub seconds: Option<Num>,
+    #[serde(rename = "startedAt", default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Num>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview: Option<bool>,
 }
@@ -2223,6 +2225,8 @@ pub struct PullRequestCheck {
     pub state: CheckState,
     #[serde(default)]
     pub seconds: Option<Num>,
+    #[serde(rename = "startedAt", default, skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<Num>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -2266,6 +2270,8 @@ pub struct GetThreadDiffPayload {
     pub change: Option<Option<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub scope: Option<Option<DiffScope>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub about: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -2306,11 +2312,26 @@ pub struct BranchDiff {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeCommit {
+    pub sha: String,
+    pub title: String,
+    pub at: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChangeAbout {
+    pub description: String,
+    pub commits: Vec<ChangeCommit>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadDiff {
     #[serde(default)]
     pub diff: Option<BranchDiff>,
     #[serde(default)]
     pub problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<ChangeAbout>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
