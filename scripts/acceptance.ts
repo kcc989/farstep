@@ -2297,7 +2297,7 @@ export default {
       const installed = await install(ci);
       await Promise.all([
         installed.runner({ name: "lint", command: "npx oxlint --no-ignore --quiet node_modules/next/dist | tail -n 2; nproc" }),
-        installed.runner({ name: "count", command: "find node_modules -type f | wc -l" }),
+        installed.runner({ name: "count", command: "test -f old.txt && find node_modules -type f | wc -l" }),
         installed.runner({ name: "quick", command: "echo quick" }),
       ]);
     },
@@ -2347,10 +2347,14 @@ git config user.email acceptance@farstep.internal
 mkdir -p .farstep
 printf %s "$CI_FILE" > .farstep/ci.ts
 printf %s "$MANIFEST" > package.json
+echo old > old.txt
 git add -A
 git commit -q -m "Add checks"
 git push -q origin HEAD:main
 echo change > change.txt
+# What a change deletes must not come back from the workspace that main saved.
+rm old.txt
+sed -i 's/test -f old.txt/test ! -e old.txt/' .farstep/ci.ts
 sed -i 's/name: "install"/name: "packages"/' .farstep/ci.ts
 git add -A
 git commit -q -m "Change"

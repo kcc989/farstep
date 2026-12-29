@@ -70,13 +70,22 @@ export const answer = async (bucket: R2Bucket, move: Option.Option<Move>, reques
 
 const CURL = "curl -sSf --retry 3 --retry-all-errors --connect-timeout 10 --max-time 600";
 
-/** Pack `dir`. Prints the size in bytes. */
+/** Where the SDK's checkout leaves the commit's files before it copies them (its CLONE_DIR). */
+const CHECKOUT = "/tmp/ci-source";
+
+/**
+ * Pack `dir`, without the files of the commit. Prints the size in bytes. The next step gets those from
+ * its own commit, which only writes files and deletes none: a file that a change deleted would come
+ * back from the workspace that the default branch saved.
+ */
 export const packScript = (id: string, dir: string) => {
   const file = `${DIR}/${id}.sqsh`;
 
   return [
     "set -e",
     `mkdir -p ${DIR}`,
+    // The step is over, so nothing reads them here any more. A submodule is a folder: it stays.
+    `git -C ${CHECKOUT} ls-files -z | (cd ${quote(dir)} && xargs -0 -r rm -f --) || true`,
     `mksquashfs ${quote(dir)} ${file} -comp lz4 -no-progress -quiet >&2`,
     `stat -c %s ${file}`,
     `split -b ${PART_BYTES} --numeric-suffixes=1 -a 4 ${file} ${file}.`,

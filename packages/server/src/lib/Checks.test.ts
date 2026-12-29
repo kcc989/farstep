@@ -2,6 +2,7 @@ import type { Pipeline } from "@farstep/contract/Checks";
 import { describe, expect, it } from "vitest";
 import { accountFor, previewOf, wantsToken } from "./CloudflareAccount.ts";
 import {
+  cacheScopes,
   deployed,
   endState,
   endStep,
@@ -30,6 +31,26 @@ describe("steps", () => {
     // The command is part of the cache key: a new commit must not change it.
     expect(stepCommand({ name: "a", command: "b", cache: { inputs: ["x"] } }, facts)).not.toContain(
       SHA,
+    );
+  });
+});
+
+const scopesOf = (store: string, branch: string, fork: string | null) =>
+  cacheScopes({ run: { store, id: "a", key: "b" }, branch, defaultBranch: "main", fork });
+
+describe("the cache", () => {
+  it("keeps repositories apart, and the default branch away from what a change saved", () => {
+    const shop = scopesOf("p1--shop", "main", null);
+    const change = scopesOf("p1--shop", "main", "thr_1");
+
+    expect(scopesOf("p2--blog", "main", null).own).not.toBe(shop.own);
+    expect(shop.main).toBe(shop.own);
+    expect(change.main).toBe(shop.own);
+    // Also a copy whose branch has the name of the default branch.
+    expect(change.own).not.toBe(shop.own);
+    // No name can be written so that it reads as another one.
+    expect(scopesOf("a", "x/branch/main", null).own).not.toBe(
+      scopesOf("a/branch/x", "main", null).own,
     );
   });
 });

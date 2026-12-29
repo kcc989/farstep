@@ -165,6 +165,25 @@ export const StepRole = Schema.Literals(["check", "deploy", "preview"]);
 
 export type StepRole = typeof StepRole.Type;
 
+/**
+ * Whose saved workspaces a pipeline uses: it writes `own`, and reads `own` and then `main`. All
+ * repositories share one bucket, so each name starts with the repository's stored name, which has its
+ * project in it. The default branch never reads what a change wrote.
+ */
+export const cacheScopes = (
+  request: Pick<RunRequest, "run" | "branch" | "defaultBranch" | "fork">,
+) => {
+  const of = (...parts: ReadonlyArray<string>) =>
+    [request.run.store, ...parts].map(encodeURIComponent).join("/");
+
+  const fork = request.fork ?? null;
+
+  return {
+    own: fork === null ? of("branch", request.branch) : of("fork", fork, request.branch),
+    main: of("branch", request.defaultBranch),
+  };
+};
+
 /* ---------- steps ---------- */
 
 /** The options `ci.runner` takes in the CI file: those of Cloudflare's CI SDK, and `deploy`. */

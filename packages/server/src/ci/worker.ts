@@ -373,7 +373,7 @@ const assigned = (
 const CACHE = "cache/";
 
 const scoped = (scope: string, key: string) =>
-  `${CACHE}${encodeURIComponent(scope)}/${underWay.getStore()?.key ?? key.slice(CACHE.length)}`;
+  `${CACHE}${scope}/${underWay.getStore()?.key ?? key.slice(CACHE.length)}`;
 
 /**
  * The name of a cached step's workspace: what the step does and the files it reads. The SDK's own key
@@ -402,17 +402,14 @@ const noteKey = async (
 };
 
 /**
- * The bucket as one pipeline sees it. The cache's names say no branch (see `noteKey`), and
- * this puts one in: a pipeline writes only the cache of its own branch, and reads also the one of
- * the default branch, so a new change starts with the packages that are installed there. The
- * default branch reads only its own: the code of a change could hide something in a workspace, and
- * production deploys from the default branch.
+ * The bucket as one pipeline sees it. The cache's names say no repository and no branch (see
+ * `noteKey`), and this puts them in (`cacheScopes`). A pipeline writes only the cache of its own
+ * branch and also reads the one of the default branch, so a new change starts with the packages that
+ * are installed there. The default branch reads only its own: the code of a change could hide
+ * something in a workspace, and production deploys from the default branch.
  */
 const withCacheOf = (bucket: R2Bucket, request: Checks.RunRequest) => {
-  const main = `branch:${request.defaultBranch}`;
-  const fork = request.fork ?? null;
-
-  const own = fork === null ? `branch:${request.branch}` : `fork:${fork}:${request.branch}`;
+  const { own, main } = Checks.cacheScopes(request);
 
   // The SDK's cache uses these three and nothing else of the binding.
   const wrapped: R2Bucket = Object.create(bucket, {
