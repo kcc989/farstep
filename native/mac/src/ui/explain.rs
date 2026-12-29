@@ -76,9 +76,3 @@ pub fn lines(s: &State, p: &Palette, thread: &ThreadSummary, only: Option<&str>,
     let notice = s.explain.notice.as_ref().map(|text| note(text, true, p));
     Some(col().w_full().gap(6.0).children(lines).children(notice))
 }
-
-/// `lines` as a part of the card of the change to `repository`.
-pub fn on_card(s: &State, p: &Palette, thread: &ThreadSummary, repository: &str) -> Option<El> {
-    let lines = lines(s, p, thread, Some(repository), "card")?;
-    Some(el().w_full().pt(10.0).border_sides([1.0, 0.0, 0.0, 0.0], p.line.c()).border_layout().child(lines))
-}

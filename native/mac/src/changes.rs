@@ -297,6 +297,39 @@ pub fn chip_status(
     })
 }
 
+/// Whether a person has something to look at in the headline of `standing`.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Standing {
+    Danger,
+    /// Only a person's yes is missing.
+    Ready,
+    Calm,
+}
+
+/// The headline at the top of the tab with the thread's changes: `chip_status`, and words also when
+/// nothing is in the way (`standing` in `ChangeStatus.ts`).
+pub fn standing(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    queue: &[QueuedMerge],
+    now: f64,
+) -> (String, Standing) {
+    if let Some(status) = chip_status(thread, checks, reviews, queue, now) {
+        return (status.text, if status.danger { Standing::Danger } else { Standing::Calm });
+    }
+    match thread.state {
+        ThreadState::Working => ("The agent works on it".into(), Standing::Calm),
+        ThreadState::WaitingOnYou => ("Waits for you".into(), Standing::Calm),
+        // Only a thread that is ready has the Merge button that these words promise.
+        ThreadState::ReadyForReview => {
+            let text = status_of(thread, checks, reviews, now).map_or_else(|| "Open".into(), |(text, _)| text);
+            (text, Standing::Ready)
+        }
+        _ => ("Open".into(), Standing::Calm),
+    }
+}
+
 /// The open changes of a thread in one line (`openChangeOf`).
 pub fn open_change(
     thread: &ThreadSummary,
