@@ -8743,6 +8743,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** The change that a card asks to merge, or null. */
         mergeAsked: (approvalId: string) => approvals.mergeAsked(approvalId),
 
+        /** The project that a card asks to message, or null. */
+        messageAsked: (approvalId: string) => approvals.messageAsked(approvalId),
+
         /** A person said yes to a merge, here or elsewhere: the cards about it are answered. */
         mergeAnswered: (threadId: ThreadId, repository: string | null, wake: boolean) =>
           approvals.merging(threadId, repository, wake),

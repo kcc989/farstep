@@ -326,6 +326,13 @@ pub struct Project {
     pub deploys: Option<Option<bool>>,
     #[serde(rename = "mergeMethod", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub merge_method: Option<Option<MergeMethod>>,
+    #[serde(
+        rename = "projectMessages",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub project_messages: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tabs: Option<Option<Vec<ProjectTab>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -397,6 +404,13 @@ pub struct UpdateProjectPayload {
     pub deploys: Option<Option<bool>>,
     #[serde(rename = "mergeMethod", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub merge_method: Option<Option<MergeMethod>>,
+    #[serde(
+        rename = "projectMessages",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub project_messages: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -687,6 +701,14 @@ pub struct AskCardThread {
     pub title: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProjectRef {
+    pub id: String,
+    pub name: String,
+    pub icon: ProjectIcon,
+    pub hue: ProjectHue,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum AskFactTone {
     #[serde(rename = "plain")]
@@ -720,6 +742,8 @@ pub struct AskCard {
     pub link: Option<AskCardLink>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub thread: Option<AskCardThread>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<ProjectRef>,
     pub facts: Vec<AskFact>,
     #[serde(default)]
     pub code: Option<String>,
@@ -1208,6 +1232,8 @@ pub enum Entry {
         thread_id: String,
         title: String,
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        project: Option<ProjectRef>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         reactions: Option<Vec<Reaction>>,
     },

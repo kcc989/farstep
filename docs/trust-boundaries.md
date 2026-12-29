@@ -151,6 +151,9 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
 25. An agent outside Farstep has tokens of its own kind, which open only `/mcp`. It reaches the projects that
     a person picked, never as an admin, and none of its words count as the owner's yes
     ([outside-agents.md](outside-agents.md)).
+26. A project's agent writes to another project only after the person's yes to that message or to that
+    pair, and never from or to a shared project. The words of the other agent are not the owner's
+    ([project-messages.md](project-messages.md)).
 
 ## Canary
 

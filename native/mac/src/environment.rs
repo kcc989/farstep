@@ -212,6 +212,7 @@ pub fn save(s: &mut State) {
             hue: None,
             deploys: None,
             merge_method: None,
+            project_messages: None,
         };
         client.call::<UpdateProject>(&link).map(drop)
     });

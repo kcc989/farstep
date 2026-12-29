@@ -81,6 +81,7 @@ impl First {
             hue: None,
             deploys: None,
             merge_method: None,
+            project_messages: None,
             tabs: None,
             screens: None,
             buttons: None,
@@ -182,6 +183,7 @@ fn make(
         let payload = UpdateProjectPayload {
             deploys: None,
             merge_method: None,
+            project_messages: None,
             project_id: id.to_owned(),
             name: None,
             instructions: None,

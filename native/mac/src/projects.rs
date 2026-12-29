@@ -244,6 +244,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
         .call::<UpdateProject>(&UpdateProjectPayload {
             deploys: None,
             merge_method: None,
+            project_messages: None,
             project_id: form.id.clone(),
             name: Some(Some(name)),
             instructions: None,

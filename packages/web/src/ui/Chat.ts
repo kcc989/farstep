@@ -1,5 +1,6 @@
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import { type Card, cardOf } from "@farstep/contract/Card";
+import type { ProjectRef } from "@farstep/contract/Project";
 import {
   type Author,
   Entry,
@@ -67,10 +68,19 @@ export type ChatItem =
       readonly threadId: string;
       readonly title: string;
       readonly text: string;
+      /** The other project that wrote it, in place of a thread of this one. */
+      readonly project: ProjectRef | null;
       readonly report: WorkerReport | null;
       /** Files that the thread showed in the turn it reports. */
       readonly attachments: ReadonlyArray<Attachment>;
       readonly reactions: ReadonlyArray<Reaction>;
+    }
+  /** A message that the agent sent to another project. */
+  | {
+      readonly kind: "to-project";
+      readonly id: string;
+      readonly project: ProjectRef;
+      readonly text: string;
     }
   | { readonly kind: "threads"; readonly id: string; readonly threads: ReadonlyArray<ThreadLink> }
   | {
@@ -285,6 +295,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
           threadId: item.threadId,
           title: "",
           text: item.report.failureCause ?? item.report.summary,
+          project: null,
           report: item.report,
           attachments: item.attachments ?? [],
           reactions: item.reactions ?? [],
@@ -298,11 +309,19 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
               threadId: item.threadId,
               title: item.title,
               text: item.text,
+              project: item.project ?? null,
               report: null,
               attachments: [],
               reactions: item.reactions ?? [],
             })
-          : hang({ id: item.id, threadId: item.threadId, title: item.title }),
+          : item.project === undefined
+            ? hang({ id: item.id, threadId: item.threadId, title: item.title })
+            : items.push({
+                kind: "to-project",
+                id: item.id,
+                project: item.project,
+                text: item.text,
+              }),
       StateChanged: (item) => {
         if (item.state === "Working") turnFrom = items.length;
       },

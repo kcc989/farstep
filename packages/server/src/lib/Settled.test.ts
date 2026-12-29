@@ -1,4 +1,5 @@
 import { VERIFIER } from "@farstep/contract/AgentFile";
+import { MESSAGE_PROJECT } from "@farstep/contract/Controls";
 import type { Environment } from "@farstep/contract/Environment";
 import { EnvironmentId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
@@ -68,6 +69,7 @@ const NOW: Now = {
     learning: true,
     defaults: { threadModel: "claude-opus-5-6", threadEffort: null, chatModel: null },
   },
+  messages: { on: true, allowed: [], off: [] },
   at: 1000,
 };
 
@@ -106,4 +108,17 @@ it("tells only another thread that a reply ended its question to merge", () => {
 it("leaves every other question open", () => {
   expect(end({ question: "Which color?" })).toBeUndefined();
   expect(end({ tool: "bash", input: "{}" })).toBeUndefined();
+});
+
+it("ends the question to message a project when the owner chose for the two elsewhere", () => {
+  const card = { tool: MESSAGE_PROJECT, input: JSON.stringify({ project: "prj_b", text: "Hi" }) };
+
+  const as = (messages: Partial<Now["messages"]>) =>
+    end(card, { messages: { ...NOW.messages, ...messages } });
+
+  expect(as({})).toBeUndefined();
+  expect(as({ allowed: ["prj_c"], off: ["prj_c"] })).toBeUndefined();
+  expect(as({ allowed: ["prj_b"] })).toMatchObject({ done: true });
+  expect(as({ off: ["prj_b"] })).toMatchObject({ done: false });
+  expect(as({ on: false })).toMatchObject({ done: false });
 });

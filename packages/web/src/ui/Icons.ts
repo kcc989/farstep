@@ -84,6 +84,8 @@ export const iconPaths = {
   arrowDown: ["M12 5v14M5 12l7 7 7-7"],
   arrowUp: ["M12 19V5M5 12l7-7 7 7"],
   mic: ["M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z", "M5 11a7 7 0 0 0 14 0", "M12 18v3"],
+  /** Two arrows, there and back: messages between projects. */
+  swap: ["M4 8h16M16 4l4 4-4 4", "M20 16H4M8 12l-4 4 4 4"],
   arrowRight: ["M5 12h11M12 6l6 6-6 6"],
   check: ["m5 12 5 5 9-10"],
   ready: [ring(12, 12, 9), "m8 12 3 3 5-6"],

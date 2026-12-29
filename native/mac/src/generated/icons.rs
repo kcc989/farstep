@@ -588,6 +588,22 @@ pub const MIC_W24: Icon = Icon::svg(
     "mic_W24",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0z\"/><path d=\"M5 11a7 7 0 0 0 14 0\"/><path d=\"M12 18v3\"/></svg>",
 );
+pub const SWAP: Icon = Icon::svg(
+    "swap",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h16M16 4l4 4-4 4\"/><path d=\"M20 16H4M8 12l-4 4 4 4\"/></svg>",
+);
+pub const SWAP_W2: Icon = Icon::svg(
+    "swap_W2",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h16M16 4l4 4-4 4\"/><path d=\"M20 16H4M8 12l-4 4 4 4\"/></svg>",
+);
+pub const SWAP_W22: Icon = Icon::svg(
+    "swap_W22",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h16M16 4l4 4-4 4\"/><path d=\"M20 16H4M8 12l-4 4 4 4\"/></svg>",
+);
+pub const SWAP_W24: Icon = Icon::svg(
+    "swap_W24",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8h16M16 4l4 4-4 4\"/><path d=\"M20 16H4M8 12l-4 4 4 4\"/></svg>",
+);
 pub const ARROW_RIGHT: Icon = Icon::svg(
     "arrowRight",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M5 12h11M12 6l6 6-6 6\"/></svg>",

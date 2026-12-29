@@ -456,6 +456,16 @@
                   }
                 ]
               },
+              "projectMessages": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "tabs": {
                 "anyOf": [
                   {
@@ -1236,6 +1246,16 @@
                     "merge",
                     "rebase"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -2025,6 +2045,16 @@
                 }
               ]
             },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -2601,6 +2631,20 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "projectMessages",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -3042,6 +3086,16 @@
                     "merge",
                     "rebase"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -3549,6 +3603,16 @@
                   "merge",
                   "rebase"
                 ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "projectMessages": {
+            "anyOf": [
+              {
+                "type": "boolean"
               },
               {
                 "type": "null"
@@ -4072,6 +4136,16 @@
                     "merge",
                     "rebase"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -4852,6 +4926,16 @@
                     "merge",
                     "rebase"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -6348,6 +6432,57 @@
                         ],
                         "additionalProperties": false
                       },
+                      "project": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          },
+                          "hue": {
+                            "type": "string",
+                            "enum": [
+                              "violet",
+                              "blue",
+                              "teal",
+                              "green",
+                              "orange",
+                              "pink",
+                              "gray"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "icon",
+                          "hue"
+                        ],
+                        "additionalProperties": false
+                      },
                       "facts": {
                         "type": "array",
                         "items": {
@@ -7806,6 +7941,57 @@
                         ],
                         "additionalProperties": false
                       },
+                      "project": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          },
+                          "hue": {
+                            "type": "string",
+                            "enum": [
+                              "violet",
+                              "blue",
+                              "teal",
+                              "green",
+                              "orange",
+                              "pink",
+                              "gray"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "icon",
+                          "hue"
+                        ],
+                        "additionalProperties": false
+                      },
                       "facts": {
                         "type": "array",
                         "items": {
@@ -8243,6 +8429,57 @@
                                 "required": [
                                   "id",
                                   "title"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "project": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "icon": {
+                                    "type": "string",
+                                    "enum": [
+                                      "folder",
+                                      "terminal",
+                                      "keyboard",
+                                      "database",
+                                      "globe",
+                                      "chart",
+                                      "briefcase",
+                                      "cart",
+                                      "home",
+                                      "heart",
+                                      "book",
+                                      "flask",
+                                      "rocket",
+                                      "camera",
+                                      "music",
+                                      "star"
+                                    ]
+                                  },
+                                  "hue": {
+                                    "type": "string",
+                                    "enum": [
+                                      "violet",
+                                      "blue",
+                                      "teal",
+                                      "green",
+                                      "orange",
+                                      "pink",
+                                      "gray"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "icon",
+                                  "hue"
                                 ],
                                 "additionalProperties": false
                               },
@@ -8994,6 +9231,57 @@
                                     "required": [
                                       "id",
                                       "title"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "project": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "icon": {
+                                        "type": "string",
+                                        "enum": [
+                                          "folder",
+                                          "terminal",
+                                          "keyboard",
+                                          "database",
+                                          "globe",
+                                          "chart",
+                                          "briefcase",
+                                          "cart",
+                                          "home",
+                                          "heart",
+                                          "book",
+                                          "flask",
+                                          "rocket",
+                                          "camera",
+                                          "music",
+                                          "star"
+                                        ]
+                                      },
+                                      "hue": {
+                                        "type": "string",
+                                        "enum": [
+                                          "violet",
+                                          "blue",
+                                          "teal",
+                                          "green",
+                                          "orange",
+                                          "pink",
+                                          "gray"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "icon",
+                                      "hue"
                                     ],
                                     "additionalProperties": false
                                   },
@@ -10345,6 +10633,57 @@
                         "text": {
                           "type": "string"
                         },
+                        "project": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            },
+                            "icon": {
+                              "type": "string",
+                              "enum": [
+                                "folder",
+                                "terminal",
+                                "keyboard",
+                                "database",
+                                "globe",
+                                "chart",
+                                "briefcase",
+                                "cart",
+                                "home",
+                                "heart",
+                                "book",
+                                "flask",
+                                "rocket",
+                                "camera",
+                                "music",
+                                "star"
+                              ]
+                            },
+                            "hue": {
+                              "type": "string",
+                              "enum": [
+                                "violet",
+                                "blue",
+                                "teal",
+                                "green",
+                                "orange",
+                                "pink",
+                                "gray"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "name",
+                            "icon",
+                            "hue"
+                          ],
+                          "additionalProperties": false
+                        },
                         "reactions": {
                           "type": "array",
                           "items": {
@@ -10907,6 +11246,57 @@
                               "required": [
                                 "id",
                                 "title"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "project": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": [
+                                    "folder",
+                                    "terminal",
+                                    "keyboard",
+                                    "database",
+                                    "globe",
+                                    "chart",
+                                    "briefcase",
+                                    "cart",
+                                    "home",
+                                    "heart",
+                                    "book",
+                                    "flask",
+                                    "rocket",
+                                    "camera",
+                                    "music",
+                                    "star"
+                                  ]
+                                },
+                                "hue": {
+                                  "type": "string",
+                                  "enum": [
+                                    "violet",
+                                    "blue",
+                                    "teal",
+                                    "green",
+                                    "orange",
+                                    "pink",
+                                    "gray"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "icon",
+                                "hue"
                               ],
                               "additionalProperties": false
                             },
@@ -12392,6 +12782,57 @@
                               ],
                               "additionalProperties": false
                             },
+                            "project": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": [
+                                    "folder",
+                                    "terminal",
+                                    "keyboard",
+                                    "database",
+                                    "globe",
+                                    "chart",
+                                    "briefcase",
+                                    "cart",
+                                    "home",
+                                    "heart",
+                                    "book",
+                                    "flask",
+                                    "rocket",
+                                    "camera",
+                                    "music",
+                                    "star"
+                                  ]
+                                },
+                                "hue": {
+                                  "type": "string",
+                                  "enum": [
+                                    "violet",
+                                    "blue",
+                                    "teal",
+                                    "green",
+                                    "orange",
+                                    "pink",
+                                    "gray"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "icon",
+                                "hue"
+                              ],
+                              "additionalProperties": false
+                            },
                             "facts": {
                               "type": "array",
                               "items": {
@@ -13573,6 +14014,57 @@
                             "text": {
                               "type": "string"
                             },
+                            "project": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "icon": {
+                                  "type": "string",
+                                  "enum": [
+                                    "folder",
+                                    "terminal",
+                                    "keyboard",
+                                    "database",
+                                    "globe",
+                                    "chart",
+                                    "briefcase",
+                                    "cart",
+                                    "home",
+                                    "heart",
+                                    "book",
+                                    "flask",
+                                    "rocket",
+                                    "camera",
+                                    "music",
+                                    "star"
+                                  ]
+                                },
+                                "hue": {
+                                  "type": "string",
+                                  "enum": [
+                                    "violet",
+                                    "blue",
+                                    "teal",
+                                    "green",
+                                    "orange",
+                                    "pink",
+                                    "gray"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "name",
+                                "icon",
+                                "hue"
+                              ],
+                              "additionalProperties": false
+                            },
                             "reactions": {
                               "type": "array",
                               "items": {
@@ -14135,6 +14627,57 @@
                                   "required": [
                                     "id",
                                     "title"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "project": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "icon": {
+                                      "type": "string",
+                                      "enum": [
+                                        "folder",
+                                        "terminal",
+                                        "keyboard",
+                                        "database",
+                                        "globe",
+                                        "chart",
+                                        "briefcase",
+                                        "cart",
+                                        "home",
+                                        "heart",
+                                        "book",
+                                        "flask",
+                                        "rocket",
+                                        "camera",
+                                        "music",
+                                        "star"
+                                      ]
+                                    },
+                                    "hue": {
+                                      "type": "string",
+                                      "enum": [
+                                        "violet",
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "orange",
+                                        "pink",
+                                        "gray"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "name",
+                                    "icon",
+                                    "hue"
                                   ],
                                   "additionalProperties": false
                                 },
@@ -15620,6 +16163,57 @@
                                   ],
                                   "additionalProperties": false
                                 },
+                                "project": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    },
+                                    "icon": {
+                                      "type": "string",
+                                      "enum": [
+                                        "folder",
+                                        "terminal",
+                                        "keyboard",
+                                        "database",
+                                        "globe",
+                                        "chart",
+                                        "briefcase",
+                                        "cart",
+                                        "home",
+                                        "heart",
+                                        "book",
+                                        "flask",
+                                        "rocket",
+                                        "camera",
+                                        "music",
+                                        "star"
+                                      ]
+                                    },
+                                    "hue": {
+                                      "type": "string",
+                                      "enum": [
+                                        "violet",
+                                        "blue",
+                                        "teal",
+                                        "green",
+                                        "orange",
+                                        "pink",
+                                        "gray"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "id",
+                                    "name",
+                                    "icon",
+                                    "hue"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 "facts": {
                                   "type": "array",
                                   "items": {
@@ -16798,6 +17392,57 @@
                           "text": {
                             "type": "string"
                           },
+                          "project": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "icon": {
+                                "type": "string",
+                                "enum": [
+                                  "folder",
+                                  "terminal",
+                                  "keyboard",
+                                  "database",
+                                  "globe",
+                                  "chart",
+                                  "briefcase",
+                                  "cart",
+                                  "home",
+                                  "heart",
+                                  "book",
+                                  "flask",
+                                  "rocket",
+                                  "camera",
+                                  "music",
+                                  "star"
+                                ]
+                              },
+                              "hue": {
+                                "type": "string",
+                                "enum": [
+                                  "violet",
+                                  "blue",
+                                  "teal",
+                                  "green",
+                                  "orange",
+                                  "pink",
+                                  "gray"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "icon",
+                              "hue"
+                            ],
+                            "additionalProperties": false
+                          },
                           "reactions": {
                             "type": "array",
                             "items": {
@@ -17360,6 +18005,57 @@
                                 "required": [
                                   "id",
                                   "title"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "project": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "icon": {
+                                    "type": "string",
+                                    "enum": [
+                                      "folder",
+                                      "terminal",
+                                      "keyboard",
+                                      "database",
+                                      "globe",
+                                      "chart",
+                                      "briefcase",
+                                      "cart",
+                                      "home",
+                                      "heart",
+                                      "book",
+                                      "flask",
+                                      "rocket",
+                                      "camera",
+                                      "music",
+                                      "star"
+                                    ]
+                                  },
+                                  "hue": {
+                                    "type": "string",
+                                    "enum": [
+                                      "violet",
+                                      "blue",
+                                      "teal",
+                                      "green",
+                                      "orange",
+                                      "pink",
+                                      "gray"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "icon",
+                                  "hue"
                                 ],
                                 "additionalProperties": false
                               },
@@ -18842,6 +19538,57 @@
                                 "required": [
                                   "id",
                                   "title"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "project": {
+                                "type": "object",
+                                "properties": {
+                                  "id": {
+                                    "type": "string"
+                                  },
+                                  "name": {
+                                    "type": "string"
+                                  },
+                                  "icon": {
+                                    "type": "string",
+                                    "enum": [
+                                      "folder",
+                                      "terminal",
+                                      "keyboard",
+                                      "database",
+                                      "globe",
+                                      "chart",
+                                      "briefcase",
+                                      "cart",
+                                      "home",
+                                      "heart",
+                                      "book",
+                                      "flask",
+                                      "rocket",
+                                      "camera",
+                                      "music",
+                                      "star"
+                                    ]
+                                  },
+                                  "hue": {
+                                    "type": "string",
+                                    "enum": [
+                                      "violet",
+                                      "blue",
+                                      "teal",
+                                      "green",
+                                      "orange",
+                                      "pink",
+                                      "gray"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "id",
+                                  "name",
+                                  "icon",
+                                  "hue"
                                 ],
                                 "additionalProperties": false
                               },
@@ -24318,6 +25065,16 @@
                     "merge",
                     "rebase"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -33585,6 +34342,57 @@
                       ],
                       "additionalProperties": false
                     },
+                    "project": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "icon": {
+                          "type": "string",
+                          "enum": [
+                            "folder",
+                            "terminal",
+                            "keyboard",
+                            "database",
+                            "globe",
+                            "chart",
+                            "briefcase",
+                            "cart",
+                            "home",
+                            "heart",
+                            "book",
+                            "flask",
+                            "rocket",
+                            "camera",
+                            "music",
+                            "star"
+                          ]
+                        },
+                        "hue": {
+                          "type": "string",
+                          "enum": [
+                            "violet",
+                            "blue",
+                            "teal",
+                            "green",
+                            "orange",
+                            "pink",
+                            "gray"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "icon",
+                        "hue"
+                      ],
+                      "additionalProperties": false
+                    },
                     "facts": {
                       "type": "array",
                       "items": {
@@ -38630,6 +39438,57 @@
                         ],
                         "additionalProperties": false
                       },
+                      "project": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "icon": {
+                            "type": "string",
+                            "enum": [
+                              "folder",
+                              "terminal",
+                              "keyboard",
+                              "database",
+                              "globe",
+                              "chart",
+                              "briefcase",
+                              "cart",
+                              "home",
+                              "heart",
+                              "book",
+                              "flask",
+                              "rocket",
+                              "camera",
+                              "music",
+                              "star"
+                            ]
+                          },
+                          "hue": {
+                            "type": "string",
+                            "enum": [
+                              "violet",
+                              "blue",
+                              "teal",
+                              "green",
+                              "orange",
+                              "pink",
+                              "gray"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name",
+                          "icon",
+                          "hue"
+                        ],
+                        "additionalProperties": false
+                      },
                       "facts": {
                         "type": "array",
                         "items": {
@@ -40157,6 +41016,16 @@
                     "merge",
                     "rebase"
                   ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
                 },
                 {
                   "type": "null"
@@ -49656,6 +50525,16 @@
                 }
               ]
             },
+            "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -58319,6 +59198,57 @@
                       ],
                       "additionalProperties": false
                     },
+                    "project": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "icon": {
+                          "type": "string",
+                          "enum": [
+                            "folder",
+                            "terminal",
+                            "keyboard",
+                            "database",
+                            "globe",
+                            "chart",
+                            "briefcase",
+                            "cart",
+                            "home",
+                            "heart",
+                            "book",
+                            "flask",
+                            "rocket",
+                            "camera",
+                            "music",
+                            "star"
+                          ]
+                        },
+                        "hue": {
+                          "type": "string",
+                          "enum": [
+                            "violet",
+                            "blue",
+                            "teal",
+                            "green",
+                            "orange",
+                            "pink",
+                            "gray"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "icon",
+                        "hue"
+                      ],
+                      "additionalProperties": false
+                    },
                     "facts": {
                       "type": "array",
                       "items": {
@@ -59900,6 +60830,57 @@
                       "required": [
                         "id",
                         "title"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "project": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "icon": {
+                          "type": "string",
+                          "enum": [
+                            "folder",
+                            "terminal",
+                            "keyboard",
+                            "database",
+                            "globe",
+                            "chart",
+                            "briefcase",
+                            "cart",
+                            "home",
+                            "heart",
+                            "book",
+                            "flask",
+                            "rocket",
+                            "camera",
+                            "music",
+                            "star"
+                          ]
+                        },
+                        "hue": {
+                          "type": "string",
+                          "enum": [
+                            "violet",
+                            "blue",
+                            "teal",
+                            "green",
+                            "orange",
+                            "pink",
+                            "gray"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "name",
+                        "icon",
+                        "hue"
                       ],
                       "additionalProperties": false
                     },

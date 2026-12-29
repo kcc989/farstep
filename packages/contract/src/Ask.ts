@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { ProjectRef } from "./Project.ts";
 
 /** What a card that waits for the person says. The server writes it, so all apps say the same. */
 
@@ -29,6 +30,11 @@ export const AskCard = Schema.Struct({
   link: Schema.NullOr(Schema.Struct({ label: Schema.String, url: Schema.String })),
   /** The thread that it is about, when another chat asks. Not on a card from an older server. */
   thread: Schema.optionalKey(Schema.Struct({ id: Schema.String, title: Schema.String })),
+  /**
+   * The other project that this one wants to write to. The question has its name, a fact with a
+   * label is the message, and one without is what to know. Not on a card from an older server.
+   */
+  project: Schema.optionalKey(ProjectRef),
   facts: Schema.Array(AskFact),
   /** The command or program, word for word. It always shows. */
   code: Schema.NullOr(Schema.String),

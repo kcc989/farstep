@@ -54,6 +54,7 @@ import {
   modelOf,
   type Project,
   ProjectIcon,
+  type ProjectRef,
   type ProjectScreen,
   type ProjectTab,
   isOnGitHub,
@@ -240,6 +241,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute, changesHash, changesIn, type ChangesPlace, runIn } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
+import { projectLink } from "../ui/AskCard.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
   type ApprovalDone,
@@ -3942,6 +3944,7 @@ const approvalCard = (
         entry.card?.thread === undefined
           ? null
           : AppRoute.Thread.href({ params: { projectId, threadId: entry.card.thread.id } }),
+      projectHref: entry.card?.project === undefined ? null : projectHref(entry.card.project),
       done: done === null ? null : endOf(done),
       over: done?.over ?? null,
       said: done?.said ?? null,
@@ -4292,15 +4295,17 @@ const transcript = (
             h.div.class("thread-message-head").children(
               icon(h, incoming ? "back" : "arrowRight", 14, 2),
               h.span.children(incoming ? "From" : "To"),
-              h.a
-                .class("routed-link")
-                .attr(
-                  "href",
-                  AppRoute.Thread.href({
-                    params: { projectId, threadId: block.entry.threadId },
-                  }),
-                )
-                .children(titleOf(block.entry.threadId) ?? block.entry.title),
+              block.entry.project === undefined
+                ? h.a
+                    .class("routed-link")
+                    .attr(
+                      "href",
+                      AppRoute.Thread.href({
+                        params: { projectId, threadId: block.entry.threadId },
+                      }),
+                    )
+                    .children(titleOf(block.entry.threadId) ?? block.entry.title)
+                : projectLink(h, block.entry.project, projectHref(block.entry.project)),
             ),
             prose(h, block.entry.id, block.entry.text),
           );
@@ -4383,6 +4388,25 @@ const threadHeader = (h: H, projectId: string, threadId: string, title: string) 
       h.span.class("thread-curve thread-curve-up").attr("aria-hidden", "true"),
       icon(h, "thread", 14, 1.7),
       h.span.children(title),
+    );
+
+const projectHref = (project: ProjectRef) =>
+  AppRoute.Project.href({ params: { projectId: project.id } });
+
+/** What this project's agent sent to another one. A press on the head hides the words. */
+const sentToProject = (h: H, project: ProjectRef, text: string) =>
+  h.details
+    .class("to-project")
+    .attr("open", "")
+    .children(
+      h.summary
+        .class("project-line")
+        .children(
+          h.span.children("Sent to"),
+          projectLink(h, project, projectHref(project)),
+          icon(h, "chevronDown", 13, 2),
+        ),
+      h.p.class("to-project-text").children(text),
     );
 
 /** Copy text; the mark on what was copied goes after a moment. */
@@ -4755,18 +4779,37 @@ const chatTranscript = (
           .attr("id", `m-${item.id}`)
           .class("msg msg-agent msg-from-thread")
           .children(
-            messageActions(h, ui, item, false, { href: threadHref(item.threadId) }, now),
-            threadHeader(
+            messageActions(
               h,
-              projectId,
-              item.threadId,
-              byId.get(item.threadId)?.title ?? (item.title || "A thread"),
+              ui,
+              item,
+              false,
+              item.project === null ? { href: threadHref(item.threadId) } : null,
+              now,
             ),
+            item.project === null
+              ? threadHeader(
+                  h,
+                  projectId,
+                  item.threadId,
+                  byId.get(item.threadId)?.title ?? (item.title || "A thread"),
+                )
+              : h.div
+                  .class("project-line")
+                  .children(
+                    h.span.children("From"),
+                    projectLink(h, item.project, projectHref(item.project)),
+                  ),
             prose(h, item.id, item.text),
             messageAttachments(h, projectId, item.attachments),
             item.report === null ? null : reportMeta(h, item.report),
             reactionChips(h, item.id, item.reactions, ui.me),
           );
+      case "to-project":
+        return h.div
+          .key(item.id)
+          .class("msg")
+          .children(sentToProject(h, item.project, item.text));
       case "threads":
         return h.div
           .key(item.id)

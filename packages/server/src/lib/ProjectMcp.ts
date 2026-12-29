@@ -117,6 +117,8 @@ const HISTORY_TOOL = "search_history";
 
 const STOP_TOOL = "stop_thread";
 
+const MESSAGE_TOOL = "message_project";
+
 /**
  * How the project chat ends a turn with no words. Claude Code asks a model that wrote nothing once
  * more for an answer, so without it the owner got a "✓" where they asked for silence.
@@ -222,6 +224,25 @@ const CHAT_ONLY_TOOLS = [
       type: "object",
       properties: { threadId: { type: "string", description: "A worker thread's id." } },
       required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
+  },
+  {
+    name: MESSAGE_TOOL,
+    description:
+      "Send a message to the agent of another project of the owner: to ask what it knows, pass on a decision or hand over work. Its answer arrives in this chat as a later message. The owner gets a card for the first message between two projects. The result says whether it was sent. A name that fits no project gets you the list of them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: { type: "string", description: "The name of the project, or its id." },
+        text: {
+          type: "string",
+          description:
+            "Self-contained and short: that agent has not seen this chat, and the owner reads it on the card. Only what the other project needs, and never a secret.",
+        },
+      },
+      required: ["project", "text"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: false },
@@ -355,6 +376,11 @@ export interface Deps {
     /** From the project chat: the owner asks about the thread's work, and it answers there. */
     question: boolean,
   ) => Effect.Effect<string | null, never, RuntimeContext>;
+  /** Send `text` to the chat of another project, by its name or id, when the owner allows it. */
+  readonly messageProject: (
+    project: string,
+    text: string,
+  ) => Effect.Effect<{ readonly ok: boolean; readonly message: string }, never, RuntimeContext>;
   /** Show a worker's answer in the project chat. A string is why it was not shown. */
   readonly answerChat: (text: string) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly issues: Effect.Effect<ReadonlyArray<Issue>, never, RuntimeContext>;
@@ -619,6 +645,7 @@ const Args = Schema.Struct({
   task: Schema.optional(Schema.String),
   to: Schema.optional(Schema.String),
   text: Schema.optional(Schema.String),
+  project: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
   question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
@@ -1127,6 +1154,12 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
       if (question) return ok("Sent. The thread answers in this chat itself.");
 
       return ok(fromChat ? `Sent. ${ROW_SHOWS_MESSAGE}` : "Sent.");
+    }
+
+    if (call.name === MESSAGE_TOOL) {
+      const sent = yield* deps.messageProject(args.project ?? "", args.text ?? "");
+
+      return sent.ok ? ok(sent.message) : fail(sent.message);
     }
 
     if (call.name === ANSWER_TOOL.name) {

@@ -11878,6 +11878,117 @@ button.ask-choice:hover {
   color: var(--ink);
 }
 
+/* ---------- Messages between projects ---------- */
+
+.project-link {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink);
+  gap: 5px;
+  text-decoration: none;
+  vertical-align: bottom;
+}
+
+.project-link:hover > span:last-child {
+  text-decoration: underline;
+  text-decoration-color: var(--track);
+  text-underline-offset: 3px;
+}
+
+.project-link .project-icon {
+  display: flex;
+  flex: none;
+}
+
+.ask-project {
+  padding: 16px;
+  gap: 12px;
+}
+
+.ask-project-head {
+  display: flex;
+  align-items: flex-start;
+  font-size: var(--text-prose);
+  gap: 10px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.ask-project-head > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ink-2);
+}
+
+.ask-project-head .project-link {
+  font-weight: 500;
+}
+
+.ask-project-message {
+  overflow: auto;
+  max-height: 280px;
+  padding: 12px 14px;
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  font-size: var(--text-ui);
+  line-height: 1.5;
+}
+
+.ask-project-message > span,
+.ask-project-note {
+  color: var(--ink-3);
+  font-size: var(--text-control);
+}
+
+.ask-project-message > p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.ask-project-answers {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-top: 4px;
+  gap: 8px;
+}
+
+.project-line {
+  display: flex;
+  align-items: center;
+  color: var(--ink-3);
+  font-size: var(--text-control);
+  gap: 5px;
+  line-height: 1.5;
+}
+
+.msg-from-thread > .project-line {
+  margin-bottom: 4px;
+}
+
+.to-project > summary {
+  width: fit-content;
+  cursor: pointer;
+  list-style: none;
+}
+
+.to-project > summary::-webkit-details-marker {
+  display: none;
+}
+
+.to-project:not([open]) > summary > svg {
+  transform: rotate(-90deg);
+}
+
+.to-project-text {
+  margin: 4px 0 0;
+  color: var(--ink-3);
+  font-size: var(--text-control);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 /* ---------- The list of keys ---------- */
 
 .keys-row {

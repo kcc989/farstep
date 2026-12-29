@@ -9,6 +9,7 @@ import {
 import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
 import {
+  hasMessages,
   hueOf,
   iconOf,
   isCodeRepoName,
@@ -42,6 +43,7 @@ import {
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
+import { settingsRow, toggle } from "../ui/Settings.ts";
 import { AppRoute } from "../routes.ts";
 import { MergeSettings } from "./Merging.ts";
 import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
@@ -57,6 +59,8 @@ const Message = UiSchema.TaggedEnum({
   PickedHue: { hue: ProjectHue },
   /** The icon shows it; "Saved" would seem to cover the rest of the draft. */
   SavedLook: {},
+  /** Saved at once, like the icon. */
+  ToggledMessages: { on: Schema.Boolean },
   ChangedInstructions: { value: Schema.String },
   ClickedAddRepo: {},
   ChangedRepoDraft: { value: Schema.String },
@@ -144,6 +148,15 @@ export const cloneCommand = (remote: string, token: string) => {
 /** Saves an icon or a color, and leaves the rest of the draft alone. */
 const saveLook = (projectId: ProjectId, look: { icon: ProjectIcon } | { hue: ProjectHue }) =>
   UpdateProject.make({ projectId, ...look }).pipe(
+    Command.match({
+      onSuccess: () => Message.SavedLook(),
+      onFailure: () => Message.Saved({ ok: false }),
+    }),
+  );
+
+/** Saves the switch for messages with other projects, and leaves the draft alone. */
+const saveMessages = (projectId: ProjectId, on: boolean) =>
+  UpdateProject.make({ projectId, projectMessages: on }).pipe(
     Command.match({
       onSuccess: () => Message.SavedLook(),
       onFailure: () => Message.Saved({ ok: false }),
@@ -308,6 +321,8 @@ const ProjectEditor = Html.component({
       ToggledLook: ($) => $.evolve({ lookOpen: (open) => !open }),
       PickedIcon: ($, { icon: name }) => $.run(saveLook($.props.project.id, { icon: name })),
       PickedHue: ($, { hue }) => $.run(saveLook($.props.project.id, { hue })),
+      ToggledMessages: ($, { on }) =>
+        $.evolve({ notice: null }).run(saveMessages($.props.project.id, on)),
       SavedLook: ($) => $.model,
       ChangedInstructions: ($, { value }) => $.evolve({ instructions: value }),
       ClickedAddRepo: ($) => $.evolve({ repoOpen: true, repoDraft: "", repoImport: "" }),
@@ -397,6 +412,7 @@ const ProjectEditor = Html.component({
       const saving = h.isRunning(UpdateProject);
       const creating = h.isRunning(CreateCodeRepo);
       const runsOn = modelsOf(model, h.props.project);
+      const messagesOn = h.props.project.projectMessages !== false;
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -635,6 +651,22 @@ const ProjectEditor = Html.component({
             effortPick(h, runsOn, h.props),
           ),
         ),
+
+        hasMessages(h.props.project)
+          ? settingsRow(
+              h,
+              {
+                label: "Let this project and other projects message each other",
+                sub: "You see the first message to a project before it goes. Off also clears what you always allow.",
+              },
+              toggle(
+                h,
+                "Let this project and other projects message each other",
+                messagesOn,
+                Message.ToggledMessages({ on: !messagesOn }),
+              ),
+            )
+          : null,
 
         MergeSettings(h, {
           key: "merging",

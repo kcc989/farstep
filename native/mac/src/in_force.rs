@@ -178,6 +178,7 @@ pub fn end_deploys(s: &mut State) {
         let payload = UpdateProjectPayload {
             deploys: Some(Some(false)),
             merge_method: None,
+            project_messages: None,
             project_id,
             name: None,
             instructions: None,
