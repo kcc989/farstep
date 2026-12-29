@@ -222,6 +222,9 @@ const SCENES: &[Scene] = &[
         edits::toggle_lines(s, "edt_rule");
     }),
     ("approval", |s| open(s, Route::Thread("proj_farstep".into(), "thr_perm".into()))),
+    // A message to another project waits for a yes, and the switch for such messages.
+    ("project-ask", |s| open(s, Route::Project("proj_server".into()))),
+    ("project-messages", |s| open(s, Route::ProjectSettings("proj_server".into()))),
     ("question", |s| open(s, Route::Thread("proj_farstep".into(), "thr_ask".into()))),
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),

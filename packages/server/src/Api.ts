@@ -5466,6 +5466,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const project = yield* stub.update(patch);
 
+              // A card elsewhere that asks to message this project is over.
+              if (payload.projectMessages === false)
+                yield* Effect.forEach(
+                  (yield* owner().projects()).filter(({ id }) => id !== payload.projectId),
+                  ({ id }) =>
+                    projects.getByName(id).settlePeers({ allowed: [], off: [payload.projectId] }),
+                  { concurrency: 8, discard: true },
+                );
+
               if (payload.deploys !== undefined || payload.repositories !== undefined)
                 yield* followDeploys(before, project);
 
@@ -6830,8 +6839,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 );
 
                 if (other !== null) {
-                  yield* (yield* projectOf(summary.projectId)).allowPeer(peer, false);
-                  yield* other.allowPeer(summary.projectId, true);
+                  const own = yield* projectOf(summary.projectId);
+
+                  yield* own.allowPeer(peer);
+                  yield* other.allowPeer(summary.projectId);
+                  yield* stub.answerApproval(approvalId, decision, reason);
+                  yield* acted(Inbox.approvalAct(threadId, approvalId, decision));
+                  // The other cards about the two are over too, here and there.
+                  yield* own.settlePeers({ allowed: [peer], off: [] });
+
+                  return yield* other.settlePeers({ allowed: [summary.projectId], off: [] });
                 }
               }
 

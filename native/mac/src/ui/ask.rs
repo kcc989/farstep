@@ -6,6 +6,7 @@ use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use serde_json::Value;
 
+use super::look::project_link;
 use super::merging::grant_asked;
 use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button, underlined, user_message};
 use super::prose::prose;
@@ -13,7 +14,7 @@ use crate::app::{State, answer_approval, answer_with};
 use crate::beside::{self, on_side};
 use crate::generated::contract::{
     AskCard, AskCardThread, AskChoice, AskFact, AskFactTone, Entry, EntryApprovalDoneDecision, EntryMcpInputDoneAction,
-    McpInputRequest,
+    McpInputRequest, ProjectRef,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -242,10 +243,19 @@ fn closed<'a>(s: &State, entries: &'a [Entry], entry: &Entry) -> Option<&'a str>
     }
 }
 
+/// A question about another project has buttons and no numbers.
+fn has_numbers(entry: &Entry) -> bool {
+    !matches!(entry, Entry::Approval { card: Some(card), .. } if card.project.is_some())
+}
+
 /// A number key picks a row of the oldest card that waits.
 pub fn key(s: &mut State, text: &str) -> bool {
     let Some(index) = text.parse::<usize>().ok().filter(|n| s.settled && (1..=9).contains(n)) else { return false };
-    let waits = s.data.entries.iter().find(|entry| asks(entry) && closed(s, &s.data.entries, entry).is_none());
+    let waits = s
+        .data
+        .entries
+        .iter()
+        .find(|entry| asks(entry) && has_numbers(entry) && closed(s, &s.data.entries, entry).is_none());
     let Some(entry) = waits.cloned() else { return false };
     pick(s, &entry, index - 1)
 }
@@ -629,6 +639,70 @@ fn input_toggle(s: &State, p: &Palette, key: &str, open: bool) -> El {
         })
 }
 
+/// `projectQuestion`: whether two projects may message each other, with the message that waits.
+fn project_question(s: &State, p: &Palette, entry: &Entry, card: &AskCard, project: &ProjectRef) -> El {
+    let id = id_of(entry);
+    let style = sans(tokens::TYPE_PROSE, 22.5, 400.0);
+    // The name ends the question, so a project with a name such as "this" does no harm.
+    let (before, after) = card.question.rsplit_once(project.name.as_str()).unwrap_or((&card.question, ""));
+    let link = project_link(p, s.at(&format!("ask-{id}-project")), project, tokens::TYPE_PROSE, 22.5);
+    let words = row()
+        .grow(1.0)
+        .flex_basis(0.0)
+        .min_w(0.0)
+        .flex_wrap()
+        .items_center()
+        .child(label(before.trim_end(), style, p.ink.c()).wrap().mr(5.0))
+        .child(link)
+        .child(label(after, style, p.ink.c()));
+    let head = row()
+        .w_full()
+        .gap(10.0)
+        .items_start()
+        .child(el().size(17.0, 22.5).center().child(icon(&icons::SWAP, 17.0, p.ink2.c())))
+        .child(words);
+    let small = sans(tokens::TYPE_CONTROL, 19.5, 400.0);
+    let told = card.facts.iter().enumerate().map(|(index, fact)| match &fact.label {
+        // All of the message shows, as the person says yes to all of it. A long one scrolls.
+        Some(name) => col()
+            .key(s.at(&format!("ask-{id}-message-{index}")))
+            .w_full()
+            .max_h(280.0)
+            .radius(tokens::RADIUS_CONTROL)
+            .fill(p.sunken.c())
+            .scroll(ScrollSpec { stick_bottom: false })
+            .child(
+                col().w_full().py(12.0).px(14.0).child(label(name, small, p.ink3.c())).child(
+                    label(&fact.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c())
+                        .wrap_anywhere()
+                        .selectable(true)
+                        .w_full(),
+                ),
+            ),
+        None => label(&fact.text, small, p.ink3.c()).wrap().w_full(),
+    });
+    let answers = answers_of(card);
+    let last = if card.always.is_some() { EntryApprovalDoneDecision::Always } else { EntryApprovalDoneDecision::Once };
+    let order = [EntryApprovalDoneDecision::Deny, EntryApprovalDoneDecision::Once, EntryApprovalDoneDecision::Always];
+    let buttons = order.into_iter().filter_map(|decision| {
+        let index = answers.iter().position(|(other, _)| *other == decision)?;
+        let choice = &answers[index].1;
+        let of = entry.clone();
+        let press = button(p, &choice.label, decision == last, 36.0).key(s.at(&format!("ask-{id}-{index}"))).on_press(
+            move |s: &mut State| {
+                pick(s, &of, index);
+            },
+        );
+        Some(if choice.says.is_empty() { press } else { press.help(choice.says.clone()) })
+    });
+    let error = s.approval_error.as_ref().filter(|(of, _)| of == id);
+    elevate(col().w_full().padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c()), p.card)
+        .child(head)
+        .children(told)
+        .child(row().w_full().mt(4.0).gap(8.0).flex_wrap().justify_end().children(buttons))
+        .children(error.map(|(_, text)| failed(p, text)))
+}
+
 /// `ApprovalCard`: the words of the call, what it does exactly, and the answers.
 fn approval(
     s: &State,
@@ -650,6 +724,9 @@ fn approval(
         // A yes in the person's own message is not said again here.
         let ended = ended.filter(|_| card.is_none() || withdrawn);
         return Some(closed_card(p, asked(thread), ended));
+    }
+    if let Some(project) = &words.project {
+        return Some(project_question(s, p, entry, &words, project));
     }
     let plan = tool == PLAN_KEY;
     let stopped = reason.as_ref().map(|reason| {

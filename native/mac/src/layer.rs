@@ -3,7 +3,7 @@
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 
-use crate::app::{Route, State, Update, report, thread_on_show};
+use crate::app::{FormSave, Route, State, Update, report, thread_on_show};
 use crate::beside::go;
 use crate::generated::contract::{
     AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, ListAllThreads, Project, ProjectHue,
@@ -363,6 +363,51 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
     report(s, "Could not save the icon and color. Try again.", move |client| {
         client.call::<UpdateProject>(&payload).map(|_| None).map_err(|_| ())
     });
+}
+
+/// Whether a project can message others at all (`hasMessages`).
+pub fn has_messages(project: &Project) -> bool {
+    !is_chat(project) && !matches!(project.sharing, Some(Some(_)))
+}
+
+fn show_messages(s: &mut State, id: &str, on: bool) {
+    let on_show = s.data.projects.iter_mut().chain(&mut s.data.project).filter(|project| project.id == id);
+    for project in on_show {
+        project.project_messages = Some(Some(on));
+    }
+}
+
+/// Turns messages between this project and others on or off, and saves it.
+pub fn flip_messages(s: &mut State) {
+    let Some(project) = &s.data.project else { return };
+    let (id, on) = (project.id.clone(), project.project_messages.flatten() == Some(false));
+    show_messages(s, &id, on);
+    let payload = UpdateProjectPayload {
+        deploys: None,
+        merge_method: None,
+        project_messages: Some(Some(on)),
+        project_id: id.clone(),
+        name: None,
+        instructions: None,
+        repositories: None,
+        environment_id: None,
+        model: None,
+        orchestrator_model: None,
+        orchestrator_effort: None,
+        thread_effort: None,
+        pinned: None,
+        icon: None,
+        hue: None,
+    };
+    report(s, "", move |client| {
+        Ok(client.call::<UpdateProject>(&payload).is_err().then_some(Update::MessagesRefused(id, !on)))
+    });
+}
+
+/// The switch was not saved, so it goes back and the page says so.
+pub fn messages_refused(s: &mut State, id: &str, was: bool) {
+    show_messages(s, id, was);
+    s.form_save = FormSave::Failed;
 }
 
 /// Saves a chat's new name; an empty one changes nothing.

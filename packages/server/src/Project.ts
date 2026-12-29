@@ -2268,8 +2268,8 @@ This project is shared, so it has no general memory: use only the project scope,
       const settleIn = (
         chats: ReadonlyArray<ThreadSummary>,
         told: boolean,
-        /** The projects that a card in one of them just allowed messages with. */
-        allowed: ReadonlyArray<string> = [],
+        /** The projects that the owner just allowed for good, or where messages were turned off. */
+        peers: Pick<Settled.Now["messages"], "allowed" | "off"> = { allowed: [], off: [] },
       ) =>
         Effect.gen(function* () {
           if (chats.length === 0) return;
@@ -2292,7 +2292,7 @@ This project is shared, so it has no general memory: use only the project scope,
             },
             messages: {
               on: takesMessages(project),
-              allowed,
+              ...peers,
             },
             at: Date.now(),
           };
@@ -3290,6 +3290,14 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /** Every message with another project asks the owner again. */
+      /** Close the cards of the project chat that a choice about messages answered. */
+      const settlePeers = (peers: Pick<Settled.Now["messages"], "allowed" | "off">) =>
+        Effect.gen(function* () {
+          const chats = (yield* summaries).filter(({ kind }) => kind === "orchestrator");
+
+          yield* settleIn(chats, false, peers);
+        });
+
       const forgetPeers = Effect.gen(function* () {
         const kept = [
           ...(yield* kv.list(Schema.Boolean, PEER)),
@@ -3663,7 +3671,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* saveInfo({ ...(yield* info), ...patch });
 
-            if (patch.projectMessages === false) yield* forgetPeers;
+            if (patch.projectMessages === false) {
+              yield* forgetPeers;
+              yield* settlePeers({ allowed: [], off: [] });
+            }
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
@@ -4727,21 +4738,10 @@ This project is shared, so it has no general memory: use only the project scope,
             };
           }),
 
-        /**
-         * The owner always allows messages with this project. The other side saves the same.
-         * `there`: they answered a card of the other one, so a card here about it is over.
-         */
-        allowPeer: (id: string, there: boolean) =>
-          Effect.gen(function* () {
-            yield* kv.put(Schema.Boolean, `${PEER}${id}`, true);
+        /** The owner always allows messages with this project. The other side saves the same. */
+        allowPeer: (id: string) => kv.put(Schema.Boolean, `${PEER}${id}`, true),
 
-            if (there)
-              yield* settleIn(
-                (yield* summaries).filter(({ kind }) => kind === "orchestrator"),
-                false,
-                [id],
-              );
-          }),
+        settlePeers,
 
         /** Whether a message may go now: "again" when the same one went a moment ago. */
         peerRoom: (to: string, text: string) =>

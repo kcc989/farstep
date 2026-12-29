@@ -51,8 +51,14 @@ export interface Now {
   readonly environment: Environment | null;
   readonly grant: MergeGrant | null;
   readonly project: ProjectRules.Now;
-  /** Whether the project may message others, and the ones that the owner just allowed for good. */
-  readonly messages: { readonly on: boolean; readonly allowed: ReadonlyArray<string> };
+  readonly messages: {
+    /** Whether this project may message others. */
+    readonly on: boolean;
+    /** The projects that the owner just allowed for good. */
+    readonly allowed: ReadonlyArray<string>;
+    /** The projects where the owner just turned messages off. */
+    readonly off: ReadonlyArray<string>;
+  };
   readonly at: number;
 }
 
@@ -190,6 +196,13 @@ const ofMessage = (input: string, { messages }: Now): End | null => {
     };
 
   const asked = Option.getOrNull(Schema.decodeUnknownOption(Message)(input));
+
+  if (asked !== null && messages.off.includes(asked.project))
+    return {
+      done: false,
+      how: "Messages are off in the settings of that project.",
+      tell: "The owner turned messages off in the settings of that project, so your message was not sent. Go on without it.",
+    };
 
   return asked !== null && messages.allowed.includes(asked.project)
     ? {
