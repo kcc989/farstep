@@ -1,10 +1,12 @@
 /**
  * Stack check: fails when the repo holds a file or dependency the spec forbids,
- * the banned vocabulary word, or a menu, select or dialog of the browser or the system.
+ * the banned vocabulary word, a menu, select or dialog of the browser or the system, or
+ * another design fault that the owner corrected before (`design-rules.ts`).
  */
 import { readFileSync } from "node:fs";
 import { Glob } from "bun";
 import * as Schema from "effect/Schema";
+import { designProblems } from "./design-rules.ts";
 
 const forbiddenFiles = [
   "**/wrangler.toml",
@@ -137,6 +139,8 @@ for (const call of [".in_window_popup_menus(true)", ".on_popup_menu(menu::opened
   if (!look.includes(call))
     problems.push(`native/mac/src/main.rs has no ${call}: Rune would open menus of the system`);
 }
+
+problems.push(...designProblems());
 
 if (problems.length > 0) {
   console.error(problems.join("\n"));

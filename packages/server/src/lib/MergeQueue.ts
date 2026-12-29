@@ -1044,7 +1044,7 @@ export const make = (deps: Deps) => {
   const repair = (item: Item, head: string, kind: "conflict" | "checks", text: string) =>
     Effect.gen(function* () {
       if (item.rounds >= MAX_FIX_ROUNDS) {
-        const reason = `It could not merge after ${MAX_FIX_ROUNDS} repairs. Look at it, then tell your agent what to do.`;
+        const reason = `It could not merge after ${MAX_FIX_ROUNDS} attempts at repairing it. Look at it, then tell your agent what to do.`;
 
         yield* hold(item, head, reason, { known: true });
         yield* deps.waitForOwner(item.threadId, reason, kind === "checks" ? "checks" : "host");
