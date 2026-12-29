@@ -101,20 +101,42 @@ export const choiceRows = <M>(
       ),
   );
 
-/** The thread that a question is about. A press opens it. */
-export const threadLink = <M>(h: Html.H<M>, thread: AskCard["thread"], href: string | null) =>
-  thread === undefined || href === null
-    ? null
-    : h.a
-        .key("thread")
-        .class("ask-thread")
-        .attr("href", href)
-        .attr("title", `Open the thread “${thread.title}”`)
-        .children(
-          icon(h, "thread", 14, 1.7),
-          h.span.children(thread.title),
-          icon(h, "chevronRight", 12, 2),
-        );
+/** The threads that a question is about: more than one when one answer is for several. */
+export const threadsOf = ({ thread, threads }: Pick<AskCard, "thread" | "threads">) =>
+  threads ?? (thread === undefined ? [] : [thread]);
+
+/** The threads that a question is about. A press opens one. */
+export const threadLinks = <M>(
+  h: Html.H<M>,
+  threads: ReturnType<typeof threadsOf>,
+  hrefs: ReadonlyArray<string>,
+) => {
+  const links = threads.flatMap((thread, index) => {
+    const href = hrefs[index];
+
+    return href === undefined
+      ? []
+      : [
+          h.a
+            .key(`thread-${thread.id}`)
+            .class("ask-thread")
+            .attr("href", href)
+            .attr("title", `Open the thread “${thread.title}”`)
+            .children(
+              icon(h, "thread", 14, 1.7),
+              h.span.children(thread.title),
+              icon(h, "chevronRight", 12, 2),
+            ),
+        ];
+  });
+
+  return links.length > 1
+    ? h.div
+        .key("threads")
+        .class("ask-threads")
+        .children(...links)
+    : (links[0] ?? null);
+};
 
 /** Another project by its icon and name. A press opens it. */
 export const projectLink = <M>(h: Html.H<M>, project: ProjectRef, href: string) =>
@@ -192,7 +214,7 @@ export const answeredCard = <M>(
     /** The label of the choice, or the person's own words. */
     readonly said: string;
     readonly open: boolean;
-    /** `threadLink` */
+    /** `threadLinks` */
     readonly thread?: View.Content<M, never> | null;
     readonly toggled: M;
   },

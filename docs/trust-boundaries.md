@@ -96,7 +96,7 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
     cannot take the mark off. A preview gets the project's test keys, never a production secret.
 13. A deploy step cannot use the token against Farstep. The Vault refuses a request that names one
     of Farstep's own Workers or buckets, binds to one, takes over its domain, or changes the
-    `alchemy-state-store` Worker, the workers.dev subdomain or API tokens
+    `alchemy-state-store` Worker, its two secrets, the workers.dev subdomain or API tokens
     (`lib/VaultGuard.ts`). It knows the resources that the token of the installer or of the link
     in the app can change. If a person adds other permissions to a pasted token, such as Access or
     DNS, the Vault does not guard those. Another Farstep in the same account is not guarded.

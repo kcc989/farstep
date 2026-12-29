@@ -26,6 +26,9 @@ const GRANTS: Readonly<Record<TokenUse, Grant>> = {
       "Workers R2 Storage Write",
       "D1 Write",
       "Queues Write",
+      "Vectorize Write",
+      // Alchemy keeps the keys of its state there.
+      "Secrets Store Write",
       "Account Settings Read",
       // To read the errors of what projects deployed: Cloudflare asks for this right to query logs.
       "Workers Observability Write",

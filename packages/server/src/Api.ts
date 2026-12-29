@@ -2032,16 +2032,73 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return response;
       });
 
+    /** The workers.dev name of a connected account. It almost never changes. */
+    const workersDev = new Map<string, { readonly name: string; readonly until: number }>();
+
+    const workersDevOf = (prefix: string) =>
+      Effect.gen(function* () {
+        const tokens = yield* cloudflareVault;
+        const { account } = yield* tokens.status;
+
+        if (account === null) return null;
+
+        const known = workersDev.get(account.id);
+
+        if (known !== undefined && known.until > Date.now()) return known.name;
+
+        const answer = yield* tokens.forward(
+          new Request(
+            `https://api.cloudflare.com/client/v4/accounts/${account.id}/workers/subdomain`,
+          ),
+          new Headers({ authorization: `Bearer ${Checks.TOKEN_PLACEHOLDER}` }),
+          { prefix, keys: {} },
+        );
+
+        const name = yield* Effect.promise(() => PreviewGate.subdomainIn(answer));
+
+        if (name !== null) workersDev.set(account.id, { name, until: Date.now() + 5 * 60_000 });
+
+        return name;
+      }).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("preview: no workers.dev name", cause).pipe(Effect.as(null)),
+        ),
+      );
+
+    /** A preview's deploy step knows production's names, and here it gets the preview's Worker. */
+    const atPreview = (
+      props: Extract<InterceptProps, { _tag: "Egress" }>,
+      request: globalThis.Request,
+    ) =>
+      Effect.gen(function* () {
+        const prefix = props.pipeline?.preview ?? null;
+        const url = new URL(request.url);
+
+        if (
+          props.ci !== "preview" ||
+          prefix === null ||
+          url.protocol !== "https:" ||
+          !url.hostname.endsWith(".workers.dev")
+        )
+          return request;
+
+        const name = yield* workersDevOf(prefix);
+        const own = name === null ? null : PreviewGate.ownAddress(prefix, name, url);
+
+        return own === null ? request : new Request(own, request);
+      });
+
     const egress = (props: Extract<InterceptProps, { _tag: "Egress" }>) =>
       Effect.gen(function* () {
-        const request = yield* webRequest;
+        const received = yield* webRequest;
 
-        if (request === null) {
+        if (received === null) {
           yield* Effect.logWarning("egress denied: the request could not be read");
 
           return denied("bad request");
         }
 
+        const request = yield* atPreview(props, received);
         const url = new URL(request.url);
 
         if (url.hostname === Artifacts.ARTIFACTS_HOST) return yield* artifactRead(props, url);
@@ -2096,12 +2153,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
           policy.webPages &&
           isRead(request.method);
 
-        // Limited also lets a chat use the previews of its project's changes.
+        // Limited also lets a chat use the previews of its project's changes, and a deploy step the
+        // one that it makes.
         const ownPreview =
-          policy.network === "limited" &&
-          props.threadId !== null &&
-          props.projectId !== null &&
-          (yield* isOwnPreview(props.projectId, url.hostname));
+          (props.ci === "preview" &&
+            props.pipeline?.preview != null &&
+            PreviewGate.isPreviewHost(url.hostname) &&
+            url.hostname.startsWith(`${props.pipeline.preview}-`)) ||
+          (policy.network === "limited" &&
+            props.threadId !== null &&
+            props.projectId !== null &&
+            (yield* isOwnPreview(props.projectId, url.hostname)));
 
         const opened =
           linearHost ||
@@ -2528,8 +2590,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         const stub = threads.getByName(threadId);
 
-        const approve = (tool: string, input: string, about?: AskCard, merge?: MergeAsked) =>
-          stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merge);
+        const approve = (
+          tool: string,
+          input: string,
+          about?: AskCard,
+          merges?: ReadonlyArray<MergeAsked>,
+        ) => stub.approveCall(`mcp__${ProjectMcp.PROJECT_SERVER}__${tool}`, input, about, merges);
 
         /** The repositories whose issues are on GitHub. */
         const onGithub = info.repositories.filter(isOnGitHub).map((repo) => repo.slug);
@@ -2640,6 +2706,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
             project.mergeAfterReviews(ThreadId.make(id), repository),
           queueMerge: (id, repository, allowed, afterReviews, heardAt) =>
             project.queueMerge(ThreadId.make(id), repository, allowed, afterReviews, heardAt),
+          queueMerges: (merges, options) =>
+            project.approveMerge(merges, ThreadId.make(threadId), options),
+          askLater: (changes) => stub.askLater(changes),
           mergePull: (slug, number, head) =>
             stub.mergePull(slug, number, head, info.mergeMethod ?? "auto"),
           reviews: (id) => project.reviews(ThreadId.make(id)),
@@ -6320,7 +6389,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 }),
               );
 
-              return found === null ? null : yield* found.stub.previewOf(line);
+              return found === null
+                ? null
+                : yield* found.stub.previewOf(line, {
+                    sha: change.head ?? null,
+                    // Others can push to a pull request, and its thread hears of it later.
+                    sure: change.url === null,
+                  });
             }).pipe(asApiError),
 
           ListPreviewKeys: (payload) =>
@@ -7006,11 +7081,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
               // Another answer came first, and Farstep still does what that one allows.
               if (taken === "taken") return;
 
-              const { merge: asked, peer } = taken === "gone" ? { merge: null, peer: null } : taken;
+              const {
+                merges: asked,
+                peer,
+                refused,
+              } = taken === "gone" ? { merges: [], peer: null, refused: [] } : taken;
 
-              // The queue takes the change now, so every list shows it. That answers the card too.
-              if (asked !== null)
-                yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id);
+              // The queue takes the changes now, so every list shows them. That can answer the
+              // card too. Else a string says why the yes does not count.
+              const lost =
+                asked.length === 0
+                  ? null
+                  : yield* (yield* projectOf(summary.projectId)).approveMerge(asked, summary.id, {
+                      by: (yield* teamAuthor) ?? null,
+                    });
 
               // Both sides save it, so that either of them can take it back.
               if (peer !== null && peer !== summary.projectId) {
@@ -7035,8 +7119,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               // A card about something else, or a change that is not as the card said: the agent
               // calls its tool again.
-              yield* stub.answerApproval(approvalId, decision, reason);
-              yield* acted(Inbox.approvalAct(threadId, approvalId, decision));
+              yield* stub.answerApproval(approvalId, decision, reason, lost);
+
+              // Their own words can want some of the changes: the agent reads them.
+              if (refused.length > 0 && (reason ?? "").trim() === "")
+                yield* (yield* projectOf(summary.projectId)).refuseMerges(refused);
+
+              yield* acted(Inbox.approvalAct(threadId, approvalId, decision, lost));
             }),
 
           ListMemory: (payload) =>

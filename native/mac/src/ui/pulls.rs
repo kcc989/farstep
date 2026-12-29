@@ -13,7 +13,7 @@ use crate::app::{State, ago, thread_on_show};
 use crate::changes::{self, Aside, Standing};
 use crate::generated::contract::{
     ChangeCommit, ChangeRequestBaseState, ChangeRequestState, CheckState, DiffFile, DiffFileStatus, MergeRecordAfter,
-    ThreadChange, ThreadSummary,
+    Preview, PreviewState, ThreadChange, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -201,7 +201,14 @@ fn standing(s: &State, p: &Palette, thread: &ThreadSummary, all: &[ThreadChange]
 /// The rows of a card that say what holds or helps the merge of one change (`mergeRows`).
 fn rows(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, alone: bool) -> Vec<El> {
     let auto = (alone && changes::has_open(thread)).then(|| auto_fix_row(s, p, thread));
-    check_list(s, p, change, alone).into_iter().chain(reviews::findings(s, p, thread, change)).chain(auto).collect()
+    let open = changes::is_open(change) && thread.state != ThreadState::Resolved;
+    let preview = open.then(|| s.change_page.preview(thread, &change.repository)).flatten();
+    check_list(s, p, change, alone)
+        .into_iter()
+        .chain(reviews::findings(s, p, thread, change))
+        .chain(preview.and_then(|preview| preview_row(s, p, preview)))
+        .chain(auto)
+        .collect()
 }
 
 /// `.pull-part`: one of several changes of a thread.
@@ -423,7 +430,11 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
 
 /// Who or what allowed the merge of a change, and how the default branch is after it (`mergedLine`).
 fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Option<El> {
-    let record = changes::record_of(s.data.merges.as_ref(), thread, change)?;
+    let line = |text: String| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap();
+    // An older merge, or one on the Git host, has no record in the project.
+    let Some(record) = changes::record_of(s.data.merges.as_ref(), thread, change) else {
+        return change.merged_by.clone().map(line);
+    };
     let after = match record.after {
         MergeRecordAfter::Pending if record.waits == Some(true) => ", waits for approval",
         MergeRecordAfter::Pending => ", checks run",
@@ -433,8 +444,7 @@ fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadCh
     };
     let when = ago(record.at.0, s.now);
     let past = if when == "now" { "" } else { " ago" };
-    let text = format!("{}{after} · {when}{past}", allowed(&record.allowed));
-    Some(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap())
+    Some(line(format!("{}{after} · {when}{past}", allowed(&record.allowed))))
 }
 
 /// The checks of one change of a thread. `alone`: the thread changed one repository.
@@ -568,6 +578,71 @@ fn check_list(s: &State, p: &Palette, change: &ThreadChange, alone: bool) -> Opt
     let head =
         reviews::fold_line(p, glyph, "Checks", None, &says, None, bad, others.then_some((id.as_str(), unfolded)));
     Some(reviews::part(p).child(head).children((bad || unfolded).then(|| check_rows(s, p, shown))))
+}
+
+/// The commit that a preview runs, and if it is the newest (`hintOf`).
+fn preview_hint(preview: &Preview) -> String {
+    let short = |sha: &str| sha.chars().take(7).collect::<String>();
+    let runs = short(&preview.sha);
+    let newest = preview.head.as_deref().map_or("the newest commit".to_owned(), short);
+    let deploy = match preview.state {
+        PreviewState::Building => format!("Deploying {newest}"),
+        PreviewState::Failed => format!("The deploy of {newest} failed"),
+        PreviewState::Ready | PreviewState::None => String::new(),
+    };
+    if preview.addresses.is_empty() {
+        return deploy;
+    }
+    // A server from before `head` says only by the state that an older commit runs.
+    let current = preview.head.as_ref().map_or(preview.state == PreviewState::Ready, |head| *head == preview.sha);
+    let first = match (current, &preview.head) {
+        (true, Some(_)) => format!("Runs {runs}, the newest commit"),
+        (true, None) => format!("Runs {runs}"),
+        (false, _) => format!("Out of date: runs {runs}"),
+    };
+    let second = if current || !deploy.is_empty() || preview.head.is_none() {
+        deploy
+    } else {
+        format!("The newest commit is {newest}")
+    };
+    let left = if preview.left.is_empty() { String::new() } else { format!("Without {}", preview.left.join(", ")) };
+    [first, second, left].into_iter().filter(|part| !part.is_empty()).collect::<Vec<_>>().join(". ")
+}
+
+/// Where the change runs before its merge (`ChangePreview`). `None`: nothing of it deploys.
+fn preview_row(s: &State, p: &Palette, preview: &Preview) -> Option<El> {
+    let line = row()
+        .pt(10.0)
+        .gap(12.0)
+        .items_center()
+        .justify_between()
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
+        .border_layout();
+    let hint = |text: String, color| label(text, sans(tokens::TYPE_META, 18.75, 400.0), color).wrap();
+    if preview.state == PreviewState::None && preview.addresses.is_empty() {
+        return preview.note.clone().map(|note| line.child(hint(note, p.ink2.c())));
+    }
+    let failed = preview.state == PreviewState::Failed;
+    let several = preview.addresses.len() > 1;
+    let open = preview.addresses.iter().enumerate().map(|(index, address)| {
+        let url = address.clone();
+        let name = if several { format!("Open {}", index + 1) } else { "Open".to_owned() };
+        let body = row().h(32.0).px(14.0).gap(6.0).center().radius(tokens::RADIUS_BUTTON).fill(p.raised.c());
+        elevate(body, p.control)
+            .child(label(name, sans(13.0, 16.0, 500.0), p.ink.c()))
+            .child(icon(&icons::EXTERNAL_W2, 12.0, p.ink.c()))
+            .key(s.at(&format!("preview-{address}")))
+            .on_press(move |_: &mut State, tx: &mut Tx| {
+                let _ = tx.open_url_redacted(&url);
+            })
+    });
+    let text = row()
+        .grow(1.0)
+        .min_w(0.0)
+        .gap(8.0)
+        .child(label("Preview", sans(13.0, 19.5, 500.0), p.ink.c()))
+        .child(hint(preview_hint(preview), if failed { p.danger.c() } else { p.ink3.c() }));
+    Some(line.child(text).child(row().gap(6.0).children(open)))
 }
 
 /// `.pr-autofix`: whether the thread fixes failing CI and review comments by itself.

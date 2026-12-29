@@ -121,7 +121,10 @@ export interface Deps {
   /** Show the thread as merging, or as it was before. */
   readonly showLanding: (on: boolean) => Effect.Effect<void, never, RuntimeContext>;
   /** The change is in: mark it, and close the thread when that was all. */
-  readonly finish: (change: ThreadChange) => Effect.Effect<void, never, RuntimeContext>;
+  readonly finish: (
+    change: ThreadChange,
+    ticket: Ticket,
+  ) => Effect.Effect<void, never, RuntimeContext>;
   /** Show the owner why it did not merge. */
   readonly refused: (reason: string) => Effect.Effect<void, never, RuntimeContext>;
   /** Look again after this time. */
@@ -194,7 +197,7 @@ export const make = (deps: Deps) => {
 
         yield* kv.remove(TICKET);
 
-        if (change !== undefined) yield* deps.finish(change);
+        if (change !== undefined) yield* deps.finish(change, ticket);
 
         return MergeResult.cases.Merged.make(now.merged);
       }

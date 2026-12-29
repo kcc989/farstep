@@ -62,6 +62,8 @@ const setup = () => {
         Effect.suspend(() => meanwhile),
         Effect.sync(() => ci),
       ),
+    mergeNow: () =>
+      Effect.sync(() => (ci === null ? null : { ...ci, running: ci.state === "pending" })),
   });
 
   const at = (minutes: number, state: SelfWake.CiNow["state"]) => {
@@ -109,6 +111,38 @@ it("counts a wait for another thread as a wake, once for each thread", async () 
 
   await run(wake.forget("thr_0"));
   expect(await run(wake.awaited)).toHaveLength(19);
+});
+
+it("wakes the thread once to ask about a merge, when two looks say that all ended", async () => {
+  const { at, heard, stored, wake } = setup();
+  const asking = [{ change: "acme/app#9", commit: "h1" }];
+
+  expect(await run(wake.askLater(asking))).toBeNull();
+
+  for (const [minutes, state] of [
+    [1, "pending"],
+    [2, "success"],
+    // A review started.
+    [3, "pending"],
+    [4, "success"],
+  ] as const) {
+    at(minutes, state);
+    await run(wake.lookAtCi);
+  }
+
+  expect(heard).toEqual([]);
+
+  await run(wake.lookAtCi);
+  await run(wake.lookAtCi);
+
+  expect(heard).toHaveLength(1);
+  expect(heard[0]).toContain("change_merge");
+  expect(await run(wake.watching)).toBe(false);
+
+  // The same commit waits no second time, so the agent cannot wake itself for ever.
+  expect(await run(wake.askLater(asking))).not.toBeNull();
+  expect(await run(wake.askLater([{ change: "acme/app#9", commit: "h2" }]))).toBeNull();
+  expect(stored.size).toBeGreaterThan(0);
 });
 
 it("wakes the thread once, when CI ends, and not for a commit whose checks did not start yet", async () => {

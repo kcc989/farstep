@@ -32,6 +32,8 @@ export interface Pull {
   readonly base: string;
   /** The commit on the base after the merge; null before it. */
   readonly mergeCommit: string | null;
+  /** The name of the account that merged it, when the host says it. */
+  readonly mergedBy?: string | null;
 }
 
 /** A change that was merged or closed. */
