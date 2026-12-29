@@ -119,6 +119,7 @@ import * as Inbox from "./lib/Inbox.ts";
 import { isUnread } from "@farstep/contract/Inbox";
 import * as Keys from "./lib/Keys.ts";
 import * as EarlyAllow from "./lib/EarlyAllow.ts";
+import * as Checks from "./lib/Checks.ts";
 import * as Kv from "./lib/Kv.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as Crypto from "./lib/Crypto.ts";
@@ -149,7 +150,6 @@ import * as Pages from "./lib/Pages.ts";
 import * as Principles from "./lib/Principles.ts";
 import type { PrinciplesFile } from "@farstep/contract/Principles";
 import * as PeerMessages from "./lib/PeerMessages.ts";
-import * as DeployTools from "./lib/DeployTools.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
@@ -3823,7 +3823,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 );
 
             // A card can still ask to run an older deploy again.
-            if (decided && DeployTools.decides(pipeline))
+            if (decided && Checks.decides(pipeline))
               yield* settleIn(
                 all.filter(
                   ({ id, state }) => state === "WaitingOnYou" || id === project.orchestratorId,

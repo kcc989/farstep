@@ -1,5 +1,5 @@
 import type { AskCard } from "@farstep/contract/Ask";
-import { DEPLOY_ACTION, type Pipeline, type PipelineLog } from "@farstep/contract/Checks";
+import type { Pipeline, PipelineLog } from "@farstep/contract/Checks";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -114,12 +114,6 @@ const SHOWN = 5;
 const REASON_LIMIT = 300;
 
 const isLive = (run: Pipeline) => run.state === "queued" || run.state === "running";
-
-/** Its end says whether a merge is live: checks that somebody started by hand do not. */
-export const decides = (run: Pipeline) =>
-  run.trigger === "merge" ||
-  run.action === DEPLOY_ACTION.name ||
-  run.steps.some((step) => step.kind === "deploy");
 
 const failedIn = (run: Pipeline) => run.steps.find((step) => step.state === "failure");
 
@@ -277,7 +271,7 @@ const start = (deps: Deps, args: Args) =>
     if (missing !== null) return fail(missing);
 
     // An older one must not go live over what came after it.
-    const last = onMain(runs, repo.defaultBranch).find(decides);
+    const last = onMain(runs, repo.defaultBranch).find(Checks.decides);
 
     if (last === undefined) return fail("No deploy to production ran yet. A merge starts one.");
 

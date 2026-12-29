@@ -31,6 +31,7 @@ import * as Schema from "effect/Schema";
 import * as ApprovalCards from "./ApprovalCards.ts";
 import type { Verdict } from "./Approvals.ts";
 import { MARKER } from "./AutoFix.ts";
+import * as Checks from "./Checks.ts";
 import * as DeployWait from "./DeployWait.ts";
 import { type Host, HostRefused, pullAt, type Remark, type Remote } from "./GitHost.ts";
 import type { Check, CiState } from "./GitHubCi.ts";
@@ -1030,7 +1031,7 @@ const deployStatus = (deps: Deps, target: Target) =>
         : yield* hostCi(target.host, target.slug, commit);
 
     // Farstep can deploy a repository of a Git host too. One that it does not run has no pipeline.
-    const pipeline =
+    const newest =
       commit === null
         ? null
         : yield* deps
@@ -1038,11 +1039,14 @@ const deployStatus = (deps: Deps, target: Target) =>
             .pipe(Effect.catchCause(() => Effect.succeed(null)));
 
     const live =
-      pipeline === null || pipeline.pipelineId === null
+      newest === null || newest.pipelineId === null
         ? null
         : yield* deps
-            .pipeline(repository, pipeline.pipelineId)
+            .pipeline(repository, newest.pipelineId)
             .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+    // Checks that somebody started by hand on this commit deploy nothing: the merge record counts.
+    const pipeline = live !== null && !Checks.decides(live) ? null : newest;
 
     const deploy = DeployWait.of({ repository, host: ci, pipeline, record, records });
 
@@ -1055,6 +1059,9 @@ const deployStatus = (deps: Deps, target: Target) =>
           ...checks.map((check) => `- ${check.name}: ${check.state}`),
           ...(live?.addresses === undefined ? [] : [`Live at ${live.addresses.join(", ")}`]),
           ...(deploy.state === "failure" && record?.problem ? [record.problem] : []),
+          ...(deploy.state === "failure" && pipeline?.pipelineId
+            ? [`The run is ${pipeline.pipelineId} of ${repository}.`]
+            : []),
         ].join("\n"),
       ),
       structured: { ...deploy },

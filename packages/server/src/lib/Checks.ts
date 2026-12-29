@@ -592,6 +592,12 @@ const SUMMARY_STATE: Record<PipelineState, CheckSummary["state"]> = {
   cancelled: "none",
 };
 
+/** Its end says whether a merge is live: checks that somebody started by hand do not. */
+export const decides = (run: Pipeline) =>
+  run.trigger === "merge" ||
+  run.action === DEPLOY_ACTION.name ||
+  run.steps.some((step) => step.kind === "deploy");
+
 /** What a change request shows for the commit a pipeline ran on. */
 export const summaryOf = (pipeline: Pipeline): CheckSummary => {
   const live = pipeline.state === "queued" || pipeline.state === "running";
