@@ -1168,6 +1168,22 @@ it("shows the reviewed commit, with the review rules of the default branch", () 
   expect(existsSync(join(before, "target"))).toBe(true);
   expect(existsSync(join(before, "note.txt"))).toBe(false);
   expect(git(before, "rev-parse", "HEAD")).toBe(git(origin, "rev-parse", "main"));
+
+  // A test of the reviewer looks at a change that is merged and corrected: it must not see the fix.
+  git(origin, "merge", "-q", "--no-ff", "-m", "merge", "farstep/add-import");
+  const merged = git(origin, "rev-parse", "HEAD");
+
+  writeFileSync(join(origin, "import.ts"), "rows.slice();\n");
+  git(origin, "commit", "-qam", "fix");
+  execFileSync("bash", ["-c", scriptOf({ branch: "", head: merged, runs: false, merged: true })], {
+    stdio: "pipe",
+  });
+
+  const old = readFileSync(join(root, "review", "change.diff"), "utf8");
+
+  expect(old).toContain("+rows.pop();");
+  expect(old).not.toContain("slice");
+  expect(readFileSync(join(root, "notes", "import.ts"), "utf8")).toBe("rows.pop();\n");
   // It runs git some thirty times, which takes seconds on a busy machine.
 }, 20_000);
 

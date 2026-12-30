@@ -38996,6 +38996,19 @@
                   "type": "null"
                 }
               ]
+            },
+            "fallbacks": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -39151,6 +39164,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "fallbacks": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -39299,6 +39325,19 @@
                         "model"
                       ],
                       "additionalProperties": false
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fallbacks": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
                     }
                   },
                   {

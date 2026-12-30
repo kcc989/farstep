@@ -147,6 +147,8 @@ export const Target = Schema.Struct({
   passed: Schema.optionalKey(Schema.Array(Acceptance.Earlier)),
   /** The verifier may choose a smaller check than the app (`Stored.maySkip`). */
   maySkip: Schema.optionalKey(Schema.Boolean),
+  /** An old change, for a test of the reviewer: `head` is the commit that brought it into the default branch. */
+  merged: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Target = typeof Target.Type;
@@ -643,12 +645,14 @@ export const checkout = (target: Target, dir: string, base: string) =>
     `cd /workspace/${quote(dir)}`,
     `B=$(${base})`,
     'git fetch -q origin "$B"',
-    target.pull === null
-      ? `git fetch -q ${quote(codeForkRemote(target.repository.slug, target.threadId))} ${quote(target.branch)} 2>/dev/null || git fetch -q origin ${quote(target.branch)}`
-      : `git fetch -q origin ${quote(GitServers.headRef(serverOf(target.repository), target.pull))}`,
+    target.merged === true
+      ? "true"
+      : target.pull === null
+        ? `git fetch -q ${quote(codeForkRemote(target.repository.slug, target.threadId))} ${quote(target.branch)} 2>/dev/null || git fetch -q origin ${quote(target.branch)}`
+        : `git fetch -q origin ${quote(GitServers.headRef(serverOf(target.repository), target.pull))}`,
     `git checkout -q --force --detach ${quote(target.head)}`,
     `rm -rf ${REVIEW_DIR} && mkdir -p ${REVIEW_DIR}`,
-    `git diff "origin/$B...HEAD" > ${REVIEW_DIR}/change.diff`,
+    `git diff ${target.merged === true ? '"HEAD^1" HEAD' : '"origin/$B...HEAD"'} > ${REVIEW_DIR}/change.diff`,
     fromBase(REVIEW_FILE, [REVIEW_FILE]),
     ...PRINCIPLES_FILES.map((file) => fromBase(file, placesOf(file))),
     target.previous === null || target.previous === target.head
@@ -892,6 +896,48 @@ export const request = (
     .filter((part) => part !== "")
     .join("\n\n");
 };
+
+/** The first round of a review of an old change, in the same words as for a new one. */
+export const pastRequest = (
+  target: Pick<Target, "head" | "repository" | "threadId">,
+  change: { readonly title: string; readonly task: string },
+  agent: Pick<ReviewAgent, "id" | "kind" | "minutes" | "name" | "shell">,
+) =>
+  request(
+    {
+      id: "",
+      agentId: agent.id,
+      agentName: agent.name,
+      threadId: target.threadId,
+      reviewerId: target.threadId,
+      repository: target.repository.slug,
+      head: target.head,
+      state: "running",
+      summary: "",
+      problem: null,
+      findings: [],
+      rounds: 0,
+      startedAt: 0,
+      endedAt: null,
+      patch: null,
+      asked: null,
+      answered: false,
+      submitted: false,
+      gaveUp: false,
+      starts: 1,
+    },
+    {
+      dir: target.repository.slug.split("/").at(-1) ?? "repo",
+      task: change.task,
+      later: null,
+      title: change.title,
+      answer: null,
+      previous: null,
+      cutShort: false,
+      shots: [],
+    },
+    agent,
+  );
 
 const findingsText = (reviews: ReadonlyArray<Stored>, branch: string) =>
   reviews.length === 0
