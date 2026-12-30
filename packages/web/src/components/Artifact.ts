@@ -12,7 +12,7 @@ import { withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
+import { Command, Component, Head, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   DeleteArtifact,
@@ -576,6 +576,12 @@ export const ArtifactPanel = Html.component({
       CameForPassage: ($) => $.evolve({ version: null }),
       Forgot: ($, { name }) =>
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
+    },
+    // Beside a chat, the title of the tab stays that of the chat.
+    head: ({ props, queries }) => {
+      const view = AsyncResult.getOrElse(queries.artifact, () => null);
+
+      return props.standalone && view !== null ? [Head.title(view.summary.title)] : [];
     },
     view: (h, model) =>
       h.section

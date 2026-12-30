@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use rune::{AppSpec, Tx, Waker, WindowHandle, WindowSpec};
 
-use crate::app::{Route, State, navigate, poll as poll_app};
+use crate::app::{Route, State, navigate, poll as poll_app, thread_on_show};
 use crate::{drafts, transcripts, ui};
 
 thread_local! {
@@ -60,7 +60,20 @@ fn setup(s: &mut State, waker: Waker) {
 
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     drafts::share(s);
-    poll_app(s, clock, tx)
+    let changed = poll_app(s, clock, tx);
+    // The Window menu names each window. The first title is not enough: the Inbox opens threads of
+    // projects that are not loaded, and a thread can get a new name.
+    if let Some(title) = title(s) {
+        tx.set_title(title);
+    }
+    changed
+}
+
+/// The name of the thread on show; `None` until it is known.
+fn title(s: &State) -> Option<&str> {
+    let id = thread_on_show(s)?;
+    let known = s.data.thread.iter().chain(&s.data.threads);
+    known.into_iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str())
 }
 
 /// Closes the window of a thread that is no more.
@@ -75,4 +88,24 @@ pub fn close_all() {
 
 pub fn any() -> bool {
     OPEN.with_borrow(|open| open.iter().any(|(_, window)| !window.is_closed()))
+}
+
+#[cfg(test)]
+mod temporary {
+    use super::*;
+    #[test]
+    fn follows_a_rename() {
+        let mut s = State { route: Route::Thread("p".into(), "t".into()), ..State::default() };
+        assert_eq!(title(&s), None);
+        s.data.thread = serde_json::from_str(r#"{"id":"t","projectId":"p","kind":"worker","title":"x","state":"Idle","updatedAt":1}"#).ok();
+        assert!(s.data.thread.is_some(), "the sample does not decode");
+        for name in ["Old", "New"] {
+            s.data.thread.as_mut().unwrap().title = name.into();
+            let mut tx = Tx::default();
+            poll(&mut s, 0.0, &mut tx);
+            assert_eq!(tx.requested().title(), Some(name));
+        }
+        s.route = Route::Thread("p".into(), "other".into());
+        assert_eq!(title(&s), None);
+    }
 }
