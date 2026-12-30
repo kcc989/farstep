@@ -54,6 +54,7 @@ it("asks again in every repository when the project asks again", () => {
 
     const now = {
       mergeMethod: "auto",
+      threadLimit: 10,
       reviewAgents: [],
       runNotes: [],
       learning: true,

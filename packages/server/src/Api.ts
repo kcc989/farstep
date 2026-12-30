@@ -79,6 +79,7 @@ import {
   serverOf,
   refOf,
   tabNameOf,
+  threadLimitProblem,
 } from "@farstep/contract/Project";
 import {
   addressIn,
@@ -2949,6 +2950,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           merges: project.merges(),
           saveRule: ({ repository, rule }) => project.saveMergeRule(repository, rule),
           saveMergeMethod: (mergeMethod) => project.update({ mergeMethod }),
+          saveThreadLimit: (threadLimit) => project.update({ threadLimit }),
           reviewAgents: project.reviewAgents(true),
           saveReviewAgent: (agent) => project.saveReviewAgent(agent),
           deleteReviewAgent: (agent) => project.deleteReviewAgent(agent.id),
@@ -3963,11 +3965,19 @@ export default class Api extends Cloudflare.Worker<Api>()(
             (yield* project.keepDecisions(body.threadId, body.turns)) ? KEPT : "",
           );
 
+        if (UpcallBody.guards.TakePlace(body)) {
+          const limit = yield* project.takePlace(body.threadId, body.now, body.begun);
+
+          return HttpServerResponse.text(limit === null ? "" : String(limit));
+        }
+
         if (UpcallBody.guards.Related(body))
           return HttpServerResponse.text(yield* project.relatedMemory(body.goal, body.threadId));
 
         yield* UpcallBody.match(body, {
           Keep: () => Effect.void,
+          TakePlace: () => Effect.void,
+          LeavePlace: (value) => project.leavePlace(value.threadId),
           Related: () => Effect.void,
           ReadPage: () => Effect.void,
           Pages: (value) => project.notePages(value.urls),
@@ -5763,6 +5773,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               if (payload.projectMessages !== undefined)
                 patch.projectMessages = payload.projectMessages;
+
+              if (payload.threadLimit !== undefined) {
+                const problem = threadLimitProblem(payload.threadLimit);
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+
+                patch.threadLimit = payload.threadLimit;
+              }
 
               const before = yield* stub.get();
 
