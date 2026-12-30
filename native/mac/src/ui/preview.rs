@@ -1,5 +1,6 @@
 //! The card of a message's file over the app (`preview` in `Attachments.ts`).
 
+use super::parts::Words as _;
 use rune::{El, ImageMenu, ScrollSpec, SurfaceFit, Tx, col, el, row};
 
 use super::context::format_bytes;
@@ -15,7 +16,7 @@ const HEAD: f32 = 56.0;
 const PAD: f32 = 12.0;
 
 fn note(p: &Palette, text: &str) -> El {
-    label(text, sans(14.0, 21.0, 400.0), p.ink3.c()).wrap()
+    label(text, sans(14.0, 21.0, 400.0), p.ink3.c()).wraps()
 }
 
 /// The name, the size, Download and Close.

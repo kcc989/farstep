@@ -16,9 +16,11 @@ pub fn view(s: &State, p: &Palette) -> El {
         .items_center()
         // 12vh of the 820px window, plus the page's own top padding.
         .pt(148.0)
+        .px(20.0)
         .child(
             col()
-                .w(656.0)
+                .w_full()
+                .max_w(656.0)
                 .gap(20.0)
                 .child(row().justify_center().child(mark(p, 52.0)))
                 .child(row().justify_center().child(label(

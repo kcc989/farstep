@@ -1,6 +1,7 @@
 //! The cards an answer can carry (`ui/Cards.ts`): a forecast, a scoreboard, a map. Each one
 //! is a fixed design drawn from the facts a `cards` tool returned (`card.rs`).
 
+use super::parts::Words as _;
 use rune::{El, LineCap, Shape, Tx, canvas, canvas_with, col, el, row};
 
 use super::parts::{icon, label};
@@ -279,7 +280,7 @@ fn game_view(s: &State, p: &Palette, game: &Game, alone: bool) -> El {
     let situation = game
         .situation
         .as_deref()
-        .map(|text| el().w_full().pl(30.0).child(label(text, meta(400.0), p.ink3.c()).wrap().w_full()));
+        .map(|text| el().w_full().pl(30.0).child(label(text, meta(400.0), p.ink3.c()).wraps().w_full()));
     let sides = col()
         .grow(1.0)
         .flex_basis(0.0)

@@ -5,10 +5,12 @@
  *
  *   bun scripts/dev-api.ts            # listens on :8787
  *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
+ *   FARSTEP_DEV_LONG=1 bun scripts/dev-api.ts    # names that are too long for their places
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
 import { inspectionOf } from "./dev-inspect.ts";
+import { longAnswer, shortRequest } from "./dev-long.ts";
 import { agentOfFile, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -7476,6 +7478,9 @@ const withCors = (response: Response) => {
 const accessNow = process.env["FARSTEP_DEV_ACCESS"] ?? null;
 let accessLinked: string | null = null;
 
+// FARSTEP_DEV_LONG=1: names and titles that are too long for their places (scripts/text-fit.ts).
+const devLong = process.env["FARSTEP_DEV_LONG"] === "1";
+
 const port = Number(process.env["PORT"] ?? 8787);
 
 Bun.serve({
@@ -7632,6 +7637,8 @@ Bun.serve({
             }),
       );
     }
+
+    if (devLong) return withCors(longAnswer(await handler(await shortRequest(request))));
 
     return withCors(await handler(request));
   },

@@ -1,6 +1,7 @@
 //! The project chat (`ThreadPage.ts` for the orchestrator, `Chat.ts`): replies with the
 //! threads they started hanging under them, the composer, and the Threads rail.
 
+use super::parts::Words as _;
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
 use super::ask;
@@ -217,7 +218,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
             super::inspector::view(s, p, room)
         } else {
-            main(s, p, name, split || shown)
+            main(s, p, name, split || shown, room)
         }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
@@ -449,7 +450,7 @@ fn project_menu(s: &mut State, tx: &mut Tx) {
     });
 }
 
-fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
+fn main(s: &State, p: &Palette, name: &str, split: bool, room: f32) -> El {
     let right = s.right;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
@@ -578,7 +579,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
                 ),
         );
     let over = over_composer(s, p).into_iter().chain(buttons).collect();
-    let composer = composer(s, p, &format!("Message {name}"));
+    // A narrow box has no place for a name.
+    let hint = if room < 340.0 { "Message".to_owned() } else { format!("Message {name}") };
+    let composer = composer(s, p, &hint);
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer))
 }
 
@@ -589,13 +592,14 @@ fn project_buttons(s: &State, p: &Palette) -> Option<El> {
         let message = button.message.clone();
         row()
             .h(30.0)
+            .max_w_full()
             .px(12.0)
             .center()
             .radius(tokens::RADIUS_PILL)
             .fill(p.raised.c())
             .border(1.0, p.line.c())
             .hover_fill(p.sunken.c())
-            .child(label(&button.label, sans(13.0, 16.0, 500.0), p.ink2.c()))
+            .child(label(&button.label, sans(13.0, 16.0, 500.0), p.ink2.c()).truncate())
             .help(button.message.clone())
             .key(s.at(&format!("project-button-{}", button.label)))
             .on_press(move |s: &mut State| send_text(s, message.clone(), Vec::new()))
@@ -679,7 +683,7 @@ fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
         .child(el().w(11.0))
         .child(icon(&icons::THREAD, 15.0, p.ink3.c()))
         .child(el().w(7.0))
-        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()));
+        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()).truncate());
     let mark = thread.and_then(|thread| match thread.state {
         ThreadState::Working | ThreadState::Landing => Some(working_dots(p.ink3.c())),
         ThreadState::Resolved | ThreadState::ReadyForReview => Some(icon(&icons::READY, 14.0, p.ink3.c())),
@@ -702,7 +706,7 @@ fn from_thread_head(p: &Palette, title: &str) -> El {
         .child(el().w(11.0))
         .child(icon(&icons::THREAD, 14.0, p.ink3.c()))
         .child(el().w(7.0))
-        .child(label(title, sans(14.0, 21.0, 400.0), p.ink3.c()))
+        .child(label(title, sans(14.0, 21.0, 400.0), p.ink3.c()).truncate())
 }
 
 /// `.project-line`: which other project a message came from or went to.
@@ -711,7 +715,7 @@ fn project_line(s: &State, p: &Palette, id: &str, word: &str, project: &ProjectR
         .gap(5.0)
         .items_center()
         .child(label(word, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()))
-        .child(project_link(p, s.at(&format!("project-of-{id}")), project, tokens::TYPE_CONTROL, 19.5))
+        .child(project_link(p, s.at(&format!("project-of-{id}")), project, tokens::TYPE_CONTROL, 19.5).shrink())
 }
 
 /// `sentToProject`: what this project's agent sent to another one. A press on the head hides the words.
@@ -721,6 +725,7 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
     let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
     let head = project_line(s, p, id, "Sent to", project)
         .self_start()
+        .max_w_full()
         .child(icon(glyph, 13.0, p.ink3.c()))
         .key(s.at(&key))
         .help(if open { "Hide the message" } else { "Show the message" })
@@ -731,9 +736,8 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
                 s.open_steps.insert(key.clone());
             }
         });
-    let words = open.then(|| {
-        label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wrap_anywhere().selectable(true).w_full()
-    });
+    let words = open
+        .then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().selectable(true).w_full());
     col().w_full().gap(4.0).child(head).children(words)
 }
 

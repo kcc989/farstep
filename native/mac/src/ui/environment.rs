@@ -1,6 +1,7 @@
 //! Settings, Project, Environment (`Environment.ts`): the secrets that Farstep adds to requests, and
 //! the setup that an agent changed after a yes on a card.
 
+use super::parts::Words as _;
 use std::rc::Rc;
 
 use rune::{El, Tx, col, el, row};
@@ -65,7 +66,7 @@ fn changed_part(p: &Palette, (part, title, text, code): Changed<'_>) -> El {
             .radius(tokens::RADIUS_CONTROL)
             .fill(p.sunken.c())
             .border(1.0, p.line.c())
-            .child(label(code, mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wrap().selectable(true))
+            .child(label(code, mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wraps().selectable(true))
     });
     let words = col()
         .grow(1.0)
@@ -164,7 +165,7 @@ pub fn view(s: &State, p: &Palette) -> El {
 fn variables(s: &State, p: &Palette) -> El {
     let text = input(p, "env-vars", "Variables", &s.environment.variables, true, "LOG_LEVEL=debug")
         .min_h(96.0)
-        .wrap_anywhere()
+        .wraps()
         .on_edit(|s: &mut State| &mut s.environment.variables);
     let refused = s.form_refused.as_ref().filter(|_| s.form_save == FormSave::Failed);
     col()
@@ -248,8 +249,18 @@ fn host_chip(p: &Palette, host: &str) -> El {
         .label(format!("Remove {host}"))
         .child(icon(&icons::CLOSE_W2, 12.0, p.ink3.c()))
         .on_press(move |s: &mut State| s.environment.hosts.retain(|item| *item != gone));
-    let chip = row().h(30.0).pl(10.0).pr(4.0).gap(6.0).items_center().radius(tokens::RADIUS_PILL).fill(p.raised.c());
-    elevate(chip, p.control).child(label(host, mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink.c())).child(remove)
+    let chip = row()
+        .h(30.0)
+        .max_w_full()
+        .pl(10.0)
+        .pr(4.0)
+        .gap(6.0)
+        .items_center()
+        .radius(tokens::RADIUS_PILL)
+        .fill(p.raised.c());
+    elevate(chip, p.control)
+        .child(label(host, mono(tokens::TYPE_CODE, 16.0, 400.0), p.ink.c()).truncate())
+        .child(remove)
 }
 
 /// Opens the secret's form with the caret in its first field.
@@ -326,6 +337,7 @@ fn secret_row(p: &Palette, name: &str, hosts: &[&str], set: bool, pending: bool,
     });
     let chips = hosts.iter().map(|host| {
         row()
+            .max_w_full()
             .py(3.0)
             .px(9.0)
             .radius(tokens::RADIUS_PILL)
@@ -340,7 +352,7 @@ fn secret_row(p: &Palette, name: &str, hosts: &[&str], set: bool, pending: bool,
         .gap(8.0)
         .flex_wrap()
         .items_center()
-        .child(label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c()).mr(4.0))
+        .child(label(name, mono(tokens::TYPE_CODE, 18.75, 500.0), p.ink.c()).wraps().max_w_full().mr(4.0))
         .children(chips);
     row()
         .key(name.to_owned())

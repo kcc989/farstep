@@ -1,6 +1,7 @@
 //! Settings > Preferences (`Preferences.ts`): what every agent should know about the owner, how
 //! agents answer, and the start of the general memory. It saves by itself.
 
+use super::parts::Words as _;
 use rune::{El, TextEdit, col, el, row, text_input};
 
 use super::flat::{bad, field, input, line, note, page, rows, section, segments, share, soft_button, text_link};
@@ -106,7 +107,7 @@ fn answers(s: &State, p: &Palette) -> El {
     );
     let answer = row().w_full().max_w(560.0).child(
         label(sample(shown), sans(tokens::TYPE_PROSE, 24.8, 400.0), p.ink.c())
-            .wrap()
+            .wraps()
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0),

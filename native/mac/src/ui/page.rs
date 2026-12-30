@@ -1,6 +1,7 @@
 //! Pages of agents in the side panel (`pageRail` in `ThreadPage.ts`), and their cards in the chat:
 //! an agent saved a page (`pageCard`), or a page got a tab or lost it (`tabCard`).
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, col, el, row};
 
 use super::look::glyph;
@@ -169,7 +170,7 @@ fn question(p: &Palette, call: &Call) -> El {
                 .gap(10.0)
                 .items_center()
                 .child(icon(if sends { &icons::CHAT } else { &icons::LOCK }, 15.0, p.ink.c()))
-                .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0)),
+                .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wraps().min_w(0.0)),
         )
         .child(asked_text(p, args, words).key("page-question-args"))
         .child(
@@ -203,7 +204,7 @@ pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(label(text, font, p.ink.c()).wrap().selectable(true).w_full())
+        .child(label(text, font, p.ink.c()).wraps().selectable(true).w_full())
 }
 
 /// An agent saved a page or a document. The chat says what a press does. `id` is the entry's.
@@ -233,10 +234,11 @@ pub fn saved_card(p: &Palette, id: &str, title: &str, version: f64, is_document:
         .child(
             col()
                 .grow(1.0)
+                .flex_basis(0.0)
                 .min_w(0.0)
                 .gap(1.0)
                 .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).truncate())
-                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())),
+                .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).truncate()),
         )
         .child(label("Open", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
         .key(format!("artifact-{id}"))

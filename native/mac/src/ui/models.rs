@@ -1,6 +1,7 @@
 //! Settings > Models (`Models.ts`): the accounts, and the one list of models that every picker offers,
 //! in the owner's order. Each change saves the whole list.
 
+use super::parts::Words as _;
 use rune::{El, col, el, row, text_input};
 
 use super::accounts::logo;
@@ -132,7 +133,7 @@ fn search(s: &State, p: &Palette, draft: &rune::TextEdit) -> El {
                 .w_full()
                 .gap(12.0)
                 .items_center()
-                .child(label(status, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().grow(1.0).min_w(0.0))
+                .child(label(status, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps().grow(1.0).min_w(0.0))
                 .child(refresh),
         )
         .children(results)

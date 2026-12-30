@@ -3,6 +3,7 @@
 //! its icon is the one of its group. The merge queue has no list of its own: what it does with a change
 //! stands on the row of the thread that made it, and the merges are in the thread.
 
+use super::parts::Words as _;
 use rune::{El, LineCap, ScrollSpec, Shape, Tx, canvas, col, el, row, text_input};
 
 use super::flat;
@@ -607,7 +608,7 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     };
     let body = if rows.is_empty() {
         let text =
-            label(none, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).max_w(220.0);
+            label(none, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps().align(rune::Align::Center).max_w(220.0);
         col().w_full().grow(1.0).center().child(text)
     } else {
         col()

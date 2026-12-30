@@ -1,6 +1,7 @@
 //! One worker thread (`ThreadPage.ts` for a worker): its transcript as blocks, the reply
 //! composer, and the rail with the thread's facts.
 
+use super::parts::Words as _;
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::ask;
@@ -288,7 +289,7 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
         .gap(10.0)
         .items_center()
         .child(icon(&icons::CHAT, 15.0, p.ink.c()))
-        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0));
+        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wraps().min_w(0.0));
     let buttons = row()
         .w_full()
         .gap(8.0)
@@ -542,14 +543,22 @@ fn header(
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(glyph)
-        .child(label(said_state(thread), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink));
+        .max_w(room * 0.25)
+        .child(label(said_state(thread), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink).truncate())
+        .help(said_state(thread));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
     let look = s.data.project.as_ref().filter(|project| !is_chat(project));
-    let crumb = (!right).then(|| {
+    // In a narrow window the title of the thread needs the width more.
+    let tight = room < 720.0;
+    let crumb = (!right && !tight).then(|| {
         [
             row().pr(10.0).children(look.map(|project| project_icon(p, project, 17.0))),
-            link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.clone())),
+            link(
+                label(project, sans(13.0, 19.5, 400.0), p.ink3.c()).truncate().max_w(room * 0.2),
+                Route::Project(project_id.clone()),
+            )
+            .help(project),
             el().w(10.0),
             icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
             el().w(10.0),
@@ -612,7 +621,10 @@ fn header(
             None => title(500.0, p.ink.c()).help(&thread.title),
         })
         // Beside another chat the width goes to the title.
-        .children((!right && crate::app::state_known(s, thread)).then(|| row().pl(10.0).child(pill)))
+        .children(
+            (!right && !(tight && reviewer.is_some()) && crate::app::state_known(s, thread))
+                .then(|| row().pl(10.0).child(pill)),
+        )
         .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
@@ -903,7 +915,7 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .items_center()
         .child(
             label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
-                .wrap()
+                .wraps()
                 .pl(4.0)
                 .grow(1.0)
                 .flex_basis(0.0)
@@ -1092,11 +1104,10 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text, project } => {
                 let meta = sans(tokens::TYPE_META, 18.75, 400.0);
-                let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(
-                    title_of(thread_id).unwrap_or(title),
-                    sans(tokens::TYPE_META, 18.75, 500.0),
-                    p.ink.c(),
-                ));
+                let routed = row().shrink().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(
+                    label(title_of(thread_id).unwrap_or(title), sans(tokens::TYPE_META, 18.75, 500.0), p.ink.c())
+                        .truncate(),
+                );
                 col()
                     .w_full()
                     .py(14.0)
@@ -1107,6 +1118,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .border(1.0, p.line.c())
                     .child(
                         row()
+                            .w_full()
                             .gap(6.0)
                             .items_center()
                             .child(icon(
@@ -1118,7 +1130,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .child(match project {
                                 Some(project) => {
                                     let key = s.at(&format!("project-of-{id}"));
-                                    project_link(p, key, project, tokens::TYPE_META, 18.75)
+                                    project_link(p, key, project, tokens::TYPE_META, 18.75).shrink()
                                 }
                                 None => link(
                                     routed,
@@ -1334,7 +1346,7 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()))
-        .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
+        .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0));
     if let Some(url) = thread.reauth_url.clone() {
         banner = banner.child(
             button(p, "Sign in again", false, 32.0)
@@ -1381,7 +1393,7 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
     });
     let parts = brief.parts.iter().filter(|_| open).map(|part| {
         let heading = part.heading.map(|heading| {
-            el().pb(6.0).child(label(heading, sans(tokens::TYPE_PROSE, 24.025, 600.0), p.ink.c()).wrap())
+            el().pb(6.0).child(label(heading, sans(tokens::TYPE_PROSE, 24.025, 600.0), p.ink.c()).wraps())
         });
         col().w_full().pt(12.0).children(heading).child(message_prose(s, &part.text, p))
     });
@@ -1394,12 +1406,7 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(label("Task from Farstep", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-        .child(
-            label(brief.title, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c())
-                .wrap_anywhere()
-                .w_full()
-                .selectable(true),
-        )
+        .child(label(brief.title, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wraps().w_full().selectable(true))
         .children(toggle)
         .children(parts)
 }

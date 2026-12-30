@@ -1,5 +1,6 @@
 //! Review agents (`ReviewAgents.ts`): what they found, on the card of a thread's change.
 
+use super::parts::Words as _;
 use rune::{El, col, el, row};
 
 use super::composer::money;
@@ -18,9 +19,7 @@ use crate::web::duration;
 
 /// `.review-agent-note`.
 fn note(text: &str, danger: bool, p: &Palette) -> El {
-    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() })
-        .wrap_anywhere()
-        .w_full()
+    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wraps().w_full()
 }
 
 /// `.finding-detail`: what goes wrong, and what the owner can do.
@@ -35,7 +34,7 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
     };
     let why = finding.note.as_ref().map(|why| {
         let word = if finding.status == FindingStatus::Fixed { "Fixed" } else { "Dismissed" };
-        label(format!("{word}: {why}"), small, p.ink3.c()).wrap_anywhere().w_full()
+        label(format!("{word}: {why}"), small, p.ink3.c()).wraps().w_full()
     });
     let actions = match finding.status {
         FindingStatus::Open => {
@@ -57,7 +56,7 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
         .pb(8.0)
         .pl(56.0)
         .gap(8.0)
-        .child(label(&finding.explanation, small, p.ink.c()).wrap_anywhere().w_full())
+        .child(label(&finding.explanation, small, p.ink.c()).wraps().w_full())
         .children(why)
         .children(actions)
 }
@@ -98,7 +97,7 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
                 .gap(2.0)
                 .child(
                     label(&finding.title, sans(13.0, 18.2, 500.0), if closed { p.ink3.c() } else { p.ink.c() })
-                        .wrap_anywhere()
+                        .wraps()
                         .w_full(),
                 )
                 .child(
@@ -119,10 +118,7 @@ fn proof_detail(s: &State, p: &Palette, open: bool, id: &str, item: &Proof) -> E
     // A long word, as one line of JSON is, breaks inside the box.
     let output = (!item.output.is_empty()).then(|| {
         el().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_CONTROL).fill(p.sunken.c()).child(
-            label(&item.output, mono(tokens::TYPE_MICRO, 16.5, 400.0), p.ink.c())
-                .wrap_anywhere()
-                .w_full()
-                .selectable(true),
+            label(&item.output, mono(tokens::TYPE_MICRO, 16.5, 400.0), p.ink.c()).wraps().w_full().selectable(true),
         )
     });
     let source = match item.source {
@@ -148,11 +144,11 @@ fn proof_detail(s: &State, p: &Palette, open: bool, id: &str, item: &Proof) -> E
         .pb(8.0)
         .pl(56.0)
         .gap(8.0)
-        .child(label(&item.text, small, p.ink3.c()).wrap_anywhere().w_full())
-        .child(label(&item.notes, small, p.ink.c()).wrap_anywhere().w_full())
+        .child(label(&item.text, small, p.ink3.c()).wraps().w_full())
+        .child(label(&item.notes, small, p.ink.c()).wraps().w_full())
         .children(shared_files(s, p, &item.shots))
         .children(output)
-        .child(label(source, small, p.ink3.c()).wrap())
+        .child(label(source, small, p.ink3.c()).wraps())
         .children(keep)
 }
 
@@ -174,9 +170,7 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
         .child(el().w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 17.409, 600.0), ink)))
-        .child(
-            label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap_anywhere().grow(1.0).flex_basis(0.0).min_w(0.0),
-        )
+        .child(label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
         .on_press(move |s: &mut State| {
             s.reviews.notice = None;
             s.reviews.expanded = if s.reviews.expanded.as_ref() == Some(&key) { None } else { Some(key.clone()) };
@@ -281,7 +275,8 @@ pub fn fold_line(
         .child(label(name, sans(13.0, 19.5, 500.0), p.ink.c()).truncate())
         .children(commit.map(|commit| commit_mark(p, commit)))
         .child(el().grow(1.0))
-        .child(label(says, small, ink).shrink().min_w(0.0).truncate())
+        // The name gives way, not "Passed".
+        .child(label(says, small, ink).truncate().max_w_frac(0.5).shrink_by(0.0))
         .children(time.map(|time| label(format!("· {time}"), small, p.ink3.c()).ml(-4.0)));
     let Some((id, open)) = fold else { return line };
     let mark = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
@@ -438,7 +433,7 @@ pub fn reviewer_bar(s: &State, p: &Palette) -> El {
         .flex_basis(160.0)
         .min_w(0.0)
         .px(6.0)
-        .child(label(text, sans(tokens::TYPE_UI, 21.0, 400.0), ink).wrap());
+        .child(label(text, sans(tokens::TYPE_UI, 21.0, 400.0), ink).wraps());
     let stop = working.then(|| quiet_button(p, "Stop").key(s.at("reviewer-stop")).on_press(crate::app::stop_thread));
     let again = found.filter(|(_, again)| *again).map(|_| {
         quiet_button(p, "Run again")

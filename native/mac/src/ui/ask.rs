@@ -2,6 +2,7 @@
 //! question (`AskCard.ts`). Each choice is a row with the number key that picks it, and the last
 //! row takes the person's own words.
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use serde_json::Value;
@@ -312,9 +313,13 @@ fn code(p: &Palette, key: String, text: &str) -> El {
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(col().w_full().py(10.0).px(12.0).child(
-            label(text, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()).wrap_anywhere().selectable(true).w_full(),
-        ))
+        .child(
+            col()
+                .w_full()
+                .py(10.0)
+                .px(12.0)
+                .child(label(text, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()).wraps().selectable(true).w_full()),
+        )
 }
 
 /// A longer name, such as an address, stands above its value (`NAME_BESIDE` of `AskCard.ts`).
@@ -323,23 +328,24 @@ const NAME_BESIDE: usize = 24;
 /// `.ask-facts`
 pub fn facts(p: &Palette, facts: &[AskFact]) -> Option<El> {
     let style = sans(tokens::TYPE_UI, 21.0, 400.0);
-    let line = |fact: &AskFact| {
-        if let Some(name) = fact.label.as_ref().filter(|name| name.chars().count() > NAME_BESIDE) {
-            return col()
-                .w_full()
-                .child(label(name, style, p.ink3.c()).wrap_anywhere().w_full())
-                .child(label(&fact.text, style, p.ink2.c()).wrap_anywhere().selectable(true).w_full());
-        }
-        let lead = match (&fact.label, fact.tone) {
-            (Some(name), _) => label(name, style, p.ink3.c()),
-            (None, AskFactTone::Good) => mark(icon(&icons::CHECK_W2, 15.0, p.ink3.c())),
-            (None, AskFactTone::Bad) => mark(icon(&icons::FAILED_W2, 15.0, p.danger.c())),
-            (None, AskFactTone::Plain) => mark(icon(&icons::INFO, 15.0, p.ink3.c())),
+    let line =
+        |fact: &AskFact| {
+            if let Some(name) = fact.label.as_ref().filter(|name| name.chars().count() > NAME_BESIDE) {
+                return col()
+                    .w_full()
+                    .child(label(name, style, p.ink3.c()).wraps().w_full())
+                    .child(label(&fact.text, style, p.ink2.c()).wraps().selectable(true).w_full());
+            }
+            let lead = match (&fact.label, fact.tone) {
+                (Some(name), _) => label(name, style, p.ink3.c()),
+                (None, AskFactTone::Good) => mark(icon(&icons::CHECK_W2, 15.0, p.ink3.c())),
+                (None, AskFactTone::Bad) => mark(icon(&icons::FAILED_W2, 15.0, p.danger.c())),
+                (None, AskFactTone::Plain) => mark(icon(&icons::INFO, 15.0, p.ink3.c())),
+            };
+            row().w_full().gap(8.0).items_start().child(lead).child(
+                label(&fact.text, style, p.ink2.c()).wraps().selectable(true).grow(1.0).flex_basis(0.0).min_w(0.0),
+            )
         };
-        row().w_full().gap(8.0).items_start().child(lead).child(
-            label(&fact.text, style, p.ink2.c()).wrap_anywhere().selectable(true).grow(1.0).flex_basis(0.0).min_w(0.0),
-        )
-    };
     (!facts.is_empty()).then(|| col().w_full().gap(4.0).children(facts.iter().map(line)))
 }
 
@@ -358,7 +364,7 @@ fn short_fact(p: &Palette, fact: &AskFact) -> El {
         AskFactTone::Plain => icon(&icons::INFO, 15.0, p.ink3.c()),
     };
     row().gap(6.0).items_center().child(glyph).child(
-        label(&fact.text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink2.c()).wrap().selectable(true).min_w(0.0),
+        label(&fact.text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink2.c()).wraps().selectable(true).min_w(0.0),
     )
 }
 
@@ -377,9 +383,10 @@ fn link_of(p: &Palette, key: String, text: &str, url: &str, size: f32) -> El {
     row()
         .key(key)
         .self_start()
+        .max_w_full()
         .gap(6.0)
         .items_center()
-        .child(underlined(text, sans(size, size * 1.5, 400.0), p.ink.c()))
+        .child(underlined(text, sans(size, size * 1.5, 400.0), p.ink.c()).truncate())
         .child(icon(&icons::EXTERNAL, 13.0, p.ink3.c()))
         .on_press(move |_: &mut State, tx: &mut Tx| {
             let _ = tx.open_url_redacted(&url);
@@ -392,6 +399,7 @@ fn thread_link(p: &Palette, key: String, project_id: &str, thread: &AskCardThrea
     row()
         .key(key)
         .self_start()
+        .max_w_full()
         .gap(6.0)
         .items_center()
         .child(icon(&icons::THREAD, 14.0, p.ink3.c()))
@@ -437,10 +445,10 @@ fn choice_row(s: &State, p: &Palette, entry: &Entry, index: usize, choice: &AskC
         .gap(8.0)
         .flex_wrap()
         .items_center()
-        .child(label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap())
+        .child(label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wraps().max_w_full())
         .children(best);
     let says = (!choice.says.is_empty())
-        .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wrap().w_full());
+        .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().w_full());
     let of = entry.clone();
     row()
         .w_full()
@@ -510,7 +518,7 @@ fn rows(s: &State, p: &Palette, entry: &Entry, choices: &[AskChoice], hint: &str
 }
 
 fn question(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wrap().selectable(true).w_full()
+    label(text, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wraps().selectable(true).w_full()
 }
 
 /// What a card that has its answer still says of its question.
@@ -538,16 +546,14 @@ fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[
         };
         let ink = if chosen { p.ink.c() } else { p.ink3.c() };
         let says = (open && !choice.says.is_empty())
-            .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wrap().w_full());
+            .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().w_full());
         let words = col()
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
             .pt(1.0)
             .gap(1.0)
-            .child(
-                label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), ink).wrap_anywhere().selectable(true).w_full(),
-            )
+            .child(label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), ink).wraps().selectable(true).w_full())
             .children(says);
         let row = row()
             .w_full()
@@ -568,7 +574,7 @@ fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[
     };
     let head =
         row().w_full().py(8.0).px(10.0).gap(12.0).items_start().child(
-            label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0),
+            label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0),
         );
     let head = if more {
         let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
@@ -622,7 +628,7 @@ fn closed_card(p: &Palette, asked: Asked<'_>, ended: Option<&str>) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .children(thread)
-        .child(label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wrap().w_full())
+        .child(label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wraps().w_full())
         .children(
             ran.map(|ran| {
                 label(ran, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).truncate().max_lines(1).w_full()
@@ -632,7 +638,7 @@ fn closed_card(p: &Palette, asked: Asked<'_>, ended: Option<&str>) -> El {
 }
 
 fn failed(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.danger.c()).wrap()
+    label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.danger.c()).wraps()
 }
 
 /// `.ask-input`: shows what the call sends, or hides it.
@@ -667,7 +673,7 @@ fn project_question(s: &State, p: &Palette, entry: &Entry, card: &AskCard, proje
         .min_w(0.0)
         .flex_wrap()
         .items_center()
-        .child(label(before.trim_end(), style, p.ink.c()).wrap().mr(5.0))
+        .child(label(before.trim_end(), style, p.ink.c()).wraps().max_w_full().mr(5.0))
         .child(link)
         .child(label(after, style, p.ink.c()));
     let head = row()
@@ -686,15 +692,10 @@ fn project_question(s: &State, p: &Palette, entry: &Entry, card: &AskCard, proje
             .radius(tokens::RADIUS_CONTROL)
             .fill(p.sunken.c())
             .scroll(ScrollSpec { stick_bottom: false })
-            .child(
-                col().w_full().py(12.0).px(14.0).child(label(name, small, p.ink3.c())).child(
-                    label(&fact.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c())
-                        .wrap_anywhere()
-                        .selectable(true)
-                        .w_full(),
-                ),
-            ),
-        None => label(&fact.text, small, p.ink3.c()).wrap().w_full(),
+            .child(col().w_full().py(12.0).px(14.0).child(label(name, small, p.ink3.c()).wraps()).child(
+                label(&fact.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps().selectable(true).w_full(),
+            )),
+        None => label(&fact.text, small, p.ink3.c()).wraps().w_full(),
     });
     let answers = answers_of(card);
     let last = if card.always.is_some() { EntryApprovalDoneDecision::Always } else { EntryApprovalDoneDecision::Once };
@@ -753,7 +754,7 @@ fn approval(
                 .flex_basis(0.0)
                 .min_w(0.0)
                 .child(label("Auto mode stopped this.", sans(tokens::TYPE_UI, 21.0, 500.0), p.danger.c()))
-                .child(label(reason, style, p.ink.c()).wrap().w_full()),
+                .child(label(reason, style, p.ink.c()).wraps().w_full()),
         )
     });
     let shown = plan.then(|| {

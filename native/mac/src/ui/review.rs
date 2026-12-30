@@ -1,5 +1,6 @@
 //! The review pane (`Review.ts`): the diff of a thread's change, with comments on its lines.
 
+use super::parts::Words as _;
 use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, text_input};
 
 use super::general::select_box;
@@ -74,11 +75,11 @@ fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(el().min_w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 16.5, 600.0), ink)))
-                .child(label(&finding.title, sans(13.0, 18.2, 500.0), p.ink.c()).wrap().shrink().min_w(0.0))
+                .child(label(&finding.title, sans(13.0, 18.2, 500.0), p.ink.c()).wraps().min_w(0.0))
                 .child(el().grow(1.0))
                 .child(comment_hint(agent, p)),
         )
-        .child(label(&finding.explanation, crate::theme::UI, p.ink.c()).wrap())
+        .child(label(&finding.explanation, crate::theme::UI, p.ink.c()).wraps())
 }
 
 fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
@@ -92,7 +93,7 @@ fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
         .key(format!("review-remove-{id}"))
         .on_press(move |s: &mut State| review::remove_comment(s, &removed));
     card(p)
-        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wrap_anywhere())
+        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wraps())
         .child(row().gap(8.0).items_center().child(edit).child(remove))
 }
 
@@ -260,7 +261,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
         .child(el().grow(1.0))
         .child(counts(p, file.additions.0, file.deletions.0))
         .on_press(move |s: &mut State| review::toggle_file(s, &path));
-    let empty = |text: &str| row().w_full().pt(10.0).px(14.0).pb(12.0).child(hint(text, p).wrap());
+    let empty = |text: &str| row().w_full().pt(10.0).px(14.0).pb(12.0).child(hint(text, p).wraps());
     let body = if closed {
         None
     } else if file.patch.is_none() {
@@ -289,7 +290,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
 fn files(s: &State, p: &Palette, pane: &Pane, diff: &BranchDiff, rows: &[Vec<Row>], width: f32) -> El {
     let found = review::found(s, pane);
     let note = diff.truncated.then(|| {
-        hint("This diff is large. Only the first files are shown here; the code host has the rest.", p).wrap()
+        hint("This diff is large. Only the first files are shown here; the code host has the rest.", p).wraps()
     });
     let files = diff.files.iter().zip(rows).enumerate().map(|(index, (item, rows))| {
         let look = FileLook {
@@ -421,7 +422,7 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
             .w_full()
             .max_h(120.0)
             .scroll(ScrollSpec { stick_bottom: false })
-            .child(col().w_full().gap(4.0).child(hint(&text, p).wrap()).children(lines))
+            .child(col().w_full().gap(4.0).child(hint(&text, p).wraps()).children(lines))
     });
     let note = text_input(&pane.note, crate::theme::UI)
         .key(s.at("review-note"))
@@ -477,7 +478,7 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
                 .w_full()
                 .gap(8.0)
                 .items_center()
-                .child(waits.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+                .child(waits.wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
                 .child(send)
                 .children(merge),
         )
@@ -492,7 +493,7 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
             .min_h(0.0)
             .padding(24.0)
             .center()
-            .child(label(text, crate::theme::UI, p.ink3.c()).wrap())
+            .child(label(text, crate::theme::UI, p.ink3.c()).wraps())
     };
     let body = match &pane.shown {
         Shown::Reading => empty("Reading the diff"),

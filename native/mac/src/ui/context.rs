@@ -1,6 +1,7 @@
 //! The Context tab of the project chat (`ContextPanel.ts`), beside the chat in place of the
 //! threads: instructions, repositories, pinned files, all files, and an open file (`FileView.ts`).
 
+use super::parts::Words as _;
 use std::path::PathBuf;
 
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
@@ -52,7 +53,7 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let out =
         col().w(width).h_full().border_sides([0.0, 0.0, 0.0, 1.0], p.line.c()).border_layout().child(head(p, now));
     if let Some((screen, file)) = crate::screen::of_context(s) {
-        let notice = now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
+        let notice = now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wraps());
         let about = col().w_full().px(PAD).pt(16.0).pb(8.0).gap(8.0).children(notice).child(about(s, p, file));
         return out.child(about).child(super::screen::view(p, screen, s.screen.as_deref()));
     }
@@ -72,7 +73,7 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
             .pb(16.0)
             .gap(16.0)
             .scroll(ScrollSpec { stick_bottom: false })
-            .children(now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap()))
+            .children(now.notice.as_ref().map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wraps()))
             .children(body),
     );
     if let Some(storage) = now.storage.as_ref().filter(|_| context::open_file(now).is_none()) {
@@ -276,7 +277,7 @@ fn card_title(p: &Palette, text: &str) -> El {
 }
 
 fn note(p: &Palette, text: &str) -> El {
-    label(text, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap()
+    label(text, sans(13.0, 19.5, 400.0), p.ink3.c()).wraps()
 }
 
 /// A field of the panel's forms.
@@ -347,7 +348,7 @@ fn instructions_card(s: &State, p: &Palette) -> El {
         .fill(p.raised.c())
         .border(1.0, p.line.c())
         .child(card_title(p, "Instructions"))
-        .child(label(shown, sans(13.0, 19.5, 400.0), if empty { p.ink3.c() } else { p.ink2.c() }).wrap().max_lines(4));
+        .child(label(shown, sans(13.0, 19.5, 400.0), if empty { p.ink3.c() } else { p.ink2.c() }).wraps().max_lines(4));
     let clear = rune::Color { a: 0.0, ..p.raised.c() };
     let fade = el().h(34.0).linear_gradient(1.57, [(0.0, clear), (1.0, p.raised.c())]);
     col()
@@ -745,7 +746,7 @@ fn storage_box(p: &Palette, now: &Panel, storage: &ProjectStorage) -> El {
         };
         let (used, quota, most) = (format_bytes(used), format_bytes(quota), format_bytes(MAX_FILE_BYTES as f64));
         let text = format!("{used} of {quota} used by {files}. A file can be up to {most}.");
-        label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()
+        label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps()
     });
     col().w_full().px(8.0).pb(8.0).child(
         col()

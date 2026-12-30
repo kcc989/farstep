@@ -72,6 +72,20 @@ pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)
 }
 
+/// How a text gets more lines. The only way to do it (`bun run stack:check`): `wrap` of Rune breaks only
+/// at spaces, and both of its ways keep the full width in a row, so a long address leaves its box.
+pub trait Words {
+    /// It goes on in the next line at the edge of its place, in the middle of a word when that word
+    /// alone is too long.
+    fn wraps(self) -> Self;
+}
+
+impl Words for El {
+    fn wraps(self) -> Self {
+        self.wrap_anywhere().shrink()
+    }
+}
+
 /// Underlined text, as a link.
 pub fn underlined(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     let content = content.into();
@@ -203,11 +217,12 @@ pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
     });
     row()
         .key("working-line")
+        .w_full()
         .h(24.0)
         .gap(8.0)
         .items_center()
         .child(spinner(13.0, p, p.primary.c()))
-        .child(label(text, style, p.ink3.c()))
+        .child(label(text, style, p.ink3.c()).truncate())
         .children(time)
 }
 
@@ -386,11 +401,12 @@ pub fn bar_tab(p: &Palette, height: f32, on: bool) -> El {
     if on { tab.fill(p.bubble.c()).border(1.0, p.bar_line.c()) } else { tab.hover_fill(p.sunken.c()) }
 }
 
-/// `.button`: 36px (32px small), raised with a control shadow, or ink for `.button-primary`.
+/// `.button`: 36px (32px small), raised with a control shadow, or ink for `.button-primary`. It is never
+/// wider than its place: a longer text ends with "…".
 pub fn button(p: &Palette, text: &str, primary: bool, height: f32) -> El {
-    let base = row().h(height).px(14.0).center().radius(tokens::RADIUS_BUTTON);
+    let base = row().h(height).max_w_full().px(14.0).center().radius(tokens::RADIUS_BUTTON);
     let body = if primary { base.fill(p.ink.c()) } else { elevate(base.fill(p.raised.c()), p.control) };
-    body.child(label(text, sans(13.0, 16.0, 500.0), if primary { p.on_ink.c() } else { p.ink.c() }))
+    body.child(label(text, sans(13.0, 16.0, 500.0), if primary { p.on_ink.c() } else { p.ink.c() }).truncate())
 }
 
 /// Opens `route` when the element is pressed, as a link in the web app does.
@@ -422,7 +438,7 @@ pub fn page_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(label(title, sans(tokens::TYPE_TITLE, 28.6, 600.0).tracking(-0.52), p.ink.c()))
-        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().mt(6.0));
+        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps().mt(6.0));
     let head = row().w_full().items_end().gap(12.0).child(text);
     match side {
         Some(side) => head.child(side),
@@ -453,7 +469,7 @@ pub const TEXT_BOX: &str = "textbox";
 /// `max_h` on the field itself would draw the rest of the text outside it. A long address breaks
 /// where the line ends.
 pub fn scrolling_field(key: String, height: f32, input: El) -> El {
-    col().key(key).max_h(height).scroll(rune::ScrollSpec { stick_bottom: false }).child(input.wrap_anywhere().w_full())
+    col().key(key).max_h(height).scroll(rune::ScrollSpec { stick_bottom: false }).child(input.wraps().w_full())
 }
 
 /// Discard and Save of a project settings page, with what the last Save did before them. Save is
@@ -487,7 +503,7 @@ pub fn window_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> El 
         .grow(1.0)
         .min_w(0.0)
         .child(label(title, sans(tokens::TYPE_HEADING, 19.8, 600.0).tracking(-0.36), p.ink.c()))
-        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().mt(6.0));
+        .child(label(sub, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps().mt(6.0));
     row().w_full().items_end().gap(12.0).child(text).children(side)
 }
 
@@ -497,7 +513,7 @@ pub fn setting_head(p: &Palette, title: &str, sub: &str) -> El {
         .grow(1.0)
         .min_w(0.0)
         .child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()))
-        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().mt(3.0))
+        .child(label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps().mt(3.0))
 }
 
 /// `.button-quiet`: no fill until hovered.
@@ -563,13 +579,15 @@ fn answered_line(p: &Palette, reply: &ReplyTo) -> El {
         .items_center()
         .child(icon(&icons::REPLY, 14.0, p.ink3.c()))
         .child(label(words, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).shrink().truncate());
-    match reply.id.clone() {
+    let line = match reply.id.clone() {
         None => line,
         Some(id) => line
             .help("Go to this message")
             .key(format!("answered-{id}"))
             .on_press(move |s: &mut State, tx: &mut Tx| replies::show(s, tx, &id)),
-    }
+    };
+    // The chat can be narrower than the line.
+    row().max_w_full().child(line)
 }
 
 /// `.composer-answering`: in the message box, the message that the next one answers.
@@ -618,7 +636,7 @@ pub fn user_message(
     let mut body =
         col().shrink().max_w(560.0).items_end().gap(6.0).children(reply.map(|reply| answered_line(p, reply)));
     if !attachments.is_empty() {
-        body = body.child(row().justify_end().wrap().gap(6.0).children(attachments.iter().map(|item| {
+        body = body.child(row().justify_end().flex_wrap().gap(6.0).children(attachments.iter().map(|item| {
             let view = if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
                 thumb(p, s.thumbs.get(&item.path), 120.0)
             } else {
@@ -641,7 +659,7 @@ fn bubble(s: &State, p: &Palette, text: &str) -> El {
     let typed = text.trim_start();
     // A command (`!ls *.ts`) shows as it was typed.
     let words = if typed.starts_with('!') && !typed.starts_with("![") {
-        label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wrap_anywhere().shrink().selectable(true)
+        label(text, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wraps().selectable(true)
     } else {
         typed_prose(s, text, p)
     };
@@ -693,23 +711,23 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
             .px(12.0)
             .radius(tokens::RADIUS_CARD)
             .fill(look::bubble(s, p))
-            .child(label(text, WORDS, p.ink.c()).wrap_anywhere().shrink().selectable(true))
+            .child(label(text, WORDS, p.ink.c()).wraps().selectable(true))
     };
     let items = comments.items.iter().enumerate().map(|(at, item)| {
         let whole = item.place.is_empty() && item.quote.is_empty();
         let place = if whole { "The whole document" } else { &item.place };
-        let place = (!place.is_empty()).then(|| label(place, META, p.ink3.c()).wrap_anywhere().w_full());
+        let place = (!place.is_empty()).then(|| label(place, META, p.ink3.c()).wraps().w_full());
         let quote = (!item.quote.is_empty()).then(|| {
             let style =
                 if comments.on == SentCommentsOn::Change { mono(tokens::TYPE_CODE, 18.75, 400.0) } else { META };
             el().w_full()
                 .pl(10.0)
                 .border_sides([0.0, 0.0, 0.0, 2.0], p.track.c())
-                .child(label(&item.quote, style, p.ink2.c()).wrap_anywhere().max_lines(3).w_full())
+                .child(label(&item.quote, style, p.ink2.c()).wraps().max_lines(3).w_full())
         });
         let replies = item.replies.iter().flatten().map(|reply| {
             if reply.from_agent {
-                let words = label(&reply.text, WORDS, p.ink.c()).wrap_anywhere().selectable(true).w_full();
+                let words = label(&reply.text, WORDS, p.ink.c()).wraps().selectable(true).w_full();
                 col().w_full().child(label("Agent", META, p.ink3.c())).child(words)
             } else {
                 own(&reply.text)
@@ -811,7 +829,7 @@ fn file_chip(p: &Palette, name: &str, size: f64) -> El {
 
 /// Files waiting in the composer, each with a round remove button (`.attach-staged`).
 pub fn staged_files(s: &State, p: &Palette) -> El {
-    row().w_full().wrap().gap(6.0).children(s.staged.iter().map(|file| {
+    row().w_full().flex_wrap().gap(6.0).children(s.staged.iter().map(|file| {
         let item = if file.is_image() {
             thumb(p, s.thumbs.get(&crate::preview::staged_key(file)), 56.0)
         } else {

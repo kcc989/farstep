@@ -1,6 +1,7 @@
 //! Search, the side question and the question before a delete, over the app (`Search.ts`,
 //! `asideSheet`).
 
+use super::parts::Words as _;
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::{TEXT_BOX, button, elevate, icon, label, lets_files_through, state_glyph};
@@ -100,8 +101,8 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
 fn delete(p: &Palette, name: &str) -> El {
     let text = "Delete this chat and its files? This cannot be undone.";
     sheet(p, 420.0, "Delete chat")
-        .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).wrap())
-        .child(label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap())
+        .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).wraps())
+        .child(label(text, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps())
         .child(
             row()
                 .w_full()

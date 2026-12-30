@@ -1,6 +1,7 @@
 //! Skills, and Plugins and hooks, on the Plugins page (`Skills.ts`): a project's `.claude` folder
 //! (or the general one): skills, plugins, subagents, slash commands, and hooks in settings.json.
 
+use super::parts::Words as _;
 use std::path::PathBuf;
 
 use rune::{El, FileDialogOptions, Tx, col, row, text_input};
@@ -50,7 +51,7 @@ fn kind_empty(kind: CustomizationKind) -> &'static str {
 }
 
 fn hint(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps()
 }
 
 /// `.mono-tile`.
@@ -207,7 +208,7 @@ fn area(p: &Palette, edit: &rune::TextEdit, key: &'static str, name: &'static st
 fn form_buttons(p: &Palette, notice: Option<&str>, buttons: Vec<El>) -> El {
     let mut line = row().w_full().justify_end().items_center().gap(8.0).pt(4.0);
     if let Some(notice) = notice {
-        line = line.child(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).grow(1.0).wrap());
+        line = line.child(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).grow(1.0).wraps());
     }
     line.children(buttons)
 }
@@ -372,7 +373,7 @@ fn hooks(s: &State, p: &Palette, settings: &ClaudeSettings) -> El {
         }
         None => (format!("Hooks on {}. Claude threads run them.", settings.hooks.join(", ")), p.ink3.c()),
     };
-    body.push(label(text, sans(tokens::TYPE_META, 18.75, 400.0), color).wrap().mt(3.0));
+    body.push(label(text, sans(tokens::TYPE_META, 18.75, 400.0), color).wraps().mt(3.0));
     section(p, "Hooks and settings", action, body)
 }
 
@@ -391,7 +392,7 @@ pub fn view(s: &State, p: &Palette, general: bool, part: Part) -> Vec<El> {
     if s.skills_editor == SkillsEditor::None
         && let Some(notice) = &s.skills_notice
     {
-        children.push(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
+        children.push(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).wraps());
     }
     let (items, settings) = (custom.items.as_slice(), &custom.settings);
     if part != Part::Skills {

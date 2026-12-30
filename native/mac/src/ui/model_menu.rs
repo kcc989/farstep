@@ -1,6 +1,7 @@
 //! The model menu (`ModelMenu.ts`): names only, a check on the current one, number keys, and
 //! Effort and More models as lists beside it.
 
+use super::parts::Words as _;
 use rune::{Align, El, ScrollSpec, Side as Edge, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, lets_files_through};
@@ -90,7 +91,7 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
     let models = rows.main.iter().take_while(|row| matches!(row.act, Act::Model(_))).count();
     let mut main: Vec<El> = items(rows.main, false).collect();
     let openers = main.split_off(models);
-    let note = label(rows.note, sans(13.0, 18.85, 400.0), p.ink3.c()).wrap().pt(4.0).px(10.0).pb(6.0);
+    let note = label(rows.note, sans(13.0, 18.85, 400.0), p.ink3.c()).wraps().pt(4.0).px(10.0).pb(6.0);
     let under = (!openers.is_empty()).then(|| divider(p));
     // The dialog and the card of an error have their button at the left, the message boxes at the right.
     let align = if matches!(menu.place, Place::NewProject | Place::Fault) { Align::Start } else { Align::End };

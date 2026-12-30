@@ -2,6 +2,7 @@
 //! web, read a page", that opens to one row a step. A search row opens to its sources, a
 //! page row to its text, and a run of commands or edits to the single steps.
 
+use super::parts::Words as _;
 use std::collections::HashMap;
 
 use rune::{El, Tx, col, el, row};
@@ -198,7 +199,7 @@ pub fn code(p: &Palette, text: &str) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         // A long word, as one line of JSON is, breaks inside the box.
-        .child(label(shown, mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wrap_anywhere().w_full())
+        .child(label(shown, mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wraps().w_full())
 }
 
 /// `.diff`: an edit's output, with added and removed lines tinted.
@@ -254,7 +255,7 @@ fn step_row(
         .gap(10.0)
         .items_center()
         .hover_fill(p.sunken.c())
-        .child(label(verb, style, p.ink3.c()));
+        .child(label(verb, style, p.ink3.c()).truncate().max_w_frac(0.5).shrink_by(0.0));
     if let Some(target) = target {
         line = line.child(target.shrink().min_w(0.0).truncate());
     }
@@ -263,7 +264,9 @@ fn step_row(
         line = line.child(el().grow(1.0)).child(
             label(text, sans(13.0, 19.5, 400.0), if failed { p.danger.c() } else { p.ink3.c() })
                 .max_w(180.0)
-                .truncate(),
+                .truncate()
+                // A long command beside it gives way, not "3 lines".
+                .shrink_by(0.0),
         );
     }
     line.child(chevron(p, open))
@@ -465,7 +468,8 @@ pub fn view(s: &State, p: &Palette, block_id: &str, calls: &[Call<'_>], facts: &
         .min_h(28.0)
         .gap(6.0)
         .items_center()
-        .child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()))
+        .max_w_full()
+        .child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()).truncate())
         .children(source_strip(s, p, &block_sources(calls, &facts.results)))
         .child(chevron(p, open))
         .key(format!("steps-{block_id}"))

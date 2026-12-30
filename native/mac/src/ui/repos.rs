@@ -1,5 +1,6 @@
 //! The list to choose a GitHub repository from (`Repositories.ts`).
 
+use super::parts::Words as _;
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::parts::{TEXT_BOX, button, icon, label, link, spinner, underlined};
@@ -51,7 +52,7 @@ fn outside_button(p: &Palette, text: &str, url: String) -> El {
 
 /// `.repo-note`.
 fn note(text: impl Into<String>, color: rune::Color) -> El {
-    el().w_full().py(10.0).px(14.0).child(label(text, NOTE, color).wrap())
+    el().w_full().py(10.0).px(14.0).child(label(text, NOTE, color).wraps())
 }
 
 /// What stands in place of the list until the App is made and installed (`connect`).
@@ -96,7 +97,7 @@ fn connect(p: &Palette, status: &GitHubStatus, start: &Start) -> El {
         .w_full()
         .padding(14.0)
         .gap(12.0)
-        .child(label(text, NOTE, p.ink2.c()).wrap())
+        .child(label(text, NOTE, p.ink2.c()).wraps())
         .child(row().gap(14.0).items_center().children(action).children(settings))
 }
 
@@ -144,7 +145,7 @@ fn not_found(p: &Palette, slug: &str, status: Option<&GitHubStatus>) -> El {
         }
     };
     let text = format!("Farstep cannot see {slug} on GitHub. Check the name, or its access.");
-    col().w_full().py(10.0).px(14.0).gap(4.0).items_start().child(label(text, NOTE, p.ink2.c()).wrap()).child(act)
+    col().w_full().py(10.0).px(14.0).gap(4.0).items_start().child(label(text, NOTE, p.ink2.c()).wraps()).child(act)
 }
 
 fn search(p: &Palette, picker: &Picker) -> El {

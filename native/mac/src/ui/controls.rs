@@ -2,6 +2,7 @@
 //! composer's Tools pop-over. Each change saves at once; a
 //! value set in a lower layer says where it came from, and Default hands it back.
 
+use super::parts::Words as _;
 use std::collections::BTreeMap;
 
 use rune::{Align, El, ScrollSpec, Side, Tx, col, el, row};
@@ -405,7 +406,7 @@ fn editor(s: &State, p: &Palette) -> El {
             p.ink3.c(),
         ),
     };
-    let mut foot = row().w_full().gap(12.0).items_center().child(notice.shrink().wrap()).child(el().grow(1.0));
+    let mut foot = row().w_full().gap(12.0).items_center().child(notice.wraps()).child(el().grow(1.0));
     if !layer_empty(own) {
         let patch = cleared(own);
         foot = foot.child(

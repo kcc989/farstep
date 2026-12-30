@@ -1,6 +1,7 @@
 //! The windows of settings: a title, the sections at the left, and the section on show. A project's
 //! (`SettingsWindow.ts`), and the account's (`AccountSettings.ts`), which also has a search.
 
+use super::parts::Words as _;
 use rune::{El, Icon, col, el, row, text_input};
 
 use super::parts::{TEXT_BOX, elevate, icon, icon_button, label, link};
@@ -219,7 +220,7 @@ fn search_field(s: &State, p: &Palette) -> El {
 fn results(s: &State, p: &Palette) -> Vec<El> {
     let found = search(&s.settings_query.text, admin(s));
     if found.is_empty() {
-        return vec![label("No setting has that name.", sans(13.0, 19.5, 400.0), p.ink3.c()).wrap().padding(10.0)];
+        return vec![label("No setting has that name.", sans(13.0, 19.5, 400.0), p.ink3.c()).wraps().padding(10.0)];
     }
     found
         .into_iter()

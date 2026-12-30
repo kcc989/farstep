@@ -208,7 +208,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
     let style = sans(13.0, 19.5, 400.0);
     let line = |name: String, value: String| {
-        row().w_full().gap(12.0).justify_between().child(label(name, style, p.ink2.c())).child(label(
+        row().w_full().gap(12.0).justify_between().child(label(name, style, p.ink2.c()).truncate()).child(label(
             value,
             style,
             p.ink.c(),

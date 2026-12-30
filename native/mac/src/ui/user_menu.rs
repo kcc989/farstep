@@ -2,6 +2,7 @@
 //! (`userMenu` in `Sidebar.ts`). With several deployments it starts with those: a press changes
 //! to one, and each has its own way to sign out.
 
+use super::parts::Words as _;
 use rune::{Align, El, Icon, Side, Tx, col, el, row};
 
 use super::flat::danger;
@@ -68,8 +69,8 @@ fn question(p: &Palette, one: &Deployment) -> El {
             col()
                 .w_full()
                 .gap(2.0)
-                .child(label(title, sans(tokens::TYPE_CONTROL, 19.0, 500.0), p.ink.c()).wrap_anywhere())
-                .child(label(text, sans(tokens::TYPE_META, 18.0, 400.0), p.ink2.c()).wrap()),
+                .child(label(title, sans(tokens::TYPE_CONTROL, 19.0, 500.0), p.ink.c()).wraps())
+                .child(label(text, sans(tokens::TYPE_META, 18.0, 400.0), p.ink2.c()).wraps()),
         )
         .child(
             row()
