@@ -106,6 +106,8 @@ const FLOWS = {
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   settings: { scene: "chat", shows: "half a thought" },
+  // Another section and Escape leave what is typed in the fields.
+  "typed-text": { scene: "chat", shows: "Half a rule. " },
 } satisfies Readonly<Record<string, Flow>>;
 
 const waitFor = async (address: string) => {

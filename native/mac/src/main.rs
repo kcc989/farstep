@@ -36,6 +36,7 @@ mod first;
 mod folder_sandbox;
 mod folder_tools;
 mod folders;
+mod forms;
 mod generated;
 mod in_force;
 mod inbox;

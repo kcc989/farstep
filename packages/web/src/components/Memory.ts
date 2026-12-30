@@ -21,6 +21,7 @@ import {
   WriteMemory,
 } from "../client/Rpc.ts";
 import type { ApiClient } from "../client/ApiClient.ts";
+import { forgetForm, keepForm, readForm } from "../client/Forms.ts";
 import { icon } from "../ui/Icons.ts";
 import { settingsRow, settingsSection, toggle } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
@@ -202,8 +203,10 @@ const Message = UiSchema.TaggedEnum({
   PickedChange: { path: Schema.String, commit: Schema.String },
   ClickedBack: {},
   ClickedNew: {},
-  ClickedEdit: { content: Schema.String },
+  ClickedEdit: { path: Schema.String, content: Schema.String },
   ClickedHistory: {},
+  /** Escape: what is typed stays for the next time. Cancel drops it. */
+  Escaped: {},
   ClickedCancel: {},
   ChangedDraft: { value: Schema.String },
   ChangedTitle: { value: Schema.String },
@@ -216,7 +219,8 @@ const Message = UiSchema.TaggedEnum({
   },
   ClickedUndo: {},
   ToggledLearning: { on: Schema.Boolean },
-  Saved: { ok: Schema.Boolean },
+  /** `form`: the editor whose text is saved now. */
+  Saved: { ok: Schema.Boolean, form: Schema.optional(Schema.String) },
 });
 
 type Msg = typeof Message.Type;
@@ -251,10 +255,40 @@ const Model = Schema.Struct({
 
 type Model = typeof Model.Type;
 
-const write = (projectId: string | null, path: string, content: string) =>
+/** The topic shows again, or the list when the topic was a new one. */
+const closed = ({ mode }: Model) => ({
+  mode: "read" as const,
+  notice: null,
+  paneOpen: mode !== "new",
+});
+
+/** What is typed in an editor and not saved. Only a new topic has a title. */
+const Typed = Schema.Struct({ title: Schema.String, draft: Schema.String });
+
+/** The editor that is open: of a topic, or of a new one. */
+const formOf = (projectId: string | null, path: string | null) =>
+  `memory.${projectId ?? "general"}${path === null ? "" : `.${path}`}`;
+
+const openForm = (projectId: string | null, { mode, selected }: Model) =>
+  formOf(projectId, mode === "new" ? null : selected);
+
+const typed = <L>(
+  $: Component.Step<Model, Msg, never, never, L> & {
+    readonly props: { readonly projectId: string | null };
+  },
+  change: Partial<typeof Typed.Type>,
+) => {
+  const { title, draft } = { ...$.model, ...change };
+
+  return $.evolve({ title, draft }).run(
+    keepForm(openForm($.props.projectId, $.model), Typed, { title, draft }),
+  );
+};
+
+const write = (projectId: string | null, path: string, content: string, form?: string) =>
   WriteMemory.make({ projectId: projectIdOf(projectId), file: { path, content } }).pipe(
     Command.match({
-      onSuccess: () => Message.Saved({ ok: true }),
+      onSuccess: () => Message.Saved({ ok: true, form }),
       onFailure: () => Message.Saved({ ok: false }),
     }),
   );
@@ -336,7 +370,7 @@ const editorKeys =
 
     if ((meta || ctrl) && key === "Enter") return Message.ClickedSave({ index, taken });
 
-    if (key === "Escape") return Message.ClickedCancel();
+    if (key === "Escape") return Message.Escaped();
 
     return undefined;
   };
@@ -389,19 +423,33 @@ export const MemoryBrowser = Html.component({
         $.evolve({ selected: path, paneOpen: true, mode: "history", commit, notice: null }),
       ClickedBack: ($) => $.evolve({ paneOpen: false }),
       ClickedNew: ($) =>
-        $.evolve({ mode: "new", paneOpen: true, title: "", draft: "", notice: null }),
-      ClickedEdit: ($, { content }) => $.evolve({ mode: "edit", draft: content, notice: null }),
+        $.evolve({
+          mode: "new",
+          paneOpen: true,
+          ...(readForm(formOf($.props.projectId, null), Typed) ?? { title: "", draft: "" }),
+          notice: null,
+        }),
+      ClickedEdit: ($, { path, content }) =>
+        $.evolve({
+          selected: path,
+          mode: "edit",
+          title: "",
+          draft: readForm(formOf($.props.projectId, path), Typed)?.draft ?? content,
+          notice: null,
+        }),
       ClickedHistory: ($) => $.evolve({ mode: "history", commit: null, notice: null }),
+      Escaped: ($) => $.evolve(closed($.model)),
       ClickedCancel: ($) =>
-        $.evolve({ mode: "read", notice: null, paneOpen: $.model.mode !== "new" }),
-      ChangedDraft: ($, { value }) => $.evolve({ draft: value }),
-      ChangedTitle: ($, { value }) => $.evolve({ title: value }),
+        $.evolve(closed($.model)).run(forgetForm(openForm($.props.projectId, $.model))),
+      ChangedDraft: ($, { value }) => typed($, { draft: value }),
+      ChangedTitle: ($, { value }) => typed($, { title: value }),
       ClickedSave: ($, { index, taken }) => {
         const { projectId } = $.props;
+        const form = openForm(projectId, $.model);
 
         if ($.model.mode === "edit" && $.model.selected !== null)
           return $.evolve({ notice: null, followUp: null }).run(
-            write(projectId, $.model.selected, $.model.draft),
+            write(projectId, $.model.selected, $.model.draft, form),
           );
 
         const title = $.model.title.trim();
@@ -422,7 +470,7 @@ export const MemoryBrowser = Html.component({
           mode: "read",
           notice: null,
           followUp: nextIndex === null ? null : { path: INDEX, content: nextIndex },
-        }).run(write(projectId, path, content));
+        }).run(write(projectId, path, content, form));
       },
       ClickedDelete: ($, deleted) => {
         const nextIndex = indexWithout(deleted.index, deleted.path);
@@ -464,17 +512,18 @@ export const MemoryBrowser = Html.component({
             }),
           ),
         ),
-      Saved: ($, { ok }) => {
+      Saved: ($, { ok, form }) => {
         if (!ok) return $.evolve({ notice: "Could not save. Try again.", followUp: null });
 
+        const saved = form === undefined ? $ : $.run(forgetForm(form));
         const next = $.model.followUp;
 
         if (next !== null)
-          return $.evolve({ followUp: null }).run(
-            write($.props.projectId, next.path, next.content),
-          );
+          return saved
+            .evolve({ followUp: null })
+            .run(write($.props.projectId, next.path, next.content));
 
-        return $.evolve({ mode: $.model.mode === "edit" ? "read" : $.model.mode });
+        return saved.evolve({ mode: $.model.mode === "edit" ? "read" : $.model.mode });
       },
     },
     view: (h, model) => {
@@ -717,7 +766,7 @@ export const MemoryBrowser = Html.component({
             h.div.class("mem-compose-foot").children(
               h.span
                 .class("mem-hint", model.notice !== null && "bad")
-                .children(model.notice ?? "⌘S saves. Esc cancels."),
+                .children(model.notice ?? "⌘S saves. Esc closes."),
               h.button
                 .class("button button-quiet button-small")
                 .on("click", Message.ClickedCancel())
@@ -736,17 +785,14 @@ export const MemoryBrowser = Html.component({
             .class("mem-action")
             .attr("title", "Edit")
             .attr("aria-label", "Edit")
-            .on("click", Message.ClickedEdit({ content: openFile.content }))
+            .on("click", Message.ClickedEdit({ path: openFile.path, content: openFile.content }))
             .children(icon(h, "pen", 15)),
           h.button
             .key("history")
             .class("mem-action", model.mode === "history" && "selected")
             .attr("title", "History")
             .attr("aria-label", "History")
-            .on(
-              "click",
-              model.mode === "history" ? Message.ClickedCancel() : Message.ClickedHistory(),
-            )
+            .on("click", model.mode === "history" ? Message.Escaped() : Message.ClickedHistory())
             .children(icon(h, "clock", 15)),
           topic.isIndex
             ? null

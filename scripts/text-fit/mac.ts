@@ -15,6 +15,9 @@ const PORT = 9280;
 
 const WIDE = "1280x820";
 
+/** The panel at the side is open and has little room. */
+const MIDDLE = "1040x720";
+
 /** Half of a small screen, where the panels go over the chat. */
 const NARROW = "860x700";
 
@@ -132,6 +135,7 @@ const broken: Array<string> = [];
 
 const screens = scenes.flatMap((scene): ReadonlyArray<Shot> => [
   { scene, size: WIDE },
+  { scene, size: MIDDLE },
   { scene, size: NARROW },
 ]);
 

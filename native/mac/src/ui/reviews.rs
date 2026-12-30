@@ -496,7 +496,7 @@ pub fn findings(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadC
         start_button(s, p, &text, &verify_key(&agent.id), Some(&agent.id))
     });
     let foot = (s.data.loaded && (start.is_some() || verify.len() > 0))
-        .then(|| row().ml(-12.0).flex_wrap().children(start).children(verify));
+        .then(|| row().w_full().ml(-12.0).flex_wrap().children(start).children(verify));
     let why = if high { "a high finding is open" } else { "a scenario fails" };
     let holds = (open && (high || failed))
         .then(|| part(p).child(note(&format!("Your agent cannot merge while {why}. You still can."), false, p)));

@@ -9,6 +9,7 @@
  *
  * GitHub's machines have Chrome. Elsewhere, name one in FARSTEP_CHROME.
  */
+import { readFileSync } from "node:fs";
 import { chromium, type Page } from "playwright-core";
 import { faultsInPage } from "./page.ts";
 import { each, freshFolder, report, type Seen, startSample, TOKEN } from "./sample.ts";
@@ -30,6 +31,8 @@ const PAGES = navigator.hardwareConcurrency;
 /** The widths where the layout differs. The first one is where buttons are pressed. */
 const SIZES = [
   { width: 1280, height: 820 },
+  // The panel at the side is open and has little room.
+  { width: 1110, height: 720 },
   { width: 900, height: 700 },
   { width: 390, height: 844 },
 ];
@@ -42,7 +45,7 @@ const threads = [
 
 const PROJECT = "/p/proj_farstep";
 
-const addresses = [
+const all = [
   "/",
   "/inbox",
   "/projects",
@@ -82,7 +85,44 @@ const addresses = [
   ...threads.map((thread) => `${PROJECT}/t/thr_${thread}`),
   ...["csv", "two", "safari"].map((thread) => `${PROJECT}/t/thr_${thread}#changes`),
   `${PROJECT}/t/thr_search_1#attempts`,
-].filter((address) => address.includes(wanted));
+  `${PROJECT}/checks/farstep`,
+  `${PROJECT}/t/thr_csv/runs`,
+  "/settings/runs",
+  `/s/${"0".repeat(36)}`,
+  "/connect-agent",
+  "/sign-in-on",
+  "/no-such-page",
+];
+
+/** Old addresses, which show a page of the list above. */
+const SAME = new Set([
+  "/settings",
+  "/settings/device",
+  "/settings/people",
+  "/settings/organization",
+  "/settings/controls",
+  "/settings/skills",
+  "/settings/integrations",
+  "/plugins",
+  ...["plugins", "mcp", "controls", "review-agents", "deploys", "automations", "schedules", "skills"] // oxfmt-ignore
+    .map((part) => `/p/:projectId/${part}`),
+]);
+
+/** A new page of the app must come into the list, or nobody measures it. */
+const forgotten = [
+  ...readFileSync("packages/web/src/routes.ts", "utf8").matchAll(/Route\.make\("([^"]+)"/g),
+]
+  .map(([, route = ""]) => route)
+  .filter((route) => {
+    const shape = new RegExp(`^${route.replaceAll(/:\w+/g, "[^/#]+").replace("*", ".+")}(?:#.*)?$`);
+
+    return !SAME.has(route) && !all.some((address) => shape.test(address));
+  });
+
+if (forgotten.length > 0)
+  throw new Error(`Add an address of these to scripts/text-fit/web.ts: ${forgotten.join(", ")}`);
+
+const addresses = all.filter((address) => address.includes(wanted));
 
 const sample = await startSample(PORT);
 

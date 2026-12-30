@@ -1,4 +1,5 @@
 /** The same checks for each agent. A check looks at what the person gets, not at how it is made. */
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -286,6 +287,53 @@ export const CHECKS: ReadonlyArray<Check> = [
         [marks() === 1, "the command was cut off"],
         [learned(), "the model did not get the result of the command"],
       );
+    },
+  },
+  {
+    id: "unread",
+    feature: "Messages",
+    title: "When the agent's process is killed, only a message that it did not read comes back",
+    // Farstep's own agent has no process of its own.
+    only: ["claude", "antigravity"],
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ run: "sleep 2" }, { run: "sleep 30" });
+
+      const { ended, seen } = await send(session, "Run them.");
+
+      const calls = async (count: number) =>
+        until(
+          `command ${count}`,
+          () => ofKind(seen, AgentEvent.guards.ToolCall).length >= count,
+          15_000,
+        );
+
+      const join = (requestId: string) =>
+        run(
+          session.join?.({ text: `Message ${requestId}`, requestId, attachments: [] }) ??
+            Effect.succeed(false),
+        );
+
+      await calls(1);
+
+      if (!(await join("read"))) return "the agent took no message";
+
+      await calls(2);
+
+      if (!lastTold(place).includes("Message read")) return "the model did not get the message";
+
+      if (!(await join("unread"))) return "the agent took no second message";
+
+      execFileSync("pkill", ["-KILL", "-x", "claude|agy"]);
+      await ended;
+
+      const end = ofKind(seen, AgentEvent.guards.TurnEnded).at(-1)?.event;
+
+      return wrong([
+        JSON.stringify(end?.unread) === '["unread"]',
+        `the turn ended with ${JSON.stringify(end)}`,
+      ]);
     },
   },
   {

@@ -9,6 +9,7 @@
 # of the CLI runs that long without output (Claude Code stops a command after 10 minutes).
 # It is ended with `stop-turn` and exit code 124, which the caller shows as a hung turn.
 # A turn whose process is gone writes no exit file. It is ended at once, with code 137.
+# The marker line has `unread` when the turn took messages that its agent did not read.
 set -u
 exec 2>/dev/null
 id="$1"; from="$2"; wait_ms="${3:-0}"
@@ -37,5 +38,8 @@ code=""
 [ -f "$done_file" ] && code="$(cat "$done_file")"
 [ "$code" = 137 ] && "$(dirname "$0")/stop-turn" --rest
 [ -f "$log" ] && tail -n "+$from" "$log"
-[ -n "$code" ] && printf '\n{"type":"farstep_exit","code":%s}\n' "$code"
+[ -n "$code" ] || exit 0
+unread="$(cat "$dir/turn-$id.held")"
+[ -n "$(ls "$dir/turn-$id.mail")" ] && unread="$("$(dirname "$0")/agy-mail" --held "$id")"
+printf '\n{"type":"farstep_exit","code":%s%s}\n' "$code" "${unread:+,\"unread\":$unread}"
 exit 0

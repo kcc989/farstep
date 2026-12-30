@@ -528,11 +528,14 @@ pub fn setting_head(p: &Palette, title: &str, sub: &str) -> El {
 
 /// `.button-quiet`: no fill until hovered.
 pub fn quiet_button(p: &Palette, text: &str) -> El {
-    row().h(32.0).px(12.0).center().radius(tokens::RADIUS_CONTROL).hover_fill(p.sunken.c()).child(label(
-        text,
-        sans(13.0, 16.0, 500.0),
-        p.ink2.c(),
-    ))
+    row()
+        .h(32.0)
+        .max_w_full()
+        .px(12.0)
+        .center()
+        .radius(tokens::RADIUS_CONTROL)
+        .hover_fill(p.sunken.c())
+        .child(label(text, sans(13.0, 16.0, 500.0), p.ink2.c()).truncate())
 }
 
 /// `.segmented`: one choice of a few. `pick` stores the choice pressed.

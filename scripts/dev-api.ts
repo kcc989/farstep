@@ -22,6 +22,7 @@ import {
   patchOf,
   titled,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import { lostSignIn } from "../packages/server/src/lib/McpConnections.ts";
 import { waitTitle } from "../packages/server/src/lib/Places.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import * as Sent from "../packages/server/src/lib/SentComments.ts";
@@ -3801,7 +3802,7 @@ let connections: ReadonlyArray<McpConnection> = [
     status: "expired",
     auth: "oauth",
     tools: ["search", "fetch", "create_page", "update_page"],
-    error: "rejected the token (401)",
+    error: lostSignIn({ auth: "oauth" }),
     checkedAt: now - 90 * MINUTE,
   },
   {
@@ -7491,8 +7492,21 @@ const withCors = (response: Response) => {
 const accessNow = process.env["FARSTEP_DEV_ACCESS"] ?? null;
 let accessLinked: string | null = null;
 
-// FARSTEP_DEV_LONG=1: names and titles that are too long for their places (scripts/text-fit.ts).
+// FARSTEP_DEV_LONG=1: names and titles that are too long for their places (scripts/text-fit).
 const devLong = process.env["FARSTEP_DEV_LONG"] === "1";
+
+// The page of a shared thread needs one, at an address that the check of the text knows.
+const longShared = devLong ? threads.get("thr_csv") : undefined;
+
+if (longShared !== undefined)
+  shares.set(longShared.summary.id, {
+    token: "0".repeat(36),
+    projectId: longShared.summary.projectId,
+    threadId: longShared.summary.id,
+    title: longShared.summary.title,
+    upTo: longShared.entries.length,
+    sharedAt: DEV_T0,
+  });
 
 const port = Number(process.env["PORT"] ?? 8787);
 
@@ -7545,15 +7559,16 @@ Bun.serve({
       const share = [...shares.values()].find((item) => item.token === sharedToken);
       const thread = share === undefined ? undefined : threads.get(share.threadId);
 
-      return withCors(
+      const answer =
         share === undefined || thread === undefined
           ? new Response("Not found\n", { status: 404 })
           : Response.json({
               title: share.title,
               sharedAt: share.sharedAt,
               entries: sharedEntriesOf(thread.entries.slice(0, share.upTo)),
-            }),
-      );
+            });
+
+      return withCors(devLong ? longAnswer(answer) : answer);
     }
 
     if (url.pathname === MCP_SANDBOX_PATH)

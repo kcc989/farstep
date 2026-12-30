@@ -130,7 +130,8 @@ fn non_empty(text: &str) -> &str {
 
 /// `.setting`: a section title with an optional action, then its list or empty line.
 fn section(p: &Palette, title: &str, action: Option<El>, body: Vec<El>) -> El {
-    let mut head = row().w_full().items_end().justify_between().child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()));
+    let mut head =
+        row().w_full().items_center().justify_between().child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()));
     if let Some(action) = action {
         head = head.child(action);
     }
@@ -214,7 +215,10 @@ fn form_buttons(p: &Palette, notice: Option<&str>, buttons: Vec<El>) -> El {
 }
 
 fn cancel(p: &Palette) -> El {
-    quiet_button(p, "Cancel").on_press(close_skills_editor)
+    quiet_button(p, "Cancel").on_press(|s: &mut State| {
+        crate::forms::discard_editor(s);
+        close_skills_editor(s);
+    })
 }
 
 /// `.mcp-form`: the raised box a form sits in.
@@ -323,6 +327,7 @@ fn plugins(s: &State, p: &Palette, settings: &ClaudeSettings) -> El {
         button(p, "Add plugin", false, 36.0).key("add-plugin").on_press(|s: &mut State| {
             close_skills_editor(s);
             s.skills_editor = SkillsEditor::Plugin;
+            crate::forms::fill_skills(s);
         })
     });
     let mut body = Vec::new();
@@ -404,10 +409,11 @@ pub fn view(s: &State, p: &Palette, general: bool, part: Part) -> Vec<El> {
     let new_skill = (s.skills_editor != SkillsEditor::Skill).then(|| {
         let upload = button(p, if s.skills_uploading { "Uploading…" } else { "Upload .zip" }, false, 36.0)
             .key("upload-skill-zip");
-        row().pt(4.0).gap(8.0).child(if s.skills_uploading { upload } else { upload.on_press(pick_skill_zip) }).child(
+        row().gap(8.0).child(if s.skills_uploading { upload } else { upload.on_press(pick_skill_zip) }).child(
             button(p, "New skill", true, 36.0).key("new-skill").on_press(|s: &mut State| {
                 close_skills_editor(s);
                 s.skills_editor = SkillsEditor::Skill;
+                crate::forms::fill_skills(s);
             }),
         )
     });
@@ -431,6 +437,7 @@ fn save_skill(s: &mut State) {
         s.skills_notice = Some("Say when to use it and write the instructions.".into());
         return;
     }
+    crate::forms::sends(s);
     skills_job(s, move |client, scope| {
         let payload = WriteTextFilePayload {
             project_id: scope.to_owned(),
@@ -458,6 +465,7 @@ fn upload_skill_files(s: &mut State, paths: Vec<PathBuf>) {
         return;
     }
     let folder = format!(".claude/skills/{}", s.skill_name.text.trim());
+    crate::forms::sends(s);
     skills_job(s, move |_client, scope| {
         for path in &paths {
             let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
@@ -476,6 +484,7 @@ fn save_plugin(s: &mut State) {
         s.skills_notice = Some("Write the plugin as name@marketplace.".into());
         return;
     }
+    crate::forms::sends(s);
     skills_job(s, move |client, scope| {
         change_settings(client, scope, |text| customize::with_plugin(text, &id, &source, false))
     });
@@ -483,6 +492,7 @@ fn save_plugin(s: &mut State) {
 
 fn save_settings(s: &mut State) {
     let text = s.settings_text.text.clone();
+    crate::forms::sends(s);
     skills_job(s, move |client, scope| change_settings(client, scope, |_| customize::checked_settings(&text)));
 }
 
