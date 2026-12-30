@@ -7,6 +7,7 @@ import {
   type Standing,
   standing,
   storedCommits,
+  threadStatus,
 } from "@farstep/contract/ChangeStatus";
 import {
   type Check,
@@ -92,7 +93,7 @@ import {
   originOf,
   sameRepo,
   takesMessages,
-  isWait,
+  type ThreadStatus,
 } from "@farstep/contract/Thread";
 import {
   type ExportDetail,
@@ -198,7 +199,7 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { clockOf, MergeButton, mergeFailure } from "./Merging.ts";
+import { clockOf, MergeButton, mergeFailure, mergePress } from "./Merging.ts";
 import { forPerson, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -293,7 +294,6 @@ import {
   prNumber,
   providerLogo,
   providerName,
-  stateLabel,
   statePill,
   tokenCount,
 } from "../ui/View.ts";
@@ -748,10 +748,6 @@ const dataChanges = (entries: ReadonlyArray<Entry>) => {
   return entries.filter((entry) => Entry.guards.ToolResult(entry) && calls.has(entry.callId))
     .length;
 };
-
-/** The state of a thread in words. One that runs no turn says what it waits for. */
-const labelOf = ({ now, state }: ThreadSummary) =>
-  now !== undefined && isWait(now) ? now.title : stateLabel[state];
 
 /** When the turn that runs now started: the last thing that sets a thread to work. */
 const turnStart = (entries: ReadonlyArray<Entry>) =>
@@ -1238,6 +1234,7 @@ const workerCard = (
   projectId: string,
   route: Routed,
   thread: ThreadSummary | undefined,
+  status: ThreadStatus | null,
   credentials: ReadonlyArray<Credential>,
 ) =>
   h.a
@@ -1258,9 +1255,7 @@ const workerCard = (
                 : `New thread · ${modelLabel(thread.model, credentials)}`,
             ),
         ),
-      h.span
-        .class("worker-card-state")
-        .children(thread === undefined ? "" : stateLabel[thread.state]),
+      h.span.class("worker-card-state").children(status?.text ?? ""),
     );
 
 /** What failed and what to do. The error as the machine said it opens on demand. */
@@ -1605,8 +1600,8 @@ const header = (
   side: boolean,
   /** The thread's tabs, when they stand in this bar. */
   tabs: Content | null,
-  /** The state is from the server, and not an old one that this browser kept. */
-  known: boolean,
+  /** Null: not known yet. What this browser kept can be old. */
+  status: ThreadStatus | null,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1691,10 +1686,10 @@ const header = (
                     .children(icon(h, "pin", 14))
                 : null,
             ),
-      worker && known ? statePill(h, summary.state, labelOf(summary)) : null,
+      worker && status !== null ? statePill(h, status) : null,
       h.span
         .class("thread-mobile-sub")
-        .children(reviewer ?? (!worker ? "Project chat" : known ? labelOf(summary) : "Loading")),
+        .children(reviewer ?? (!worker ? "Project chat" : (status?.text ?? "Loading"))),
     ),
     reviewer === null ? null : h.span.class("thread-leaf-sep").children(icon(h, "forward", 12, 2)),
     reviewer === null
@@ -2336,6 +2331,9 @@ const Editing = Schema.Struct({
 });
 
 /** What the tools under a message show: the "Copied" mark, and the message being edited. */
+/** Where another thread of the project stands (`threadStatus`). Null: not known yet. */
+type StatusOf = (thread: ThreadSummary | undefined) => ThreadStatus | null;
+
 type TurnUi = {
   readonly detail: Detail;
   /** As in the page's model. */
@@ -2348,6 +2346,7 @@ type TurnUi = {
   readonly me: string | null;
   /** For the tabs its pages have. */
   readonly project: Project | null;
+  readonly statusOf: StatusOf;
   /** A reviewer's thread (`takesMessages`): it is not answered, edited or forked. */
   readonly readOnly: boolean;
   /** The models that a failed turn can go on with. */
@@ -2854,9 +2853,14 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** How the change stands against newer work on its base; null when there is nothing to say. */
-const baseNote = (change: Pick<ThreadChange, "base" | "baseState">) => {
-  if (change.baseState === "conflict")
-    return `Conflicts with newer work on ${change.base}. Your agent fixes them when you press Merge.`;
+const baseNote = (change: Pick<ThreadChange, "base" | "baseState">, press: PullFacts["press"]) => {
+  if (change.baseState === "conflict") {
+    const what = `Conflicts with newer work on ${change.base}.`;
+
+    if (press === undefined) return what;
+
+    return `${what} Your agent fixes them ${press === null ? "before the merge" : `when you press “${press}”`}.`;
+  }
 
   return change.baseState === "behind"
     ? `${change.base} has newer work. The merge puts the two together.`
@@ -3096,6 +3100,8 @@ interface PullFacts {
   /** Where the open changes stand, as the chip over the message box says it. */
   readonly standing: Standing;
   readonly reviewing: boolean | null;
+  /** The name of the button that merges now. Null: there is none. Undefined: not known yet. */
+  readonly press: string | null | undefined;
 }
 
 /** The name of a change with its number, its state, its branches and its size. */
@@ -3159,7 +3165,7 @@ const standingGlyph = ({ tone }: Standing): IconName => {
 const standingLine = (
   h: H,
   summary: ThreadSummary,
-  { records, reviewing, standing: now }: PullFacts,
+  { press, records, reviewing, standing: now }: PullFacts,
   at: number,
 ) => {
   const changes = changesOf(summary);
@@ -3183,7 +3189,7 @@ const standingLine = (
           ? mergedLine(h, summary, change, records, at)
           : null,
         changes.map((item) => {
-          const note = item.state === "open" ? baseNote(item) : null;
+          const note = item.state === "open" ? baseNote(item, press) : null;
 
           return note === null
             ? null
@@ -4338,15 +4344,11 @@ const transcript = (
           return stepsView(h, block, facts);
         case "started":
           return h.div.class("worker-cards").children(
-            block.routes.map((route) =>
-              workerCard(
-                h,
-                projectId,
-                route,
-                threads.find((thread) => thread.id === route.threadId),
-                credentials,
-              ),
-            ),
+            block.routes.map((route) => {
+              const started = threads.find((thread) => thread.id === route.threadId);
+
+              return workerCard(h, projectId, route, started, ui.statusOf(started), credentials);
+            }),
           );
         case "followed":
           return h.div.class("routed").children(
@@ -4462,44 +4464,43 @@ const transcript = (
 
 /* ---------- Project chat: messages and the threads that hang under them ---------- */
 
-/** The live mark after a thread row: moving dots while it works, a check once it is done. */
-const threadStatus = (h: H, thread: ThreadSummary | undefined) => {
-  if (thread === undefined) return null;
-
-  switch (thread.state) {
-    case "Working":
-    case "Landing":
+/** The mark after a thread row, by its group in the Threads tab: moving dots while it works. */
+const threadMark = (h: H, status: ThreadStatus | null) => {
+  switch (status?.group) {
+    case "working":
       return h.span
         .class("thread-dots")
         .attr("role", "img")
-        .attr("aria-label", stateLabel[thread.state])
+        .attr("aria-label", status.text)
         .children(h.span, h.span, h.span, h.span);
-    case "Resolved":
-    case "ReadyForReview":
+    case "resolved":
       return h.span
         .class("thread-done")
-        .attr("title", stateLabel[thread.state])
+        .attr("title", status.text)
         .children(icon(h, "ready", 14, 1.8));
-    case "WaitingOnYou":
-      return h.span
-        .class("thread-waiting")
-        .attr("role", "img")
-        .attr("aria-label", stateLabel[thread.state]);
-    case "Idle":
+    case "waiting":
+      return h.span.class("thread-waiting").attr("role", "img").attr("aria-label", status.text);
+    default:
       return null;
   }
 };
 
-const threadRow = (h: H, projectId: string, link: ThreadLink, thread: ThreadSummary | undefined) =>
+const threadRow = (
+  h: H,
+  projectId: string,
+  link: ThreadLink,
+  thread: ThreadSummary | undefined,
+  status: ThreadStatus | null,
+) =>
   h.a
     .key(link.id)
-    .class("thread-row", thread?.state === "Working" && "thread-row-live")
+    .class("thread-row", status?.group === "working" && "thread-row-live")
     .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: link.threadId } }))
     .children(
       h.span.class("thread-curve").attr("aria-hidden", "true"),
       icon(h, "thread", 15, 1.7),
       h.span.class("thread-row-title").children(thread?.title ?? link.title),
-      threadStatus(h, thread),
+      threadMark(h, status),
     );
 
 /** The small header over a thread's reply in the project chat: a curve, the mark and its title. */
@@ -4703,6 +4704,7 @@ type ChatUi = {
   readonly me: string | null;
   /** For the tabs its pages have. */
   readonly project: Project | null;
+  readonly statusOf: StatusOf;
   readonly working: boolean;
   /** The models that a failed turn can go on with. */
   readonly others: ReadonlyArray<ModelOption>;
@@ -4848,6 +4850,12 @@ const chatTranscript = (
 
   const byId = new Map<string, ThreadSummary>(threads.map((thread) => [thread.id, thread]));
 
+  const threadRowOf = (link: ThreadLink) => {
+    const thread = byId.get(link.threadId);
+
+    return threadRow(h, projectId, link, thread, ui.statusOf(thread));
+  };
+
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
@@ -4888,13 +4896,7 @@ const chatTranscript = (
             reactionChips(h, item.id, item.reactions, ui.me),
             item.threads.length === 0
               ? null
-              : h.div
-                  .class("thread-rows")
-                  .children(
-                    item.threads.map((link) =>
-                      threadRow(h, projectId, link, byId.get(link.threadId)),
-                    ),
-                  ),
+              : h.div.class("thread-rows").children(item.threads.map(threadRowOf)),
           );
       case "from-thread":
         return h.div
@@ -4937,9 +4939,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("thread-rows thread-rows-alone")
-          .children(
-            item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
-          );
+          .children(item.threads.map(threadRowOf));
       case "artifact":
         return h.div
           .key(item.id)
@@ -5036,6 +5036,13 @@ const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
 
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
+
+/** The chat has rows for other threads, or a panel with them. */
+const showsThreads = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) => {
+  const view = viewOf(feed);
+
+  return view?.summary?.kind === "orchestrator" || view?.entries.some(Entry.guards.Routed) === true;
+};
 
 /** Now, if the person has this window in front of them, and each time that they come back to it. */
 const inFront = Stream.succeed(null).pipe(
@@ -5328,19 +5335,21 @@ export const ThreadPageNoDeps = Html.component({
       args: ({ model, props, queries }) =>
         model.pulls ||
         AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
-          ({ id, kind }) => id === props.threadId && (kind === "orchestrator" || kind === "worker"),
+          ({ id, kind }) =>
+            id === (authorOf.get(props.threadId) ?? props.threadId) &&
+            (kind === "orchestrator" || kind === "worker"),
         )
           ? { projectId: ProjectId.make(props.projectId) }
           : undefined,
     },
-    // For the number on the Threads tab: a change that is still checked needs nobody.
+    // For the number on the Threads tab and the threads in the chat: a change that is still checked
+    // needs nobody.
     panelChecks: {
       query: ListChecks,
       args: ({ props, queries }) => {
-        const commits =
-          viewOf(queries.feed)?.summary?.kind === "orchestrator"
-            ? listOf(queries.threads).flatMap(storedCommits)
-            : [];
+        const commits = showsThreads(queries.feed)
+          ? listOf(queries.threads).flatMap(storedCommits)
+          : [];
 
         return commits.length === 0
           ? undefined
@@ -5350,7 +5359,7 @@ export const ThreadPageNoDeps = Html.component({
     panelReviews: {
       query: ListReviews,
       args: ({ props, queries }) =>
-        viewOf(queries.feed)?.summary?.kind === "orchestrator" &&
+        showsThreads(queries.feed) &&
         listOf(queries.threads).some(
           (thread) => thread.state === "ReadyForReview" && hasOpenChange(thread),
         )
@@ -6254,6 +6263,31 @@ export const ThreadPageNoDeps = Html.component({
     const reviewingOf = (thread: ThreadSummary) =>
       AsyncResult.isInitial(h.queries.reviews) ? null : isInReview(thread, reviews, Date.now());
 
+    /** The thread that the page is about. The Merge button beside it has the same facts. */
+    const ownStatus = (thread: ThreadSummary, known: boolean) =>
+      !known ||
+      (hasOpenChange(thread) &&
+        (AsyncResult.isInitial(h.queries.reviews) ||
+          AsyncResult.isInitial(h.queries.merges) ||
+          (storedCommits(thread).length > 0 && AsyncResult.isInitial(h.queries.storedChecks))))
+        ? null
+        : threadStatus(thread, listOf(h.queries.storedChecks), reviews, merges.queue, Date.now());
+
+    const statusOf: StatusOf = (thread) =>
+      thread === undefined ||
+      (hasOpenChange(thread) &&
+        ((thread.state === "ReadyForReview" && AsyncResult.isInitial(h.queries.panelReviews)) ||
+          AsyncResult.isInitial(h.queries.merges) ||
+          (storedCommits(thread).length > 0 && AsyncResult.isInitial(h.queries.panelChecks))))
+        ? null
+        : threadStatus(
+            thread,
+            listOf(h.queries.panelChecks),
+            listOf(h.queries.panelReviews),
+            merges.queue,
+            Date.now(),
+          );
+
     const read = reviews.find(({ reviewerId }) => reviewerId === h.props.threadId);
 
     const reviewer = read === undefined || original === null ? null : reviewerName(read, reviews);
@@ -6324,7 +6358,7 @@ export const ThreadPageNoDeps = Html.component({
                   false,
                   false,
                   beside ? tabs(original) : null,
-                  !isLoading(h.queries.threads),
+                  ownStatus(original, !isLoading(h.queries.threads)),
                 ),
                 beside ? null : tabs(original),
                 h.div
@@ -6368,6 +6402,11 @@ export const ThreadPageNoDeps = Html.component({
         const reviewing = summary === null || !value.settled ? null : reviewingOf(summary);
         const working = value.settled && summary?.state === "Working";
         const stateKnown = original === null ? value.settled : !isLoading(h.queries.threads);
+
+        const status = summary === null ? null : ownStatus(original ?? summary, stateKnown);
+
+        /** Without its checks, reviews and merges a change looks ready when it is not. */
+        const subjectKnown = status !== null;
 
         const projectName = project?.name ?? (starting === null ? "" : chatTitle(starting.text));
 
@@ -6605,7 +6644,7 @@ export const ThreadPageNoDeps = Html.component({
                   beside && ((!conversation && !orchestrator) || inspector)
                     ? tabs(original ?? summary)
                     : null,
-                  stateKnown,
+                  status,
                 ),
             // Without other parts, a chat has tabs only while the inspector is open.
             summary === null || ((conversation || orchestrator) && !inspector) || beside
@@ -6627,14 +6666,18 @@ export const ThreadPageNoDeps = Html.component({
                         checks: checksKnown ? checks : null,
                         records: merges.records,
                         reviews,
-                        standing: standing(
-                          original ?? summary,
-                          storedChecks,
-                          reviews,
-                          merges.queue,
-                          now,
-                        ),
-                        reviewing: stateKnown ? reviewingOf(original ?? summary) : null,
+                        standing: subjectKnown
+                          ? standing(original ?? summary, storedChecks, reviews, merges.queue, now)
+                          : { text: "Loading", tone: null },
+                        reviewing: subjectKnown ? reviewingOf(original ?? summary) : null,
+                        press: subjectKnown
+                          ? mergePress(
+                              original ?? summary,
+                              merges,
+                              mergeWords(changesOf(original ?? summary)).label,
+                              reviewingOf(original ?? summary),
+                            )
+                          : undefined,
                       },
                       place,
                       now,
@@ -6694,6 +6737,7 @@ export const ThreadPageNoDeps = Html.component({
                                       ...model,
                                       me: me?.id ?? null,
                                       project,
+                                      statusOf,
                                       working: summary?.state === "Working",
                                       others,
                                     },
@@ -6712,6 +6756,7 @@ export const ThreadPageNoDeps = Html.component({
                                       ...model,
                                       me: me?.id ?? null,
                                       project,
+                                      statusOf,
                                       readOnly,
                                       others,
                                     },

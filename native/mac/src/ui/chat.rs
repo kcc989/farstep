@@ -19,7 +19,7 @@ use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
     AgentEditRef, ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton,
-    ProjectRef, Reaction, ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
+    ProjectRef, Reaction, ReplyTo, SentComments, ThreadState, ThreadStatusGroup, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -457,7 +457,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         let (project_id, thread_id) = (project_id.clone(), thread_id.to_owned());
         row.on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     };
-    let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(&link_to.thread_id)), &link_to.thread_id);
+    let row_of = |link_to: &Link| opens(thread_row(s, p, link_to, by_id(&link_to.thread_id)), &link_to.thread_id);
     let entries = shown(&s.answer, &s.data.entries);
     let live = writing(&s.answer, &s.data.entries);
     let reacted = reactions::by_id(&entries);
@@ -668,8 +668,8 @@ fn curve(p: &Palette, up: bool) -> El {
     }
 }
 
-/// `.thread-row`: curve, bubble mark, title, and the thread's state (`threadStatus`).
-fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
+/// `.thread-row`: curve, bubble mark, title, and where the thread stands (`threadMark`).
+fn thread_row(s: &State, p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
     let title = thread.map(|thread| thread.title.as_str()).unwrap_or(&link.title);
     let mut r = row()
         .h(32.0)
@@ -680,11 +680,12 @@ fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
         .child(icon(&icons::THREAD, 15.0, p.ink3.c()))
         .child(el().w(7.0))
         .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()));
-    let mark = thread.and_then(|thread| match thread.state {
-        ThreadState::Working | ThreadState::Landing => Some(working_dots(p.ink3.c())),
-        ThreadState::Resolved | ThreadState::ReadyForReview => Some(icon(&icons::READY, 14.0, p.ink3.c())),
-        ThreadState::WaitingOnYou => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
-        ThreadState::Idle => None,
+    let known = thread.filter(|thread| crate::app::state_known(s, thread));
+    let mark = known.and_then(|thread| match super::threads::status(s, thread).group {
+        ThreadStatusGroup::Working => Some(working_dots(p.ink3.c())),
+        ThreadStatusGroup::Resolved => Some(icon(&icons::READY, 14.0, p.ink3.c())),
+        ThreadStatusGroup::Waiting => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
+        ThreadStatusGroup::Idle => None,
     });
     if let Some(mark) = mark {
         r = r.child(el().w(7.0)).child(mark);

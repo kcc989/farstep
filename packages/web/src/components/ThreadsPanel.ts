@@ -1,8 +1,8 @@
 import type { ArtifactSummary } from "@farstep/contract/Artifact";
 import type { CheckSummary } from "@farstep/contract/Checks";
-import { isStillChecked, openChangeOf, storedCommits } from "@farstep/contract/ChangeStatus";
+import { openChangeOf, storedCommits, threadStatus } from "@farstep/contract/ChangeStatus";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { isForReview, isUnread } from "@farstep/contract/Inbox";
+import { isUnread } from "@farstep/contract/Inbox";
 import { hasOpenChange } from "@farstep/contract/Issue";
 import { EMPTY_MERGES, isBroken, type MergeRecord, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
@@ -56,7 +56,7 @@ import {
   threadMenuPanel,
   type ThreadMenuState,
 } from "../ui/ThreadMenu.ts";
-import { ago, prNumber, stateLabel, unreadDot } from "../ui/View.ts";
+import { ago, groupState, prNumber, stateLabel, unreadDot } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { mergeFailure } from "./Merging.ts";
 
@@ -115,14 +115,6 @@ type Msg = typeof PanelMessage.Type;
 
 type H = Html.H<Msg>;
 
-/** Each group, by the state that gives it its name and its icon. */
-const groupState = {
-  waiting: "WaitingOnYou",
-  working: "Working",
-  idle: "Idle",
-  resolved: "Resolved",
-} as const satisfies Record<Group, ThreadSummary["state"]>;
-
 /** What says how far the changes of the threads are. */
 interface Progress {
   readonly merges: Merges;
@@ -134,30 +126,8 @@ interface Progress {
 const openOf = (thread: ThreadSummary, { checks, now, reviews }: Progress) =>
   hasOpenChange(thread) ? openChangeOf(thread, checks, reviews, now) : null;
 
-const groupOf = (thread: ThreadSummary, progress: Progress): Group => {
-  const { queue } = progress.merges;
-
-  if (thread.state === "Resolved") return "resolved";
-
-  // Set aside by the person: it asks for nothing until its reminder is due.
-  if (!isAside(thread)) {
-    if (thread.state === "WaitingOnYou") return "waiting";
-
-    if (isForReview(thread, queue))
-      return isStillChecked(thread, openOf(thread, progress), progress.now) &&
-        thread.reminder?.due !== true
-        ? "working"
-        : "waiting";
-
-    if (thread.reminder?.due === true) return "waiting";
-  }
-
-  return thread.state === "Working" ||
-    thread.state === "Landing" ||
-    queue.some((item) => item.threadId === thread.id)
-    ? "working"
-    : "idle";
-};
+const groupOf = (thread: ThreadSummary, { checks, merges, now, reviews }: Progress): Group =>
+  threadStatus(thread, checks, reviews, merges.queue, now).group;
 
 /** Merges that broke the default branch, and no thread reverts them yet. */
 const brokenOf = (merges: Merges) =>
@@ -211,6 +181,8 @@ const small = (h: H, label: string, message: Msg) =>
     .children(label);
 
 interface Shown extends Progress {
+  /** The queue, checks and reviews are read. Before that a change looks ready when it is not. */
+  readonly settled: boolean;
   readonly projectId: string;
   readonly artifacts: ReadonlyArray<ArtifactSummary>;
   /** The thread whose menu is open. */
@@ -324,7 +296,7 @@ const threadRow = (h: H, thread: ThreadSummary, shown: Shown, menu: ContextMenuP
   // The line can say something else, such as what the merge queue does.
   const time = step !== null && step.title === line ? stepTime(step, now) : "";
   const { page, pulls } = attachedTo(thread, shown);
-  const change = openOf(thread, shown);
+  const change = shown.settled ? openOf(thread, shown) : null;
 
   // The person said yes already: "Ready to merge" would ask for it once more.
   const status =
@@ -781,8 +753,16 @@ export const ThreadsPanel = Html.component({
 
       const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
 
+      const settled =
+        !AsyncResult.isInitial(h.queries.merges) &&
+        // These are asked for only when a thread has such a change.
+        (!AsyncResult.isInitial(h.queries.checks) || threads.flatMap(storedCommits).length === 0) &&
+        (!AsyncResult.isInitial(h.queries.reviews) ||
+          !threads.some((thread) => thread.state === "ReadyForReview" && hasOpenChange(thread)));
+
       const shown: Shown = {
         projectId,
+        settled,
         merges,
         checks: AsyncResult.getOrElse(h.queries.checks, () => []),
         reviews: AsyncResult.getOrElse(h.queries.reviews, () => []),

@@ -119,6 +119,25 @@ fn merge_label(thread: &ThreadSummary) -> &'static str {
     if open > 1 { "Merge all" } else { "Merge" }
 }
 
+fn verified_label(name: &str) -> String {
+    format!("{name} when verified")
+}
+
+/// The name that the button of `merge_parts` has now (`mergePress`). `Some(None)`: nothing to press that
+/// merges. `None`: not known yet.
+pub fn press_name(s: &State, thread: &ThreadSummary) -> Option<Option<String>> {
+    if !crate::app::state_known(s, thread) || !s.data.loaded && s.data.reviews.is_empty() {
+        return None;
+    }
+    let merges = s.data.merges.as_ref()?;
+    let queued = merges.queue.iter().any(|entry| entry.thread_id == thread.id);
+    let name = merge_label(thread);
+    Some(
+        (!queued && can_merge(merges, thread))
+            .then(|| if in_review(s, thread) { verified_label(name) } else { name.to_owned() }),
+    )
+}
+
 type Act = fn(&mut State, String);
 
 const FORCE: &str = "Force merge";
@@ -214,7 +233,7 @@ pub fn queue_button(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El
     };
     let (text, key) = (merge_label(thread), s.at("review-merge"));
     if in_review(s, thread) {
-        let (wait, now) = (format!("{text} when verified"), format!("{text} now"));
+        let (wait, now) = (verified_label(text), format!("{text} now"));
         let look = (key, tokens::RADIUS_BUTTON);
         let act = press(merging::merge_when_verified);
         return Some(split(s, p, &wait, vec![(now, at_once)], look, act, thread.id.clone()));
@@ -254,7 +273,7 @@ fn merge_parts(
     let skips_review = can_wait && in_review(s, thread);
     let act = if skips_review || force {
         let (text, run) = match waiting {
-            None if skips_review => (format!("{name} when verified"), merging::merge_when_verified as Act),
+            None if skips_review => (verified_label(name), merging::merge_when_verified as Act),
             None => (name.to_owned(), merging::merge as Act),
             Some(_) => (OUT.to_owned(), take_out),
         };

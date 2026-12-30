@@ -64,7 +64,7 @@ mod tasks;
 mod team;
 pub(crate) mod thread;
 mod thread_menu;
-mod threads;
+pub mod threads;
 mod tools;
 mod usage;
 mod user_menu;

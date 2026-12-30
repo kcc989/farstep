@@ -53,6 +53,8 @@ import {
   DEPLOY_ACTION,
   PREVIEW_ONLY,
 } from "@farstep/contract/Checks";
+import { storedCommits, threadStatus } from "@farstep/contract/ChangeStatus";
+import { hasOpenChange } from "@farstep/contract/Issue";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import type { ThreadFolder } from "@farstep/contract/Folder";
@@ -6098,11 +6100,37 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const lists = yield* Effect.forEach(
                 [...own, ...shared].filter(({ kind }) => kind !== "conversation"),
-                (project) => projects.getByName(project.id).threads(),
+                (project) =>
+                  Effect.gen(function* () {
+                    const stub = projects.getByName(project.id);
+                    const all = (yield* stub.threads()).filter(({ kind }) => kind === "worker");
+
+                    const ready = all.filter(
+                      (thread) => thread.state === "ReadyForReview" && hasOpenChange(thread),
+                    );
+
+                    const commits = ready.flatMap(storedCommits);
+
+                    const [{ queue }, reviews, checks] = yield* Effect.all(
+                      [
+                        stub.merges(),
+                        ready.length === 0 ? Effect.succeed([]) : stub.reviews(null),
+                        commits.length === 0 ? Effect.succeed([]) : checksOf(project.id, commits),
+                      ],
+                      { concurrency: 3 },
+                    );
+
+                    const now = Date.now();
+
+                    return all.map((thread) => ({
+                      ...thread,
+                      status: threadStatus(thread, checks, reviews, queue, now),
+                    }));
+                  }),
                 { concurrency: 8 },
               );
 
-              return lists.flat().filter((thread) => thread.kind === "worker");
+              return lists.flat();
             }).pipe(asApiError),
 
           GetInbox: () => inboxNow.pipe(asApiError),

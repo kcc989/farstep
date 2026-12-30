@@ -13,23 +13,16 @@ use crate::beside;
 use crate::changes;
 use crate::generated::contract::{
     AnswerBrokenMergePayloadAnswer, ArtifactSummary, ChangeRequestState, InboxChange, InboxChangeTone, MergeRecord,
-    QueuedMerge, ThreadChange, ThreadKind, ThreadNow, ThreadNowKind, ThreadState, ThreadSummary,
+    QueuedMerge, ThreadChange, ThreadKind, ThreadNow, ThreadNowKind, ThreadState, ThreadStatus,
+    ThreadStatusGroup as Group, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::merging;
 use crate::select::Options;
 use crate::theme::sans;
-use crate::thread_menu::{self, is_aside, is_due, reminder_text};
+use crate::thread_menu::{self, is_due, reminder_text};
 use crate::web::one_line;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Group {
-    Waiting,
-    Working,
-    Idle,
-    Resolved,
-}
 
 /// Each group, the key of its fold, and its name.
 const GROUPS: [(Group, &str, &str); 4] = [
@@ -39,15 +32,13 @@ const GROUPS: [(Group, &str, &str); 4] = [
     (Group::Resolved, "threads-resolved", "Resolved"),
 ];
 
-impl Group {
-    /// The state that gives the group its icon (`groupState`).
-    fn state(self) -> ThreadState {
-        match self {
-            Group::Waiting => ThreadState::WaitingOnYou,
-            Group::Working => ThreadState::Working,
-            Group::Idle => ThreadState::Idle,
-            Group::Resolved => ThreadState::Resolved,
-        }
+/// The state that gives a group its icon (`groupState`).
+pub fn group_state(group: Group) -> ThreadState {
+    match group {
+        Group::Waiting => ThreadState::WaitingOnYou,
+        Group::Working => ThreadState::Working,
+        Group::Idle => ThreadState::Idle,
+        Group::Resolved => ThreadState::Resolved,
     }
 }
 
@@ -61,25 +52,14 @@ fn open_of(s: &State, thread: &ThreadSummary) -> Option<InboxChange> {
         .and_then(|thread| changes::open_change(thread, &s.data.change_checks, &s.data.change_reviews, s.now))
 }
 
+/// Where a thread of the project on show stands, for its lists and its chat.
+pub fn status(s: &State, thread: &ThreadSummary) -> ThreadStatus {
+    let queue = s.data.merges.as_ref().map(|merges| merges.queue.as_slice()).unwrap_or_default();
+    changes::thread_status(thread, &s.data.change_checks, &s.data.change_reviews, queue, s.now)
+}
+
 fn group_of(s: &State, thread: &ThreadSummary) -> Group {
-    if thread.state == ThreadState::Resolved {
-        return Group::Resolved;
-    }
-    // Set aside by the person: it asks for nothing until its reminder is due.
-    if !is_aside(thread) {
-        if thread.state == ThreadState::WaitingOnYou || is_due(thread) {
-            return Group::Waiting;
-        }
-        if changes::is_for_review(thread, s.data.merges.as_ref()) {
-            let checked = changes::is_still_checked(thread, open_of(s, thread).as_ref(), s.now);
-            return if checked { Group::Working } else { Group::Waiting };
-        }
-    }
-    match thread.state {
-        ThreadState::Working | ThreadState::Landing => Group::Working,
-        _ if queued(s, thread).is_some() => Group::Working,
-        _ => Group::Idle,
-    }
+    status(s, thread).group
 }
 
 /// The person has something to do or to read there (`isTheirs`).
@@ -405,7 +385,7 @@ fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
     let group = group_of(s, thread);
     let sign_in = group == Group::Waiting && thread.reauth_url.is_some();
     let entry = queued(s, thread);
-    let glyph = state_glyph(group.state(), sign_in, p, p.ink2.c());
+    let glyph = state_glyph(group_state(group), sign_in, p, p.ink2.c());
     if let Some((_, name)) = s.thread_name.as_ref().filter(|(id, _)| *id == thread.id) {
         return name_row(p, glyph, name);
     }

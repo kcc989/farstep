@@ -868,6 +868,24 @@ pub struct Attempt {
     pub kept: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadStatusGroup {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "resolved")]
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadStatus {
+    pub group: ThreadStatusGroup,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
@@ -930,6 +948,8 @@ pub struct ThreadSummary {
     pub folder: Option<ThreadFolder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ThreadStatus>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -1,5 +1,6 @@
+import { threadStatus } from "@farstep/contract/ChangeStatus";
 import type { Project } from "@farstep/contract/Project";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { ThreadStatus, ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -7,7 +8,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { ListAllThreads, ListProjects } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
-import { stateLabel } from "../ui/View.ts";
+import { groupState } from "../ui/View.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -46,7 +47,9 @@ type Result = {
   readonly label: string;
   readonly meta: string;
   readonly icon: IconName;
-  readonly thread: ThreadSummary | null;
+  /** Null: it is no thread. */
+  readonly status: ThreadStatus | null;
+  readonly signIn: boolean;
   readonly target: Target;
 };
 
@@ -102,15 +105,16 @@ const resultsOf = (
       ({ id }) => id === thread.projectId && thread.projectId !== projectId,
     );
 
+    // An older deployment does not send it: then all that is known is the thread itself.
+    const status = thread.status ?? threadStatus(thread, [], [], [], Date.now());
+
     results.push({
       key: thread.id,
       label: thread.title,
-      meta:
-        elsewhere === undefined
-          ? stateLabel[thread.state]
-          : `${elsewhere.name} · ${stateLabel[thread.state]}`,
+      meta: elsewhere === undefined ? status.text : `${elsewhere.name} · ${status.text}`,
       icon: "chat",
-      thread,
+      status,
+      signIn: status.group === "waiting" && thread.reauthUrl !== null,
       target: Target.cases.Thread.make({ projectId: thread.projectId, threadId: thread.id }),
     });
   }
@@ -128,7 +132,8 @@ const resultsOf = (
           label,
           meta: "Page",
           icon: glyph,
-          thread: null,
+          status: null,
+          signIn: false,
           target,
         });
   }
@@ -140,7 +145,8 @@ const resultsOf = (
         label: project.name,
         meta: project.kind === "conversation" ? "Chat" : "Project",
         icon: "chat",
-        thread: null,
+        status: null,
+        signIn: false,
         target:
           project.kind === "conversation"
             ? Target.cases.Conversation.make({ projectId: project.id })
@@ -153,7 +159,8 @@ const resultsOf = (
       label: "Credentials",
       meta: "Settings",
       icon: "key",
-      thread: null,
+      status: null,
+      signIn: false,
       target: Target.cases.Credentials.make({}),
     });
 
@@ -163,7 +170,8 @@ const resultsOf = (
       label: "New project",
       meta: "Action",
       icon: "plus",
-      thread: null,
+      status: null,
+      signIn: false,
       target: Target.cases.NewProject.make({}),
     });
 
@@ -173,7 +181,8 @@ const resultsOf = (
       label: "Set up Farstep",
       meta: "Getting started",
       icon: "check",
-      thread: null,
+      status: null,
+      signIn: false,
       target: Target.cases.Welcome.make({}),
     });
 
@@ -191,9 +200,9 @@ const resultRow = (h: H, result: Result, selected: boolean) =>
       h.span
         .class("search-glyph")
         .children(
-          result.thread === null
+          result.status === null
             ? icon(h, result.icon, 16)
-            : stateGlyph(h, result.thread.state, result.thread.reauthUrl !== null),
+            : stateGlyph(h, groupState[result.status.group], result.signIn),
         ),
       h.span.class("search-label").children(result.label),
       h.span.class("search-meta").children(result.meta),

@@ -116,6 +116,7 @@ import {
 } from "@farstep/contract/Workflow";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
+import { storedCommits, threadStatus } from "@farstep/contract/ChangeStatus";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
@@ -5362,11 +5363,14 @@ const mainHandlers = MainApi.toLayer({
         ),
       );
 
-      return [...threads.values()].flatMap((thread) =>
-        thread.summary.kind === "worker" && open.has(thread.summary.projectId)
-          ? [thread.summary]
-          : [],
-      );
+      return [...threads.values()].flatMap(({ summary: item }) => {
+        if (item.kind !== "worker" || !open.has(item.projectId)) return [];
+
+        const checks = storedCommits(item).map(({ repository, sha }) => devChecks(repository, sha));
+        const { queue } = mergesOf(item.projectId);
+
+        return [{ ...item, status: threadStatus(item, checks, devReviews, queue, Date.now()) }];
+      });
     }),
   GetInbox: (_, { headers }) =>
     Effect.sync(() => {

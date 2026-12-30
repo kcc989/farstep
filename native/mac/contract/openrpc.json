@@ -7129,6 +7129,28 @@
                   "number"
                 ],
                 "additionalProperties": false
+              },
+              "status": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string",
+                    "enum": [
+                      "waiting",
+                      "working",
+                      "idle",
+                      "resolved"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "group",
+                  "text"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -8791,6 +8813,28 @@
                 "required": [
                   "group",
                   "number"
+                ],
+                "additionalProperties": false
+              },
+              "status": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string",
+                    "enum": [
+                      "waiting",
+                      "working",
+                      "idle",
+                      "resolved"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "group",
+                  "text"
                 ],
                 "additionalProperties": false
               }
@@ -13944,6 +13988,28 @@
                         "number"
                       ],
                       "additionalProperties": false
+                    },
+                    "status": {
+                      "type": "object",
+                      "properties": {
+                        "group": {
+                          "type": "string",
+                          "enum": [
+                            "waiting",
+                            "working",
+                            "idle",
+                            "resolved"
+                          ]
+                        },
+                        "text": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "group",
+                        "text"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -17573,6 +17639,28 @@
                             "number"
                           ],
                           "additionalProperties": false
+                        },
+                        "status": {
+                          "type": "object",
+                          "properties": {
+                            "group": {
+                              "type": "string",
+                              "enum": [
+                                "waiting",
+                                "working",
+                                "idle",
+                                "resolved"
+                              ]
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "group",
+                            "text"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -21197,6 +21285,28 @@
                         "required": [
                           "group",
                           "number"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "status": {
+                        "type": "object",
+                        "properties": {
+                          "group": {
+                            "type": "string",
+                            "enum": [
+                              "waiting",
+                              "working",
+                              "idle",
+                              "resolved"
+                            ]
+                          },
+                          "text": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "group",
+                          "text"
                         ],
                         "additionalProperties": false
                       }
@@ -36641,6 +36751,28 @@
                 "number"
               ],
               "additionalProperties": false
+            },
+            "status": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "working",
+                    "idle",
+                    "resolved"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "group",
+                "text"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -42505,6 +42637,28 @@
                 "required": [
                   "group",
                   "number"
+                ],
+                "additionalProperties": false
+              },
+              "status": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string",
+                    "enum": [
+                      "waiting",
+                      "working",
+                      "idle",
+                      "resolved"
+                    ]
+                  },
+                  "text": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "group",
+                  "text"
                 ],
                 "additionalProperties": false
               }
@@ -62962,6 +63116,28 @@
                 "number"
               ],
               "additionalProperties": false
+            },
+            "status": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "working",
+                    "idle",
+                    "resolved"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "group",
+                "text"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -64750,6 +64926,28 @@
               "required": [
                 "group",
                 "number"
+              ],
+              "additionalProperties": false
+            },
+            "status": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string",
+                  "enum": [
+                    "waiting",
+                    "working",
+                    "idle",
+                    "resolved"
+                  ]
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "group",
+                "text"
               ],
               "additionalProperties": false
             }
