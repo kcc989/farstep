@@ -13457,6 +13457,19 @@ button.ask-choice:hover {
   left: 8px;
 }
 
+/* No room for two: the changes or the artifact take the chat's place, as in the Mac app. */
+@container beside (width <= 660px) {
+  .thread-body:is(.thread-body-review, .thread-body-artifact) .thread-main {
+    display: none;
+  }
+
+  .thread-body-review .review,
+  .thread-body-artifact .artifact {
+    width: 100%;
+    border-left: 0;
+  }
+}
+
 /* The names need room: on a narrow thread only the tab on show keeps its own. */
 @container beside (width < 760px) {
   .thread-tabs .rail-tab:not(.rail-tab-on) .rail-tab-name {
