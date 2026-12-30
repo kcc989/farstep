@@ -15,7 +15,7 @@ use crate::app::{State, effort_label, model_name, models_changed, save_project};
 use crate::generated::contract::{CredentialStatus, Effort, ModelChoice};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::{Layer, flip_messages, has_messages};
+use crate::layer::{Layer, Switch, flip, has_github_comments, has_messages};
 use crate::models::level_of;
 use crate::select::Options;
 use crate::theme::{mono, sans};
@@ -134,20 +134,37 @@ pub fn view(s: &State, p: &Palette) -> El {
         });
 
     let mut parts = vec![name_field, instructions, repositories, models(s, p)];
-    parts.extend(messages(s, p));
+    parts.extend(switches(s, p));
     parts.extend(super::merging::setting(s, p));
     parts.extend(super::in_force::parts(s, p));
     window_page(head, parts)
 }
 
-/// The switch for messages with other projects. It is saved at once, like the icon.
-fn messages(s: &State, p: &Palette) -> Option<El> {
-    let project = s.data.project.as_ref().filter(|project| has_messages(project))?;
-    let title = "Let this project and other projects message each other";
-    let sub = "You see the first message to a project before it goes. Off also clears what you always allow.";
-    let on = project.project_messages.flatten() != Some(false);
-    let press = switch(p, on).key("project-messages").label(title).on_press(flip_messages);
-    Some(flat::line(p, None, title, sub, [press]))
+/// The switches that are saved at once, like the icon.
+fn switches(s: &State, p: &Palette) -> Vec<El> {
+    let Some(project) = &s.data.project else { return Vec::new() };
+    let line = |key: &'static str, which: Switch, title: &'static str, sub: &'static str| {
+        let press = switch(p, which.is_on(project)).key(key).label(title).on_press(move |s: &mut State| flip(s, which));
+        flat::line(p, None, title, sub, [press])
+    };
+    let messages = has_messages(project).then(|| {
+        line(
+            "project-messages",
+            Switch::Messages,
+            "Let this project and other projects message each other",
+            "You see the first message to a project before it goes. Off also clears what you always allow.",
+        )
+    });
+    let github = has_github_comments(project).then(|| {
+        line(
+            "github-comments",
+            Switch::GitHubComments,
+            "Let everyone with write access start work from GitHub",
+            "They mention the App in a comment on an issue or a pull request. Their threads use your models and this \
+             project's tools. The account that made the App can always do it.",
+        )
+    });
+    messages.into_iter().chain(github).collect()
 }
 
 /// The models of the project chat and of the threads, and the effort of the threads.

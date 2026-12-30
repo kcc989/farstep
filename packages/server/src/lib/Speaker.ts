@@ -15,6 +15,7 @@ type Speaker =
 
 const LABELS: Record<Exclude<MessageSource, "person">, string> = {
   linear: "Message from Linear",
+  github: "Comment on GitHub",
   route: "Project chat",
   thread: "Another thread",
   schedule: "Scheduled task",

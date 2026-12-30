@@ -5,6 +5,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type { Call } from "./GitHubWork.ts";
 import { mutationsOf } from "./GraphQl.ts";
 import { pushedRepo } from "./MergeGuard.ts";
 
@@ -65,7 +66,7 @@ export const PERMISSIONS = {
   metadata: "read",
 } as const;
 
-/** Events for later features (mention a thread from an issue); installs arrive anyway. */
+/** What happens to issues and changes, and comments that start work; installs arrive anyway. */
 export const EVENTS = [
   "issues",
   "issue_comment",
@@ -136,6 +137,29 @@ const githubFetch = (path: string, init: RequestInit & { readonly bearer?: strin
           ),
     ),
   );
+
+/** Requests with a token of the App, for the Api's own work. The answer comes back whatever its status. */
+export const callWith =
+  (token: string): Call =>
+  (method, path, body) =>
+    Effect.tryPromise(async () => {
+      const response = await fetch(`${API}${path}`, {
+        method,
+        headers: {
+          accept: "application/vnd.github+json",
+          authorization: `Bearer ${token}`,
+          "user-agent": USER_AGENT,
+          "x-github-api-version": "2022-11-28",
+        },
+        ...(body !== null && { body: JSON.stringify(body) }),
+      });
+
+      return { status: response.status, text: await response.text() };
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.succeed({ status: 502, text: `The request failed: ${String(error)}` }),
+      ),
+    );
 
 const decodeJson = <S extends Schema.Top>(schema: S) =>
   Effect.flatMap((text: string) =>

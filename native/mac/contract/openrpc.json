@@ -466,6 +466,16 @@
                   }
                 ]
               },
+              "githubComments": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "threadLimit": {
                 "anyOf": [
                   {
@@ -1274,6 +1284,16 @@
               ]
             },
             "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
               "anyOf": [
                 {
                   "type": "boolean"
@@ -2097,6 +2117,16 @@
                 }
               ]
             },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "threadLimit": {
               "anyOf": [
                 {
@@ -2710,6 +2740,20 @@
           "required": false
         },
         {
+          "name": "githubComments",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
           "name": "threadLimit",
           "schema": {
             "anyOf": [
@@ -3181,6 +3225,16 @@
               ]
             },
             "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
               "anyOf": [
                 {
                   "type": "boolean"
@@ -3719,6 +3773,16 @@
             ]
           },
           "projectMessages": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "githubComments": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -4273,6 +4337,16 @@
               ]
             },
             "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
               "anyOf": [
                 {
                   "type": "boolean"
@@ -5084,6 +5158,16 @@
               ]
             },
             "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
               "anyOf": [
                 {
                   "type": "boolean"
@@ -26534,6 +26618,16 @@
                 }
               ]
             },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "threadLimit": {
               "anyOf": [
                 {
@@ -39389,6 +39483,7 @@
                 "enum": [
                   "person",
                   "linear",
+                  "github",
                   "route",
                   "thread",
                   "schedule",
@@ -42781,6 +42876,16 @@
               ]
             },
             "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
               "anyOf": [
                 {
                   "type": "boolean"
@@ -52783,6 +52888,16 @@
               ]
             },
             "projectMessages": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
               "anyOf": [
                 {
                   "type": "boolean"

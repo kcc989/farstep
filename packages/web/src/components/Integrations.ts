@@ -299,6 +299,13 @@ export const IntegrationsPage = Html.component({
                 .children(status.installations.map((item) => installRow(h, item))),
           status.installations.length === 0
             ? null
+            : h.p
+                .class("setting-sub")
+                .children(
+                  `To start work from GitHub, write @${app.slug} in a comment on an issue or a pull request.`,
+                ),
+          status.installations.length === 0
+            ? null
             : h.div
                 .class("button-row")
                 .children(

@@ -870,7 +870,7 @@ pub enum Update {
     /// The Save of a project settings page ended.
     FormSaved(Result<(), RpcError>),
     /// The switch for messages of this project was not saved: what it was before.
-    MessagesRefused(String, bool),
+    SwitchRefused(String, crate::layer::Switch, bool),
     /// The answer to the notice about Auto came back, or null when it failed.
     AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
@@ -1597,6 +1597,7 @@ pub fn save_project(s: &mut State) {
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
         thread_limit: None,
         project_id,
         name: Some(Some(if name.is_empty() { "Untitled".to_owned() } else { name })),
@@ -2378,7 +2379,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::PromptText(text) => crate::slash::got_prompt(s, tx, text),
             Update::PromptValues(at, text, values) => crate::slash::got_values(s, at, &text, values),
             Update::ChatDeleted(id) => crate::layer::chat_deleted(s, &id),
-            Update::MessagesRefused(id, was) => crate::layer::messages_refused(s, &id, was),
+            Update::SwitchRefused(id, switch, was) => crate::layer::switch_refused(s, &id, switch, was),
             Update::Heard(result) => {
                 // Cancelled while the model was writing: the words are not wanted any more.
                 if matches!(s.voice, Voice::Hearing) {
