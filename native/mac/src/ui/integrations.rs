@@ -196,7 +196,9 @@ fn github_connected(s: &State, p: &Palette, status: &GitHubStatus) -> Option<El>
                     .on_press(|s: &mut State| s.integrations.github_confirm_remove = true),
             ])
         };
-        vec![rows(p, status.installations.iter().map(|item| install_row(p, item))), foot]
+        let start =
+            format!("To start work from GitHub, write @{} in a comment on an issue or a pull request.", app.slug);
+        vec![rows(p, status.installations.iter().map(|item| install_row(p, item))), text(p, start), foot]
     };
     Some(block([head].into_iter().chain(moved).chain(rest)))
 }

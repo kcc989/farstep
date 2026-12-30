@@ -195,6 +195,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     mergeMethod: Schema.optional(MergeMethod),
     /** False also forgets the projects that it may always message. */
     projectMessages: Schema.optional(Schema.Boolean),
+    githubComments: Schema.optional(Schema.Boolean),
   },
   success: Project,
   error: ApiError,

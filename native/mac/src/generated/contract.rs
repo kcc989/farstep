@@ -333,6 +333,13 @@ pub struct Project {
         with = "crate::rpc::tristate"
     )]
     pub project_messages: Option<Option<bool>>,
+    #[serde(
+        rename = "githubComments",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub github_comments: Option<Option<bool>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tabs: Option<Option<Vec<ProjectTab>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -411,6 +418,13 @@ pub struct UpdateProjectPayload {
         with = "crate::rpc::tristate"
     )]
     pub project_messages: Option<Option<bool>>,
+    #[serde(
+        rename = "githubComments",
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "crate::rpc::tristate"
+    )]
+    pub github_comments: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3245,6 +3259,8 @@ pub enum MessageSource {
     Person,
     #[serde(rename = "linear")]
     Linear,
+    #[serde(rename = "github")]
+    Github,
     #[serde(rename = "route")]
     Route,
     #[serde(rename = "thread")]

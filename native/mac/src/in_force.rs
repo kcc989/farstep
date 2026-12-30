@@ -179,6 +179,7 @@ pub fn end_deploys(s: &mut State) {
             deploys: Some(Some(false)),
             merge_method: None,
             project_messages: None,
+            github_comments: None,
             project_id,
             name: None,
             instructions: None,

@@ -363,6 +363,11 @@ export const Project = Schema.Struct({
   mergeMethod: Schema.optional(MergeMethod),
   /** Whether it and the person's other projects may message each other. Missing: yes. */
   projectMessages: Schema.optional(Schema.Boolean),
+  /**
+   * Whether everyone who may push to one of its GitHub repositories can start work with a comment
+   * there. Missing: only the account that made the GitHub App.
+   */
+  githubComments: Schema.optional(Schema.Boolean),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
   /** The screens of its extensions. Read with the project, never stored. Missing: none. */
@@ -441,6 +446,13 @@ export const refOf = (project: Pick<Project, "id" | "name" | "icon" | "hue">): P
  */
 export const hasMessages = (project: Pick<Project, "kind" | "sharing">) =>
   project.kind !== "conversation" && project.sharing === undefined;
+
+/**
+ * Whether a comment on GitHub can start work in it: a project of a single person with a repository
+ * there. In a shared one, nobody would be the one whose work it is.
+ */
+export const hasGitHubComments = (project: Pick<Project, "kind" | "sharing" | "repositories">) =>
+  hasMessages(project) && project.repositories.some(isOnGitHub);
 
 /** Whether it can, and its person did not turn it off. */
 export const takesMessages = (project: Pick<Project, "kind" | "sharing" | "projectMessages">) =>

@@ -82,6 +82,7 @@ GitHub Enterprise Server and GitLab have no App. An admin gives each host an acc
   GraphQL mutations with a 403. Without a rule, both are
   allowed. An "ask" rule refuses writes (the proxy cannot wait for an answer). Farstep's own steps
   (clone, push the thread's branch, open and merge its PR) pass (see [merging.md](merging.md)).
+- A comment that mentions the App starts work: see [below](#work-from-a-comment).
 - Webhooks: installation events refresh the installation list. A merged pull
   request starts the `merge` actions of its repository when the project has deploys on
   (see [checks.md](checks.md)). A pull request that
@@ -92,3 +93,38 @@ GitHub Enterprise Server and GitLab have no App. An admin gives each host an acc
 - A deployment without the App, GitLab and GitHub Enterprise send no webhook. So the project
   also asks the hosts when someone looks at its threads, at most every 2 minutes, and a
   thread asks when it is opened, at most every minute.
+
+## Work from a comment
+
+`@the-app` in a comment on an issue, on a pull request, on a line of code or in the text of a review
+is a message to an agent (`lib/GitHubMention.ts`). The name is the App's slug, which Settings shows.
+A quote, code and a hidden comment do not count, and neither does an edit or a bot.
+
+**Who may.** Anyone can comment on a public repository. So the Api asks GitHub if the writer has write
+access, and compares the user's number too, because a login can change hands. No answer is a no. A
+person without that access gets no reply at all, or anyone could make the App write comments.
+
+An agent has the project's tools, connections and plan, which is more than write access to code gives.
+So at first only the account that made the App may do it, in projects of the first space. The switch
+in Project settings > General (`githubComments`) opens a project to everyone with write access. Shared
+projects do not take part, as for Linear.
+
+**Where it goes.** To the thread that made the pull request, or that an earlier comment on the same
+issue started. Else a new thread starts, in the first project with the repository that lets the writer
+in. Auto-fix leaves such a comment alone (`takeComment`). When the writer may not start work, auto-fix
+of the thread still reads a team member's comment, as before.
+
+**What the agent reads.** The comment is a request, with the source `github`: never a person's own
+words, so it cannot allow a merge or a setting. The issue's title and text are a block of data.
+
+**The answer.** An eyes reaction at once, and a comment when the thread stops (`replyToGithub`). It goes
+out through the thread's Egress, so **Change GitHub** in Agent controls counts.
+
+- In a private repository it is the agent's last message, but only when the owner wrote nothing in the
+  thread after the comment (`saidIn`).
+- In a public one it has only how it ended and the pull request's link. The agent writes an answer to a
+  question itself, and knows that everybody can read it.
+- What a card asks the owner never goes to GitHub.
+
+Limits: 30 comments an hour for each person, and those of `countStart` for new threads.
+GitLab and GitHub Enterprise send no webhook, so this is only for github.com.

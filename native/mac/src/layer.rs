@@ -307,6 +307,7 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -347,6 +348,7 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -370,22 +372,49 @@ pub fn has_messages(project: &Project) -> bool {
     !is_chat(project) && !matches!(project.sharing, Some(Some(_)))
 }
 
-fn show_messages(s: &mut State, id: &str, on: bool) {
-    let on_show = s.data.projects.iter_mut().chain(&mut s.data.project).filter(|project| project.id == id);
-    for project in on_show {
-        project.project_messages = Some(Some(on));
+/// Whether a comment on GitHub can start work in a project (`hasGitHubComments`).
+pub fn has_github_comments(project: &Project) -> bool {
+    has_messages(project) && project.repositories.iter().any(crate::repos::on_github)
+}
+
+/// A switch of the project's General page that is saved at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// Messages between this project and others.
+    Messages,
+    /// Work that everyone with write access starts with a comment on GitHub.
+    GitHubComments,
+}
+
+impl Switch {
+    pub fn is_on(self, project: &Project) -> bool {
+        match self {
+            Self::Messages => project.project_messages.flatten() != Some(false),
+            Self::GitHubComments => project.github_comments.flatten() == Some(true),
+        }
     }
 }
 
-/// Turns messages between this project and others on or off, and saves it.
-pub fn flip_messages(s: &mut State) {
+fn show_switch(s: &mut State, id: &str, switch: Switch, on: bool) {
+    let on_show = s.data.projects.iter_mut().chain(&mut s.data.project).filter(|project| project.id == id);
+    for project in on_show {
+        match switch {
+            Switch::Messages => project.project_messages = Some(Some(on)),
+            Switch::GitHubComments => project.github_comments = Some(Some(on)),
+        }
+    }
+}
+
+/// Turns a switch of the open project on or off, and saves it.
+pub fn flip(s: &mut State, switch: Switch) {
     let Some(project) = &s.data.project else { return };
-    let (id, on) = (project.id.clone(), project.project_messages.flatten() == Some(false));
-    show_messages(s, &id, on);
+    let (id, on) = (project.id.clone(), !switch.is_on(project));
+    show_switch(s, &id, switch, on);
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
-        project_messages: Some(Some(on)),
+        project_messages: (switch == Switch::Messages).then_some(Some(on)),
+        github_comments: (switch == Switch::GitHubComments).then_some(Some(on)),
         project_id: id.clone(),
         name: None,
         instructions: None,
@@ -400,13 +429,13 @@ pub fn flip_messages(s: &mut State) {
         hue: None,
     };
     report(s, "", move |client| {
-        Ok(client.call::<UpdateProject>(&payload).is_err().then_some(Update::MessagesRefused(id, !on)))
+        Ok(client.call::<UpdateProject>(&payload).is_err().then_some(Update::SwitchRefused(id, switch, !on)))
     });
 }
 
 /// The switch was not saved, so it goes back and the page says so.
-pub fn messages_refused(s: &mut State, id: &str, was: bool) {
-    show_messages(s, id, was);
+pub fn switch_refused(s: &mut State, id: &str, switch: Switch, was: bool) {
+    show_switch(s, id, switch, was);
     s.form_save = FormSave::Failed;
 }
 
@@ -420,6 +449,7 @@ pub fn rename_chat(s: &mut State) {
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,

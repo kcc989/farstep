@@ -163,6 +163,7 @@ import * as Explanations from "./lib/Explanations.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as FolderMcp from "./lib/FolderMcp.ts";
 import type { CommitCi } from "./lib/GitHubCi.ts";
+import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -923,6 +924,12 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
 
   return waiting.length === 0 ? rest : { ...rest, waiting };
 };
+
+/** Comments on GitHub that came here as messages, the newest last. */
+const TAKEN_COMMENTS = "taken-comments";
+
+const commentKey = ({ who, at }: { readonly who: string; readonly at: string }) =>
+  `${who} ${Date.parse(at)}`;
 
 /** What the owner asked in a turn: its message, and the ones that joined it. */
 const askedIn = (turn: Turn) => ({
@@ -7431,6 +7438,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /** One look at one pull request for auto-fix. "stop": it is merged or closed. */
+      const takenComments = kv
+        .get(Schema.Array(Schema.String), TAKEN_COMMENTS)
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
+
       const autoFixPull = (current: Meta, change: ThreadChange, found: PullAt) =>
         Effect.gen(function* () {
           const { host } = found;
@@ -7446,7 +7457,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             { concurrency: 2 },
           );
 
-          const decision = AutoFix.decide({ pull, checks: ci.checks, remarks }, seen, pull.url);
+          const taken = yield* takenComments;
+
+          const decision = AutoFix.decide(
+            {
+              pull,
+              checks: ci.checks,
+              // A comment that called the agent is a message of its own.
+              remarks: remarks.filter((remark) => !taken.includes(commentKey(remark))),
+            },
+            seen,
+            pull.url,
+          );
 
           // The host took its time: the owner may have turned this off, resolved the thread or written.
           const now = yield* meta;
@@ -9471,6 +9493,62 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
 
             return Report.lastWordsIn(recent);
+          }),
+
+        /** A comment on GitHub comes here as a message, so auto-fix leaves it alone. */
+        takeComment: (who: string, at: string) =>
+          Effect.gen(function* () {
+            const key = commentKey({ who, at });
+            const taken = yield* takenComments;
+
+            if (!taken.includes(key))
+              yield* kv.put(Schema.Array(Schema.String), TAKEN_COMMENTS, [
+                ...taken.slice(-49),
+                key,
+              ]);
+          }),
+
+        /**
+         * For each of these messages: whether its turn began, and what the agent said last, when
+         * that can only be about the message.
+         */
+        saidTo: (requestIds: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { seq, queue } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            return requestIds.map((requestId) => ({
+              requestId,
+              begun: !queue.some((item) => item.requestId === requestId),
+              said: GitHubMention.saidIn(recent, requestId),
+            }));
+          }),
+
+        /** Answer a comment on GitHub as this thread's agent: its controls count. */
+        answerOnGithub: (place: GitHubMention.Place, reply: GitHubMention.Reply) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // As for the comment of a review: no card for each comment.
+            if (githubAccess(controlsOf(current)).write !== "allow") return;
+
+            const call = callAs("agent", GITHUB);
+
+            const open = yield* GitServers.hostOf(GITHUB, call)
+              .isPublic(place.slug)
+              .pipe(Effect.orElseSucceed(() => true));
+
+            const { status, text } = yield* GitHubMention.answer(
+              call,
+              place,
+              open ? reply.short : (reply.full ?? reply.short),
+            );
+
+            if (status >= 300)
+              yield* Effect.logWarning(
+                `comment on GitHub not written: ${status}`,
+                text.slice(0, 300),
+              );
           }),
 
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */

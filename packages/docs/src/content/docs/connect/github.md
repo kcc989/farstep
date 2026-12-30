@@ -38,6 +38,16 @@ Every person on your deployment can use the repositories that the App is install
 
 To run failed GitHub Actions jobs again, the App needs the **Actions: write** permission. New Apps have it. If your App is older, open the App's settings on GitHub, change the permission, and accept it for each installation.
 
+## Start work from a comment
+
+Mention your App in a comment on an issue or a pull request, such as `@farstep-1a2b fix this`. **Settings > Tools > GitHub** shows the name to use. A thread starts, and its answer comes back as a comment. A later comment there goes to the same thread. A comment on a pull request that a thread made goes to that thread.
+
+At first, only the GitHub account that made the App can do this. To let everyone with write access to the repository do it, turn on **Let everyone with write access start work from GitHub** in **Project settings > General**. Their threads use your models and the project's tools, so turn it on only for people you trust with those. People without write access can never start work.
+
+In a public repository, Farstep's comment has only the result and the link to the pull request. In a private one, it has the agent's answer. A comment never counts as your yes to a merge or a setting.
+
+This does not work in shared projects.
+
 ## Use a personal token instead
 
 Without the App, add a [network secret](/agents/environments/#network-secrets) with the name `GITHUB_TOKEN` to a project's environment. The **Add a GitHub token** button on that page fills in the rest.
