@@ -4547,14 +4547,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             // The queue can take the merge back by itself. Who hears of the failure must know that.
             const dealt =
-              decided &&
-              (yield* merges.mainEnded(
-                pipeline.repository,
-                pipeline.sha,
-                pipeline.state === "success",
-                Lifecycle.failureText(ended),
-                pipeline.createdAt,
-              ));
+              decided && (yield* merges.mainEnded(pipeline, Lifecycle.failureText(ended)));
 
             if (notice !== null)
               yield* threads
