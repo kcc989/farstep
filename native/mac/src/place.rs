@@ -437,10 +437,10 @@ pub fn track(s: &mut State, tx: &mut Tx, changed: bool) {
         return;
     }
     if !s.place.loading {
-        if !s.data.part.older || s.place.show.as_deref().and_then(seq) >= s.data.part.from.as_deref().and_then(seq) {
-            if let Some(id) = s.place.show.take() {
-                tx.scroll_center_in_instant(s.at("thread-scroll"), format!("msg-{id}"));
-            }
+        let from = s.data.part.from.as_deref().and_then(seq);
+        let here = !s.data.part.older || s.place.show.as_deref().and_then(seq) >= from;
+        if here && let Some(id) = s.place.show.take() {
+            tx.scroll_center_in_instant(s.at("thread-scroll"), format!("msg-{id}"));
         }
         if !s.data.part.older
             && let Some(format) = s.place.export.take()
