@@ -1097,6 +1097,16 @@ export class ListRuns extends UiRpc.QueryService<ListRuns>()("farstep/ListRuns",
   refetchInterval: "20 seconds",
 }) {}
 
+/** Not kept on the device: the prompt can hold private text. */
+export class InspectThread extends UiRpc.QueryService<InspectThread>()("farstep/InspectThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "InspectThread",
+  tags: [],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
+}) {}
+
 export class ListThreadSpend extends UiRpc.QueryService<ListThreadSpend>()(
   "farstep/ListThreadSpend",
   {

@@ -203,15 +203,22 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let name = project_name(s);
     // The side chat takes the place of the side panel.
     let shown = !split && !s.panel_hidden && s.side_chat.is_none();
+    let inspecting = crate::inspector::on_show(s);
+    let space = window - sizes::sidebar(s);
+    let width = sizes::panel(s, space);
+    let room = if shown { space - width } else { space };
     let chat = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(header(s, p, split, title_at))
+        .children(inspecting.then(|| super::thread::chat_tabs(s, p, room)).flatten())
         // One width of text beside the panel and beside a thread: it must not wrap again on the way back.
-        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split || shown)));
-    let space = window - sizes::sidebar(s);
-    let width = sizes::panel(s, space);
+        .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
+            super::inspector::view(s, p, room)
+        } else {
+            main(s, p, name, split || shown)
+        }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
         let body = if let Some(id) = page::on_show(s) {

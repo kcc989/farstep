@@ -493,6 +493,8 @@ pub struct State {
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
     pub pulls: bool,
+    /// The session inspector, also in place of the chat.
+    pub inspector: crate::inspector::Panel,
     /// The run that a reviewer's chat shows; `None`: the newest.
     pub run: Option<crate::reviews::RunAt>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
@@ -752,6 +754,7 @@ impl Default for State {
             trail: crate::trail::Trail::default(),
             details: None,
             pulls: false,
+            inspector: crate::inspector::Panel::default(),
             run: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
@@ -903,6 +906,8 @@ pub enum Update {
     Explain(crate::explain::News),
     /// What the tab with the thread's changes read.
     Pulls(crate::pulls::News),
+    /// What the session inspector read.
+    Inspected(crate::inspector::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     Browser(crate::workspace_browser::News),
@@ -1122,6 +1127,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.background_open = false;
         s.details = None;
         s.pulls = false;
+        s.inspector = crate::inspector::Panel::default();
         s.run = None;
         s.far_up = false;
         s.open_steps.clear();
@@ -1209,6 +1215,7 @@ pub fn navigate(s: &mut State, route: Route) {
     if !opened {
         crate::review::read_again(s);
         crate::pulls::read_again(s);
+        crate::inspector::read_again(s);
         crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
@@ -2246,6 +2253,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Pulls(news) => crate::pulls::take(s, news),
+            Update::Inspected(news) => crate::inspector::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
             Update::SideChat(news) => crate::side_chat::take(s, tx, news),
@@ -2439,6 +2447,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed |= crate::screen::track_panel(s, tx);
     crate::edits::track(s);
     crate::pulls::track(s, tx);
+    crate::inspector::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     // The times in the list of what runs in the background count up, also when the agent rests.

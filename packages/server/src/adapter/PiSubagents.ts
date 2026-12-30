@@ -76,6 +76,8 @@ export interface Followed {
   readonly conversationId: ConversationId;
   /** The call of `task` that started it. */
   readonly callId: string;
+  /** Its name. One that an older version of Farstep kept has none. */
+  readonly agent?: string;
   /** The last entry that the thread has. */
   readonly at: EntryRecord["id"] | null;
 }
@@ -96,11 +98,16 @@ export interface Step {
 const PAGE = 200;
 
 /**
- * What the thread gets of a subagent: its calls, under the call that started it, and what it cost.
+ * What the thread gets of a subagent: its calls, under the call that started it, its model calls and
+ * what it cost.
  * Its words go to the agent only, and its context is not the one of the thread.
  */
 export const stepsOf = (
-  { callId, conversationId }: Pick<Followed, "callId" | "conversationId">,
+  {
+    agent = "Subagent",
+    callId,
+    conversationId,
+  }: Pick<Followed, "agent" | "callId" | "conversationId">,
   events: ReadonlyArray<AgentEvent>,
 ): ReadonlyArray<AgentEvent> => {
   // Some providers count calls from zero in each conversation.
@@ -111,6 +118,8 @@ export const stepsOf = (
       return [{ ...event, callId: own(event.callId), parent: callId }];
 
     if (AgentEvent.guards.ToolResult(event)) return [{ ...event, callId: own(event.callId) }];
+
+    if (AgentEvent.guards.ModelCall(event)) return [{ ...event, id: own(event.id), agent }];
 
     return AgentEvent.guards.Usage(event) ? [event] : [];
   });
@@ -147,10 +156,10 @@ export const make = (deps: {
       for (const one of running)
         all.set(one.conversationId, { ...(all.get(one.conversationId) ?? one), over: false });
     },
-    started: (conversationId: ConversationId, callId: string) => {
+    started: (conversationId: ConversationId, callId: string, agent: string) => {
       const at = all.get(conversationId)?.at ?? null;
 
-      all.set(conversationId, { conversationId, callId, at, over: false, read: false });
+      all.set(conversationId, { conversationId, callId, agent, at, over: false, read: false });
     },
     ended: (conversationId: ConversationId) => change(conversationId, { over: true }),
     /**
@@ -187,7 +196,7 @@ export const make = (deps: {
     },
     /** What a reader needs that goes on after a restart. */
     kept: (): ReadonlyArray<Followed> =>
-      [...all.values()].map(({ at, callId, conversationId }) => ({ at, callId, conversationId })),
+      [...all.values()].map(({ over: _over, read: _read, ...followed }) => followed),
   };
 };
 
