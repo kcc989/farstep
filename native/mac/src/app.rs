@@ -862,7 +862,7 @@ pub enum Update {
     /// The connection of the thread on show works, or not.
     Link(Link),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
+    Rows(Vec<Project>, Option<ThreadRows>),
     /// The threads of every project, for search.
     /// `None`: they could not be read.
     AllThreads(Option<Vec<ThreadSummary>>),
@@ -1424,6 +1424,16 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.usage = data.usage.take().or(kept.usage);
 }
 
+/// The threads of a project, with the checks and the reviews of their changes.
+pub type ThreadRows = (Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>);
+
+pub fn thread_rows(client: &Client, project_id: &str) -> Option<ThreadRows> {
+    let threads = client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() }).ok()?;
+    let checks = crate::issues::change_checks(client, project_id, &threads);
+    let reviews = crate::reviews::of_project(client, project_id, &threads);
+    Some((threads, checks, reviews))
+}
+
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
 /// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
 /// connection that never ends by itself.
@@ -1475,13 +1485,7 @@ fn follow_rows(
                 let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
                 Some(chat.orchestrator_id.clone())
             });
-            let threads = project_id.as_ref().and_then(|project_id| {
-                let threads =
-                    client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
-                let checks = crate::issues::change_checks(&client, project_id, &threads);
-                let reviews = crate::reviews::of_project(&client, project_id, &threads);
-                Some((threads, checks, reviews))
-            });
+            let threads = project_id.as_ref().and_then(|project_id| thread_rows(&client, project_id));
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
@@ -2226,6 +2230,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                         s.data.thread = before.thread.or(s.data.thread.take());
                     }
                 }
+                crate::merging::mark(&mut s.data);
                 crate::window::tell_page(s);
                 fill_forms(s);
                 crate::review::open_asked(s);
@@ -2252,10 +2257,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Rows(projects, threads) => {
                 s.data.projects = projects;
-                if let Some((threads, checks, reviews)) = threads {
-                    s.data.threads = threads;
-                    s.data.change_checks = checks;
-                    s.data.change_reviews = reviews;
+                if let Some(rows) = threads {
+                    crate::merging::show_threads(&mut s.data, rows);
                 }
             }
             Update::AllThreads(threads) => {
