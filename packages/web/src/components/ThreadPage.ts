@@ -149,6 +149,7 @@ import {
 import { wordsFor } from "../client/Words.ts";
 import {
   filesOfPaste,
+  SendInstead,
   SendWithFiles,
   StagedFile,
   stagedAgain,
@@ -244,7 +245,6 @@ import {
   ListWorkflows,
   ResolveThread,
   ResumeThread,
-  RewindThread,
   SetControls,
   SetThreadModel,
   ShareThread,
@@ -332,6 +332,8 @@ const Sending = Schema.Struct({
   files: Schema.Array(StagedFile),
   answering: Schema.NullOr(Answering),
   requestId: Schema.String,
+  /** The sent message whose place it takes. It shows once that one is gone. */
+  instead: Schema.optionalKey(Schema.String),
 });
 
 type Sending = typeof Sending.Type;
@@ -484,8 +486,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedRetry: {},
   /** Give the agent the turn that ended with an error again. */
   ClickedTryAgain: {},
-  /** The thread is back before the message: send this in its place. */
-  Rewound: { text: Schema.String, files: Schema.Array(StagedFile) },
   Failed: { reason: Schema.String },
   MovedSlash: { delta: Schema.Number },
   PickedSlash: { item: SlashItem },
@@ -5142,21 +5142,33 @@ const showMessage = (threadId: string, id: string, drawing = false) =>
     ),
   );
 
-/** Go back to before an owner message, then send `text` in its place. */
-const sendInstead = (
-  threadId: ThreadId,
+/** A message that takes the place of an owner message and of all that came after it. */
+const messageInstead = (
   entryId: string,
   text: string,
   attachments: ReadonlyArray<Attachment> | undefined,
+) => ({ ...newMessage(text, stagedAgain(attachments ?? [])), instead: entryId });
+
+const sendInstead = (
+  { projectId, threadId }: { readonly projectId: string; readonly threadId: ThreadId },
+  message: ReturnType<typeof messageInstead>,
   /** Bring a worker's files back too. */
-  files: boolean,
+  filesBack: boolean,
 ) =>
-  RewindThread.make({ threadId, entryId, files }).pipe(
-    Command.match({
-      onSuccess: () => ThreadPageMessage.Rewound({ text, files: stagedAgain(attachments ?? []) }),
-      onFailure: () =>
-        ThreadPageMessage.Failed({ reason: "Could not change the message. Try again." }),
-    }),
+  SendInstead.make({
+    projectId,
+    threadId,
+    entryId: message.instead,
+    filesBack,
+    text: message.text,
+    files: message.files,
+    requestId: message.requestId,
+  }).pipe(
+    Command.map((result) =>
+      result.ok
+        ? ThreadPageMessage.SucceededSend({ requestId: message.requestId })
+        : ThreadPageMessage.FailedSendFiles({ reason: result.error ?? "Try again.", ...message }),
+    ),
   );
 
 const showThread = (projectId: string, threadId: string) =>
@@ -5813,8 +5825,15 @@ export const ThreadPageNoDeps = Html.component({
         notice: `Not sent. ${reason}`,
         sending: (all) => all.filter((message) => message.requestId !== requestId),
         answering: (current) => current ?? answering,
-        draft: (draft) => joinDrafts(text, draft),
-        files: (current) => [...files, ...current],
+        // A retry that fails again finds its text here already.
+        draft: (draft) =>
+          draft === text || draft.startsWith(`${text.trimEnd()}\n\n`)
+            ? draft
+            : joinDrafts(text, draft),
+        files: (current) => [
+          ...files,
+          ...current.filter((file) => !files.some(({ id }) => id === file.id)),
+        ],
       }),
     ClickedSendNow: ($, { requestId }) =>
       $.run(
@@ -6048,14 +6067,11 @@ export const ThreadPageNoDeps = Html.component({
         ?.entries.filter((entry) => Entry.guards.User(entry))
         .find((entry) => entry.id === editing.entryId);
 
-      return $.evolve({ editing: null, notice: null }).run(
-        sendInstead(
-          $.props.threadId,
-          editing.entryId,
-          editing.text,
-          target?.attachments,
-          editing.files === true,
-        ),
+      const message = messageInstead(editing.entryId, editing.text, target?.attachments);
+
+      // What is on its way goes with the old message.
+      return $.evolve({ editing: null, notice: null, sending: [message] }).run(
+        sendInstead($.props, message, editing.files === true),
       );
     },
     ClickedReuse: ($, { text, answering }) =>
@@ -6067,20 +6083,16 @@ export const ThreadPageNoDeps = Html.component({
     ClickedRetry: ($) => {
       const last = answered(viewOf($.queries.feed)?.entries ?? []);
 
-      return last === undefined
-        ? $.model
-        : $.evolve({ notice: null }).run(
-            sendInstead($.props.threadId, last.id, last.text, last.attachments, false),
-          );
+      if (last === undefined) return $.model;
+
+      const message = messageInstead(last.id, last.text, last.attachments);
+
+      return $.evolve({ notice: null, sending: [message] }).run(
+        sendInstead($.props, message, false),
+      );
     },
     ClickedTryAgain: ($) =>
       $.evolve({ notice: null }).run(resumeThread($.props.threadId, "Could not try again")),
-    // What was sent before went with the old message.
-    Rewound: ($, { text, files }) => {
-      const message = newMessage(text, files);
-
-      return $.evolve({ sending: [message] }).run(sendMessage($.props, message));
-    },
     ClickedSignIn: ($) => $.evolve({ signIn: (attempt) => (attempt ?? 0) + 1 }),
     ClosedSignIn: ($) => $.evolve({ signIn: null }),
     OpenedArtifact: ($, { artifactId, version }) =>
@@ -6386,7 +6398,9 @@ export const ThreadPageNoDeps = Html.component({
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
 
-        const sending = notBack(model.sending, value);
+        const sending = notBack(model.sending, value).filter(
+          ({ instead }) => !value.entries.some((entry) => entry.id === instead),
+        );
 
         const summary = value.summary;
         const starting = h.props.pending ?? null;
@@ -7304,7 +7318,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ReadPagesAgain.layer,
     GetThreadShare.layer,
     ForkThread.layer,
-    RewindThread.layer,
+    SendInstead.layer,
     GetProject.layer,
     ListThreads.layer,
     ListWorkflows.layer,

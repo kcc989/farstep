@@ -5,7 +5,14 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect, test } from "vitest";
-import { applyLive, emptyLive, applyEvent, SILENT_AFTER_MS, whileAlive } from "./Feeds.ts";
+import {
+  applyLive,
+  emptyLive,
+  applyEvent,
+  type LiveView,
+  SILENT_AFTER_MS,
+  whileAlive,
+} from "./Feeds.ts";
 
 const delta = (text: string, offset: number) =>
   ThreadEvent.cases.Delta.make({ entryId: "3", text, offset });
@@ -49,6 +56,42 @@ test("a replay fills in the kept messages and adds the new ones", () => {
 
   expect(started.settled).toBe(false);
   expect(applyEvent(started, Beat.make({ replay: "ended" })).settled).toBe(true);
+});
+
+const ids = (live: LiveView) => live.view.entries.map(({ id }) => id);
+
+test("a replay takes out what a rewind took back while this device was offline", () => {
+  const { Beat, Rewound } = ThreadEvent.cases;
+  // Rewound at 3 before, so 3 and 4 are gone. Then rewound at 6 with no news of it.
+  const kept = ["1", "2", "5", "6", "7"].map((id) => stored(id, id)).reduce(applyLive, emptyLive);
+
+  let last = kept;
+
+  for (const event of [
+    Beat.make({ replay: "started" }),
+    Rewound.make({ from: "3" }),
+    ...["1", "2", "5", "8", "9"].map((id) => stored(id, id)),
+    Beat.make({ replay: "ended" }),
+  ]) {
+    last = applyLive(last, event);
+    // What still stands is on the page all the time.
+    expect(ids(last)).toEqual(expect.arrayContaining(["1", "2", "5"]));
+  }
+
+  expect(ids(last)).toEqual(["1", "2", "5", "8", "9"]);
+  // A rewind while the page is open takes effect at once.
+  expect(ids(applyLive(last, Rewound.make({ from: "8" })))).toEqual(["1", "2", "5"]);
+
+  // With nothing after it, the end of the replay says what is gone.
+  const short = [
+    Beat.make({ replay: "started" }),
+    Rewound.make({ from: "3" }),
+    stored("1", "1"),
+    stored("2", "2"),
+    Beat.make({ replay: "ended" }),
+  ].reduce(applyLive, kept);
+
+  expect(ids(short)).toEqual(["1", "2"]);
 });
 
 /** Whether the feed is over after a long time with no event. */

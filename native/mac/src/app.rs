@@ -181,6 +181,9 @@ pub struct Data {
     pub entries: Vec<Entry>,
     /// The title of the page that the agent writes now: the answer shows none of it.
     pub making: Option<String>,
+    /// While the server sends the thread again: an entry with this id or a later one is taken
+    /// back, unless it comes again. `None` when no replay runs.
+    pub unsure: Option<u64>,
     pub thread: Option<ThreadSummary>,
     pub credentials: Vec<Credential>,
     /// CI checks on the thread's pull request.
@@ -1570,7 +1573,10 @@ pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>,
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
     if !text.is_empty() {
         let typed = s.draft.text.trim();
-        s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+        // A retry that fails again finds its text here already.
+        if typed != text && !typed.starts_with(&format!("{text}\n\n")) {
+            s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+        }
     }
 }
 
@@ -2222,6 +2228,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 if s.data.project.is_some() {
                     s.data.entries = before.entries;
                     s.data.making = before.making;
+                    s.data.unsure = before.unsure;
                     if s.read {
                         s.data.thread = before.thread.or(s.data.thread.take());
                     }
@@ -2233,8 +2240,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.form_save = FormSave::Saved;
                 }
             }
-            Update::Settled => s.settled = true,
+            Update::Settled => {
+                s.settled = true;
+                replay_ended(&mut s.data);
+            }
             Update::Link(link) => {
+                // A connection starts with a replay, and `Settled` follows it.
+                s.data.unsure = (link == Link::Up).then_some(u64::MAX);
                 if s.settled && s.link == Link::Up {
                     s.link_since = now_ms();
                 }
@@ -2618,9 +2630,40 @@ fn meter_voice(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     true
 }
 
+/// Takes out the entries from id `from` up to `until`, and an answer in progress among them.
+fn drop_entries(entries: &mut Vec<Entry>, from: u64, until: u64) {
+    let number = |entry: &Entry| entry_id(entry).trim_start_matches(DRAFT_ID).parse::<u64>().ok();
+    entries.retain(|entry| !number(entry).is_some_and(|id| (from..until).contains(&id)));
+}
+
+/// The server has sent all that it holds: what did not come again is gone.
+fn replay_ended(data: &mut Data) {
+    if let Some(unsure) = data.unsure.take() {
+        // The answer in progress is no stored entry, and the replay has it.
+        data.entries.retain(|entry| !entry_id(entry).parse::<u64>().is_ok_and(|id| id >= unsure));
+    }
+}
+
 /// One `WatchThread` event. A stream starts by replaying the thread, so entries already held
-/// keep their place.
+/// keep their place. A replay names the lowest entry that was ever rewound, then has the whole
+/// thread in order, so an entry that it passes over is gone (`replayed` in `Feeds.ts`).
 pub fn apply(data: &mut Data, event: ThreadEvent) {
+    if let Some(unsure) = data.unsure {
+        match &event {
+            // To drop everything from there on would empty the page at each connection.
+            ThreadEvent::Rewound { from } => {
+                data.unsure = from.parse().ok().or(data.unsure);
+                return;
+            }
+            ThreadEvent::Appended { entry } => {
+                if let Some(id) = entry_id(entry).parse::<u64>().ok().filter(|id| *id >= unsure) {
+                    drop_entries(&mut data.entries, unsure, id);
+                    data.unsure = Some(id + 1);
+                }
+            }
+            _ => {}
+        }
+    }
     match event {
         ThreadEvent::Summary { thread } => {
             if let Some(known) = data.threads.iter_mut().find(|known| known.id == thread.id) {
@@ -2647,10 +2690,11 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             data.making = making;
             write_draft(&mut data.entries, &entry_id, &text, offset);
         }
-        // A rewind drops its entry and every later one.
+        // A rewind drops its entry and every later one. The entry itself can be gone already, by an
+        // earlier rewind.
         ThreadEvent::Rewound { from } => {
-            if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
-                data.entries.truncate(index);
+            if let Ok(from) = from.parse() {
+                drop_entries(&mut data.entries, from, u64::MAX);
             }
         }
     }
@@ -3377,8 +3421,9 @@ mod tests {
     use std::cell::RefCell;
     use std::io::{BufRead, BufReader, Read, Write};
 
-    use super::{Update, follow_thread, model_name};
+    use super::{Data, Update, apply, entry_id, follow_thread, model_name};
     use crate::generated::contract::ThreadEvent;
+    use crate::generated::num::Num;
 
     /// A client of a server that gives these answers, each to one request.
     fn answering(answers: Vec<String>) -> crate::rpc::Client {
@@ -3422,6 +3467,45 @@ mod tests {
         let client = answering(vec![failed("a"), failed("b"), failed("The thread is gone.")]);
         let why = "The message could not be sent. The thread is gone.";
         assert_eq!(super::hand_over(&client, &message), Err(why.into()));
+    }
+
+    /// The same story as in `Feeds.test.ts`.
+    #[test]
+    fn a_replay_takes_out_what_a_rewind_took_back_meanwhile() {
+        let said = |id: &str| {
+            let entry = format!(r#"{{"_tag":"Assistant","id":"{id}","at":1,"text":"{id}"}}"#);
+            ThreadEvent::Appended { entry: serde_json::from_str(&entry).unwrap() }
+        };
+        let ids = |data: &Data| data.entries.iter().map(|entry| entry_id(entry).to_owned()).collect::<Vec<_>>();
+        let rewound = |from: &str| ThreadEvent::Rewound { from: from.into() };
+        let mut data = Data::default();
+        // Rewound at 3 before, so 3 and 4 are gone. Then rewound at 6 with no news of it.
+        for id in ["1", "2", "5", "6", "7"] {
+            apply(&mut data, said(id));
+        }
+
+        data.unsure = Some(u64::MAX);
+        let replay = ["1", "2", "5", "8", "9"].map(said);
+        for event in std::iter::once(rewound("3")).chain(replay) {
+            apply(&mut data, event);
+            // What still stands is on the page all the time.
+            assert_eq!(ids(&data)[..3], ["1", "2", "5"]);
+        }
+        super::replay_ended(&mut data);
+        assert_eq!(ids(&data), ["1", "2", "5", "8", "9"]);
+
+        // With nothing after it, the end of the replay says what is gone.
+        data.unsure = Some(u64::MAX);
+        for event in [rewound("3"), said("1"), said("2"), said("5")] {
+            apply(&mut data, event);
+        }
+        super::replay_ended(&mut data);
+        assert_eq!(ids(&data), ["1", "2", "5"]);
+
+        // A rewind while the page is open takes effect at once, also on an answer in progress.
+        super::write_draft(&mut data.entries, "10", "Hel", Num(0.0));
+        apply(&mut data, rewound("5"));
+        assert_eq!(ids(&data), ["1", "2"]);
     }
 
     /// A deploy cuts the connection; what the agent wrote since then still comes.
@@ -3595,6 +3679,7 @@ pub fn copy(s: &mut State, tx: &mut rune::Tx, id: String, text: String) {
 /// Removes an owner message and everything after it, and sends `text` with its files in its
 /// place: the changed message, or the same one again.
 fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
+    use crate::sending::News;
     let Some(thread_id) = thread_on_show(s) else { return };
     let files = s.data.entries.iter().find_map(|entry| match entry {
         Entry::User { id, attachments, .. } if id == entry_id => Some(attachments.clone()),
@@ -3608,18 +3693,20 @@ fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
     let route = s.route.clone();
     run_jobs(s, move |client, send| {
         let payload = RewindThreadPayload { thread_id, entry_id, files: Some(Some(files_back)) };
+        let id = sending.request_id.clone();
         if client.call::<RewindThread>(&payload).is_err() {
-            let reason = "Could not change the message. Try again.";
-            send(Update::SendFailed(reason.into(), String::new(), Vec::new()));
+            // The server can have done it with its answer lost, so the text goes in the message box.
+            let failed = News::Failed(route, "Not sent. The old message could not be taken back.".into());
+            send(Update::Sending(id.clone(), News::Started(Box::new(sending))));
+            send(Update::Sending(id, failed));
             return;
         }
-        let id = sending.request_id.clone();
         let message = SendMessagePayload {
             request_id: id.clone(),
             ..message(payload.thread_id, sending.text.clone(), attachments)
         };
         // The old message is gone, so the new one shows from here on, and its text is not lost.
-        send(Update::Sending(id.clone(), crate::sending::News::Started(Box::new(sending))));
+        send(Update::Sending(id.clone(), News::Started(Box::new(sending))));
         send(Update::Sending(id, crate::sending::sent(route, hand_over(client, &message))));
     });
 }

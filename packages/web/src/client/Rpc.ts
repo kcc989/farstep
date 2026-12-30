@@ -528,13 +528,6 @@ export class ForkThread extends UiRpc.CommandService<ForkThread>()("farstep/Fork
   invalidates: () => [ThreadsTag, ProjectsTag],
 }) {}
 
-export class RewindThread extends UiRpc.CommandService<RewindThread>()("farstep/RewindThread", {
-  group: Api,
-  client: ApiClient,
-  tag: "RewindThread",
-  invalidates: () => [ThreadsTag],
-}) {}
-
 export class ResumeThread extends UiRpc.CommandService<ResumeThread>()("farstep/ResumeThread", {
   group: Api,
   client: ApiClient,

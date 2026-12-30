@@ -63,22 +63,65 @@ interface LiveDraft {
 export interface LiveView {
   readonly view: ThreadView;
   readonly draft: LiveDraft | null;
+  /**
+   * While the server sends the thread again: an entry with this id or a later one is taken back,
+   * unless it comes again. Null when no replay runs.
+   */
+  readonly unsure: number | null;
 }
 
-export const emptyLive: LiveView = { view: empty, draft: null };
+export const emptyLive: LiveView = { view: empty, draft: null, unsure: null };
+
+/** The view without the entries from `from` up to `until`. */
+const without = (view: ThreadView, from: number, until = Infinity): ThreadView => {
+  const gone = ({ id }: Entry) => Number(id) >= from && Number(id) < until;
+
+  return view.entries.some(gone)
+    ? { ...view, entries: view.entries.filter((entry) => !gone(entry)) }
+    : view;
+};
+
+/**
+ * A replay names the lowest entry that was ever rewound, then has the whole thread in order, so an
+ * entry that it passes over is gone. The others stay on the page all the time: to drop everything
+ * from there on would empty the page at each connection.
+ */
+const replayed = (live: LiveView, event: ThreadEvent): LiveView => {
+  if (ThreadEvent.guards.Beat(event))
+    return event.replay === "started"
+      ? { ...live, unsure: Infinity }
+      : live.unsure === null
+        ? live
+        : { ...live, view: without(live.view, live.unsure), unsure: null };
+
+  if (live.unsure === null) return live;
+
+  if (ThreadEvent.guards.Rewound(event)) return { ...live, unsure: Number(event.from) };
+
+  if (!ThreadEvent.guards.Appended(event) || Number(event.entry.id) < live.unsure) return live;
+
+  const id = Number(event.entry.id);
+
+  return { ...live, view: without(live.view, live.unsure, id), unsure: id + 1 };
+};
 
 /**
  * Fold one live event into the view and the partial answer. Any entry with the id of the
  * partial answer, or a later one, ends it: the stored entry has the complete text.
  */
-export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
+export const applyLive = (before: LiveView, event: ThreadEvent): LiveView => {
+  const live = replayed(before, event);
+
+  if (live.unsure !== null && ThreadEvent.guards.Rewound(event)) return live;
+
   const view = applyEvent(live.view, event);
 
   return ThreadEvent.match(event, {
-    Summary: () => ({ view, draft: live.draft }),
-    Beat: () => (view === live.view ? live : { view, draft: live.draft }),
-    Rewound: () => ({ view, draft: null }),
+    Summary: () => ({ ...live, view }),
+    Beat: () => (view === live.view ? live : { ...live, view }),
+    Rewound: () => ({ ...live, view, draft: null }),
     Appended: ({ entry }) => ({
+      ...live,
       view,
       draft:
         live.draft !== null && Number(entry.id) >= Number(live.draft.entryId) ? null : live.draft,
@@ -87,14 +130,15 @@ export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
       // A repeat for an entry that is already stored says nothing new.
       if (view.entries.some((entry) => Number(entry.id) >= Number(entryId))) return live;
 
-      const before = live.draft?.entryId === entryId ? live.draft : null;
+      const known = live.draft?.entryId === entryId ? live.draft : null;
 
       return {
+        ...live,
         view,
         draft: {
           entryId,
-          at: before?.at ?? Date.now(),
-          text: (before?.text ?? "").slice(0, offset) + text,
+          at: known?.at ?? Date.now(),
+          text: (known?.text ?? "").slice(0, offset) + text,
         },
       };
     },
@@ -313,7 +357,7 @@ export const pacedViews = <E, R>(
           }
         }).pipe(Effect.catchIf(Cause.isDone, () => Effect.succeed(undefined)));
 
-      const first: Paced = { live: { view: start, draft: null }, answer: null };
+      const first: Paced = { live: { ...emptyLive, view: start }, answer: null };
 
       return start.entries.length === 0
         ? Stream.unfold({ paced: first, shown: null }, step)
@@ -348,11 +392,8 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
         : { ...view, entries: view.entries.with(index, entry) };
     },
     Delta: ({ making }) => (view.making === making ? view : { ...view, making }),
-    Rewound: ({ from }) => {
-      const index = view.entries.findIndex((entry) => entry.id === from);
-
-      return index === -1 ? view : { ...view, entries: view.entries.slice(0, index) };
-    },
+    // The entry itself can be gone already, by an earlier rewind.
+    Rewound: ({ from }) => without(view, Number(from)),
   });
 
 /** A connection with no event for this long is dead: two beats did not come. */
