@@ -2022,9 +2022,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if ((yield* snapshots.head(key).pipe(Effect.orDie)) !== null)
           return HttpServerResponse.text("Already saved\n", { status: 409 });
 
-        yield* snapshots.put(key, request.body ?? "", { contentLength: size }).pipe(Effect.orDie);
+        // Another workspace can have sent it since that look: the bucket keeps the first.
+        const saved = yield* snapshots
+          .put(key, request.body ?? "", {
+            contentLength: size,
+            onlyIf: new Headers({ "if-none-match": "*" }),
+          })
+          .pipe(Effect.orDie);
 
-        return HttpServerResponse.empty({ status: 201 });
+        return saved === null
+          ? HttpServerResponse.text("Already saved\n", { status: 409 })
+          : HttpServerResponse.empty({ status: 201 });
       });
 
     /** A deploy step's request to Cloudflare, for production or for the preview of its change. */

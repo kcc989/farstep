@@ -68,6 +68,7 @@ A merge to `main` that changes the app builds it (`native-mac.yml`). To start a 
 Actions > Native Mac app > Run workflow on `main`. Builds on `main` run one at a time, and the
 newest waiting one goes next. In a private copy of the repository, where macOS minutes cost
 money, builds start only by hand. The run's `farstep-mac` artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
+The build runs beside the checks, so a run that failed can have this artifact too: look at the run first.
 On first launch, **Sign in with browser** connects the app to a deployment. Without a browser,
 Connection details takes the server URL, a token and, behind
 Cloudflare Access, the service token's client ID and secret. They live in
@@ -87,7 +88,7 @@ signs ad hoc, and the first launch needs right-click > Open (or System Settings 
 | `APPLE_NOTARY_KEY_ID` | That key's ID                                                          |
 | `APPLE_NOTARY_ISSUER` | The issuer ID shown above the keys                                     |
 
-Updates: a notarized build from `main` is also uploaded, with the repository's
+Updates: when the checks passed too, a notarized build from `main` is also uploaded, with the repository's
 `CLOUDFLARE_API_TOKEN`, to the MacReleases R2 bucket as `farstep-mac-<build>.zip` plus
 `latest.json`. On launch and every half hour while it is open, the app reads
 `/mac/latest.json` from the Api (owner token and Access headers, as for RPC). When the
