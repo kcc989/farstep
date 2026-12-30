@@ -219,6 +219,7 @@ try {
 
   await run(api, ["key"]);
 
+  if (process.env["ONLY"]) { await run(api, [process.env["ONLY"]]); await stop(0); }
   if (command === "check") {
     await run(api, ["smoke"]);
     await run(api, ["resolved"]);

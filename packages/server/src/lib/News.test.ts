@@ -62,6 +62,8 @@ const project = () => {
   const stored = new Map<string, unknown>();
   const threads = new Map<string, ThreadSummary>();
   const turns: Array<string> = [];
+  /** The reports in the chat: their words, then their files. */
+  const shown: Array<ReadonlyArray<string>> = [];
 
   const pending: After = { state: "pending", text: "" };
 
@@ -100,6 +102,8 @@ const project = () => {
     merging: () =>
       Effect.sync(() => ({ queued: world.queued, held: world.held === "" ? null : world.held })),
     authorOf: () => Effect.sync(() => undefined),
+    show: (_id, report, files) =>
+      Effect.sync(() => void shown.push([report.summary, ...files.map(({ name }) => name)])),
     wake: (_requestId, text) => Effect.sync(() => void turns.push(text)),
     later: () => Effect.void,
   });
@@ -125,8 +129,48 @@ const project = () => {
   const ended = (id: string, source: "person" | "route", outcome: "completed" | "stopped") =>
     run(news.runEnded({ threadId: ThreadId.make(id), source, outcome }));
 
-  return { news, turns, world, change, turn, look, ended };
+  return { news, turns, shown, world, change, turn, look, ended };
 };
+
+const says = (thread: ThreadSummary, summary: string): ThreadSummary =>
+  thread.report === null ? thread : { ...thread, report: { ...thread.report, summary } };
+
+it("shows one report for one piece of work, also when it merges by itself", async () => {
+  const { news, shown, world, turn, look, ended } = project();
+  const merged = (id: string) => run(news.merged(ThreadId.make(id), `notes@${id}`));
+
+  // Its checks run, and a repair gives another report.
+  await turn(finished("thr_a"));
+  await look();
+  await turn(says(finished("thr_a", "b2"), "The export works, and its test too."));
+  await look();
+  expect(shown).toEqual([]);
+
+  world.checks = { state: "success", text: "" };
+  await look();
+  expect(shown).toEqual([["The export works, and its test too."]]);
+
+  // A conflict on the way to the merge.
+  world.queued = true;
+  await turn(says(finished("thr_a", "c3"), "The conflict is gone."));
+  await merged("thr_a");
+  await look();
+  expect(shown).toHaveLength(1);
+
+  // The owner allowed the merge ahead of time, so the merge is the first news of it.
+  await turn(finished("thr_b"));
+  await look();
+  expect(shown).toHaveLength(1);
+  await merged("thr_b");
+  await look();
+  expect(shown.slice(1)).toEqual([["The export works."]]);
+
+  // The owner reads the answer in the thread.
+  await turn(reported("thr_c", "It is blue now."));
+  await ended("thr_c", "person", "completed");
+  await look();
+  expect(shown).toHaveLength(2);
+});
 
 it("tells of a finished change when its checks and reviews ended, once", async () => {
   const { turns, world, turn, look } = project();

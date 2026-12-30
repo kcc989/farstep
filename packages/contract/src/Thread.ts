@@ -20,6 +20,22 @@ export type ThreadKind = typeof ThreadKind.Type;
  */
 export const takesMessages = (kind: ThreadKind) => kind !== "reviewer";
 
+/**
+ * A file or image sent with a message. The bytes are in project storage at
+ * `path`, under ATTACHMENTS_FOLDER; clients upload them first with PUT /files.
+ */
+export const Attachment = Schema.Struct({
+  path: Schema.String,
+  name: Schema.String,
+  contentType: Schema.String,
+  size: Schema.Number,
+});
+
+export type Attachment = typeof Attachment.Type;
+
+/** Whether the file takes the room of a picture in a chat. */
+export const isPicture = ({ contentType }: Attachment) => /^(?:image|video)\//.test(contentType);
+
 /** Typed fields pulled from a worker's output for its report. */
 export const WorkerReport = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
@@ -34,9 +50,19 @@ export const WorkerReport = Schema.Struct({
   testsPassed: Schema.NullOr(Schema.Number),
   testsFailed: Schema.NullOr(Schema.Number),
   failureCause: Schema.NullOr(Schema.String),
+  /** What the project chat shows with it: the picture that the agent chose, and files to download. */
+  files: Schema.optionalKey(Schema.Array(Attachment)),
+  /** How many other pictures the worker showed. They stay in its thread. */
+  morePictures: Schema.optionalKey(Schema.Number),
 });
 
 export type WorkerReport = typeof WorkerReport.Type;
+
+/** The link from a report to the pictures that stay in the thread, or null when there are none. */
+export const morePicturesLabel = ({ files = [], morePictures = 0 }: WorkerReport) =>
+  morePictures === 0
+    ? null
+    : `${morePictures} ${files.some(isPicture) ? "more " : ""}${morePictures === 1 ? "picture" : "pictures"}`;
 
 const OUTCOME_LABEL: Record<WorkerReport["outcome"], string> = {
   done: "Done",
@@ -195,19 +221,6 @@ export const ChangeDiff = Schema.Struct({
 });
 
 export type ChangeDiff = typeof ChangeDiff.Type;
-
-/**
- * A file or image sent with a message. The bytes are in project storage at
- * `path`, under ATTACHMENTS_FOLDER; clients upload them first with PUT /files.
- */
-export const Attachment = Schema.Struct({
-  path: Schema.String,
-  name: Schema.String,
-  contentType: Schema.String,
-  size: Schema.Number,
-});
-
-export type Attachment = typeof Attachment.Type;
 
 /** Who wrote a message in a shared project. */
 export const Author = Schema.Struct({ userId: Schema.String, name: Schema.String });
@@ -930,7 +943,7 @@ export const Entry = Schema.TaggedUnion({
     at: Schema.Number,
     threadId: ThreadId,
     report: WorkerReport,
-    /** What the worker showed with `share_files` in the turn that it reports. */
+    /** The files of the report that this chat did not show yet. */
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
     reactions,
   },

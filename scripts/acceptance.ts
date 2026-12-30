@@ -1707,6 +1707,24 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "reports": {
+      const project = yield* newProject("Reports check");
+      for (const [name, type] of [["a.png","image/png"],["b.png","image/png"],["c.csv","text/csv"]])
+        yield* Effect.promise(() => fetch(`${process.env["FARSTEP_API"]}/files/${project.id}/pics/${name}`, { method: "PUT", headers: { authorization: `Bearer ${process.env["FARSTEP_TOKEN"]}`, "content-type": type ?? "" }, body: "abc" }).then((r) => console.log("put", r.status)));
+      yield* send(project.orchestratorId, "DO-WORK please");
+      yield* Effect.sleep("22 seconds");
+      const chat = yield* transcript(project.orchestratorId);
+      console.log("CHAT", JSON.stringify(chat, null, 1));
+      const routed = chat.find((entry) => Entry.guards.Routed(entry));
+      if (routed === undefined || !Entry.guards.Routed(routed)) return;
+      console.log("WORKER", JSON.stringify(yield* transcript(routed.threadId)).slice(0, 5000));
+      yield* send(routed.threadId, "DO-WORK SECOND");
+      yield* Effect.sleep("18 seconds");
+      console.log("REPORTS AFTER DIRECT TALK", (yield* transcript(project.orchestratorId)).filter((entry) => Entry.guards.Report(entry)).length);
+      console.log("WORKER END", JSON.stringify(yield* transcript(routed.threadId)).slice(-900));
+      return;
+    }
+
     case "resolved": {
       // A person writes in a resolved thread: it opens, and the agent answers. Needs the stand-in model.
       const project = yield* client.CreateProject({

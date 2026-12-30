@@ -47,7 +47,6 @@ import {
   type BackgroundTask,
   BEAT_EVERY_MS,
   Forwarded,
-  MAX_ATTACHMENTS,
   Author,
   Entry,
   type Fault as FaultShown,
@@ -4523,6 +4522,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* setState(next, reason);
         });
 
+      /** The files that the agent showed after this entry, from the newest part of the thread. */
+      const sharedAfter = (after: number) =>
+        Effect.gen(function* () {
+          const { seq } = yield* meta;
+
+          return Report.sharedIn(yield* entriesAfter(Math.max(after, seq - READ_PAGE), READ_PAGE));
+        });
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
@@ -4563,6 +4570,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ...extracted,
             branch: current.summary.branch,
             prUrl: mainChangeOf(pulls)?.url ?? extracted.prUrl,
+            ...Report.filesOf({
+              last: current.summary.report,
+              picture: submitted?.picture
+                ? Report.pictureAt(yield* sharedAfter(0), submitted.picture)
+                : undefined,
+              shared: yield* sharedAfter(turn.startSeq ?? 0),
+              source: turn.source,
+              summary: extracted.summary,
+            }),
           };
 
           yield* Effect.forEach(problems, noted, { discard: true });
@@ -8551,6 +8567,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             if (report === null) return "Give a `reply` or a `summary`.";
 
+            if (
+              report.picture?.trim() &&
+              Report.pictureAt(yield* sharedAfter(0), report.picture) === undefined
+            )
+              return `This thread shows no picture ${report.picture}. Show it with \`share_files\` first, or leave \`picture\` out.`;
+
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
             if (report.outcome === "done" && askedAbout !== turn.requestId) {
@@ -10262,24 +10284,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             return null;
-          }),
-
-        /** The files that the agent showed since the newest message to it. */
-        sharedLately: () =>
-          Effect.gen(function* () {
-            const { seq } = yield* meta;
-            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
-
-            const asked = recent.findLastIndex(
-              (entry) =>
-                Entry.guards.User(entry) ||
-                (Entry.guards.Message(entry) && entry.direction === "in"),
-            );
-
-            return recent
-              .slice(asked + 1)
-              .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
-              .slice(-MAX_ATTACHMENTS);
           }),
 
         /** What an agent of a workflow did so far (Workflows.ts). */
