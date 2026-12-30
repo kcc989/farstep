@@ -337,7 +337,7 @@ pub fn view(s: &State, p: &Palette, room: f32) -> El {
     let inner = room.min(WIDEST) - 48.0;
     let parts = match &s.inspector.found {
         None => vec![note(p, "Loading")],
-        Some(Err(())) => vec![note(p, "This session could not be read.")],
+        Some(Err(())) => vec![super::failed::part(p, "This session did not load", crate::inspector::try_again)],
         Some(Ok(found)) => sections(s, p, found, inner),
     };
     let column = col().w_full().max_w(WIDEST).pt(28.0).px(24.0).pb(48.0).gap(36.0).children(parts);

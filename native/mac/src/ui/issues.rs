@@ -67,7 +67,9 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
         issues_part = issues_part
             .child(label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wraps().px(INSET).key("issues-notice"));
     }
-    issues_part = issues_part.child(if !any_open && now.form.is_none() {
+    issues_part = issues_part.child(if now.unread {
+        col().w_full().px(INSET).child(super::failed::part(p, "The issues did not load", issues::show))
+    } else if !any_open && now.form.is_none() {
         none(p, empty).key("issues-none")
     } else {
         rows(IssueState::Open).key("issues-open")

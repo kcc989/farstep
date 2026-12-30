@@ -229,7 +229,11 @@ fn model_list(s: &State, p: &Palette) -> El {
     }
     let list = models::visible(s);
     if !loaded {
-        children.push(note(p, if s.data.loaded { "Could not load your models." } else { "Loading your models" }));
+        children.push(if s.data.loaded {
+            super::failed::load(p, "Your models did not load")
+        } else {
+            note(p, "Loading your models")
+        });
     } else if none {
         children.push(note(p, "Connect an account first. Its models show here."));
     } else if list.is_empty() {

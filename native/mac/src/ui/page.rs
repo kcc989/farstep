@@ -85,7 +85,17 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
         .children(close);
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the artifact"),
-        Some((_, Some(None))) => wait("This artifact was deleted or could not be loaded."),
+        Some((_, Some(None))) => {
+            super::failed::alone(match (frame.is_some_and(|frame| frame.gone), s.route.project_id()) {
+                (true, Some(project)) => super::failed::gone(
+                    p,
+                    "This artifact is gone",
+                    "Open the project",
+                    Route::Project(project.to_owned()),
+                ),
+                _ => super::failed::part(p, "This artifact did not load", page::try_again),
+            })
+        }
         Some((frame, Some(Some(view)))) if document::text_of(view).is_some() => {
             super::document::body(s, p, &frame.document, view)
         }

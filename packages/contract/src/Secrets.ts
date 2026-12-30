@@ -5,6 +5,16 @@ import type { NetworkSecret, SecretHeader } from "./Environment.ts";
 /** A host, or all below one: `*.example.com`. Not all of a top level such as `*.com`. */
 const HOST = /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/;
 
+const notHost = (host: string) =>
+  `"${host}" is not a website. Write one such as api.example.com or *.example.com.`;
+
+/** The first of these allowed hosts that matches no request, in words for the person; else null. */
+export const hostProblem = (hosts: ReadonlyArray<string>): string | null => {
+  const wrong = hosts.find((host) => !HOST.test(host.toLowerCase()));
+
+  return wrong === undefined ? null : notHost(wrong);
+};
+
 const NAME = /^[A-Z_][A-Z0-9_]*$/;
 
 const HEADER = /^[A-Za-z0-9!#$%&'*+.^_`|~-]+$/;
@@ -103,9 +113,7 @@ export const secretProblem = (secret: NetworkSecret): string | null => {
   const host = hostsOf(secret).find((item) => !HOST.test(item));
 
   if (host !== undefined)
-    return host === ""
-      ? "Add a website, such as api.example.com."
-      : `"${host}" is not a website. Write one such as api.example.com or *.example.com.`;
+    return host === "" ? "Add a website, such as api.example.com." : notHost(host);
 
   const path = paths.find((item) => !PATH.test(item));
 

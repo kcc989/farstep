@@ -499,7 +499,9 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
     };
     let body = match &pane.shown {
         Shown::Reading => empty("Reading the diff"),
-        Shown::Failed => empty("The diff could not be read."),
+        Shown::Failed => {
+            super::failed::alone(super::failed::part(p, "The diff did not load", crate::review::try_again))
+        }
         Shown::Nothing(problem) => empty(problem.as_deref().unwrap_or("There is no diff yet.")),
         Shown::Diff(diff, _) if diff.files.is_empty() => empty(&match pane.scope {
             DiffScope::Turn => "No changes since your last message.".to_owned(),

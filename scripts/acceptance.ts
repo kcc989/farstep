@@ -34,7 +34,7 @@
  */
 import { WorkflowStart } from "@farstep/contract/Workflow";
 import type { ArtifactId } from "@farstep/contract/Artifact";
-import { Api } from "@farstep/contract/Api";
+import { Api, threadsIn } from "@farstep/contract/Api";
 import { AuthStep, pickerModels, type Credential } from "@farstep/contract/Credential";
 import {
   CredentialId,
@@ -376,8 +376,8 @@ const program = Effect.gen(function* () {
     client.SendMessage({ threadId, text, requestId: crypto.randomUUID() });
 
   const workers = (projectId: ProjectId) =>
-    Effect.map(client.ListThreads({ projectId }), (threads) =>
-      threads.filter((thread) => thread.kind === "worker"),
+    Effect.map(client.ListThreads({ projectId }), (answer) =>
+      threadsIn(answer).filter((thread) => thread.kind === "worker"),
     );
 
   /** Only the models in FARSTEP_MODELS are offered, so a test never picks a dearer one. */
@@ -1315,7 +1315,7 @@ const program = Effect.gen(function* () {
         name: `journey-${Date.now().toString(36)}`,
       });
 
-      const all = client.ListThreads({ projectId: project.id });
+      const all = client.ListThreads({ projectId: project.id }).pipe(Effect.map(threadsIn));
 
       /** Waits for one step. A step that does not come ends the check: the next ones need it. */
       const step = <A, E, R>(
@@ -2068,7 +2068,7 @@ const program = Effect.gen(function* () {
             }
           }
 
-          const threads = client.ListThreads({ projectId: project.id });
+          const threads = client.ListThreads({ projectId: project.id }).pipe(Effect.map(threadsIn));
 
           // Of each thread: the list of the whole project leaves out those of finished changes.
           const reviews = Effect.flatMap(threads, (all) =>
@@ -3546,7 +3546,7 @@ process.exit(1);
       const summaryOf = (threadId: ThreadId) =>
         client
           .ListThreads({ projectId: project.id })
-          .pipe(Effect.map((threads) => threads.find((thread) => thread.id === threadId)));
+          .pipe(Effect.map((answer) => threadsIn(answer).find((thread) => thread.id === threadId)));
 
       /** Ask every two seconds until the answer fits; the last answer after the time limit. */
       const until = <A, E, R>(
@@ -3870,7 +3870,7 @@ process.exit(1);
 
       const stateOf = client
         .ListThreads({ projectId: project.id })
-        .pipe(Effect.map((all) => all.find((thread) => thread.id === threadId)?.state));
+        .pipe(Effect.map((all) => threadsIn(all).find((thread) => thread.id === threadId)?.state));
 
       /** Send, and read what came after the message once the thread is quiet. */
       const say = (text: string) =>
@@ -4111,7 +4111,7 @@ process.exit(1);
 
         const entries = yield* show;
 
-        const thread = (yield* client.ListThreads({ projectId: project.id })).find(
+        const thread = threadsIn(yield* client.ListThreads({ projectId: project.id })).find(
           ({ id }) => id === threadId,
         );
 

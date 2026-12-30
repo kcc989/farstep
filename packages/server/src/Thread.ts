@@ -24,7 +24,11 @@ import {
   type BrowserInput,
   type BrowserPoint,
 } from "@farstep/contract/Browser";
-import { ModelChoice, type Provider } from "@farstep/contract/Credential";
+import {
+  type Credential as CredentialInfo,
+  ModelChoice,
+  type Provider,
+} from "@farstep/contract/Credential";
 import { DEFAULT_SIZE, type NetworkSecret, WorkspaceSize } from "@farstep/contract/Environment";
 import type { FolderAnswer, ThreadFolder } from "@farstep/contract/Folder";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
@@ -303,6 +307,9 @@ const Answered = Schema.Struct({
   requestId: Schema.String,
   questions: Schema.Array(Schema.String),
 });
+
+/** For this long, what a turn's start read about its credential holds for its next steps. */
+const CHECKED_MS = 5_000;
 
 /** What fills the context, as it was read last (`Inspect.Filled`). */
 const FILLED = "filled";
@@ -1425,6 +1432,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn that a used-up plan ended, and why the thread waits then. */
       let limited: { readonly requestId: string; readonly reason: string } | null = null;
 
+      /** The request whose turn fails the same way each time, so nothing offers to try it again. */
+      let hopeless: string | null = null;
+
       /** The turn that a used-up plan ended, and what it goes on with. */
       let moving: {
         readonly requestId: string;
@@ -1469,6 +1479,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       let prepared: { readonly armed: string; readonly config: string } | null = null;
 
+      /** The checkout and the setup of a new workspace run now. */
+      let settingUp = false;
+
       /** The turn whose branch already took in the newer work of its repository. */
       let followed: string | null = null;
 
@@ -1496,9 +1509,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.orDie,
       );
 
+      /** Work that goes on beside the job or call that starts it. */
+      const goBeside = (work: Effect.Effect<unknown, never, RuntimeContext>) =>
+        Effect.sync(() => state.raw.waitUntil(Effect.runPromiseWith(runtime)(work)));
+
       // One setup at a time: a second caller (tool calls of one turn run together) waits
       // for the clones of the first, and then finds the work done.
       const boxLock = yield* Semaphore.make(1);
+
+      /**
+       * Held for a save of the workspace, and for the stop that comes right after one, so that two
+       * saves never overlap and no save is cut off. Taken before `boxLock`, never while it is held.
+       */
+      const saveLock = yield* Semaphore.make(1);
+
+      /**
+       * Run a long job beside the others. An object runs one job at a time, so a message that comes
+       * meanwhile would wait for its end. The job is over at once then: a restart of the object does
+       * not run it again.
+       */
+      const apart = <E>(job: Effect.Effect<void, E, RuntimeContext>) =>
+        goBeside(
+          job.pipe(Effect.catchCause((cause) => Effect.logWarning("thread: a job failed", cause))),
+        );
 
       /** Held while a rewind brings files back, so no turn starts on files that still change. */
       const filesLock = yield* Semaphore.make(1);
@@ -1963,6 +1996,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         waitingReason: string | null = null,
         reauthUrl: string | null = null,
         ask: ThreadAsk | null = null,
+        stopped = false,
       ) =>
         Effect.gen(function* () {
           const current = yield* meta;
@@ -1978,6 +2012,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               doing: _did,
               now: _step,
               retry: _again,
+              stopped: _ended,
               reminder,
               ...summary
             }) => {
@@ -1992,6 +2027,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 state: next,
                 waitingReason,
                 reauthUrl,
+                ...(stopped && { stopped }),
               };
 
               return ask === null ? now : { ...now, ask };
@@ -2055,15 +2091,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** Whether the chat's CLI takes the prompt as one argument. */
       const oneArgument = Effect.gen(function* () {
-        const choice = choiceOf(yield* meta);
+        const current = yield* meta;
+        const choice = choiceOf(current);
 
         const info =
           choice === null
             ? null
-            : yield* credentials
-                .getByName(choice.credentialId)
-                .info()
-                .pipe(Effect.catchCause(() => Effect.succeed(null)));
+            : yield* accountOf(current, choice.credentialId).pipe(
+                Effect.catchCause(() => Effect.succeed(null)),
+              );
 
         return info?.provider === "antigravity-subscription";
       });
@@ -2271,6 +2307,73 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               .pipe(Effect.map((ids) => ids.some((id) => id === credentialId)));
       };
 
+      /**
+       * What the start of a turn read about its credential, so that its next steps do not ask
+       * again. Only good answers are kept, and never for another turn (`forgetChecked`).
+       */
+      let checked: {
+        readonly key: string;
+        readonly at: number;
+        readonly info: CredentialInfo;
+      } | null = null;
+
+      /** The grant that the turn checked, for its first request. */
+      let granted: {
+        readonly credentialId: string;
+        readonly at: number;
+        readonly grant: AccessGrant;
+      } | null = null;
+
+      const forgetChecked = Effect.sync(() => {
+        checked = null;
+        granted = null;
+      });
+
+      const accountKey = (current: Meta, credentialId: string) =>
+        `${current.context?.space ?? ""}|${credentialId}`;
+
+      const knownNow = (current: Meta, credentialId: string) =>
+        checked !== null &&
+        checked.key === accountKey(current, credentialId) &&
+        Date.now() - checked.at < CHECKED_MS
+          ? checked.info
+          : null;
+
+      /** The credential, or null when it is gone or the thread's space may not use it. */
+      const accountOf = (current: Meta, credentialId: string) =>
+        Effect.suspend(() => {
+          const kept = knownNow(current, credentialId);
+
+          if (kept !== null) return Effect.succeed(kept);
+
+          return Effect.all(
+            [mayUse(current, credentialId), credentials.getByName(credentialId).info()],
+            { concurrency: 2 },
+          ).pipe(
+            Effect.map(([allowed, info]) => (allowed ? info : null)),
+            Effect.tap((info) =>
+              Effect.sync(() => {
+                if (info !== null && info.status !== "failed")
+                  checked = { key: accountKey(current, credentialId), at: Date.now(), info };
+              }),
+            ),
+          );
+        });
+
+      /** `grantOf` for an agent: its first request takes the grant that the turn checked. */
+      const grantFor = (credentialId: string) =>
+        Effect.suspend(() => {
+          const kept = granted;
+
+          granted = null;
+
+          return kept !== null &&
+            kept.credentialId === credentialId &&
+            Date.now() - kept.at < CHECKED_MS
+            ? Effect.succeed(kept.grant)
+            : grantOf(credentialId);
+        });
+
       /** Settings, then project, then this chat. */
       const controlsOf = (current: Meta): EffectiveControls => {
         const layers = [...(current.context?.controls ?? []), current.controls ?? null];
@@ -2452,7 +2555,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 `echo ${current.summary.kind === "reviewer" ? "/workspace" : "/workspace/scratch"} > /var/farstep/cwd`,
                 ...(ready !== null && first !== undefined
                   ? [ReadyWorkspace.keepOnly(ready, first), ...ReadyWorkspace.forReviewer(first)]
-                  : places.map(WorkTree.clone)),
+                  : WorkTree.atOnce(places, WorkTree.clone)),
                 // The setup runs on the default branch, before the change is on the disk.
                 ...(runsChange(current) && first !== undefined
                   ? [
@@ -2511,7 +2614,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         Effect.gen(function* () {
           const { branch, kind } = current.summary;
 
-          if (!isStored(repo) || branch === null || kind !== "worker") return;
+          if (!isStored(repo) || branch === null || kind !== "worker") return 0;
 
           const base = `base/${quote(repo.defaultBranch)}`;
 
@@ -2528,19 +2631,33 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           const out = yield* asStep((env) => shIn(script, env));
 
-          const taken = Number(/followed:(\d+)/.exec(out.output)?.[1] ?? "0");
-
-          if (taken > 0)
-            yield* append(
-              Entry.cases.Notice.make({
-                id: "",
-                at: 0,
-                text: `Took in ${taken} new ${taken === 1 ? "commit" : "commits"} from ${repo.defaultBranch}${placesIn(current).length > 1 ? ` of ${repo.slug}` : ""}.`,
-              }),
-            );
+          return Number(/followed:(\d+)/.exec(out.output)?.[1] ?? "0");
         }).pipe(
-          Effect.catchCause((cause) => Effect.logWarning("thread: base not taken in", cause)),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: base not taken in", cause).pipe(Effect.as(0)),
+          ),
         );
+
+      /** `followBase` in all repositories at once. The notices come after it, in their order. */
+      const followBases = (current: Meta, places: ReadonlyArray<WorkTree.Place>) =>
+        Effect.gen(function* () {
+          const counts = yield* Effect.forEach(places, (place) => followBase(current, place), {
+            concurrency: 4,
+          });
+
+          for (const [index, { repo }] of places.entries()) {
+            const taken = counts[index] ?? 0;
+
+            if (taken > 0)
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: `Took in ${taken} new ${taken === 1 ? "commit" : "commits"} from ${repo.defaultBranch}${placesIn(current).length > 1 ? ` of ${repo.slug}` : ""}.`,
+                }),
+              );
+          }
+        }).pipe(Effect.catchCause((cause) => Effect.logWarning("thread: base not told", cause)));
 
       /** What the checkout said about the verifier's change. */
       const changeFacts = kv
@@ -2617,9 +2734,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* asStep((env) =>
             Box.sh(
               box,
-              placesIn(current)
-                .map(({ dir }) => `git -C /workspace/${quote(dir)} pull -q --ff-only`)
-                .join("\n"),
+              WorkTree.atOnce(
+                placesIn(current),
+                (place) => `git -C ${WorkTree.pathOf(place)} pull -q --ff-only`,
+              ).join("\n"),
               env,
             ),
           );
@@ -2637,7 +2755,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         if (saved !== turn) {
           yield* state.storage.put("followed", turn).pipe(Effect.orDie);
-          yield* Effect.forEach(stored, (place) => followBase(current, place), { discard: true });
+          yield* followBases(current, stored);
         }
 
         followed = turn;
@@ -2854,7 +2972,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               yield* egress(current.summary.projectId, current.summary.id, provider, clean),
             );
 
+            settingUp = true;
+
             const made = yield* prepareWorkspace(current, fromReady ? spec : null).pipe(
+              Effect.ensuring(Effect.sync(() => void (settingUp = false))),
               Effect.ensuring(
                 egress(current.summary.projectId, current.summary.id, provider).pipe(
                   Effect.flatMap((plain) => Box.armEgress(box, plain)),
@@ -2973,7 +3094,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ).pipe(Effect.asVoid, Effect.orDie),
           },
           storage: state.raw.storage,
-          grant: grantOf(credentialId),
+          grant: grantFor(credentialId),
           code: (path) => codeAt(path),
           sh: (script) =>
             ensureContainer(provider).pipe(Effect.andThen(shIn(script, undefined, AGENT_LIMIT))),
@@ -3022,7 +3143,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         };
 
         const cliHost: CliHost = {
-          grant: grantOf(credentialId),
+          grant: grantFor(credentialId),
           ensureContainer: ensureContainer(provider),
           sh: (script, more) => shIn(script, more, CLI_LIMIT),
           offset: (turnId) =>
@@ -3170,9 +3291,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           )
             return live;
 
-          const info = (yield* mayUse(current, choice.credentialId))
-            ? yield* credentials.getByName(choice.credentialId).info()
-            : null;
+          const info = yield* accountOf(current, choice.credentialId);
 
           if (info === null) {
             return yield* new AdapterError({
@@ -4930,17 +5049,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const choice = choiceOf(current);
 
           if (choice !== null) {
-            if (!(yield* mayUse(current, choice.credentialId)))
+            // Opening the session can have asked just now.
+            if (
+              knownNow(current, choice.credentialId) === null &&
+              !(yield* mayUse(current, choice.credentialId))
+            )
               return yield* new CredentialRejected({
                 reason: ACCOUNT_GONE,
               });
 
-            yield* grantOf(choice.credentialId).pipe(
+            const grant = yield* grantOf(choice.credentialId).pipe(
               // The provider did not answer: the turn tries again, and the sign-in stands.
               Effect.mapError((error) =>
                 error.retryable ? error : new CredentialRejected({ reason: error.message }),
               ),
             );
+
+            granted = { credentialId: choice.credentialId, at: Date.now(), grant };
           }
 
           const now = yield* meta;
@@ -5448,21 +5573,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           else yield* finishOrchestratorTurn(session, done);
         });
 
+      /** Whether the workspace has its code. The setup can still run (`settingUp`). */
+      const hasCode = Box.run(box, ["test", "-f", Prepare.READY_FILE], {
+        limit: Box.SHORT_LIMIT,
+      }).pipe(Effect.map(({ exitCode }) => exitCode === 0));
+
       /**
        * Save the workspace. The platform gives a stopped
        * workspace a fresh disk; the next start restores this in place of a clone and a
-       * setup, and the vendor CLI still has its conversation.
+       * setup, and the vendor CLI still has its conversation. Only with `saveLock`.
        */
       const saveBox = (current: Meta) =>
         Effect.gen(function* () {
           const from = Date.now();
           const age = boxAge;
+
+          // A start from this save would not finish the checkout or the setup.
+          if (settingUp || (prepared === null && !(yield* hasCode))) return;
+
+          const image = yield* state.storage.get<string>(IMAGE_KEY).pipe(Effect.orDie);
           const made = yield* Box.snapshot(box, current.summary.id);
 
           // The project was shared meanwhile: these are files of the time before.
           if (age !== boxAge) return;
-
-          const image = yield* state.storage.get<string>(IMAGE_KEY).pipe(Effect.orDie);
 
           yield* state.storage
             .put(SNAP_KEY, { ...made, image: image ?? made.image })
@@ -5527,6 +5660,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return from;
         }).pipe(
+          Semaphore.withPermit(saveLock),
           Effect.catch((error) =>
             Effect.logWarning("workspace not looked at during its work", error).pipe(
               Effect.as(savedAt),
@@ -5547,16 +5681,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const snap = yield* Alchemy.makeCallback(
         "snap",
-        Effect.fn(function* () {
-          const current = yield* meta;
+        // A message that comes during the save starts its turn at once: a save of files that
+        // change is good, as those in the middle of a turn are (`guardFiles`).
+        () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
 
-          // A turn writes files; its end schedules the next save.
-          if (current.turn !== null || current.queue.length > 0) return;
+            // A turn writes files; its end schedules the next save.
+            if (current.turn !== null || current.queue.length > 0) return;
 
-          if (!(yield* box.running)) return;
+            if (!(yield* box.running)) return;
 
-          yield* saveBox(current);
-        }, Effect.ignore),
+            yield* saveBox(current);
+          }).pipe(Semaphore.withPermit(saveLock), apart),
       );
 
       const kickSnap = Effect.suspend(() =>
@@ -5584,17 +5721,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * from them. False when something needed it meanwhile. A save that fails is an error,
        * and the workspace stays up: its files are nowhere else.
        */
-      const restBox = (saved: boolean) =>
+      const restBox = (
+        saved: boolean,
+        /** When it was seen unused: a use since then keeps it up. */
+        from: number,
+      ) =>
         Effect.gen(function* () {
-          const from = Date.now();
-
-          const ready = yield* Box.run(box, ["test", "-f", Prepare.READY_FILE], {
-            limit: Box.SHORT_LIMIT,
-          });
+          const ready = yield* hasCode;
 
           // A workspace without the mark was never set up (a merge started it): a save of it
           // would replace the save that has the agent's work.
-          if (!saved && ready.exitCode === 0) {
+          if (!saved && ready) {
             let whole = false;
 
             // A command that still runs can write during a save, which takes seconds.
@@ -5619,7 +5756,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return true;
           }).pipe(Semaphore.withPermit(boxLock));
-        });
+        }).pipe(Semaphore.withPermit(saveLock));
 
       /** Note what the agent left running in the background, for `tellCut`. */
       const noteLeft = (turn: Turn) =>
@@ -5688,9 +5825,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /**
        * Stop the workspace after its idle time. The platform's own timer starts only when
        * this object goes quiet, and an open chat, the CI watch or auto-fix keeps it awake.
+       * It runs beside the turns (`apart`), so after each wait it looks if one came.
        */
-      const stopUnused = yield* Alchemy.makeCallback("idle", (since: number) =>
+      const lookUnused = (since: number) =>
         Effect.gen(function* () {
+          const from = Date.now();
           const up = yield* box.running;
           const current = yield* meta;
 
@@ -5711,6 +5850,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.tapError((error) => Effect.logWarning("workspace not read; looks again", error)),
             Effect.option,
           );
+
+          const now = yield* meta;
+
+          // Someone used it while it answered, so what it said is old: look again later. The chat
+          // is longer also when a whole turn ran meanwhile.
+          if (usedAt > from || now.turn !== null || now.seq !== current.seq) return yield* touch;
 
           /** What still runs keeps the workspace up. A reviewer's result is delivered already. */
           const stays = (runs: { readonly busy: boolean; readonly waits: boolean }) =>
@@ -5764,7 +5909,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* idleArm.look(BUSY_AGAIN_MS, since);
           }
 
-          const stopped = yield* restBox(saved).pipe(
+          const stopped = yield* restBox(saved, from).pipe(
             Effect.tapError((error) =>
               Effect.logWarning("workspace not saved; it stays up", error),
             ),
@@ -5775,7 +5920,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* Effect.logInfo(`thread ${current.summary.id}: workspace stopped, unused`);
           yield* tellCut(true);
-        }).pipe(Effect.ignore),
+        }).pipe(Effect.ignore);
+
+      /** A look runs now. */
+      let looking = false;
+
+      const stopUnused: Alchemy.Callback<number> = yield* Alchemy.makeCallback(
+        "idle",
+        Effect.fn(function* (since: number) {
+          // It takes long, and its end can plan no next look.
+          if (looking) return yield* idleArm.look(BUSY_AGAIN_MS, since);
+
+          looking = true;
+
+          // A restart of the object ends the look, and without a next one the workspace would
+          // stay up, or stop with files that are not saved.
+          yield* stopUnused
+            .schedule("again", { after: BUSY_AGAIN_MS, payload: since, progress: Date.now() })
+            .pipe(Effect.ignore);
+
+          yield* lookUnused(since).pipe(
+            Effect.ensuring(
+              stopUnused
+                .cancel("again")
+                .pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => void (looking = false)))),
+            ),
+            apart,
+          );
+        }),
       );
 
       idleArm.look = (after, since) =>
@@ -5921,6 +6093,25 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         return false;
       });
 
+      /**
+       * The first turn of a CLI needs the workspace, so it boots while the turn is made. The turn
+       * waits for it (`boxLock`) and shows what goes wrong. Our own agent starts it when it needs it.
+       */
+      const bootAhead = Effect.gen(function* () {
+        const current = yield* meta;
+        const choice = choiceOf(current);
+
+        if (choice === null || current.summary.folder !== undefined) return;
+
+        const info = yield* accountOf(current, choice.credentialId);
+
+        if (info === null || info.status === "failed" || inThread(info.provider)) return;
+
+        yield* ensureContainer(info.provider);
+      }).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("thread: no boot ahead of the turn", cause)),
+      );
+
       const driveOnce = Effect.gen(function* () {
         yield* calm.await;
         yield* leaveFolder;
@@ -5931,6 +6122,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const place = yield* takePlace;
 
         if (place !== true) return place === null;
+
+        yield* forgetChecked;
 
         const current = yield* meta;
 
@@ -6032,8 +6225,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               current.sessionKey === null &&
               current.sessionId === null &&
               turn.prefix === undefined
-            )
+            ) {
+              yield* goBeside(bootAhead);
               turn = { ...turn, prefix: yield* relatedMemory(next.text) };
+            }
 
             if (next.again?.began === true)
               turn = { ...turn, prefix: `${turn.prefix ?? ""}${Fault.AGAIN}` };
@@ -6109,6 +6304,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           Effect.ensuring(
             Effect.sync(() => {
               active = null;
+              // A list of files can be large, and the thread can stay in memory for long.
+              lookedAt?.readers.clear();
             }),
           ),
           Effect.as(true),
@@ -6221,7 +6418,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 return yield* Effect.die(error);
               }
 
-              const fault = Fault.gaveUp(error.message);
+              const fault = Fault.gaveUp(
+                error.message,
+                // A project chat is not forked, and before the first message there is nothing to copy.
+                now.summary.kind !== "reviewer" &&
+                  !isProjectChat(now) &&
+                  (now.turn.startSeq ?? now.seq) > 1,
+              );
+
+              if (!fault.retry) hopeless = turn.requestId;
 
               yield* showFault(fault);
               yield* changeRun((draft) => ({ ...draft, stop: "error", error: error.message }));
@@ -6274,7 +6479,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             now.summary.state === "WaitingOnYou" &&
             now.summary.reauthUrl === null &&
             // At a usage limit the same turn fails again.
-            limited?.requestId !== turn.requestId
+            limited?.requestId !== turn.requestId &&
+            hopeless !== turn.requestId
           ) {
             yield* changeSummary((summary) => ({ ...summary, retry: true }));
           }
@@ -6488,7 +6694,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (now.summary.state === "Resolved") return;
 
             if (now.queue.length > 0) yield* kick;
-            else if (now.turn === null) yield* setState("Idle");
+            else if (now.turn === null) yield* setState("Idle", null, null, null, said);
           });
 
           // A person ends the thread's work: also a command that the agent left after its turn.
@@ -6566,6 +6772,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       const warm = yield* Alchemy.makeCallback(
         "warm",
+        // The start can take minutes with a setup. A message meanwhile starts its turn, which
+        // waits for the workspace only when it needs it (`boxLock`).
         Effect.fn(function* () {
           const current = yield* meta;
           const choice = choiceOf(current);
@@ -6586,41 +6794,46 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* ensureContainer(info.provider);
           yield* touch;
-        }, Effect.ignore),
+        }, apart),
       );
+
+      const makeCopy = Effect.gen(function* () {
+        const current = yield* meta;
+        const primary = storedPrimary(current);
+
+        if (primary === null) return;
+
+        const from = Date.now();
+
+        const proxy = yield* loopback(
+          InterceptProps.cases.Egress.make({
+            projectId: current.summary.projectId,
+            threadId: current.summary.id,
+            extraHosts: [],
+          }),
+        );
+
+        const answer = yield* proxy.fetch(
+          HttpClientRequest.get(
+            `${codeForkRemote(primary.slug, current.summary.id)}/info/refs?service=git-upload-pack`,
+          ),
+        );
+
+        yield* Effect.logInfo(
+          `thread ${current.summary.id}: copy of ${primary.slug} ${answer.status} in ${Date.now() - from} ms`,
+        );
+      }).pipe(Effect.ignore);
 
       /**
        * Make the thread's copy of its stored repository as soon as the thread has its first
        * message, while the workspace still boots. A request for the copy makes it (codeHost).
+       * The job only starts it: jobs run one after another, and the turn is the next one.
        */
       const copying = yield* Alchemy.makeCallback(
         "copy",
         Effect.fn(function* () {
-          const current = yield* meta;
-          const primary = storedPrimary(current);
-
-          if (primary === null) return;
-
-          const from = Date.now();
-
-          const proxy = yield* loopback(
-            InterceptProps.cases.Egress.make({
-              projectId: current.summary.projectId,
-              threadId: current.summary.id,
-              extraHosts: [],
-            }),
-          );
-
-          const answer = yield* proxy.fetch(
-            HttpClientRequest.get(
-              `${codeForkRemote(primary.slug, current.summary.id)}/info/refs?service=git-upload-pack`,
-            ),
-          );
-
-          yield* Effect.logInfo(
-            `thread ${current.summary.id}: copy of ${primary.slug} ${answer.status} in ${Date.now() - from} ms`,
-          );
-        }, Effect.ignore),
+          yield* goBeside(makeCopy);
+        }),
       );
 
       /**
@@ -7177,9 +7390,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** Made at the first look: most threads read their code in a workspace. */
       let codeFiles: CodeFiles.CodeFiles | null = null;
 
-      /** The repositories looked at in the turn, and whether their files are here. */
-      let lookedAt: { readonly turn: string | null; readonly fits: Map<string, boolean> } | null =
-        null;
+      /**
+       * The repositories looked at in the turn, and whether their files are here. `readers` has one
+       * for each set of repositories: to make it reads their whole list of files.
+       */
+      let lookedAt: {
+        readonly turn: string | null;
+        readonly fits: Map<string, boolean>;
+        readonly readers: Map<string, CodeFiles.Reader<RuntimeContext>>;
+      } | null = null;
 
       const codeLock = yield* Semaphore.make(1);
 
@@ -7203,9 +7422,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const turn = current.turn?.requestId ?? asker;
 
           if (lookedAt === null || lookedAt.turn !== turn) {
-            lookedAt = { turn, fits: new Map() };
+            lookedAt = { turn, fits: new Map(), readers: new Map() };
             codeFiles.tidy(places.map(({ repo }) => repo.slug));
           }
+
+          const key = JSON.stringify(needed);
+          const made = lookedAt.readers.get(key);
+
+          if (made !== undefined) return made;
 
           const roots: Array<CodeFiles.Root<RuntimeContext>> = [];
 
@@ -7238,7 +7462,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             roots.push(root);
           }
 
-          return codeFiles.reader(roots);
+          const reader = codeFiles.reader(roots);
+
+          lookedAt.readers.set(key, reader);
+
+          return reader;
         }).pipe(Semaphore.withPermit(codeLock));
 
       /** The conversation as text, for a model that only reads it. */
@@ -8367,7 +8595,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               );
 
-            if (worked) yield* setState("Idle");
+            if (worked) yield* setState("Idle", null, null, null, true);
 
             yield* lookAgain(elsewhere);
 
@@ -9257,6 +9485,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Wait for the result of a thread that this one's agent starts. A string is why not. */
         awaitThread: (threadId: string) => selfWake.awaitThread(threadId),
 
+        /** The owner kept another attempt at what this thread waits for. False: it waits no more. */
+        awaitInstead: (from: string, to: string) => selfWake.awaitInstead(from, to),
+
         /**
          * Say how far the thing is that this thread waits for with `awaitThread`. False when it waits
          * for it no more, because a person stopped or resolved the thread.
@@ -9969,11 +10200,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const readyMs = Date.now() - startedAt;
             const current = yield* meta;
 
-            const followMs = yield* timed(
-              Effect.forEach(placesIn(current), (place) => followBase(current, place), {
-                discard: true,
-              }),
-            );
+            const followMs = yield* timed(followBases(current, placesIn(current)));
 
             const seen = yield* shIn("git ls-files");
 
@@ -10452,7 +10679,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /**
-         * For each of these messages: whether its turn began, and what the agent said last, when
+         * For each of these messages: whether its turn began (one that is not here yet has none), and what the agent said last, when
          * that can only be about the message.
          */
         saidTo: (requestIds: ReadonlyArray<string>) =>
@@ -10460,11 +10687,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { seq, queue } = yield* meta;
             const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
 
-            return requestIds.map((requestId) => ({
-              requestId,
-              begun: !queue.some((item) => item.requestId === requestId),
-              said: GitHubMention.saidIn(recent, requestId),
-            }));
+            return yield* Effect.forEach(requestIds, (requestId) =>
+              Effect.gen(function* () {
+                const came = yield* state.storage
+                  .get<boolean>(`req:${requestId}`)
+                  .pipe(Effect.orDie);
+
+                return {
+                  requestId,
+                  begun: came === true && !queue.some((item) => item.requestId === requestId),
+                  said: GitHubMention.saidIn(recent, requestId),
+                };
+              }),
+            );
           }),
 
         /** Answer a comment on GitHub as this thread's agent: its controls count. */
@@ -10956,7 +11191,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const savingAt = Date.now();
 
             const rested = yield* Box.use(box).pipe(
-              Effect.flatMap(({ saved }) => restBox(saved)),
+              Effect.flatMap(({ saved }) => restBox(saved, savingAt)),
               Effect.orElseSucceed(() => false),
             );
 

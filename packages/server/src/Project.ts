@@ -24,6 +24,7 @@ import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@fa
 import {
   CONTEXT_HOST,
   activityOf,
+  type ProjectIcon,
   type ProjectRef,
   hasGitHubComments,
   takesMessages,
@@ -187,6 +188,7 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import { textKey } from "./lib/TextKey.ts";
 import type { WorkflowStart } from "@farstep/contract/Workflow";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
@@ -338,16 +340,6 @@ const AGENT_ISSUE_LIMIT = 20;
 /** An agent's request that this project does not take, and why. */
 const refused = (reason: string) => ({ ok: false as const, reason });
 
-/** A short key for a text: FNV-1a. It names a repeat, it protects nothing. */
-const textKey = (text: string) => {
-  let hash = 0x811c9dc5;
-
-  for (let index = 0; index < text.length; index += 1)
-    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
-
-  return (hash >>> 0).toString(36);
-};
-
 const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
   a?.credentialId === b?.credentialId && a?.model === b?.model;
 
@@ -409,6 +401,9 @@ const linearReplyFor = (
     return { type: "elicitation", body: next.waitingReason ?? "Waiting on you in Farstep." };
 
   if (next.state !== "ReadyForReview" && next.state !== "Idle") return null;
+
+  if (next.stopped === true)
+    return { type: "response", body: "This was stopped before it was finished." };
 
   if (next.kind !== "worker") return { type: "response", body: "Answered in Farstep." };
 
@@ -1730,9 +1725,10 @@ This project is shared, so it has no general memory: use only the project scope,
               at: Date.now(),
             });
 
-          if (previous?.state === next.state) return;
-
+          // Also with the same state: an attempt can be stopped before its first turn.
           yield* notifyCompare(previous, next);
+
+          if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
 
@@ -3290,25 +3286,30 @@ This project is shared, so it has no general memory: use only the project scope,
       const relatedMemory = (goal: string, timeZone: string | null) =>
         Effect.gen(function* () {
           const now = new Date();
-          const own = yield* MemoryRepo.open(memoryRepos, (yield* info).id, memory);
+
+          const own = MemoryRepo.open(memoryRepos, (yield* info).id, memory).pipe(
+            Effect.flatMap((repo) => repo.files),
+          );
 
           const general = inTeam()
-            ? null
-            : yield* MemoryRepo.open(
+            ? Effect.succeed(null)
+            : MemoryRepo.open(
                 memoryRepos,
                 Spaces.generalMemory(spaceName),
                 Effect.suspend(() => owner.legacyMemory()),
-              );
+              ).pipe(Effect.flatMap((repo) => repo.files));
+
+          const [ownFiles, generalFiles] = yield* Effect.all([own, general], { concurrency: 2 });
 
           return Memory.relatedTo(
             [
-              { scope: "project", files: Memory.blankEnded(yield* own.files, now, timeZone) },
-              ...(general === null
+              { scope: "project", files: Memory.blankEnded(ownFiles, now, timeZone) },
+              ...(generalFiles === null
                 ? []
                 : [
                     {
                       scope: "general" as const,
-                      files: Memory.blankEnded(yield* general.files, now, timeZone),
+                      files: Memory.blankEnded(generalFiles, now, timeZone),
                     },
                   ]),
             ],
@@ -3910,10 +3911,19 @@ This project is shared, so it has no general memory: use only the project scope,
           const link = yield* kv.get(Awaited, awaitedKey(from));
 
           if (Option.isSome(link)) {
-            yield* kv.put(Awaited, awaitedKey(to.id), link.value);
+            const { by } = link.value;
+
+            // The waiting thread first: it takes a result only from a thread on its own list.
+            const waits = yield* threads.getByName(by).awaitInstead(from, to.id);
+
+            if (waits) yield* kv.put(Awaited, awaitedKey(to.id), { by, told: null });
+
             yield* kv.remove(awaitedKey(from));
-            yield* handBack(to);
+
+            if (waits) yield* handBack(to);
           }
+
+          yield* workflows.threadReplaced(from, to.id);
         });
 
       /** Stop and close the attempts that lost. It can run again after a restart or a refusal. */
@@ -4445,6 +4455,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
         markTitleDone: () => kv.put(Schema.Boolean, "title-done", true),
 
+        /** The icon that a small model picked. One that the person chose in the meantime stays. */
+        startIcon: (icon: ProjectIcon) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (project.icon === undefined) yield* saveInfo({ ...project, icon });
+          }),
+
         update: (patch: ProjectPatch) =>
           Effect.gen(function* () {
             const before = yield* settled;
@@ -4505,6 +4523,18 @@ This project is shared, so it has no general memory: use only the project scope,
 
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
+
+        /**
+         * The same list, only when it is not the one that the caller has. The mark comes from the
+         * content, so no change can be missed.
+         */
+        threadsNews: (known: string) =>
+          Effect.gen(function* () {
+            const all = (yield* summaries).toSorted((a, b) => b.updatedAt - a.updatedAt);
+            const mark = yield* Crypto.sha256Hex(JSON.stringify(all));
+
+            return { mark, threads: mark === known ? null : all };
+          }),
 
         /**
          * What this project has for a person's inbox; null when it is not on that list of theirs
@@ -6634,26 +6664,29 @@ This project is shared, so it has no general memory: use only the project scope,
             return true;
           }),
 
-        /** Forget a file, or every file under a folder. Returns the removed paths. */
-        removeFiles: (path: string) =>
-          Effect.gen(function* () {
-            const all = yield* files;
+        /** The path of a file, or of every file under a folder. */
+        pathsAt: (path: string) =>
+          files.pipe(
+            Effect.map((all) =>
+              all
+                .filter((file) => file.path === path || file.path.startsWith(`${path}/`))
+                .map((file) => file.path),
+            ),
+          ),
 
-            const gone = all
-              .filter((file) => file.path === path || file.path.startsWith(`${path}/`))
-              .map((file) => file.path);
-
-            yield* Effect.forEach(gone, (item) =>
+        /** Forget files that are gone from storage. */
+        forgetFiles: (paths: ReadonlyArray<string>) =>
+          Effect.forEach(
+            paths,
+            (item) =>
               kv
                 .remove(`file:${item}`)
                 .pipe(
                   Effect.andThen(kv.remove(`pintext:${item}`)),
                   Effect.andThen(noteCustomization(item, null)),
                 ),
-            );
-
-            return gone;
-          }),
+            { discard: true },
+          ),
 
         artifacts: () => artifacts.list,
 
@@ -6773,7 +6806,7 @@ This project is shared, so it has no general memory: use only the project scope,
                   version,
                   html,
                   markdown,
-                  comments: Documents.commentsText(yield* comments.list(id)),
+                  comments: Documents.commentsText(yield* comments.list(id), markdown),
                 };
           }),
 

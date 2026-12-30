@@ -41,7 +41,7 @@ import {
   threadLimitOf,
 } from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
-import { hostsOf, secretProblem } from "@farstep/contract/Secrets";
+import { hostProblem, hostsOf, secretProblem } from "@farstep/contract/Secrets";
 import type { ModelChoice } from "@farstep/contract/Credential";
 import { MAX_ATTACHMENTS } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
@@ -857,8 +857,6 @@ const readSettings = (deps: Deps) =>
     );
   });
 
-const HOST = /^(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
-
 /**
  * A value as .env text that `parseEnv` reads back as it was, or null. A quoted value ends at
  * the first quote of its kind, so one with both kinds cannot be written.
@@ -887,9 +885,9 @@ export const changed = (environment: Environment, args: Args): Environment | str
     return `There is no variable ${unknown}. There are: ${known.map(({ name }) => name).join(", ") || "none"}.`;
 
   const added = args.addHosts ?? [];
-  const wrong = added.find((host) => !HOST.test(host));
+  const wrong = hostProblem(added);
 
-  if (wrong !== undefined) return `${wrong} is not a host name.`;
+  if (wrong !== null) return wrong;
 
   const variables = Object.entries(args.setVariables ?? {});
 
@@ -1281,7 +1279,7 @@ const updateSettings = (deps: Deps, args: Args) =>
 const requestHosts = (deps: Deps, args: Args) =>
   Effect.gen(function* () {
     const wanted = [...new Set((args.hosts ?? []).map((host) => host.trim().toLowerCase()))];
-    const wrong = wanted.find((host) => !HOST.test(host) || host.startsWith("*"));
+    const wrong = wanted.find((host) => hostProblem([host]) !== null || host.startsWith("*"));
     const reason = reasonOf(args);
 
     if (wrong !== undefined) return fail(`${wrong} is not the full name of one host.`);

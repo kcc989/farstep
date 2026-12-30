@@ -259,7 +259,12 @@ fn app_card(s: &State, p: &Palette, app_id: &str, server: &str, tool: &str) -> E
     let frame = s.apps.get(app_id);
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the app", p.ink3),
-        Some((_, Some(None))) => wait("The app could not load.", p.danger),
+        Some((_, Some(None))) => {
+            let app = app_id.to_owned();
+            // Without its frame the next draw makes one, which loads.
+            let again = move |s: &mut State| drop(s.apps.remove(&app));
+            col().w_full().padding(12.0).child(super::failed::part(p, "The app did not load", again))
+        }
         Some((frame, Some(Some(view)))) => {
             frame.dark.set(p.canvas == tokens::DARK.canvas);
             let page = el().w_full().h(frame.height).radius(tokens::RADIUS_CARD).native_view(&frame.slot);

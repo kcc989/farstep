@@ -503,6 +503,14 @@ impl Try {
     }
 }
 
+/// Loads the screens on show again that did not load.
+pub fn try_again(s: &mut State) {
+    for frame in [&mut s.screen, &mut s.viewer].into_iter().flatten().filter(|frame| matches!(frame.view, Some(None))) {
+        frame.view = None;
+        frame.load();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

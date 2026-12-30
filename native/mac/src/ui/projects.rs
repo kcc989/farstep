@@ -43,7 +43,7 @@ pub fn list(s: &State, p: &Palette) -> El {
     let body = match s.data.projects_read {
         _ if !projects.is_empty() => cards(p, &projects),
         None => muted("Loading"),
-        Some(false) => muted("Projects could not be loaded."),
+        Some(false) => super::failed::load(p, "Your projects did not load"),
         Some(true) => empty(p),
     };
     page([head, body])

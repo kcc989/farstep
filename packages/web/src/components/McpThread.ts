@@ -23,6 +23,7 @@ import { answeredCard, choiceRows, FocusQuestion, pickedBy } from "../ui/AskCard
 import { icon } from "../ui/Icons.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { SecretPrompt } from "./SecretPrompt.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /* ---------- Elicitation form ---------- */
 
@@ -903,9 +904,9 @@ export const McpAppFrame = Html.component({
     view: (h, model) =>
       h.div.class("mcp-app").children(
         h.div.class("mcp-app-head").children(`${h.props.server} · ${h.props.tool}`),
-        AsyncResult.match(h.queries.app, {
+        AsyncResult.match(lastGood(h.queries.app), {
           onInitial: () => h.div.class("mcp-app-wait").children("Loading the app"),
-          onFailure: () => h.div.class("mcp-app-wait bad").children("The app could not load."),
+          onFailure: (failure) => loadFailed(h, failure, "The app did not load"),
           onSuccess: ({ value }) =>
             h.iframe
               .class("mcp-app-frame", value.prefersBorder && "bordered")

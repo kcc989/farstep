@@ -248,11 +248,33 @@ const SetProjectSharing = Rpc.make("SetProjectSharing", {
 
 // Threads
 
+/** The answer of `ListThreads` to a caller that sends `known`. */
+export const ThreadsNews = Schema.Struct({
+  /** Names the content of the newest list: the `known` of the next request. */
+  mark: Schema.String,
+  /** Null when the caller has the newest list. */
+  threads: Schema.NullOr(Schema.Array(ThreadSummary)),
+});
+
+export type ThreadsNews = typeof ThreadsNews.Type;
+
 const ListThreads = Rpc.make("ListThreads", {
-  payload: { projectId: ProjectId },
-  success: Schema.Array(ThreadSummary),
+  payload: {
+    projectId: ProjectId,
+    /**
+     * The `mark` of the list that the caller has, or "" for none. Without it the answer is the
+     * plain list, which is also what an older server gives.
+     */
+    known: Schema.optional(Schema.String),
+  },
+  success: Schema.Union([Schema.Array(ThreadSummary), ThreadsNews]),
   error: ApiError,
 });
+
+/** The list in an answer of `ListThreads`, for a caller that sends no `known`. */
+export const threadsIn = (
+  answer: ReadonlyArray<ThreadSummary> | ThreadsNews,
+): ReadonlyArray<ThreadSummary> => ("mark" in answer ? (answer.threads ?? []) : answer);
 
 /** The worker threads of every project that the caller can open, for search. */
 const ListAllThreads = Rpc.make("ListAllThreads", {

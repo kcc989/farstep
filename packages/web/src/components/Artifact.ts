@@ -12,7 +12,7 @@ import { withArtifactStyle } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
+import { Command, Component, Head, Mount, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   DeleteArtifact,
@@ -26,6 +26,7 @@ import { Sought } from "../client/Passage.ts";
 import { pickedTheme } from "../client/Theme.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
+import { artifactGone, loadFailed, lastGood } from "./LoadFailed.ts";
 import { ago } from "../ui/View.ts";
 import { DocumentBody, untilLoaded } from "./Lazy.ts";
 import { ArtifactBridge, ArtifactHost, BridgeEvent, ToolQuestion } from "./ArtifactBridge.ts";
@@ -500,7 +501,6 @@ export const ArtifactPanel = Html.component({
           AskForFix.make({
             threadId: ThreadId.make(threadId),
             text: `The artifact "${$.props.artifactId}" (version ${version}) shows this error when I use it. Please correct it.\n\n    ${($.model.fault ?? "").replaceAll("\n", " ")}`,
-            requestId: globalThis.crypto.randomUUID(),
           }).pipe(
             Command.match({
               onSuccess: () => Message.SentFix({ sent: true }),
@@ -577,6 +577,12 @@ export const ArtifactPanel = Html.component({
       Forgot: ($, { name }) =>
         $.evolve({ allowed: $.model.allowed.filter((item) => item !== name) }),
     },
+    // Beside a chat, the title of the tab stays that of the chat.
+    head: ({ props, queries }) => {
+      const view = AsyncResult.getOrElse(queries.artifact, () => null);
+
+      return props.standalone && view !== null ? [Head.title(view.summary.title)] : [];
+    },
     view: (h, model) =>
       h.section
         .class(
@@ -593,9 +599,9 @@ export const ArtifactPanel = Html.component({
                 .onMount(Appeared().pipe(Mount.map(() => Message.CameForPassage()))),
           model.deleting === "gone"
             ? h.div.class("artifact-loading").children("Deleted")
-            : AsyncResult.match(h.queries.artifact, {
+            : AsyncResult.match(lastGood(h.queries.artifact), {
                 onInitial: () => h.div.class("artifact-loading").children("Loading artifact"),
-                onFailure: () => [
+                onFailure: (failure) => [
                   h.header
                     .class("artifact-head")
                     .children(
@@ -605,8 +611,15 @@ export const ArtifactPanel = Html.component({
                       h.props.standalone || h.props.tab === true ? null : closeButton(h),
                     ),
                   h.div
-                    .class("artifact-loading")
-                    .children("This artifact was deleted or could not be loaded."),
+                    .class("failed-screen")
+                    .children(
+                      loadFailed(
+                        h,
+                        failure,
+                        "This artifact did not load",
+                        artifactGone(h.props.projectId),
+                      ),
+                    ),
                 ],
                 onSuccess: ({ value: view }) => [
                   h.header.class("artifact-head").children(

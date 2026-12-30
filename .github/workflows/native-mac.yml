@@ -5,7 +5,8 @@ name: Native Mac app
 # when something that the app is built from changes. What other packages generate for the app is in
 # native/mac/src/generated, so their changes start this only when that is different
 # (mac-contract.yml checks that it is current).
-# After a merge to main that changes the app, the macOS job then builds, signs and publishes it;
+# After a merge to main that changes the app, the macOS job builds and signs it beside the checks,
+# and the job `publish` gives it to the installed apps when all of them passed;
 # Actions > Native Mac app > Run workflow does the same by hand. Keep it on a standard runner
 # (macos-latest): those are free in a public repository, larger ones are not.
 on:
@@ -161,10 +162,12 @@ jobs:
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private)
-    needs: [check, flows]
     # The Apple secrets are only in prod. A build of a branch is signed ad hoc.
     environment: ${{ github.ref == 'refs/heads/main' && 'prod' || 'mac-branch' }}
     runs-on: macos-latest
+    outputs:
+      build: ${{ steps.built.outputs.build }}
+      notarized: ${{ steps.built.outputs.notarized }}
     defaults:
       run:
         working-directory: native/mac
@@ -341,8 +344,30 @@ jobs:
           path: |
             native/mac/target/release/Farstep.dmg
             native/mac/target/release/mac.zip
+      # Last: only a build that passed every step above has these.
+      - name: Say what was built
+        id: built
+        run: |
+          echo "build=$BUILD" >> "$GITHUB_OUTPUT"
+          echo "notarized=${NOTARIZED:-}" >> "$GITHUB_OUTPUT"
+
+  # Installed apps take what is published with no one watching. So this waits for the checks and for
+  # the build: when one of them fails, it does not run.
+  publish:
+    needs: [check, flows, macos]
+    if: github.ref == 'refs/heads/main' && needs.macos.outputs.notarized == '1'
+    environment: prod
+    runs-on: ubuntu-latest
+    env:
+      PREFIX: ${{ vars.FARSTEP_LEGACY_NAME || 'farstep' }}
+      BUILD: ${{ needs.macos.outputs.build }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: farstep-mac
+          path: release
       - name: Find the Cloudflare account
-        if: github.ref == 'refs/heads/main' && env.NOTARIZED == '1'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           GIVEN: ${{ secrets.CLOUDFLARE_ACCOUNT_ID || vars.CLOUDFLARE_ACCOUNT_ID }}
@@ -350,7 +375,6 @@ jobs:
       # Auto-update: a notarized build from main goes to the MacReleases bucket, where the app
       # finds it through the Api's /mac/latest.json.
       - name: Publish the update
-        if: github.ref == 'refs/heads/main' && env.NOTARIZED == '1'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           NAME: ${{ vars.FARSTEP_NAME || 'Farstep' }}
@@ -370,14 +394,14 @@ jobs:
             exit 0
           fi
           zip="$PREFIX-mac-$BUILD.zip"
-          sha=$(shasum -a 256 target/release/mac.zip | cut -d' ' -f1)
+          sha=$(shasum -a 256 release/mac.zip | cut -d' ' -f1)
           curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/zip" \
-            --data-binary @target/release/mac.zip "$api/$bucket/objects/$zip" > /dev/null
+            --data-binary @release/mac.zip "$api/$bucket/objects/$zip" > /dev/null
           jq -n --argjson build "$BUILD" --argjson run "$GITHUB_RUN_NUMBER" --arg file "$zip" --arg sha256 "$sha" \
-            '{build: $build, run: $run, file: $file, sha256: $sha256}' > target/release/latest.json
+            '{build: $build, run: $run, file: $file, sha256: $sha256}' > release/latest.json
           curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" \
-            --data-binary @target/release/latest.json "$api/$bucket/objects/latest.json" > /dev/null
+            --data-binary @release/latest.json "$api/$bucket/objects/latest.json" > /dev/null
           # The download link people share always gets the newest installer.
           curl -fsS -X PUT -H "authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/x-apple-diskimage" \
-            --data-binary @target/release/Farstep.dmg "$api/$bucket/objects/Farstep.dmg" > /dev/null
+            --data-binary @release/Farstep.dmg "$api/$bucket/objects/Farstep.dmg" > /dev/null
           echo "Published build $BUILD to $bucket"

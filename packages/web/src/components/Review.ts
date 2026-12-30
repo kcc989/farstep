@@ -34,6 +34,7 @@ import { AFTER_REVIEW_TITLE, MergeNow } from "./Merging.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { severityMark } from "./ReviewAgents.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * The review pane: the diff of a thread's branch beside the chat. The owner
@@ -525,7 +526,6 @@ export const ReviewPanel = Html.component({
           : $.evolve({ notice: null }).run(
               SendReview.make({
                 threadId: ThreadId.make($.props.threadId),
-                requestId: crypto.randomUUID(),
                 comments: $.model.comments,
                 note: $.model.note,
                 repository: $.props.repository ?? undefined,
@@ -718,9 +718,10 @@ export const ReviewPanel = Html.component({
               }),
             )
           : null,
-        AsyncResult.match(h.queries.diff, {
+        AsyncResult.match(lastGood(h.queries.diff), {
           onInitial: () => h.div.class("review-empty").children("Reading the diff"),
-          onFailure: () => h.div.class("review-empty").children("The diff could not be read."),
+          onFailure: (failure) =>
+            h.div.class("failed-screen").children(loadFailed(h, failure, "The diff did not load")),
           onSuccess: ({ value }) =>
             value.diff === null
               ? h.div.class("review-empty").children(value.problem ?? "There is no diff yet.")

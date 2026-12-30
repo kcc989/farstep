@@ -93,7 +93,7 @@ import {
   type ModelSettings,
 } from "@farstep/contract/Credential";
 import { type Environment, type NetworkSecret, parseEnv } from "@farstep/contract/Environment";
-import { secretProblem } from "@farstep/contract/Secrets";
+import { hostProblem, secretProblem } from "@farstep/contract/Secrets";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
 import type { ThreadFolder } from "@farstep/contract/Folder";
 import {
@@ -3127,6 +3127,7 @@ addThread(closedThere, [
 /** One whose turn failed after the workspace restarted, with the technical text to open. */
 const failedStart = Fault.gaveUp(
   "exec: ContainerError: Command `sh` could not be started because its arguments or environment variables are too large (E2BIG). Linux limits each argument and each environment variable (NAME=value) to 128 KiB, and also limits their total size.",
+  true,
 );
 
 addThread(
@@ -5356,12 +5357,18 @@ const mainHandlers = MainApi.toLayer({
       key,
       Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)),
     ),
-  ListThreads: ({ projectId: key }) =>
-    Effect.succeed(
-      [...threads.values()].flatMap((thread) =>
+  ListThreads: ({ projectId: key, known }) =>
+    Effect.sync(() => {
+      const all = [...threads.values()].flatMap((thread) =>
         thread.summary.projectId === key ? [thread.summary] : [],
-      ),
-    ),
+      );
+
+      if (known === undefined) return all;
+
+      const mark = Bun.hash(JSON.stringify(all)).toString(16);
+
+      return { mark, threads: mark === known ? null : all };
+    }),
   ListAllThreads: (_, { headers }) =>
     Effect.sync(() => {
       const open = new Set(
@@ -6364,7 +6371,10 @@ const mainHandlers = MainApi.toLayer({
       if (document !== undefined)
         yield* take(document.threadId, {
           requestId,
-          text: commentsMessage(document, waiting),
+          text: commentsMessage(
+            { ...document, markdown: artifactVersions.get(artifactId)?.at(-1)?.markdown ?? "" },
+            waiting,
+          ),
           attachments: [],
           ...Sent.kept(sentFromDocument(document, waiting)),
         });
@@ -6930,6 +6940,11 @@ const mainHandlers = MainApi.toLayer({
       const problems = parseEnv(rest.envVars).errors;
 
       if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
+
+      const before = environments.find((item) => item.id === key)?.allowedHosts ?? [];
+      const wrongHost = hostProblem(rest.allowedHosts.filter((host) => !before.includes(host)));
+
+      if (wrongHost !== null) return yield* new Invalid({ message: wrongHost });
 
       const environment: Environment = {
         id: key ?? EnvironmentId.make(id("env")),

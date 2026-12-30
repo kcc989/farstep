@@ -32,8 +32,9 @@ The sandbox is the one of code mode, a Worker of its own with no network and no 
   answer. It changes nothing. Its last words are its result. With `schema` it gives JSON through
   `workflow_result`, which is checked, and it is told once if it forgets. It has 3 hours.
 - **An agent with `change: true`** is a normal worker thread, with its own branch and change request. All rules
-  for threads hold: the reviews, the merge rule and the [limit on threads](places.md). Its report is its result. If
-  it waits for the owner, the run waits too.
+  for threads hold: the reviews, the merge rule and the [limit on threads](places.md). Its report is its result, also
+  when its change merged and closed the thread before the run looked. If it waits for the owner, the run waits too.
+  If the owner keeps another attempt at its work, the run waits for that thread.
 
 An agent that fails gives `null`, so one bad part does not end the run. A mistake of the program, such as an
 unknown model or one agent too many, is an error in the program.

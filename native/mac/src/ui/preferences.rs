@@ -155,7 +155,7 @@ fn details(s: &State, p: &Palette) -> El {
 /// What the last save did.
 fn saved(s: &State, p: &Palette) -> El {
     if s.data.loaded && s.data.preferences.is_none() {
-        return bad(p, "Could not load your preferences.");
+        return super::failed::load(p, "Your preferences did not load");
     }
     if s.pref_text.text.chars().count() > PREFERENCES_LIMIT {
         return bad(p, format!("Not saved. Keep it under {PREFERENCES_LIMIT} characters."));

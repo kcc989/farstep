@@ -138,6 +138,15 @@ fn is_host(text: &str) -> bool {
     parts.len() > 1 && parts.iter().all(good)
 }
 
+fn not_host(host: &str) -> String {
+    format!("\"{host}\" is not a website. Write one such as api.example.com or *.example.com.")
+}
+
+/// `hostProblem`, for one host in lower case.
+pub fn host_problem(host: &str) -> Option<String> {
+    (!is_host(host)).then(|| not_host(host))
+}
+
 /// `secretProblem`
 fn problem_of(secret: &NetworkSecret) -> Option<String> {
     let name = &secret.name;
@@ -147,11 +156,7 @@ fn problem_of(secret: &NetworkSecret) -> Option<String> {
         return Some("Give the secret a name such as STRIPE_API_KEY.".into());
     }
     if let Some(host) = hosts_of(secret).into_iter().find(|host| !is_host(host)) {
-        return Some(if host.is_empty() {
-            "Add a website, such as api.example.com.".into()
-        } else {
-            format!("\"{host}\" is not a website. Write one such as api.example.com or *.example.com.")
-        });
+        return Some(if host.is_empty() { "Add a website, such as api.example.com.".into() } else { not_host(host) });
     }
     let is_path = |path: &str| path.starts_with('/') && !path.contains(['?', '#', '%', '\\']);
     if let Some(path) = secret.paths.iter().flatten().find(|path| !is_path(path)) {

@@ -560,7 +560,7 @@ export const make = (deps: Deps) => {
         return;
       }
 
-      return yield* found.final && thread.state !== "Resolved"
+      return yield* found.done
         ? gives(run.id, agent.id, found.text)
         : fails(run.id, agent.id, found.text);
     });
@@ -1104,6 +1104,24 @@ export const make = (deps: Deps) => {
         yield* deps.later(`go:${link.runId}`, link.runId, SOON_MS);
 
         return true;
+      }),
+
+    /** The owner kept another attempt at the work of an agent: the run waits for that thread now. */
+    threadReplaced: (from: ThreadId, to: ThreadId) =>
+      Effect.gen(function* () {
+        const link = Option.getOrNull(yield* kv.get(Link, linkKey(from)));
+
+        if (link === null) return;
+
+        const agent = (yield* read(link.runId))?.agents.find(({ id }) => id === link.id);
+
+        // It has its result already.
+        if (agent === undefined || isOver(agent)) return;
+
+        yield* kv.put(Link, linkKey(to), link);
+        yield* changeAgent(link.runId, link.id, (item) => ({ ...item, threadId: to }));
+        yield* kv.remove(linkKey(from));
+        yield* deps.later(`go:${link.runId}`, link.runId, SOON_MS);
       }),
 
     /** What a reading agent must give; null: the thread is none. */
