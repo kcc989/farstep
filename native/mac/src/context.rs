@@ -2,7 +2,6 @@
 //! project storage, and the instructions. What the panel shows, and the calls that change it.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use rune::{FileDialogOptions, PopupItem, PopupMenu, TextEdit, Tx};
 
@@ -14,6 +13,7 @@ use crate::generated::contract::{
     WriteTextFilePayload,
 };
 use crate::integrations::error_text;
+use crate::pictures::{self, Full, Room, Source, Wanted};
 use crate::rpc::Client;
 use crate::select::Options;
 
@@ -67,6 +67,8 @@ pub struct Panel {
     pub file: Option<String>,
     /// The open file's text: its path, its edit time, and the text (`Err`: not loaded).
     pub text: Option<(String, f64, Result<String, ()>)>,
+    /// The open image at its full size, by its key (`None`: on its way, `Err`: not loaded).
+    pub picture: Option<(String, Option<Result<Full, ()>>)>,
     /// The open file's text while it is edited.
     pub draft: Option<TextEdit>,
     /// A new note: its name and its text.
@@ -104,6 +106,7 @@ pub enum News {
     Storage(Option<ProjectStorage>),
     Pages(Vec<ArtifactSummary>),
     Text(String, f64, Result<String, ()>),
+    Picture(String, Result<Full, ()>),
     /// A change ended: the files as they are now, or why it failed.
     Changed(Done, Result<(), String>, Option<ProjectStorage>),
 }
@@ -234,7 +237,7 @@ pub fn open_file(panel: &Panel) -> Option<&ProjectFile> {
     panel.storage.as_ref()?.files.iter().find(|file| &file.path == path)
 }
 
-/// The key of an image in the thumbnails: a changed file loads again.
+/// Which image is open: a changed file loads again.
 pub fn image_key(file: &ProjectFile) -> String {
     format!("file:{}@{}", file.path, file.updated_at.0)
 }
@@ -251,25 +254,11 @@ pub fn small_key(file: &ProjectFile) -> String {
     format!("small:{}@{}", file.path, file.updated_at.0)
 }
 
-/// Decodes an image down to a list row's size, so that a long list stays small in memory.
-fn small_picture(bytes: Vec<u8>) -> Option<(u32, u32, Vec<u8>)> {
-    let image = rune::ImageCache::new(Arc::new(|| {})).load(bytes);
-    image.wait().ok()?;
-    let level = image.mip_level_for([96.0, 96.0]).unwrap_or(0);
-    image.mip_to_rgba(level)
-}
-
-/// Loads an image's small picture, once, when its row comes on screen.
+/// Loads an image's small picture when its row comes on screen.
 pub fn ask_small(s: &mut State, file: &ProjectFile) {
-    let (Some(id), key, path) = (project(s), small_key(file), file.path.clone()) else { return };
-    if !s.thumbs_asked.insert(key.clone()) {
-        return;
-    }
-    run_jobs(s, move |_, send| {
-        if let Some((width, height, pixels)) = files::download(&id, &path).and_then(small_picture) {
-            send(Update::Small(key, width, height, pixels));
-        }
-    });
+    let Some(project_id) = project(s) else { return };
+    let from = Source::Stored { project_id, path: file.path.clone() };
+    pictures::call(s, Wanted { key: small_key(file), room: Room::Row, from });
 }
 
 fn storage(client: &Client, project_id: &str) -> Option<ProjectStorage> {
@@ -370,13 +359,16 @@ fn load(s: &mut State) {
         Kind::Other => {}
         Kind::Image => {
             let key = image_key(&file);
-            if s.thumbs_asked.insert(key.clone()) {
-                run_jobs(s, move |_, send| {
-                    if let Some(bytes) = files::download(&id, &file.path) {
-                        send(Update::Thumb(key, bytes));
-                    }
-                });
+            let known = s.context.picture.as_ref();
+            if known.is_some_and(|(open, picture)| *open == key && *picture != Some(Err(()))) {
+                return;
             }
+            s.context.picture = Some((key.clone(), None));
+            let waker = s.live.waker();
+            run_jobs(s, move |_, send| {
+                let picture = files::download(&id, &file.path).and_then(|bytes| pictures::decode(bytes, waker));
+                send(Update::Context(id, News::Picture(key, picture.ok_or(()))));
+            });
         }
         Kind::Markdown | Kind::Text => {
             let known = s.context.text.as_ref();
@@ -407,6 +399,11 @@ pub fn take(s: &mut State, project_id: &str, news: News) {
         }
         News::Pages(now) => s.context.pages = now,
         News::Text(path, at, text) => s.context.text = Some((path, at, text)),
+        News::Picture(key, picture) => {
+            if let Some(open) = s.context.picture.as_mut().filter(|(open, _)| *open == key) {
+                open.1 = Some(picture);
+            }
+        }
         News::Changed(done, result, now) => {
             s.context.busy = None;
             if now.is_some() {

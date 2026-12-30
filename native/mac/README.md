@@ -163,8 +163,10 @@ chat, also under an open menu (10 files, 30 MB each). The Context panel takes a 
 project's files, and so does the New project dialog. A pasted text of more than 4,000 characters
 becomes a file too. On send they are uploaded with `PUT {api}/files/...` into
 `attachments/<threadId>/`, then sent with the message. Messages show images as 120px
-thumbnails (fetched with the owner token) and other files as chips. A right click on a picture
-copies it (`El::image_menu` of Rune, drawn by `src/ui/menu.rs`). Try it headless:
+thumbnails (fetched with the owner token) and other files as chips. `src/pictures.rs` loads the
+pictures, four at a time, keeps each one only as large as it shows, and drops the ones that were on
+screen the longest time ago when they take more than 96 MB. A failed one is tried again. The large
+view, and a right click that copies a picture, read the full one. Try it headless:
 `farstep-mac --scene chat --script parity/flows/attach.json --snap out.png` (it attaches
 `/tmp/shot.png` and `/tmp/notes.md`, so create those first).
 

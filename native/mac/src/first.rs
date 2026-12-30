@@ -143,8 +143,6 @@ pub fn start(s: &mut State, text: String, files: Vec<Staged>, folder: Option<Cho
     let choice = new_chat_choice(s);
     let chat = First::new(text.clone(), files.clone(), folder.clone(), choice.clone());
     let (id, name) = (chat.project.id.clone(), chat.project.name.clone());
-    // Their pictures are here already, and storage does not have them under these names.
-    s.thumbs_asked.extend(files.iter().map(staged_key));
     s.first.push(chat);
     navigate(s, Route::Project(id.clone()));
     run_jobs(s, move |client, send| {
@@ -266,7 +264,7 @@ pub fn show(s: &mut State) {
     if s.first.is_empty() {
         return;
     }
-    let State { first, data, route, thumbs, thumbs_asked, .. } = s;
+    let State { first, data, route, pictures, .. } = s;
     for chat in first.iter().filter(|chat| !chat.made) {
         if !data.projects.iter().any(|known| known.id == chat.project.id) {
             data.projects.push(chat.project.clone());
@@ -288,10 +286,7 @@ pub fn show(s: &mut State) {
         if let Some(attachments) = stored.filter(|_| !chat.taken) {
             // The same pictures under their names in storage: they do not load again.
             for (file, item) in chat.files.iter().zip(attachments) {
-                if let Some(image) = thumbs.get(&staged_key(file)).cloned() {
-                    thumbs_asked.insert(item.path.clone());
-                    thumbs.insert(item.path.clone(), image);
-                }
+                pictures.rename(&staged_key(file), &item.path);
             }
         }
         chat.taken |= stored.is_some() || queued;

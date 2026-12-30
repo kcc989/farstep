@@ -55,6 +55,7 @@ mod models;
 mod notices;
 mod once;
 mod page;
+mod pictures;
 mod plugins;
 mod preview;
 mod principles;

@@ -57,18 +57,20 @@ pub fn view(s: &State, p: &Palette, preview: &Preview, width: f32, height: f32) 
     let pad = |body: El| col().w_full().px(20.0).pb(20.0).gap(14.0).items_start().child(body);
 
     if preview.kind() == Kind::Image {
-        let picture = s.thumbs.get(&preview.file.path);
-        let size = picture.map(|image| image.pixels().size()).filter(|(across, down)| *across > 0 && *down > 0);
+        // The small picture of the chat holds the place until the full one is here.
+        let full = preview.picture.as_ref().map(|full| &full.0);
+        let picture = full.or_else(|| s.pictures.get(&preview.file.path));
+        let size = picture.and_then(|image| image.intrinsic_size());
         return match (picture, size) {
-            (Some(image), Some((across, down))) => {
+            (Some(image), Some([across, down])) => {
                 let room = (most - 2.0 * PAD, tall - HEAD - PAD);
-                let (across, down) = picture_size((across as f32, down as f32), room);
+                let (across, down) = picture_size((across, down), room);
                 let view = el()
                     .size(across, down)
                     .radius(tokens::RADIUS_CONTROL)
                     .clip_rounded(tokens::RADIUS_CONTROL)
-                    .pixels_fit(image.pixels(), SurfaceFit::Fit)
-                    .image_menu(ImageMenu::new(image));
+                    .pixels_fit(image.pixels(), SurfaceFit::Fit);
+                let view = if full.is_some() { view.image_menu(ImageMenu::new(image)) } else { view };
                 card((across + 2.0 * PAD).max(360.0_f32.min(most)))
                     .child(row().w_full().justify_center().pb(PAD).child(view))
             }
