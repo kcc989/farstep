@@ -25,7 +25,7 @@ import {
   ResumeThread,
   SetInboxLater,
 } from "../client/Rpc.ts";
-import { AppRoute, CHANGES_HASH } from "../routes.ts";
+import { AppRoute, ATTEMPTS_HASH, CHANGES_HASH } from "../routes.ts";
 import { factRows, threadLinks, threadsOf } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
@@ -118,12 +118,15 @@ const hrefOf = (item: InboxItem) => {
   return item.url ?? AppRoute.Projects.href();
 };
 
+/** The part of the thread that a finished change is about. Several threads are attempts at a task. */
+const changesHashOf = ({ threads }: InboxItem) => (threads > 1 ? ATTEMPTS_HASH : CHANGES_HASH);
+
 /** A press opens the thread in its project, at its end or with its diff. */
 const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
   h.a
     .key(changes ? "changes" : "open")
     .class("button button-small")
-    .attr("href", changes ? `${hrefOf(item)}${CHANGES_HASH}` : hrefOf(item))
+    .attr("href", changes ? `${hrefOf(item)}${changesHashOf(item)}` : hrefOf(item))
     .children(label);
 
 /** The answers to a call from a server that did not write them. */
@@ -552,7 +555,7 @@ const pastRow = (
         h.a
           .key("open")
           .class("button button-small")
-          .attr("href", changes ? `${pastHref(item)}${CHANGES_HASH}` : pastHref(item))
+          .attr("href", changes ? `${pastHref(item)}${changesHashOf(item)}` : pastHref(item))
           .children(PAST_OPENS[item.kind] ?? "Open the thread"),
       ),
     );

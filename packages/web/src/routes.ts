@@ -91,6 +91,9 @@ export type AppRoute = typeof AppRoute.Type;
 /** After the address of a thread: its changes are open beside the chat. */
 export const CHANGES_HASH = "#changes";
 
+/** After the address of a thread: the attempts at its task are open in place of the chat. */
+export const ATTEMPTS_HASH = "#attempts";
+
 /** Which changes of a thread are open. */
 export interface ChangesPlace {
   /** Of a thread that changed several repositories: this one. Null: its main change. */

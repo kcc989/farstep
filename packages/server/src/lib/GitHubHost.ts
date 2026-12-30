@@ -262,6 +262,11 @@ export const make = (
         base,
       }).pipe(Effect.map((made) => ({ url: made.html_url }))),
 
+    close: (slug, number) =>
+      GitHubWork.ask(call, Page, "PATCH", `${root(slug)}/pulls/${number}`, {
+        state: "closed",
+      }).pipe(Effect.asVoid),
+
     remarks: (slug, number, since) =>
       Effect.gen(function* () {
         const pull = `${root(slug)}/pulls/${number}`;

@@ -65,6 +65,8 @@ import {
   ATTACHMENTS_FOLDER,
   type Attachment,
   type ArtifactTabChange,
+  ATTEMPT_LIMIT,
+  attemptsProblem,
   Entry,
   type Fault,
   type ChangeRequest,
@@ -166,6 +168,7 @@ import {
 } from "./PendingChat.ts";
 import { ScreenPanel } from "./Screen.ts";
 import { ArtifactPanel } from "./Artifact.ts";
+import { AttemptsPanel } from "./Attempts.ts";
 import { type Passage, Sought } from "../client/Passage.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
@@ -190,7 +193,7 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { clockOf, MergeButton } from "./Merging.ts";
+import { clockOf, MergeButton, mergeFailure } from "./Merging.ts";
 import { forPerson, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -241,7 +244,14 @@ import {
   SetArtifactTab,
   UpdateProject,
 } from "../client/Rpc.ts";
-import { AppRoute, changesHash, changesIn, type ChangesPlace, runIn } from "../routes.ts";
+import {
+  AppRoute,
+  ATTEMPTS_HASH,
+  changesHash,
+  changesIn,
+  type ChangesPlace,
+  runIn,
+} from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
 import { projectLink, threadsOf } from "../ui/AskCard.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
@@ -391,6 +401,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedPanes: {},
   /** Show the thread's pull requests, in place of the chat. */
   OpenedPulls: {},
+  OpenedAttempts: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
   PickedRailTab: { tab: RailTab },
@@ -435,6 +446,9 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   SubmittedTitle: {},
   CancelledRename: {},
   AskedDelete: {},
+  /** The menu shows how many attempts at the task there can be. */
+  AskedAttempts: {},
+  PickedAttempts: { total: Schema.Number },
   ClickedDelete: {},
   Deleted: {},
   /** Save the thread to this device as Markdown or JSON. */
@@ -1723,8 +1737,8 @@ interface TabsOf {
   /** The thread whose chat is on show: `thread`, or that of one of its reviewers. */
   readonly shown: string;
   readonly reviews: ReadonlyArray<Review>;
-  /** What stands beside the chat, or in its place (`pulls`); null: the chat is alone. */
-  readonly pane: "pulls" | "changes" | "browser" | "page" | null;
+  /** What stands beside the chat, or in its place (`pulls`, `attempts`); null: the chat is alone. */
+  readonly pane: "attempts" | "pulls" | "changes" | "browser" | "page" | null;
 }
 
 /** How a review stands: it found a problem, also when it still works, it works, or it is good. */
@@ -1794,6 +1808,20 @@ const threadTabs = (h: H, { pane, project, reviews, shown, thread }: TabsOf) => 
 
   const parts = [
     { key: "chat", name: "Chat", title: "Chat", glyph: icon(h, "chat", 15), ...chat(thread.id) },
+    ...(thread.attempt === undefined
+      ? []
+      : [
+          {
+            key: "attempts",
+            name: "Attempts",
+            title: "Compare the attempts at this task and keep one",
+            glyph: icon(h, "fork", 15),
+            on: pane === "attempts",
+            element: h.button
+              .attr("type", "button")
+              .on("click", ThreadPageMessage.OpenedAttempts()),
+          },
+        ]),
     ...(all.length > 0
       ? [
           {
@@ -1891,9 +1919,36 @@ type ThreadEdit = {
   readonly folderOpen: boolean;
   readonly renaming: string | null;
   readonly confirmDelete: boolean;
+  /** The menu asks how many attempts at the task there should be. */
+  readonly attempts: boolean;
   /** The thread's own panel is open, which the menu says beside the chat. */
   readonly details: boolean;
 };
+
+/** How many attempts at a task a person can ask for, with the one that is there. */
+const ATTEMPT_TOTALS = Array.from({ length: ATTEMPT_LIMIT - 1 }, (_, index) => index + 2);
+
+/** The menu when it asks how many attempts at the task there should be. */
+const attemptsMenu = (h: H) =>
+  h.div
+    .class("msg-menu thread-menu")
+    .attr("role", "menu")
+    .children(
+      h.p
+        .class("thread-menu-warn")
+        .children(
+          "Other threads do this task again from the start, and you keep the best one. Each costs about as much as this one.",
+        ),
+      ATTEMPT_TOTALS.map((total) =>
+        h.button
+          .key(`attempts-${total}`)
+          .class("msg-menu-item")
+          .attr("type", "button")
+          .attr("role", "menuitem")
+          .on("click", ThreadPageMessage.PickedAttempts({ total }))
+          .children(`${total} attempts, with this one`),
+      ),
+    );
 
 /** The header's "more" menu on a worker thread: the actions without their own button, then pin, rename, delete. */
 const threadMenu = (
@@ -1914,7 +1969,8 @@ const threadMenu = (
       .attr("aria-expanded", edit.menuOpen ? "true" : "false")
       .on("click", ThreadPageMessage.ToggledMenu({ id: THREAD_MENU }))
       .children(icon(h, "more", 17)),
-    edit.menuOpen
+    edit.menuOpen && edit.attempts ? attemptsMenu(h) : null,
+    edit.menuOpen && !edit.attempts
       ? h.div
           .class("msg-menu thread-menu")
           .attr("role", "menu")
@@ -1971,6 +2027,15 @@ const threadMenu = (
                     .attr("title", "A new thread with a copy of this one")
                     .on("click", ThreadPageMessage.ClickedFork({ upTo: null }))
                     .children(icon(h, "fork", 15), "Fork thread"),
+                  attemptsProblem(summary) === null
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .attr("title", "Let several threads do this task, and keep the best")
+                        .on("click", ThreadPageMessage.AskedAttempts())
+                        .children(icon(h, "threads", 15), "Try several times")
+                    : null,
                   shown.beside
                     ? h.button
                         .class("msg-menu-item")
@@ -3354,6 +3419,10 @@ const pullsPage = (h: H, summary: ThreadSummary, facts: PullFacts, at: CardPlace
       ),
     );
 };
+
+/** The tab with the attempts at the thread's task. */
+const attemptsPage = (h: H, { id, projectId }: ThreadSummary) =>
+  AttemptsPanel(h, { key: `attempts-${id}`, props: { projectId, threadId: id } });
 
 /** One file of a patch: its path and the hunks, without git's header lines. */
 const patchFiles = (patch: string) =>
@@ -5140,6 +5209,8 @@ export const ThreadPageNoDeps = Html.component({
     browser: Schema.Boolean,
     /** The thread's pull requests have the place of the chat, while nothing above is open. */
     pulls: Schema.Boolean,
+    /** The attempts at the task, in the same place. */
+    attempts: Schema.Boolean,
     /** The share dialog is open. */
     share: Schema.Boolean,
     /** The diff of the thread's change request is open. */
@@ -5155,6 +5226,7 @@ export const ThreadPageNoDeps = Html.component({
     renaming: Schema.NullOr(Schema.String),
     /** The thread menu asks to confirm a delete. */
     confirmDelete: Schema.Boolean,
+    askAttempts: Schema.Boolean,
     /** A side question over the chat, with its answer; it is not part of the thread. */
     aside: Schema.NullOr(Aside),
     detail: Detail,
@@ -5339,6 +5411,7 @@ export const ThreadPageNoDeps = Html.component({
     run: runIn(hashOf(props)) ?? (/^#m-(.+)$/.exec(hashOf(props))?.[1] || null),
     browser: false,
     pulls: false,
+    attempts: hashOf(props) === ATTEMPTS_HASH,
     share: false,
     change: false,
     editing: null,
@@ -5347,6 +5420,7 @@ export const ThreadPageNoDeps = Html.component({
     prompt: null,
     renaming: null,
     confirmDelete: false,
+    askAttempts: false,
     aside: null,
     detail: detail(),
     // A link to one message needs it on the page.
@@ -5543,8 +5617,12 @@ export const ThreadPageNoDeps = Html.component({
         ),
       ),
     ToggledMenu: ($, { id }) =>
-      $.evolve({ menu: $.model.menu === id ? null : id, confirmDelete: false }),
-    ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false }),
+      $.evolve({
+        menu: $.model.menu === id ? null : id,
+        confirmDelete: false,
+        askAttempts: false,
+      }),
+    ClosedMenu: ($) => $.evolve({ menu: null, confirmDelete: false, askAttempts: false }),
     SawAnswer: ($, { until }) =>
       $.run(
         ReadThread.make({ threadId: $.props.threadId, read: until }).pipe(
@@ -5583,6 +5661,16 @@ export const ThreadPageNoDeps = Html.component({
           );
     },
     AskedDelete: ($) => $.evolve({ confirmDelete: true }),
+    AskedAttempts: ($) => $.evolve({ askAttempts: true }),
+    PickedAttempts: ($, { total }) =>
+      $.evolve({ menu: null, askAttempts: false, notice: null }).run(
+        ForkThread.make({ threadId: subjectId($), upTo: null, attempts: total }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.OpenedAttempts(),
+            onFailure: (error: Error) => ThreadPageMessage.Failed({ reason: mergeFailure(error) }),
+          }),
+        ),
+      ),
     ClickedDelete: ($) =>
       $.evolve({ menu: null, confirmDelete: false }).run(
         DeleteThread.make({ threadId: subjectId($) }).pipe(
@@ -5699,7 +5787,7 @@ export const ThreadPageNoDeps = Html.component({
       files.length === 0
         ? $.evolve({ dragging: false })
         : // The files show in the message box, which the tab Pull request does not have.
-          $.evolve({ dragging: false, pulls: false }).run(
+          $.evolve({ dragging: false, pulls: false, attempts: false }).run(
             StageFiles.make({ files, already: $.model.files.length }).pipe(
               Command.map((result) => ThreadPageMessage.StagedFiles(result)),
             ),
@@ -5992,11 +6080,36 @@ export const ThreadPageNoDeps = Html.component({
     PickedReviewer: ($, { threadId }) =>
       threadId === $.props.threadId ? $.model : $.run(showThread($.props.projectId, threadId)),
     PickedRun: ($, { run }) =>
-      $.evolve({ run, older: 0, pulls: false, review: false, artifact: null, browser: false }),
+      $.evolve({
+        run,
+        older: 0,
+        pulls: false,
+        attempts: false,
+        review: false,
+        artifact: null,
+        browser: false,
+      }),
     ClosedReview: ($) => $.evolve({ review: false }),
-    ClosedPanes: ($) => $.evolve({ review: false, artifact: null, browser: false, pulls: false }),
+    ClosedPanes: ($) =>
+      $.evolve({ review: false, artifact: null, browser: false, pulls: false, attempts: false }),
     OpenedPulls: ($) =>
-      $.evolve({ review: false, artifact: null, browser: false, pulls: true, menu: null }),
+      $.evolve({
+        review: false,
+        artifact: null,
+        browser: false,
+        pulls: true,
+        attempts: false,
+        menu: null,
+      }),
+    OpenedAttempts: ($) =>
+      $.evolve({
+        review: false,
+        artifact: null,
+        browser: false,
+        pulls: false,
+        attempts: true,
+        menu: null,
+      }),
     ToggledBrowser: ($) =>
       $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
@@ -6085,7 +6198,12 @@ export const ThreadPageNoDeps = Html.component({
     const place: CardPlace = { reviewer: original === null ? null : h.props.threadId };
     const beside = h.props.beside === true;
 
-    const pulls = model.pulls && model.artifact === null && !model.review && !model.browser;
+    const alone = model.artifact === null && !model.review && !model.browser;
+    const pulls = model.pulls && alone;
+
+    /** The thread whose attempts are on show in place of the chat. */
+    const compared = (thread: ThreadSummary) =>
+      model.attempts && alone && !pulls && thread.attempt !== undefined;
 
     const tabs = (thread: ThreadSummary) =>
       threadTabs(h, {
@@ -6102,7 +6220,9 @@ export const ThreadPageNoDeps = Html.component({
                 ? "browser"
                 : pulls
                   ? "pulls"
-                  : null,
+                  : compared(thread)
+                    ? "attempts"
+                    : null,
       });
 
     return AsyncResult.match(h.queries.feed, {
@@ -6126,6 +6246,7 @@ export const ThreadPageNoDeps = Html.component({
                     folderOpen: false,
                     renaming: null,
                     confirmDelete: false,
+                    attempts: false,
                     details: false,
                   },
                   beside,
@@ -6309,6 +6430,15 @@ export const ThreadPageNoDeps = Html.component({
         const pages = addedTabs(project);
         const railTab = tabOnShow(model.railTab, pages);
         const page = pageOf(railTab, project?.tabs ?? []);
+
+        /** What stands in place of the chat. */
+        const middle =
+          summary !== null && compared(original ?? summary)
+            ? attemptsPage
+            : pulls
+              ? pullsPage
+              : null;
+
         const screen = project?.screens?.find(({ id }) => `screen:${id}` === railTab);
 
         const split = h.props.split ?? null;
@@ -6360,7 +6490,7 @@ export const ThreadPageNoDeps = Html.component({
                   h,
                   original ?? summary,
                   // The pull requests are of the thread, also when its reviewer's page shows them.
-                  pulls ? null : reviewer,
+                  pulls || compared(original ?? summary) ? null : reviewer,
                   h.props.projectId,
                   project,
                   projectName,
@@ -6388,6 +6518,7 @@ export const ThreadPageNoDeps = Html.component({
                     folderOpen: model.menu === FOLDER_MENU,
                     renaming: model.renaming,
                     confirmDelete: model.confirmDelete,
+                    attempts: model.askAttempts,
                     details: details === true,
                   },
                   beside,
@@ -6406,8 +6537,8 @@ export const ThreadPageNoDeps = Html.component({
                 model.review && "thread-body-review",
               )
               .children(
-                pulls && summary !== null
-                  ? pullsPage(
+                middle !== null && summary !== null
+                  ? middle(
                       h,
                       original ?? summary,
                       {

@@ -65,7 +65,7 @@ import {
 } from "@farstep/contract/Customization";
 import { DEFAULT_SIZE, parseEnv, type WorkspaceSize } from "@farstep/contract/Environment";
 import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences";
-import { MAX_RUNS, type MessageSource, Run } from "@farstep/contract/Run";
+import { MAX_RUNS, MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
 import * as Diff from "./lib/Diff.ts";
 import * as Runs from "./lib/Runs.ts";
@@ -79,8 +79,14 @@ import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract
 import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import {
   ATTACHMENTS_FOLDER,
+  type Attempt,
+  attemptsProblem,
+  attemptTitle,
   Author,
   Entry,
+  isTrying,
+  rivalsOf,
+  taskTitle,
   ThreadSummary,
   type Attachment,
   type Forwarded,
@@ -107,6 +113,7 @@ import * as ArtifactTools from "./lib/ArtifactTools.ts";
 import * as PageCheck from "./lib/PageCheck.ts";
 import * as AgentEdits from "./lib/AgentEdits.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
+import * as Attempts from "./lib/Attempts.ts";
 import * as Artifacts from "./lib/Artifacts.ts";
 import * as Documents from "./lib/Documents.ts";
 import * as EventActions from "./lib/EventActions.ts";
@@ -205,6 +212,14 @@ interface ReviewRunner {
 const Awaited = Schema.Struct({ by: ThreadId, told: Schema.NullOr(Schema.String) });
 
 const awaitedKey = (threadId: string) => `awaited:${threadId}`;
+
+/** The attempt that the owner kept, while the others are being closed. */
+const Kept = Schema.Struct({ threadId: ThreadId, tries: Schema.Number });
+
+const keptKey = (group: string) => `attempts:${group}`;
+
+/** A Git host can be down for some minutes. */
+const CLOSE_TRIES = 5;
 
 /** In a failure that the merge queue deals with, so that no second agent starts on it. */
 const TAKEN_BACK =
@@ -1624,6 +1639,30 @@ This project is shared, so it has no general memory: use only the project scope,
       const contextFor = (kind: "orchestrator" | "worker", author?: Author) =>
         Effect.andThen(settleMove, contextNow(kind, author));
 
+      /** The last of several attempts at a task ended: now the owner can compare them. */
+      const notifyCompare = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          if (next.attempt === undefined || previous === null) return;
+
+          if (!isTrying(previous) || isTrying(next)) return;
+
+          const all = yield* summaries;
+
+          if (rivalsOf(next, all).length === 0 || Attempts.stillTry(next, all).length > 0) return;
+
+          const { asks, title } = Attempts.compareWords(next, all);
+
+          yield* tell({
+            id: newId("ntf"),
+            kind: "ReadyForReview",
+            projectId: next.projectId,
+            threadId: next.id,
+            title,
+            body: asks,
+            at: Date.now(),
+          });
+        });
+
       const notifyFor = (previous: ThreadSummary | null, next: ThreadSummary) =>
         Effect.gen(function* () {
           if (next.reminder?.due === true && previous?.reminder?.due !== true)
@@ -1640,10 +1679,16 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (previous?.state === next.state) return;
 
+          yield* notifyCompare(previous, next);
+
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
 
           // Opened again for its merge (`reopenForMerge`): nothing new is ready.
           if (next.state === "ReadyForReview" && previous?.state === "Resolved") return;
+
+          // One of several attempts: the end of the last one is what the owner waits for.
+          if (next.state === "ReadyForReview" && rivalsOf(next, yield* summaries).length > 0)
+            return;
 
           const openPulls = changesOf(next).flatMap((change) =>
             change.state === "open" && change.url !== null ? [change.url] : [],
@@ -1811,6 +1856,8 @@ This project is shared, so it has no general memory: use only the project scope,
         replyTo?: ReplyTo,
         /** The folder on the person's Mac that it works in, and what the app shows to get its calls. */
         place?: { readonly folder: ThreadFolder; readonly key: string },
+        /** It is one of several attempts at the task. `controls`: those of the first attempt. */
+        trial?: { readonly attempt: Attempt; readonly controls?: Controls },
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -1822,7 +1869,14 @@ This project is shared, so it has no general memory: use only the project scope,
           if (Option.isNone(before)) yield* kv.put(ThreadId, started, id);
 
           const worker = threads.getByName(id);
-          const summary = yield* worker.init({ id, projectId: project.id, kind: "worker", title });
+
+          const summary = yield* worker.init({
+            id,
+            projectId: project.id,
+            kind: "worker",
+            title: trial === undefined ? title : attemptTitle(title, trial.attempt),
+            ...(trial === undefined ? undefined : { attempt: trial.attempt }),
+          });
 
           yield* kv.put(ThreadSummary, `thread:${id}`, summary);
           yield* automations.setChain(id, chain);
@@ -1837,6 +1891,8 @@ This project is shared, so it has no general memory: use only the project scope,
           // Before the first message, so its turn runs on them.
           if (setup !== undefined && setup.model !== null)
             yield* worker.setModel(yield* runsOn(setup.model, "code"));
+
+          if (trial?.controls !== undefined) yield* worker.setControls(trial.controls);
 
           if (setup !== undefined && setup.effort !== null)
             yield* worker.setControls({ effort: setup.effort });
@@ -3195,6 +3251,8 @@ This project is shared, so it has no general memory: use only the project scope,
         wanted: ThreadSetup.Wanted = {},
         /** The owner asks about the thread's work: the thread answers in the project chat. */
         question = false,
+        /** So many new threads do the same task, and the owner keeps one. */
+        attempts = 1,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -3207,6 +3265,10 @@ This project is shared, so it has no general memory: use only the project scope,
           const problem = Routing.noteProblem(note, passesOn);
 
           if (problem !== null) return refused(problem);
+
+          // Each attempt costs as much as the task, so it takes the words of a person.
+          if (attempts > 1 && !passesOn)
+            return refused("only a message of the owner can ask for several attempts");
 
           const chosen = yield* setupOf(wanted);
 
@@ -3244,6 +3306,7 @@ This project is shared, so it has no general memory: use only the project scope,
             note,
             chosen.setup.named ?? [],
             chosen.setup.effort ?? [],
+            attempts > 1 ? `attempts ${attempts}` : [],
           ].flat();
 
           const requestId = `route:${asked.requestId}:${textKey(work.join("|"))}`;
@@ -3254,9 +3317,15 @@ This project is shared, so it has no general memory: use only the project scope,
           if (!routes.some((route) => route.requestId === requestId)) {
             const limit = Routing.routeLimit(passesOn);
 
-            if (routes.length >= limit) return refused(Routing.routesFull(limit));
+            if (routes.length + attempts > limit) return refused(Routing.routesFull(limit));
 
-            yield* kv.put(TurnRoutes, key, [...routes, { requestId }]);
+            yield* kv.put(TurnRoutes, key, [
+              ...routes,
+              { requestId },
+              ...Array.from({ length: attempts - 1 }, (_, index) => ({
+                requestId: `${requestId}:${index + 2}`,
+              })),
+            ]);
           }
 
           if (target !== undefined) {
@@ -3283,31 +3352,58 @@ This project is shared, so it has no general memory: use only the project scope,
             if (passesOn && !question) yield* repliedTo(target.id);
           }
 
-          const thread =
-            target ??
-            (yield* startWorker(
-              to.title ?? titleOf(task),
-              task,
-              requestId,
-              "route",
-              asked.attachments,
-              asked.author,
-              forwarded,
-              chosen.setup,
-              yield* automations.chainOf(asked.requestId),
-              replyTo,
-            ));
+          const start = (at: string, trial?: { readonly attempt: Attempt }) =>
+            Effect.gen(function* () {
+              return yield* startWorker(
+                to.title ?? titleOf(task),
+                task,
+                at,
+                "route",
+                asked.attachments,
+                asked.author,
+                forwarded,
+                chosen.setup,
+                yield* automations.chainOf(asked.requestId),
+                replyTo,
+                undefined,
+                trial,
+              );
+            });
 
-          yield* chat.note(
-            Entry.cases.Routed.make({
-              id: "",
-              at: 0,
-              threadId: thread.id,
-              title: thread.title,
-              action: target === undefined ? "started" : "followed-up",
-            }),
-            requestId,
-          );
+          const shown = (thread: ThreadSummary, at: string) =>
+            chat.note(
+              Entry.cases.Routed.make({
+                id: "",
+                at: 0,
+                threadId: thread.id,
+                title: thread.title,
+                action: target === undefined ? "started" : "followed-up",
+              }),
+              at,
+            );
+
+          if (attempts > 1) {
+            const started: Array<ThreadSummary> = [];
+
+            for (let number = 1; number <= attempts; number += 1) {
+              const at = number === 1 ? requestId : `${requestId}:${number}`;
+              const thread = yield* start(at, { attempt: { group: requestId, number } });
+
+              yield* shown(thread, at);
+              started.push(thread);
+            }
+
+            return {
+              ok: true as const,
+              id: started.map(({ id }) => id).join(", "),
+              title: to.title ?? titleOf(task),
+              model: chosen.setup.named,
+            };
+          }
+
+          const thread = target ?? (yield* start(requestId));
+
+          yield* shown(thread, requestId);
 
           return {
             ok: true as const,
@@ -3413,6 +3509,203 @@ This project is shared, so it has no general memory: use only the project scope,
       // timer with no handler fails again and again.
       yield* Alchemy.makeCallback("goal", () => Effect.void);
 
+      /* ---------- several attempts at one task (lib/Attempts.ts) ---------- */
+
+      const choosing = yield* Semaphore.make(1);
+
+      /** What belongs to the task and not to one attempt goes on with the attempt that was kept. */
+      const moveLinks = (from: ThreadId, to: ThreadSummary) =>
+        Effect.gen(function* () {
+          for (const issue of (yield* issues).filter(({ threadId }) => threadId === from))
+            yield* saveIssue({ ...issue, threadId: to.id });
+
+          const session = yield* kv.get(Schema.String, `linear:thread:${from}`);
+
+          if (Option.isSome(session)) {
+            yield* kv.put(Schema.String, `linear:thread:${to.id}`, session.value);
+            yield* kv.remove(`linear:thread:${from}`);
+          }
+
+          const link = yield* kv.get(Awaited, awaitedKey(from));
+
+          if (Option.isSome(link)) {
+            yield* kv.put(Awaited, awaitedKey(to.id), link.value);
+            yield* kv.remove(awaitedKey(from));
+            yield* handBack(to);
+          }
+        });
+
+      /** Stop and close the attempts that lost. It can run again after a restart or a refusal. */
+      const closeOthers = (group: string) =>
+        Effect.gen(function* () {
+          const key = keptKey(group);
+          const choice = Option.getOrNull(yield* kv.get(Kept, key));
+
+          if (choice === null) return;
+
+          const kept = (yield* summaries).find(({ id }) => id === choice.threadId);
+
+          if (kept?.attempt === undefined) return yield* kv.remove(key);
+
+          yield* threads
+            .getByName(kept.id)
+            .setAttempt(
+              { ...kept.attempt, kept: true },
+              taskTitle(kept),
+              "This attempt was kept. The others stop, and their changes are closed.",
+            );
+
+          const last = choice.tries >= CLOSE_TRIES;
+          let failed = false;
+
+          for (const { id } of Attempts.toClose(kept, yield* summaries)) {
+            yield* moveLinks(id, kept);
+            yield* merges.leave(id);
+
+            const problem = yield* threads
+              .getByName(id)
+              .setAside(last)
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.as(Effect.logWarning("attempts: one not closed", cause), "not closed"),
+                ),
+              );
+
+            failed ||= problem !== null;
+          }
+
+          // Its merge rule counts again.
+          yield* merges.look(kept.id);
+
+          if (!failed || last) return yield* kv.remove(key);
+
+          yield* kv.put(Kept, key, { ...choice, tries: choice.tries + 1 });
+          yield* attemptTick
+            .schedule(group, {
+              after: choice.tries * 60_000,
+              payload: { group },
+              progress: Date.now(),
+            })
+            .pipe(Effect.orDie);
+        }).pipe(Semaphore.withPermit(choosing));
+
+      const attemptTick: Alchemy.Callback<{ readonly group: string }> = yield* Alchemy.makeCallback(
+        "attempts",
+        Effect.fn(function* ({ group }: { readonly group: string }) {
+          yield* closeOthers(group);
+        }),
+      );
+
+      /** Keep this attempt. A string is why not. The rest goes on by itself, also after a restart. */
+      const keepAttempt = (threadId: ThreadId) =>
+        Effect.gen(function* () {
+          const thread = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+          const attempt = thread?.attempt;
+
+          if (attempt === undefined) return "This thread is not one of several attempts.";
+
+          if (attempt.kept === true) return null;
+
+          const key = keptKey(attempt.group);
+          const choice = Option.getOrNull(yield* kv.get(Kept, key));
+
+          if (attempt.kept === false || (choice !== null && choice.threadId !== threadId))
+            return "Another attempt at this task was kept already.";
+
+          yield* reopenForMerge(threadId);
+          yield* kv.put(Kept, key, { threadId, tries: 1 });
+          yield* attemptTick
+            .schedule(attempt.group, { after: 0, payload: { group: attempt.group } })
+            .pipe(Effect.orDie);
+
+          return null;
+        });
+
+      /** A person said yes to the merge of these threads: of several attempts, that chooses them. */
+      const keepMerged = (ids: ReadonlyArray<ThreadId>) =>
+        Effect.gen(function* () {
+          for (const thread of yield* summaries)
+            if (
+              ids.includes(thread.id) &&
+              thread.attempt !== undefined &&
+              thread.attempt.kept === undefined
+            )
+              yield* keepAttempt(thread.id);
+        });
+
+      /** Why a person's yes to these merges at once is not possible, or null. */
+      const mergesOfOneTask = (ids: ReadonlyArray<ThreadId>) =>
+        Effect.gen(function* () {
+          const groups = (yield* summaries).flatMap(({ attempt, id }) =>
+            ids.includes(id) && attempt !== undefined && attempt.kept === undefined
+              ? [attempt.group]
+              : [],
+          );
+
+          return new Set(groups).size < groups.length
+            ? "These are attempts at the same task, and only one of them can be kept."
+            : null;
+        });
+
+      /** Do the task of a thread again in new threads, until there are `total` attempts at it. */
+      const startAttempts = (threadId: ThreadId, total: number, author?: Author) =>
+        Effect.gen(function* () {
+          const thread = Option.getOrNull(yield* kv.get(ThreadSummary, `thread:${threadId}`));
+
+          if (thread === null) return "This thread is not there.";
+
+          const problem = Attempts.countProblem(total) ?? attemptsProblem(thread);
+
+          if (problem !== null) return problem;
+
+          const stub = threads.getByName(threadId);
+          const task = yield* stub.task();
+
+          if (task === null) return "This thread has no task yet.";
+
+          const { attachments, forwarded, relayed, replyTo, text } = task.first;
+          const { rules, ...set } = yield* stub.controls();
+          const group = newId("att");
+
+          yield* stub.setAttempt(
+            { group, number: 1 },
+            attemptTitle(thread.title, { group, number: 1 }),
+            `This is now attempt 1 of ${total} at this task. The others start from the beginning, and nothing merges until you keep one.`,
+          );
+
+          for (let number = 2; number <= total; number += 1)
+            yield* startWorker(
+              thread.title,
+              Attempts.taskOf(text, task.later),
+              `attempt:${group}:${number}`,
+              relayed === undefined
+                ? "route"
+                : Option.getOrElse(
+                    Schema.decodeUnknownOption(MessageSource)(relayed),
+                    () => "thread" as const,
+                  ),
+              attachments,
+              author,
+              relayed === undefined ? { note: forwarded?.note ?? "" } : undefined,
+              { model: thread.model, effort: null },
+              yield* automations.chainOf(threadId),
+              Replies.passedOn(replyTo),
+              undefined,
+              {
+                attempt: { group, number },
+                controls: {
+                  ...set,
+                  // What a person allowed in one chat is allowed only there.
+                  rules: Object.fromEntries(
+                    Object.entries(rules ?? {}).filter(([, rule]) => rule !== "allow"),
+                  ),
+                },
+              },
+            );
+
+          return null;
+        }).pipe(Semaphore.withPermit(choosing));
+
       /* ---------- news of the threads, for the project chat ---------- */
 
       // The callback is made before the news that it tells, so it reads them here.
@@ -3429,6 +3722,7 @@ This project is shared, so it has no general memory: use only the project scope,
         kv,
         now: () => Date.now(),
         thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        threads: summaries,
         checks: checksAt,
         reviews: standing,
         foundInMerged: (id) =>
@@ -3771,6 +4065,7 @@ This project is shared, so it has no general memory: use only the project scope,
               threads: all.filter(
                 (thread) =>
                   shown.has(thread.id) ||
+                  Inbox.isCompared(thread, all) ||
                   isUnread(thread) ||
                   thread.state === "WaitingOnYou" ||
                   thread.reminder?.due === true,
@@ -4143,6 +4438,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const before = previous === null ? [] : mergedHere(previous);
 
+            // Also when a person merged it on its Git host.
+            if (changesOf(next).some(({ state }) => state === "merged"))
+              yield* keepMerged([next.id]);
+
             for (const repository of mergedHere(next))
               if (!before.includes(repository))
                 yield* kv.put(ThreadId, `landed:${repository.toLowerCase()}`, next.id);
@@ -4195,8 +4494,10 @@ This project is shared, so it has no general memory: use only the project scope,
             );
 
             // A rule can still leave the change to the person.
-            if (problem === null && !MergeAllowed.guards.Rule(allowed))
+            if (problem === null && !MergeAllowed.guards.Rule(allowed)) {
               yield* answerCards(threadId, repository);
+              yield* keepMerged([threadId]);
+            }
 
             return problem;
           }),
@@ -4211,9 +4512,16 @@ This project is shared, so it has no general memory: use only the project scope,
           options: Parameters<typeof merges.approve>[1] = {},
         ) =>
           Effect.gen(function* () {
-            for (const { threadId } of asked) yield* reopenForMerge(threadId);
+            const ids = asked.map(({ threadId }) => threadId);
+            const twice = yield* mergesOfOneTask(ids);
+
+            if (twice !== null) return twice;
+
+            for (const threadId of ids) yield* reopenForMerge(threadId);
 
             const problem = yield* merges.approve(asked, options);
+
+            if (problem === null && options.ruled !== true) yield* keepMerged(ids);
 
             // A rule can still leave the changes to the person.
             if (problem === null && options.ruled !== true)
@@ -4287,7 +4595,10 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const problem = yield* merges.press(threadId, by, force);
 
-            if (problem === null) yield* answerCards(threadId, null, { asSeen: true });
+            if (problem === null) {
+              yield* answerCards(threadId, null, { asSeen: true });
+              yield* keepMerged([threadId]);
+            }
 
             return problem;
           }),
@@ -4640,7 +4951,13 @@ This project is shared, so it has no general memory: use only the project scope,
             const { sender } = caller;
 
             if (sender.kind === "orchestrator")
-              return yield* routeFromChat({ threadId: null, title }, task, wanted);
+              return yield* routeFromChat(
+                { threadId: null, title },
+                task,
+                wanted,
+                false,
+                wanted.attempts,
+              );
 
             const requestId = `agent:${sender.id}:${textKey(`${title}|${task}`)}`;
             const before = yield* kv.get(ThreadId, `starting:${requestId}`);
@@ -5066,6 +5383,10 @@ This project is shared, so it has no general memory: use only the project scope,
 
             return summary;
           }),
+
+        startAttempts,
+
+        keepAttempt,
 
         /** See ProbeWork in the contract. Null when the thread is not a worker of this project. */
         probeWork: (

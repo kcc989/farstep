@@ -753,6 +753,58 @@ button.side-row {
   flex: none;
 }
 
+/* The attempts at one task, side by side where there is room. */
+.attempts-column {
+  max-width: 1080px;
+}
+
+.attempts-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.attempts-lead {
+  max-width: 68ch;
+  margin: 0;
+  color: var(--ink-2);
+  font-size: var(--text-meta);
+}
+
+.attempts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+  gap: 16px;
+}
+
+.attempt-name {
+  margin: 0;
+  color: var(--ink);
+  font-size: inherit;
+  font-weight: 600;
+}
+
+.attempt-closed {
+  color: var(--ink-3);
+}
+
+.attempt-report {
+  flex: 1;
+}
+
+.attempt-card .pr-card-actions:empty {
+  display: none;
+}
+
+.attempt-facts {
+  display: flex;
+  flex-wrap: wrap;
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  gap: 4px 12px;
+}
+
 /* One of several changes of a thread. */
 .pull-part {
   display: flex;

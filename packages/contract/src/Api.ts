@@ -371,7 +371,15 @@ const React = Rpc.make("React", {
 });
 
 const ResolveThread = Rpc.make("ResolveThread", {
-  payload: { threadId: ThreadId, resolved: Schema.Boolean },
+  payload: {
+    threadId: ThreadId,
+    resolved: Schema.Boolean,
+    /**
+     * With `resolved` false: keep this attempt at its task. The others stop, are resolved, and
+     * their open changes are closed.
+     */
+    keep: Schema.optional(Schema.Boolean),
+  },
   success: Schema.Void,
   error: ApiError,
 });
@@ -1081,7 +1089,16 @@ const UnshareThread = Rpc.make("UnshareThread", {
  * thread. A worker fork gets its own branch, started from the source thread's branch.
  */
 const ForkThread = Rpc.make("ForkThread", {
-  payload: { threadId: ThreadId, upTo: Schema.NullOr(Schema.String) },
+  payload: {
+    threadId: ThreadId,
+    upTo: Schema.NullOr(Schema.String),
+    /**
+     * No fork: do the task of this thread again from the start in new threads, so that there are
+     * this many attempts at it (2 to ATTEMPT_LIMIT), and the owner keeps one. Each costs as much as
+     * the task. The answer names this thread.
+     */
+    attempts: Schema.optional(Schema.Number),
+  },
   success: ForkResult,
   error: ApiError,
 });

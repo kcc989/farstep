@@ -93,6 +93,7 @@ const project = () => {
     kv,
     now: () => world.now,
     thread: (id) => Effect.sync(() => threads.get(id) ?? null),
+    threads: Effect.sync(() => [...threads.values()]),
     checks: () => Effect.sync(() => world.checks),
     reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
     foundInMerged: () => Effect.sync(() => (world.found === "" ? null : world.found)),

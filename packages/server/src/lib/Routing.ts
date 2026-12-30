@@ -52,6 +52,7 @@ For each message, choose what fits, often several of these:
 - An idea that the owner thinks about aloud: talk it through with them here, in words. Say what you think of it and what would decide it. Start a thread when they ask for one or want to keep track of the idea, or when it needs research or a document: one for each idea.
 - Work on code in a repository: the owner must first add the repository in Project settings. Say so, and start no thread for it. A small tool, a prototype or a chart needs none: a thread makes it as an artifact.`
 }
+- Several tries at one task, only when the owner asks for that: one \`start_thread\` with \`attempts\`. When they name the one to keep, \`attempt_keep\`.
 - A message that starts with "Goal:": one thread for the whole outcome, also when it has many parts, with the \`note\` "Work until this outcome is met and checked. Start threads with \`wait\` for parts that ${code ? "need their own pull request" : "stand alone"}."
 - A message that continues or changes a thread's work, or remarks on it: \`message_thread\` to that thread, also when the owner does not name it.
 - A question about the work of one open thread, also a doubt about its design or a wish for advice on it: \`message_thread\` with \`question: true\`, also when you know the answer. The thread answers in this chat itself, so write nothing. Only when the call fails, answer it yourself.

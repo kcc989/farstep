@@ -171,6 +171,9 @@ import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contra
 import {
   asRead,
   type Attachment,
+  attemptsWith,
+  attemptTitle,
+  taskTitle,
   BEAT_EVERY_MS,
   Entry,
   RESUMED_NOTICE,
@@ -3176,6 +3179,75 @@ unreadThread(
   "Keep the fonts on your own server.\n\n- It saves one connection.\n- The first page shows its text 200 ms sooner.\n\nI changed nothing yet.",
 );
 
+/** Three attempts at one task that all ended: the owner compares them. */
+const sampleAttempts = [
+  {
+    text: "Search now finds a note while you type. It reads the notes from **an index in the browser**, so it also works offline.\n\nThe first load is 80 KB larger.",
+    size: { files: 9, insertions: 412, deletions: 38 },
+    checks: "success" as const,
+    costUsd: 2.14,
+  },
+  {
+    text: "Search finds a note while you type. **The server does the search**, and the page asks it 200 ms after the last key.\n\nIt does not work offline.",
+    size: { files: 4, insertions: 126, deletions: 21 },
+    checks: "success" as const,
+    costUsd: 0.92,
+  },
+  {
+    text: "Search shows results while you type. Two tests of the old search page fail, and I did not find out why.",
+    size: { files: 6, insertions: 203, deletions: 64 },
+    checks: "failure" as const,
+    costUsd: 1.38,
+  },
+];
+
+for (const [index, { checks, costUsd, size, text }] of sampleAttempts.entries()) {
+  const attempt = { group: "att_search", number: index + 1 };
+  const threadId = `thr_search_${index + 1}`;
+  const head = `${index + 1}5ea7c40b3e5d6c7f8091a2b3c4d5e6f7081920`;
+  const at = now - (22 - index * 4) * MINUTE;
+  const task = "Search the notes while I type. Try it 3 times, and I keep the best one.";
+
+  addThread(
+    summary(
+      threadId,
+      attemptTitle("Search the notes while typing", attempt),
+      "ReadyForReview",
+      22 - index * 4,
+      {
+        attempt,
+        spend: { inputTokens: 210_000, outputTokens: 14_000, costUsd, runs: 1 },
+        report: {
+          outcome: "done",
+          summary: text,
+          branch: null,
+          prUrl: null,
+          testsPassed: null,
+          testsFailed: null,
+          failureCause: null,
+        },
+        changes: [
+          {
+            repository: "kcc989/farstep",
+            branch: `farstep/search-${index + 1}`,
+            base: "main",
+            head,
+            commits: 2,
+            ...size,
+            state: "open",
+            url: `https://github.com/kcc989/farstep/pull/${51 + index}`,
+            checks: { sha: head, state: checks, at },
+          },
+        ],
+      },
+    ),
+    [
+      Entry.cases.User.make({ id: `${threadId}_1`, at: at - 14 * MINUTE, text: task }),
+      Entry.cases.Assistant.make({ id: `${threadId}_2`, at, text }),
+    ],
+  );
+}
+
 /** A merged pull request. */
 const merged = (number: number, branch: string, insertions: number) => ({
   repository: "kcc989/farstep",
@@ -5300,7 +5372,32 @@ const handlers = Api.toLayer({
       thread.entries[index] = next;
       yield* publish(threadId, ThreadEvent.cases.Appended.make({ entry: next }));
     }),
-  ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
+  ResolveThread: ({ keep, resolved, threadId }) =>
+    Effect.gen(function* () {
+      if (keep !== true || resolved)
+        return yield* setState(threadId, resolved ? "Resolved" : "Idle");
+
+      const chosen = (yield* threadOf(threadId)).summary;
+
+      const all = [...threads.values()].map((item) => item.summary);
+
+      for (const one of attemptsWith(chosen, all)) {
+        const thread = yield* threadOf(one.id);
+        const isKept = one.id === threadId;
+
+        if (one.attempt === undefined) continue;
+
+        thread.summary = withChanges(
+          {
+            ...one,
+            title: isKept ? taskTitle(one) : one.title,
+            attempt: { ...one.attempt, kept: isKept },
+          },
+          changesOf(one).map((change) => (isKept ? change : { ...change, state: "closed" })),
+        );
+        yield* setState(one.id, isKept ? one.state : "Resolved");
+      }
+    }),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
   StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),
   RemindThread: ({ threadId, at }) =>
@@ -5750,9 +5847,40 @@ const handlers = Api.toLayer({
     Effect.map(threadOf(threadId), () => {
       shares.delete(threadId);
     }),
-  ForkThread: ({ threadId, upTo }) =>
+  ForkThread: ({ attempts, threadId, upTo }) =>
     Effect.gen(function* () {
       const source = yield* threadOf(threadId);
+
+      if (attempts !== undefined) {
+        const { report: _said, changes: _made, change: _one, ...task } = source.summary;
+        const group = id("att");
+
+        for (let number = 1; number <= attempts; number += 1) {
+          const attempt = { group, number };
+          const title = attemptTitle(task.title, attempt);
+
+          if (number === 1) {
+            source.summary = { ...source.summary, attempt, title };
+            yield* setState(threadId, source.summary.state);
+          } else
+            addThread(
+              {
+                ...task,
+                id: ThreadId.make(id("thr")),
+                title,
+                attempt,
+                state: "Working",
+                prUrl: null,
+                report: null,
+                updatedAt: Date.now(),
+              },
+              source.entries.slice(0, 1),
+            );
+        }
+
+        return { projectId: source.summary.projectId, threadId };
+      }
+
       const end = upTo === null ? -1 : source.entries.findIndex((entry) => entry.id === upTo);
       const fork = ThreadId.make(id("thr"));
 
