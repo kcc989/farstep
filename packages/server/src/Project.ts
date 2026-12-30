@@ -819,6 +819,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               message: `${found.connection.name} needs sign-in`,
             });
 
+          if (target === "unavailable")
+            return yield* new McpConnections.McpConnectionError({
+              message: `The sign-in provider of ${found.connection.name} did not answer. Try again later.`,
+            });
+
           return {
             connection: found.connection,
             server: McpConnections.serverWith(target.url, target.token),
@@ -4193,6 +4198,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* places.reset;
             yield* workflows.reset;
             yield* reviewTests.reset;
+            yield* mcpEvents.restored(elsewhere);
 
             for (const { id, enabled } of yield* automations.list)
               if (enabled) yield* automations.setEnabled(id, !elsewhere);
@@ -4201,6 +4207,17 @@ This project is shared, so it has no general memory: use only the project scope,
 
             for (const threadId of new Set(queue.map((item) => item.threadId)))
               yield* merges.leave(threadId);
+
+            yield* merges.reset;
+
+            // What the memory did not learn yet from the chats.
+            for (const [key, pending] of yield* kv.list(Learn.Pending, lessonsKey(""))) {
+              const id = key.slice(lessonsKey("").length);
+
+              yield* learn
+                .schedule(id, { after: Learn.delay(pending, Date.now()), payload: { id } })
+                .pipe(Effect.orDie);
+            }
           }),
 
         init: (args: ProjectInit) =>
@@ -6931,7 +6948,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const target = yield* owners.getByName(found.space).mcpTarget(found.connection.id);
 
-            return target === null ? null : { ...target, tools: found.tools };
+            return target === null || target === "unavailable"
+              ? target
+              : { ...target, tools: found.tools };
           }),
 
         mcpRejected: (

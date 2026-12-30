@@ -56,7 +56,7 @@ const changesList = (h: H, title: string, changes: ReadonlyArray<UpdateChange>) 
     .key("changes")
     .class("update-changes")
     .children(
-      h.summary.children(title),
+      h.summary.children(icon(h, "chevronRight", 14, 2), title),
       changeGroups(changes).map((group) =>
         h.section
           .key(group.heading)
@@ -157,7 +157,7 @@ const runView = (h: H, update: DeploymentUpdate, run: UpdateRun, busy: boolean) 
               .key("detail")
               .class("update-changes")
               .children(
-                h.summary.children("Details"),
+                h.summary.children(icon(h, "chevronRight", 14, 2), "Details"),
                 h.pre.class("update-log").children(run.detail),
               ),
       ];

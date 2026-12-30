@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  afterRestore,
   afterChecks,
   decide,
   Decision,
@@ -83,6 +84,18 @@ describe("AutoFix.decide", () => {
     expect(
       tagOf(decide(input({ checks: [run("failure")] }), { ...seen, rounds: MAX_CI_ROUNDS }, URL)),
     ).toBe("GiveUp");
+  });
+
+  it("starts no turn after a restore for what failed before it, and one for the next failure", () => {
+    const failing = input({ checks: [run("failure")] });
+    const first = decide(failing, afterRestore(Date.now(), null), URL);
+
+    if (!Decision.$is("Wait")(first)) throw new Error("an agent started by itself");
+
+    expect(tagOf(decide(failing, first.seen, URL))).toBe("Wait");
+    expect(
+      tagOf(decide({ ...failing, pull: { state: "open", head: "def5678" } }, first.seen, URL)),
+    ).toBe("Fix");
   });
 
   it("stops after the limit when one source passes and another fails on each commit", () => {
