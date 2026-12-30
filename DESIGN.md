@@ -378,7 +378,7 @@ Text never leaves its box, is never cut with no "…", and never lies on other t
 - A button is never wider than its place, and its words end with "…".
 - A table, code and a row of tabs can scroll sideways.
 
-CI measures this on the drawn screens of both apps, with names that are far too long, in a wide and in a narrow window, and after a press on each kind of button: `bun scripts/text-fit/mac.ts` (after `cargo build` in `native/mac`) and `bun scripts/text-fit/web.ts`. Each fault gets a line and a picture. A new screen gets its scene (`SCENES` in the Mac app) or its address (`addresses` in `web.ts`), else nobody measures it. A new field of the sample data that holds a name goes in `scripts/dev-long.ts`.
+CI measures this on the drawn screens of both apps, with names that are far too long, in wide, middle and narrow windows, and after a press on each kind of button: `bun scripts/text-fit/mac.ts` (after `cargo build` in `native/mac`) and `bun scripts/text-fit/web.ts`. Each fault gets a line and a picture. A new screen gets its scene (`SCENES` in the Mac app) else nobody measures it, or its address (`all` in `web.ts`, which fails when a route of the app is missing). A new field of the sample data that holds a name goes in `scripts/dev-long.ts`.
 
 ### Motion
 

@@ -56,10 +56,11 @@ export const faultsInPage = (): ReadonlyArray<PageFault> => {
     element.checkVisibility({ opacityProperty: true, visibilityProperty: true }) &&
     element.closest("[aria-hidden=true][inert], iframe") === null;
 
-  /** For screen readers only: a box of one pixel. */
+  /** For screen readers only: a box of one pixel that takes no place. A text that gave all is a fault. */
   const isForReaders = (element: Element | null): boolean => {
     for (let at = element; at !== null; at = at.parentElement)
-      if (at.clientWidth <= 1 && cuts(styleOf(at).overflowX) && !isInline(at)) return true;
+      if (at.clientWidth <= 1 && cuts(styleOf(at).overflowX) && styleOf(at).position === "absolute")
+        return true;
 
     return false;
   };

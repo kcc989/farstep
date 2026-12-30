@@ -270,7 +270,7 @@ All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root
 after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
 must hold at the end. A flow also fails when text leaves its box at its end.
 
-`bun scripts/text-fit/mac.ts [scene]` draws every scene with names that are far too long, in two sizes,
+`bun scripts/text-fit/mac.ts [scene]` draws every scene with names that are far too long, in three sizes,
 presses each kind of button once, and finds each text that leaves its box ("Text in its box" in
 `DESIGN.md`). CI runs it too.
 

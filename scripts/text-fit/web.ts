@@ -33,6 +33,8 @@ const SIZES = [
   { width: 1280, height: 820 },
   // The panel at the side is open and has little room.
   { width: 1110, height: 720 },
+  // The least room for a thread beside the sidebar, which goes away at 900 px.
+  { width: 910, height: 700 },
   { width: 900, height: 700 },
   { width: 390, height: 844 },
 ];
@@ -111,13 +113,11 @@ const SAME = new Set([
 /** A new page of the app must come into the list, or nobody measures it. */
 const forgotten = [
   ...readFileSync("packages/web/src/routes.ts", "utf8").matchAll(/Route\.make\("([^"]+)"/g),
-]
-  .map(([, route = ""]) => route)
-  .filter((route) => {
-    const shape = new RegExp(`^${route.replaceAll(/:\w+/g, "[^/#]+").replace("*", ".+")}(?:#.*)?$`);
+].flatMap(([, route = ""]) => {
+  const fits = new RegExp(`^${route.replaceAll(/:\w+/g, "[^/#]+").replace("*", ".+")}(?:#.*)?$`);
 
-    return !SAME.has(route) && !all.some((address) => shape.test(address));
-  });
+  return SAME.has(route) || all.some((address) => fits.test(address)) ? [] : [route];
+});
 
 if (forgotten.length > 0)
   throw new Error(`Add an address of these to scripts/text-fit/web.ts: ${forgotten.join(", ")}`);

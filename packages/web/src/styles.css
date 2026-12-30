@@ -723,10 +723,16 @@ button.side-row {
   gap: 10px;
 }
 
+/* The title after it needs the width more. */
 .crumb {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 20%;
+  flex: none;
   color: var(--ink-3);
   font-size: 13px;
   text-decoration: none;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
