@@ -1,9 +1,10 @@
 import type { Invalid } from "@farstep/contract/Errors";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
-import type { AsyncResult } from "effect/reactivity";
+import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ShownTag } from "../client/Rpc.ts";
@@ -85,6 +86,19 @@ type Gone = Failed & { readonly way: Way };
 export const CHECK_CONNECTION = "Check your connection, then try again.";
 
 const isInvalid = (error: unknown): error is Invalid => Predicate.isTagged(error, "Invalid");
+
+/**
+ * What the screen has, when only a later read of it failed: one lost read must not take away what a
+ * person looks at. Something that is gone since then says so.
+ */
+export const lastGood = <A, E>(
+  result: AsyncResult.AsyncResult<A, E>,
+): AsyncResult.AsyncResult<A, E> =>
+  AsyncResult.isFailure(result) &&
+  Option.isSome(result.previousSuccess) &&
+  !Predicate.isTagged(Cause.squash(result.cause), "NotFound")
+    ? result.previousSuccess.value
+    : result;
 
 /** What to say for a query that failed. `gone` is for an answer that there is no such thing. */
 export const failureOf = (

@@ -13,7 +13,7 @@ import { icon } from "../ui/Icons.ts";
 import { FocusStart } from "./Focus.ts";
 import { pictureLinks } from "./Picture.ts";
 import { FileViewer } from "./Screen.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * One file: Markdown, text, an image, a link to a PDF, or the screen of an extension that opens its type. The Context panel shows project files, whose text
@@ -168,7 +168,7 @@ const content = Html.component({
             ),
         );
 
-    return AsyncResult.match(h.queries.content, {
+    return AsyncResult.match(lastGood(h.queries.content), {
       onInitial: () => h.p.class("ctx-empty").children("Loading the file"),
       onFailure: (failure) => loadFailed(h, failure, "The file did not load"),
       onSuccess: ({ value }) => {

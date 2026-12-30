@@ -46,6 +46,10 @@ pub struct Page {
     pub past: Option<Vec<InboxPast>>,
     /// The deployment is too old to have a history.
     pub no_past: bool,
+    /// The list did not load, and there is no older one.
+    pub unread: bool,
+    /// The history did not load.
+    pub past_failed: bool,
     /// The item whose answer did not arrive, and why.
     pub failed: Option<(String, String)>,
 }
@@ -55,6 +59,8 @@ pub enum News {
     Listed(Inbox),
     Past(Vec<InboxPast>),
     NoPast,
+    PastFailed,
+    Unread,
     Failed(String, String),
 }
 
@@ -67,13 +73,14 @@ fn read_past(client: &Client) -> Option<News> {
         Ok(all) => Some(News::Past(all.items)),
         // An older deployment: to ask again gives the same.
         Err(RpcError::Defect(_) | RpcError::Denied(_)) => Some(News::NoPast),
-        Err(_) => None,
+        Err(_) => Some(News::PastFailed),
     }
 }
 
 /// Shows the History tab, or what is open.
 pub fn show_history(s: &mut State, on: bool) {
     s.inbox.history = on;
+    s.inbox.past_failed = false;
     if on {
         run_jobs(s, |client, send| {
             if let Some(news) = read_past(client) {
@@ -94,8 +101,13 @@ pub fn follow(current: Arc<AtomicU64>, send: impl Fn(Update) -> bool + Send + 's
                     send(Update::Inbox(News::Listed(now)));
                 }
                 // An older deployment has no inbox: to ask again gives the same.
-                Err(RpcError::Defect(_) | RpcError::Denied(_)) => return,
-                Err(_) => {}
+                Err(RpcError::Defect(_) | RpcError::Denied(_)) => {
+                    send(Update::Inbox(News::Unread));
+                    return;
+                }
+                Err(_) => {
+                    send(Update::Inbox(News::Unread));
+                }
             }
             std::thread::sleep(EVERY);
         }
@@ -113,6 +125,8 @@ pub fn take(s: &mut State, news: News) {
         }
         News::Past(items) => s.inbox.past = Some(items),
         News::NoPast => s.inbox.no_past = true,
+        News::Unread => s.inbox.unread = true,
+        News::PastFailed => s.inbox.past_failed = true,
         News::Failed(id, reason) => {
             s.inbox.answered.retain(|item| if id == ALL_READ { !item.id.starts_with(ALL_READ) } else { item.id != id });
             s.inbox.failed = Some((id, reason));

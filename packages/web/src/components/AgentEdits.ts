@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DecideAgentEdit, ListAgentEdits } from "../client/Rpc.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * What agents changed, or ask to change, in how agents work: as a card in a chat, and as the
@@ -186,7 +186,7 @@ export const AgentEdits = Html.component({
           .children(
             "Agents propose better skills, commands, instructions and buttons as they learn how you work, and hosts that their work needs. Each one waits for you. Controls, keys, people and spending limits are only yours to change.",
           ),
-        AsyncResult.match(h.queries.edits, {
+        AsyncResult.match(lastGood(h.queries.edits), {
           onInitial: () => null,
           onFailure: (failure) => loadFailed(h, failure, "The changes did not load"),
           onSuccess: ({ value }) =>

@@ -541,7 +541,9 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
         .border_layout()
         .child(column_head(p, now, Sort::Name).grow(1.0))
         .child(column_head(p, now, Sort::Edited).w(TIME));
-    let list = if now.storage.is_none() {
+    let list = if now.unread {
+        col().w_full().pt(8.0).child(super::failed::part(p, "The files did not load", context::show))
+    } else if now.storage.is_none() {
         note(p, "Loading files").mt(8.0)
     } else if entries.is_empty() {
         let text = if searching {
@@ -704,7 +706,7 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> 
             None => note(p, "Loading the file"),
         },
         (_, None) => note(p, "Loading the file"),
-        (_, Some(Err(()))) => note(p, "The file could not be loaded."),
+        (_, Some(Err(()))) => super::failed::part(p, "The file did not load", context::try_file),
         (_, Some(Ok(text))) if text.trim().is_empty() => note(p, "This file is empty."),
         (Kind::Markdown, Some(Ok(text))) => prose_sized(text, p, 14.0),
         (_, Some(Ok(text))) => super::prose::code(text, context::name_of(&file.path), p),

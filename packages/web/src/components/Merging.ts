@@ -10,7 +10,7 @@ import { Html } from "effect/ui/html";
 import { Menu } from "effect/ui/kit";
 import { GetMerges, LandThread, QueueMerge, SaveMergeRule } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * Merging: what holds, in Project settings, and the button on a change. The queue is in
@@ -108,8 +108,9 @@ export const MergeSettings = Html.component({
       },
     },
     view: (h, model) => {
-      if (AsyncResult.isFailure(h.queries.merges))
-        return loadFailed(h, h.queries.merges, "How changes merge did not load");
+      const read = lastGood(h.queries.merges);
+
+      if (AsyncResult.isFailure(read)) return loadFailed(h, read, "How changes merge did not load");
 
       if (AsyncResult.isInitial(h.queries.merges)) return h.span.class("merge-none");
 

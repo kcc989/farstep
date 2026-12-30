@@ -213,6 +213,10 @@ pub fn activity_line(s: &State, p: &Palette, text: &str) -> El {
 
 /// `.loading-line`: the chat is not all here yet, or gets no news.
 pub fn loading_line(s: &State, p: &Palette) -> Option<El> {
+    // What is here stays, and says that no news comes.
+    if s.link == crate::app::Link::Refused {
+        return Some(super::failed::load(p, "New messages did not load"));
+    }
     let text = label(crate::app::loading_line(s)?, sans(14.0, 24.0, 400.0), p.ink3.c());
     let line = row().key("loading-line").w_full().h(24.0).items_center();
     Some(if s.data.entries.is_empty() {

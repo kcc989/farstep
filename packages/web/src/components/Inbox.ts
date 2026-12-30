@@ -32,7 +32,7 @@ import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
 import { OpenWindow } from "../ui/ThreadMenu.ts";
 import { ago, unreadDot } from "../ui/View.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /** What needs the person, of all projects. An item goes away when nothing waits for them any more. */
 
@@ -792,7 +792,7 @@ export const InboxPage = Html.component({
             );
 
       const body = (menu: ContextMenuParts) =>
-        AsyncResult.match(inbox, {
+        AsyncResult.match(lastGood(inbox), {
           onInitial: () => h.p.class("muted").children("Loading"),
           onFailure: (result) => loadFailed(h, result, "The inbox did not load"),
           onSuccess: ({ value }) => {
@@ -815,7 +815,7 @@ export const InboxPage = Html.component({
                           .children(`Dismissed, still open · ${dismissed.length}`),
                         list(dismissed, menu),
                       ),
-                AsyncResult.match(h.queries.history, {
+                AsyncResult.match(lastGood(h.queries.history), {
                   onInitial: () => h.p.class("muted").children("Loading"),
                   onFailure: (result) => loadFailed(h, result, "The history did not load"),
                   onSuccess: ({ value: past }) =>

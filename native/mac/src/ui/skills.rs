@@ -385,7 +385,11 @@ pub fn view(s: &State, p: &Palette, general: bool, part: Part) -> Vec<El> {
     };
     let mut children = vec![hint(p, about)];
     let Some(custom) = &s.data.customization else {
-        children.push(hint(p, if s.data.loaded { "The skills and plugins could not be loaded." } else { "Loading" }));
+        children.push(if s.data.loaded {
+            super::failed::load(p, "The skills and plugins did not load")
+        } else {
+            hint(p, "Loading")
+        });
         return children;
     };
     if s.skills_editor == SkillsEditor::None

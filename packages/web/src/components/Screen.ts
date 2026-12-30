@@ -16,7 +16,7 @@ import { ApiClient } from "../client/ApiClient.ts";
 import { readAttachment } from "../client/Attachments.ts";
 import { GetProject, GetScreen } from "../client/Rpc.ts";
 import { pickedTheme } from "../client/Theme.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * A screen of an extension in its sandboxed frame: as a tab of the side panel, or as the viewer of a
@@ -228,7 +228,7 @@ export const ScreenPanel = Html.component({
                     ? "Something on this screen does not work."
                     : `Something on this screen does not work: ${model.fault}`,
                 ),
-          AsyncResult.match(h.queries.view, {
+          AsyncResult.match(lastGood(h.queries.view), {
             onInitial: () => h.div.class("artifact-loading").children("Loading the screen"),
             onFailure: (failure) =>
               h.div

@@ -114,7 +114,7 @@ fn invite_form(s: &State, p: &Palette) -> El {
 fn people(s: &State, p: &Palette) -> El {
     let list = match &s.data.members {
         Some(members) => rows(p, members.iter().map(|member| member_row(s, p, member))),
-        None if s.data.loaded => bad(p, "Could not load the people."),
+        None if s.data.loaded => super::failed::load(p, "The people did not load"),
         None => note(p, "Loading"),
     };
     let made = s.account.invite.as_ref().map(|made| {
@@ -192,16 +192,20 @@ fn limit(s: &State, p: &Palette) -> El {
     let editing = s.account.form == Some(Form::Limit);
     let set = s.data.team_spend.as_ref().and_then(|spend| spend.limit_usd);
     let sub = match (&s.data.team_spend, set) {
-        (None, _) if s.data.loaded => "Could not load the limit.".to_owned(),
+        (None, _) if s.data.loaded => format!("The limit did not load. {}", super::failed::CHECK_CONNECTION),
         (None, _) => "Loading".into(),
         (_, None) => "No limit".into(),
         (_, Some(limit)) => {
             format!("{} a month. At the limit, shared projects stop until the next month.", money(limit.0))
         }
     };
-    let open = quiet_button(p, if editing { "Cancel" } else { "Change" })
-        .key("limit")
-        .on_press(|s: &mut State| toggle(s, Form::Limit));
+    let open = if s.data.loaded && s.data.team_spend.is_none() {
+        super::failed::again_button(p, "limit-again", crate::app::load_again)
+    } else {
+        quiet_button(p, if editing { "Cancel" } else { "Change" })
+            .key("limit")
+            .on_press(|s: &mut State| toggle(s, Form::Limit))
+    };
     let form = editing.then(|| {
         let save = |s: &mut State| {
             if let Some(limit) = limit_of(&s.account.text.text) {

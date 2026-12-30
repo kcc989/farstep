@@ -85,7 +85,7 @@ mod window;
 mod workflows;
 mod workspace_browser;
 
-use app::{Route, State};
+use app::{Link, Route, State};
 use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
@@ -366,6 +366,12 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_fault".into()));
         s.open_steps.insert("fault-f10".into());
     }),
+    // A thread and a project that somebody deleted.
+    ("gone", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_none".into()));
+        s.link = Link::Gone;
+    }),
+    ("gone-project", |s| open(s, Route::Project("proj_none".into()))),
     // A thread that a usage limit stopped: it goes on by itself.
     ("deploy-wait", |s| open(s, Route::Thread("proj_farstep".into(), "thr_deploy_wait".into()))),
     ("limit", |s| open(s, Route::Thread("proj_farstep".into(), "thr_limit".into()))),

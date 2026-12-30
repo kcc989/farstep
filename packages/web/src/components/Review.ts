@@ -34,7 +34,7 @@ import { AFTER_REVIEW_TITLE, MergeNow } from "./Merging.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { severityMark } from "./ReviewAgents.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * The review pane: the diff of a thread's branch beside the chat. The owner
@@ -715,7 +715,7 @@ export const ReviewPanel = Html.component({
               }),
             )
           : null,
-        AsyncResult.match(h.queries.diff, {
+        AsyncResult.match(lastGood(h.queries.diff), {
           onInitial: () => h.div.class("review-empty").children("Reading the diff"),
           onFailure: (failure) =>
             h.div.class("failed-screen").children(loadFailed(h, failure, "The diff did not load")),

@@ -127,7 +127,9 @@ pub fn view(s: &State, p: &Palette, project_id: Option<&str>) -> Vec<El> {
     let mut parts = vec![label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()];
     match s.edits.scopes.get(scope) {
         None => parts.push(muted("Loading")),
-        Some(Err(())) => parts.push(muted("Could not load the changes.")),
+        Some(Err(())) => {
+            parts.push(super::failed::part(p, "The changes did not load", crate::edits::try_again));
+        }
         Some(Ok(edits)) if edits.is_empty() => parts.push(muted("No changes by agents yet.")),
         Some(Ok(edits)) => parts.extend(edits.iter().map(|edit| {
             let at = AgentEditRef { project_id: scope.to_owned(), edit_id: edit.id.clone() };

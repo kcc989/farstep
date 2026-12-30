@@ -361,6 +361,8 @@ Raised, with the float shadow. A menu grows from its button (0.96 to 1), a windo
 
 An error is a sunken box with a small red icon: what failed, what to do, and the technical text behind "Details". An empty state says what will be here and gives the action that starts it.
 
+Something that did not load has "Try again". Something that is deleted says so, and has a button to a place that is still there. Use the shared part for both: `LoadFailed.ts` in the web app, `ui/failed.rs` in the Mac app. When only a later read fails, what is on show stays.
+
 A field, a list or a card shows only when its data is loaded. Until then its place says "Loading". An
 empty field, "none yet" or a question that has an answer already is wrong, also for a moment.
 

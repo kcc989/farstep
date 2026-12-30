@@ -61,7 +61,14 @@ import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage, untilLoaded } from "./Lazy.ts";
-import { CHAT_GONE, failedScreen, failureOf, loadFailed, PROJECT_GONE } from "./LoadFailed.ts";
+import {
+  CHAT_GONE,
+  failedScreen,
+  failureOf,
+  loadFailed,
+  PROJECT_GONE,
+  lastGood,
+} from "./LoadFailed.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -750,7 +757,7 @@ export const ProjectsPage = Html.component({
               .attr("href", AppRoute.NewProject.href())
               .children("New project"),
           ),
-        AsyncResult.match(h.queries.projects, {
+        AsyncResult.match(lastGood(h.queries.projects), {
           onInitial: () => h.p.class("muted").children("Loading"),
           onFailure: (failure) => loadFailed(h, failure, "Your projects did not load"),
           onSuccess: ({ value }) => {
@@ -849,7 +856,7 @@ export const ProjectPage = Html.component({
       DeletedThread: ($, { threadId }) => $.emit(ProjectEvents.Deleted({ threadId })),
     },
     view: (h) =>
-      AsyncResult.match(h.queries.project, {
+      AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => {
           const listed = AsyncResult.getOrElse(
             h.queries.projects,

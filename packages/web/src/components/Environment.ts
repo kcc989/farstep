@@ -21,7 +21,7 @@ import { icon } from "../ui/Icons.ts";
 import { newSecret, secretDraft, SecretDraft, secretFields, secretOf } from "../ui/SecretForm.ts";
 import { segments, settingsRow, toggle } from "../ui/Settings.ts";
 import { PreviewKeys } from "./Preview.ts";
-import { loadFailed, PROJECT_GONE } from "./LoadFailed.ts";
+import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
 
 /** The GitHub token is one secret to the owner, two to the proxy: git over HTTPS and the REST API. */
 const GITHUB = "GITHUB_TOKEN";
@@ -704,7 +704,7 @@ export const EnvironmentPage = Html.component({
         .class("page settings-page")
         .children(h.p.class("page-loading").children("Loading environment"));
 
-      return AsyncResult.match(h.queries.project, {
+      return AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => loading,
         onFailure: (failure) =>
           h.section
@@ -713,7 +713,7 @@ export const EnvironmentPage = Html.component({
         onSuccess: ({ value: project }) => {
           if (isLoading(h.queries.project)) return loading;
 
-          return AsyncResult.match(h.queries.environments, {
+          return AsyncResult.match(lastGood(h.queries.environments), {
             onInitial: () => loading,
             onFailure: (failure) =>
               h.section

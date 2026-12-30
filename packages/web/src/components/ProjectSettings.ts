@@ -52,7 +52,7 @@ import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
-import { loadFailed, PROJECT_GONE } from "./LoadFailed.ts";
+import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -746,7 +746,7 @@ export const ProjectSettingsPage = Html.component({
         .children(h.p.class("page-loading").children("Loading project"));
 
       // The form takes its fields from the project once, so it opens only when all of them are here.
-      return AsyncResult.match(h.queries.project, {
+      return AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => loading,
         onFailure: (failure) =>
           h.section

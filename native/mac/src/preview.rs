@@ -129,6 +129,14 @@ pub fn take(s: &mut State, tx: &mut Tx, path: &str, news: News) {
     }
 }
 
+/// Reads the open file again after it did not load.
+pub fn try_again(s: &mut State) {
+    if let Some(Layer::File(preview)) = &s.layer {
+        let (file, local) = (preview.file.clone(), preview.local.clone());
+        open(s, file, local);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

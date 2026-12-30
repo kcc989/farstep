@@ -2,9 +2,10 @@
 
 use rune::{El, col, row};
 
+use super::merging::waits_while;
 use super::parts::{button, icon, label};
 use super::steps::{chevron, code, toggle};
-use crate::app::{State, try_again};
+use crate::app::{State, go_on_in_copy, try_again};
 use crate::generated::contract::{AgentEditRef, Entry, Fault};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -30,10 +31,15 @@ impl<'a> Notice<'a> {
     }
 }
 
-/// Whether the chat ends with an error that it can try again (`endsWithFault`).
+/// The turn fails again here, but not in a copy of the chat.
+fn copies(fault: &Fault) -> bool {
+    fault.copy == Some(true)
+}
+
+/// Whether the chat ends with an error that it can go on from (`endsWithFault`).
 pub fn ends_with_fault(entries: &[Entry]) -> bool {
     let last = entries.iter().rev().find(|entry| !matches!(entry, Entry::StateChanged { .. }));
-    matches!(last, Some(Entry::Notice { fault: Some(fault), .. }) if fault.retry)
+    matches!(last, Some(Entry::Notice { fault: Some(fault), .. }) if fault.retry || copies(fault))
 }
 
 /// `id` keys the row. `last`: nothing came after it and the thread does not work, so a failed
@@ -66,8 +72,14 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
             .on_press(toggle(key.clone()));
         col().w_full().items_start().child(head).children(open.then(|| col().w_full().pt(8.0).child(code(p, detail))))
     });
-    let again = (last && fault.retry)
-        .then(|| button(p, "Try again", false, 32.0).key(format!("again-{id}")).on_press(try_again));
+    let again = if !last {
+        None
+    } else if copies(fault) {
+        let copy = button(p, if s.copying { "Making a copy" } else { "Go on in a copy" }, false, 32.0);
+        Some(waits_while(s.copying, copy).key(format!("copy-{id}")).on_press(go_on_in_copy))
+    } else {
+        fault.retry.then(|| super::failed::again_button(p, format!("again-{id}"), try_again))
+    };
     let offers = again.is_some() && fault.other_model == Some(true) && !other_models(s).is_empty();
     // With one button it stands at the right of the words, with two they stand under them.
     let (under, beside) = if offers { (again, None) } else { (None, again) };
@@ -81,23 +93,9 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
         row().pt(12.0).gap(8.0).child(other).child(again)
     });
     let body = col()
-        .grow(1.0)
-        .flex_basis(0.0)
-        .min_w(0.0)
         .child(label(format!("{}{times}", fault.title), sans(14.0, 21.0, 500.0), p.ink.c()).wrap().w_full())
         .child(label(said, hint, p.ink2.c()).wrap_anywhere().w_full().selectable(true))
         .children(details)
         .children(actions);
-    row()
-        .w_full()
-        .py(12.0)
-        .px(14.0)
-        .gap(10.0)
-        .items_start()
-        .radius(tokens::RADIUS_CARD)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .child(col().pt(2.5).child(icon(&icons::INFO_W2, 16.0, p.danger.c())))
-        .child(body)
-        .children(beside)
+    super::failed::frame(p, body, beside)
 }

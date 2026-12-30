@@ -233,6 +233,10 @@ Picking a model for the thread forgets the limits. `goOn` off turns this off too
 When the model or its plan failed (`otherModel` of the fault), the card has **Continue with another
 model**: it sets the thread's model (`SetThreadModel`) and then runs the failed turn (`ResumeThread`).
 
+When the conversation is too long to start the agent, the same turn fails each time, so the fault has
+`copy` in place of `retry`. The card has **Go on in a copy**: the app forks the thread from before the
+last message (`ForkThread`) and sends that message to the copy.
+
 Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script
 would still be too long; `chat-turn --stdin` takes a prompt of any length.

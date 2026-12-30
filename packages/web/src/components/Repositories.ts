@@ -25,7 +25,7 @@ import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /* ---------- Pick a repository from GitHub ---------- */
 
@@ -217,7 +217,7 @@ const lookupNote = <A, E>(
   result: AsyncResult.AsyncResult<A | null, E>,
   missing: View.Input<PickerMsg>,
 ) =>
-  AsyncResult.match(result, {
+  AsyncResult.match(lastGood(result), {
     onInitial: () => h.p.class("repo-note").children(`Looking on ${host}`),
     onFailure: (failure) => loadFailed(h, failure, `${host} did not answer`),
     onSuccess: ({ value }) => (value === null ? missing : null),
@@ -444,7 +444,7 @@ export const RepoPicker = Html.component({
             .children(icon(h, "close", 14)),
         ),
         status === null
-          ? AsyncResult.match(h.queries.github, {
+          ? AsyncResult.match(lastGood(h.queries.github), {
               onInitial: () => h.p.class("repo-note").children("Loading"),
               onFailure: (failure) => loadFailed(h, failure, "GitHub did not load"),
               onSuccess: () => null,
@@ -457,7 +457,7 @@ export const RepoPicker = Html.component({
           onInitial: () => null,
           // One box is enough when all of GitHub failed.
           onFailure: (failure) =>
-            AsyncResult.isFailure(h.queries.github)
+            AsyncResult.isFailure(lastGood(h.queries.github))
               ? null
               : loadFailed(h, failure, "Your repositories did not load"),
           onSuccess: () => null,

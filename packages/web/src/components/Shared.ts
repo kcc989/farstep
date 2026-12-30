@@ -9,7 +9,7 @@ import { accessHeaders, apiUrl } from "../client/Session.ts";
 import { icon } from "../ui/Icons.ts";
 import { said } from "./SentComments.ts";
 import { pictureLinks } from "./Picture.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * A shared thread, read with no owner token. Null when the link is off or never existed.
@@ -124,7 +124,7 @@ export const SharedPage = Html.component({
     update: { Ignored: ($) => $.model },
     view: (h) =>
       h.main.class("shared").children(
-        AsyncResult.match(h.queries.thread, {
+        AsyncResult.match(lastGood(h.queries.thread), {
           onInitial: () => h.div.class("page-loading").children("Loading"),
           onFailure: (failure) =>
             h.div

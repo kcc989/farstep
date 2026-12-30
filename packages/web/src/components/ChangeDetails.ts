@@ -9,7 +9,7 @@ import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 import { codeBlock } from "./Code.ts";
 import { ChangeExplanation } from "./Explain.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 import { pictureLinks } from "./Picture.ts";
 
 /** What a change is, under its merge card: its text, its commits and its files. */
@@ -103,6 +103,8 @@ export const ChangeDetails = Html.component({
     view: (h, model) => {
       const { diffHref, head, open, projectId, repository, threadId } = h.props;
       const now = Date.now();
+      const read = lastGood(h.queries.about);
+
       const loading = AsyncResult.isInitial(h.queries.about);
 
       const found = AsyncResult.getOrElse(h.queries.about, (): ThreadDiff => ({
@@ -191,8 +193,8 @@ export const ChangeDetails = Html.component({
                   .attr("data-review", "")
                   .children("Review changes"),
               ),
-            AsyncResult.isFailure(h.queries.about)
-              ? loadFailed(h, h.queries.about, "This change did not load")
+            AsyncResult.isFailure(read)
+              ? loadFailed(h, read, "This change did not load")
               : loading
                 ? loadingLine
                 : files.length === 0

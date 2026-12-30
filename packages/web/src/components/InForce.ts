@@ -25,7 +25,7 @@ import {
 import { toggle } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 import { controlFacts } from "./Controls.ts";
-import { CHECK_CONNECTION, failedBox } from "./LoadFailed.ts";
+import { CHECK_CONNECTION, failedBox, lastGood } from "./LoadFailed.ts";
 
 /**
  * What a person said in the chat that still holds in a project, besides its merges (Merging.ts).
@@ -295,9 +295,9 @@ export const InForce = Html.component({
       const account = AsyncResult.getOrElse(h.queries.cloudflare, () => null)?.account ?? null;
 
       const failed =
-        AsyncResult.isFailure(h.queries.agents) ||
-        AsyncResult.isFailure(h.queries.automations) ||
-        AsyncResult.isFailure(h.queries.controls);
+        AsyncResult.isFailure(lastGood(h.queries.agents)) ||
+        AsyncResult.isFailure(lastGood(h.queries.automations)) ||
+        AsyncResult.isFailure(lastGood(h.queries.controls));
 
       const facts = controlFacts(own);
 

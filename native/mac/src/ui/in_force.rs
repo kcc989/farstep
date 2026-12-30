@@ -126,7 +126,7 @@ pub fn parts(s: &State, p: &Palette) -> Vec<El> {
         out.push(part(p, "Tools", [line(p, None, text, [back])]));
     }
     if s.data.loaded && (list.is_none() || s.data.controls.is_none()) {
-        out.push(flat::note(p, "Farstep could not load all that holds here."));
+        out.push(super::failed::load(p, "Not all that holds here loaded"));
     }
     out.extend(s.in_force.notice.as_ref().map(|text| flat::bad(p, text)));
     out

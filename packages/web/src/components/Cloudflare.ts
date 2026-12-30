@@ -12,7 +12,7 @@ import { ConnectCloudflare, DisconnectCloudflare, GetCloudflare } from "../clien
 import { icon } from "../ui/Icons.ts";
 import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
-import { loadFailed } from "./LoadFailed.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * Deploys to Cloudflare. `CloudflareSection` connects the account of this Farstep
@@ -174,7 +174,7 @@ export const CloudflareSection = Html.component({
                 ),
           );
 
-      const body = AsyncResult.match(h.queries.cloudflare, {
+      const body = AsyncResult.match(lastGood(h.queries.cloudflare), {
         onInitial: () => h.p.class("page-loading").children("Loading"),
         onFailure: (failure) => loadFailed(h, failure, "The Cloudflare account did not load"),
         onSuccess: ({ value }) =>
