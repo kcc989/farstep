@@ -323,10 +323,14 @@ export interface Reply {
 /** A name in the agent's words must not call that person. */
 const uncalled = (text: string) => text.replaceAll(/(^|[\s(])@(?=[\w-])/g, "$1@\u200B");
 
-/** Whether a thread stopped: the end of a turn, not a merge, a resolve or the same state again. */
+/**
+ * Whether a thread stopped: the end of a turn, or a person's stop before the first one. Not a merge,
+ * a resolve or the same state again.
+ */
 export const stopped = (previous: ThreadSummary | null, next: ThreadSummary) =>
-  previous?.state === "Working" &&
-  (next.state === "WaitingOnYou" || next.state === "ReadyForReview" || next.state === "Idle");
+  (previous?.state === "Working" &&
+    (next.state === "WaitingOnYou" || next.state === "ReadyForReview" || next.state === "Idle")) ||
+  (next.stopped === true && previous?.stopped !== true);
 
 /** What to tell GitHub when a thread stopped, or null. `said`: what `saidIn` found. */
 export const replyOf = (next: ThreadSummary, told: boolean, said: string | null): Reply | null => {
@@ -353,6 +357,14 @@ export const replyOf = (next: ThreadSummary, told: boolean, said: string | null)
   const links = changesOf(next)
     .flatMap((change) => (change.url === null ? [] : [`Pull request: ${change.url}`]))
     .join("\n");
+
+  // The report can be of the work before the comment, and the last words are from the middle.
+  if (next.stopped === true || next.report?.outcome !== "done")
+    return {
+      short: ["This was stopped before it was finished.", links].join(" ").trim(),
+      full: null,
+      last: true,
+    };
 
   return {
     short: ["Done.", links].join(" ").trim(),

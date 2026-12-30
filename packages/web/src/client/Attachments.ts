@@ -16,7 +16,7 @@ import { ApiClient } from "./ApiClient.ts";
 import { Answering, keepAnswering, keepDraft, readDraft } from "./Drafts.ts";
 import { SendResult } from "./Feeds.ts";
 import { readFile } from "./Files.ts";
-import { FilesTag, ThreadsTag } from "./Rpc.ts";
+import { FilesTag, ProjectsTag, ThreadsTag } from "./Rpc.ts";
 import * as Session from "./Session.ts";
 
 /**
@@ -285,6 +285,49 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
             onFailure: (cause) => ({ ok: false, error: reasonOf(Cause.squash(cause)) }),
           }),
         );
+    }),
+  );
+}
+
+/**
+ * Copies a thread up to an entry, and sends a message to the copy. When only the message fails, it
+ * waits in the message box of the copy.
+ */
+export class GoOnInCopy extends Command.Service<GoOnInCopy>()("farstep/GoOnInCopy", {
+  args: {
+    threadId: ThreadId,
+    upTo: Schema.NullOr(Schema.String),
+    /** Null: the copy waits for a new message. */
+    text: Schema.NullOr(Schema.String),
+    files: Schema.Array(StagedFile),
+  },
+  success: Schema.Struct({ projectId: Schema.String, threadId: Schema.String }),
+  error: Schema.String,
+  invalidates: () => [ThreadsTag, ProjectsTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return ({ threadId, upTo, text, files }) =>
+        Effect.gen(function* () {
+          const copy = yield* client.ForkThread({ threadId, upTo }).pipe(Effect.mapError(reasonOf));
+
+          if (text !== null)
+            yield* upload(copy.projectId, copy.threadId, files).pipe(
+              Effect.flatMap((attachments) =>
+                client.SendMessage({
+                  threadId: copy.threadId,
+                  text,
+                  requestId: crypto.randomUUID(),
+                  attachments: [...attachments],
+                }),
+              ),
+              Effect.catch(() => keepDraft(copy.threadId, text)),
+            );
+
+          return { projectId: copy.projectId, threadId: copy.threadId };
+        });
     }),
   );
 }

@@ -11,6 +11,7 @@ import { ProjectMemoryPage } from "./Memory.ts";
 import { PluginsPage } from "./Plugins.ts";
 import { ProjectPeoplePage } from "./ProjectPeople.ts";
 import { ProjectSettingsPage } from "./ProjectSettings.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: ProjectSection },
@@ -124,6 +125,7 @@ export const ProjectSettingsWindow = Html.component({
           .on("click", Message.ClickedClose()),
         h.div
           .class("ps-window")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-labelledby", "ps-title")

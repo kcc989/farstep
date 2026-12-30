@@ -42,6 +42,9 @@ jobs:
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      docs: ${{ steps.sites.outputs.docs }}
+      site: ${{ steps.sites.outputs.site }}
     # The addresses that the two sites are built with.
     env:
       FARSTEP_DOCS_DOMAIN: ${{ vars.FARSTEP_DOCS_DOMAIN || (github.repository_owner == 'kcc989' && 'docs.farstep.dev' || '') }}
@@ -74,6 +77,12 @@ jobs:
         run: bun run --cwd packages/docs build
       - name: Public site
         run: bun run --cwd packages/site build
+      # The deploy publishes a site only when the live one is another build (scripts/site-build.ts).
+      - name: Name the two builds
+        id: sites
+        run: |
+          echo "docs=$(cat packages/docs/dist/build.txt)" >> "$GITHUB_OUTPUT"
+          echo "site=$(cat packages/site/dist/build.txt)" >> "$GITHUB_OUTPUT"
 
   test:
     runs-on: ubuntu-latest
@@ -88,17 +97,23 @@ jobs:
         run: bun run test
 
   # The tests take parts of the server. This starts the whole one, and a chat must get an answer.
+  # A backup must also come back, on a server of its own beside it.
   server:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      # Each part says what it found, also when the other one failed.
+      fail-fast: false
+      matrix:
+        part: [agents, backup]
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.4
       - run: bun install --frozen-lockfile
-      - name: Start the server and send a message (docs/local-server.md)
-        run: bun scripts/local-server.ts check
+      - name: Start the server and check it (docs/local-server.md)
+        run: bun scripts/local-server.ts check ${{ matrix.part }}
 
   # The environment holds the secrets, and GitHub gives them only to main (docs/self-host.md). A
   # secret of the repository itself goes to every branch, before anyone looks at its code.
@@ -218,13 +233,20 @@ jobs:
 
       # The docs site is a stack of its own (packages/docs/alchemy.run.ts). It goes out only
       # when it has an address: a fork sets the repo variable FARSTEP_DOCS_DOMAIN to publish one.
-      # Last, so a failure here never hides the check of the app.
+      # Last, so a failure here never hides the check of the app. Not when its address has this build
+      # already: most changes leave the two sites as they are.
       - name: Publish the docs site
         if: ${{ !cancelled() && steps.deploy.outcome == 'success' && env.FARSTEP_DOCS_DOMAIN != '' }}
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun run --cwd packages/docs deploy --stage prod --yes
+          BUILD: ${{ needs.check.outputs.docs }}
+        run: |
+          if bun scripts/site-build.ts live "$BUILD" "$FARSTEP_DOCS_DOMAIN"; then
+            echo "The docs site has this build already."
+          else
+            bun run --cwd packages/docs deploy --stage prod --yes
+          fi
 
       # The public site (packages/site/alchemy.run.ts), by the same rule: FARSTEP_SITE_DOMAIN.
       - name: Publish the public site
@@ -232,4 +254,12 @@ jobs:
         env:
           CI: "true"
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: bun run --cwd packages/site deploy --stage prod --yes
+          BUILD: ${{ needs.check.outputs.site }}
+        # It has two addresses (packages/site/alchemy.run.ts), and both must have the build.
+        run: |
+          host=${FARSTEP_SITE_DOMAIN#*://}
+          if bun scripts/site-build.ts live "$BUILD" "$host" "www.$host"; then
+            echo "The public site has this build already."
+          else
+            bun run --cwd packages/site deploy --stage prod --yes
+          fi

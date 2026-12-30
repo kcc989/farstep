@@ -188,7 +188,11 @@ fn uses_row(s: &State, p: &Palette, connection: &McpConnection, chosen: bool, en
 fn project_connections(s: &State, p: &Palette) -> Vec<El> {
     let muted = |text: &str| label(text, sans(14.0, 21.0, 400.0), p.ink3.c());
     let (Some(project), Some(connections)) = (&s.data.project, &s.data.connections) else {
-        return vec![muted(if s.data.loaded { "The connections could not be loaded." } else { "Loading" })];
+        return vec![if s.data.loaded {
+            super::failed::load(p, "The connections did not load")
+        } else {
+            muted("Loading")
+        }];
     };
     let shared = plugins::shared(project);
     let chosen = plugins::gateway(project).is_some();

@@ -27,6 +27,9 @@ export const PART_BYTES = 64 * 1024 * 1024;
 /** Parts of one cache: 4 GiB in all. */
 export const MAX_PARTS = 64;
 
+/** Uploads at the same time. */
+const LANES = 6;
+
 /** `<environmentId>/<key>/<part or manifest>` as the container asks for it. */
 export const parsePath = (pathname: string) => {
   const match = /^\/([A-Za-z0-9_-]{1,64})\/([0-9a-f]{32})\/(manifest|\d{1,2})$/.exec(pathname);
@@ -146,9 +149,12 @@ export const setupLines = (options: SetupOptions): ReadonlyArray<string> => {
     `      split -b ${PART_BYTES} -d -a 2 /tmp/farstep-snap.tar.gz /tmp/farstep-snap.part. &&`,
     "      parts=$(ls /tmp/farstep-snap.part.* | wc -l) &&",
     `      [ "$parts" -le ${MAX_PARTS} ] &&`,
-    "      n=0 &&",
-    '      for p in /tmp/farstep-snap.part.*; do curl -fsS -T "$p" "$SNAP/$KEY/$n" >/dev/null || return 1; n=$((n+1)); done &&',
-    '      curl -fsS -X PUT --data-binary "$n" "$SNAP/$KEY/manifest" >/dev/null',
+    // Two workspaces can save the same key. Each part is taken once, so the first part, sent alone,
+    // decides whose cache it is, and the parts of two are never mixed.
+    '      curl -fsS -T /tmp/farstep-snap.part.00 "$SNAP/$KEY/0" >/dev/null &&',
+    // The exit code 255 stops xargs: after a failed part it starts no other.
+    `      seq 1 $((parts-1)) | xargs -P ${LANES} -I N sh -c 'curl -fsS -T "$(printf "%s%02d" "$0" N)" "$1/N" >/dev/null || exit 255' /tmp/farstep-snap.part. "$SNAP/$KEY" &&`,
+    '      curl -fsS -X PUT --data-binary "$parts" "$SNAP/$KEY/manifest" >/dev/null',
     "    }",
     '    if save; then echo "farstep: setup cache $KEY saved" >&2; else echo "farstep: setup cache not saved" >&2; fi',
     "    rm -f /tmp/farstep-snap*",

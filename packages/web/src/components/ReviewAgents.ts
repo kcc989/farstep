@@ -613,7 +613,6 @@ export const ReviewFindings = Html.component({
           : $.evolve({ expanded: null, notice: null }).run(
               SendReview.make({
                 threadId: ThreadId.make($.props.threadId),
-                requestId: crypto.randomUUID(),
                 comments: findingComments([finding]),
                 repository: review.repository,
                 note: "",

@@ -936,6 +936,8 @@ pub struct ThreadSummary {
     pub folder: Option<ThreadFolder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1187,6 +1189,8 @@ pub struct Fault {
     pub resets_at: Option<Num>,
     #[serde(rename = "otherModel", default, skip_serializing_if = "Option::is_none")]
     pub other_model: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

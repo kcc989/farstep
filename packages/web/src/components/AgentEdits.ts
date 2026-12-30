@@ -8,6 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DecideAgentEdit, ListAgentEdits } from "../client/Rpc.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 import { ago } from "../ui/View.ts";
 
 /**
@@ -184,13 +185,9 @@ export const AgentEdits = Html.component({
           .children(
             "Agents propose better skills, commands, instructions and buttons as they learn how you work, and hosts that their work needs. Each one waits for you. Controls, keys, people and spending limits are only yours to change.",
           ),
-        AsyncResult.match(h.queries.edits, {
+        AsyncResult.match(lastGood(h.queries.edits), {
           onInitial: () => null,
-          onFailure: () =>
-            h.p
-              .class("mcp-error bad")
-              .attr("role", "alert")
-              .children("Could not load the changes."),
+          onFailure: (failure) => loadFailed(h, failure, "The changes did not load"),
           onSuccess: ({ value }) =>
             value.length === 0
               ? h.p.class("st-none").children("No changes by agents yet.")

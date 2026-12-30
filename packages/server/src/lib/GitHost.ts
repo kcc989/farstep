@@ -55,8 +55,10 @@ export interface Remark {
    */
   readonly outside: boolean;
   readonly text: string;
-  /** ISO time; "" when the host does not say. */
+  /** ISO time when others could read it; "" when the host does not say. */
   readonly at: string;
+  /** When it was written, for a comment that waited for the end of its review. */
+  readonly draftedAt?: string;
   /** For a review: the host's word for its result, in lower case. */
   readonly result: string;
   readonly path: string;

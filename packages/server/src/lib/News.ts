@@ -179,6 +179,16 @@ const sameEnd = (a: ThreadSummary, b: ThreadSummary) =>
     a.report?.outcome === b.report?.outcome &&
     a.report?.summary === b.report?.summary);
 
+/** Whether the checks of an open change were read as ended now, and not before. */
+const checksEnded = (previous: ThreadSummary, next: ThreadSummary) =>
+  openChanges(next).some(({ checks, repository }) => {
+    if (checks?.state !== "success" && checks?.state !== "failure") return false;
+
+    const before = changesOf(previous).find((change) => change.repository === repository)?.checks;
+
+    return before?.sha !== checks.sha || before.state === "pending" || before.state === "none";
+  });
+
 /** What the chat hears of one thread, or that it is too soon. */
 type Look =
   | { readonly kind: "drop" }
@@ -208,6 +218,21 @@ export const make = (deps: Deps) => {
 
   const save = (item: Pending) => kv.put(Pending, pendingKey(item.kind, item.threadId), item);
   const drop = (item: Pending) => kv.remove(pendingKey(item.kind, item.threadId));
+
+  /** Something happened since the look that runs now began. It can have read the state from before. */
+  let heard = false;
+
+  const lookSoon = Effect.suspend(() => {
+    heard = true;
+
+    return deps.later(GATHER_MS);
+  });
+
+  /** Look soon at a finished change that waits for its checks and reviews. */
+  const settled = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      if (Option.isSome(yield* kv.get(Pending, pendingKey("ended", threadId)))) yield* lookSoon;
+    });
 
   const turns = kv.get(Turns, TURNS).pipe(Effect.map(Option.getOrElse(() => NO_TURNS)));
 
@@ -428,10 +453,15 @@ export const make = (deps: Deps) => {
         }
 
         // A change that a person closed, or a branch brought up to date, is no end of a turn.
-        if (previous !== null && rests(previous) && sameEnd(previous, next)) return;
+        if (previous !== null && rests(previous) && sameEnd(previous, next)) {
+          // The checks of a pull request run on its Git host, and the thread reads them there.
+          if (checksEnded(previous, next)) yield* settled(next.id);
+
+          return;
+        }
 
         yield* save({ threadId: next.id, kind: "ended", since: deps.now(), failedAt: null });
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
 
     /**
@@ -446,21 +476,24 @@ export const make = (deps: Deps) => {
 
         yield* save({ threadId, kind: "merged", since: deps.now(), failedAt: null });
         yield* kv.put(Schema.Boolean, key, true);
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
 
     /** The merge queue stopped with a change that a person said yes to. */
     stopped: (threadId: ThreadId) =>
       Effect.gen(function* () {
         yield* save({ threadId, kind: "stopped", since: deps.now(), failedAt: null });
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
+
+    /** Checks or a review of a thread's change ended. The look each minute is for what this missed. */
+    settled,
 
     /** A review ended with a problem in a change that is merged. */
     found: (threadId: ThreadId) =>
       Effect.gen(function* () {
         yield* save({ threadId, kind: "found", since: deps.now(), failedAt: null });
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
 
     /** A turn of a thread or of the project chat ended. */
@@ -486,6 +519,8 @@ export const make = (deps: Deps) => {
 
     /** Tell the project chat what is ready to tell. */
     look: Effect.gen(function* () {
+      heard = false;
+
       const items = yield* pending;
 
       let ready: Array<{
@@ -572,7 +607,8 @@ export const make = (deps: Deps) => {
         }
       }
 
-      if (waits) yield* deps.later(MINUTE_MS);
+      // One job holds the next look, so a later time here would undo a sooner one.
+      if (waits) yield* deps.later(heard ? GATHER_MS : MINUTE_MS);
     }),
 
     /** A thread is deleted. */

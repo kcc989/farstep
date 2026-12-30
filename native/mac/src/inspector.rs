@@ -97,3 +97,9 @@ pub fn show_now(s: &mut State, client: &Client) {
         take(s, ask(client, id));
     }
 }
+
+/// Reads the session again after it did not load.
+pub fn try_again(s: &mut State) {
+    s.inspector.found = None;
+    read_again(s);
+}

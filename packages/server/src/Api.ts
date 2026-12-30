@@ -67,6 +67,8 @@ import {
 import {
   CODE_HOST,
   codeForkStore,
+  awaitsIcon,
+  ICON_WITHIN_MS,
   type Project as ProjectInfo,
   type Repository,
   fallbackChatTitle,
@@ -145,6 +147,7 @@ import {
   PushSubscriptionBody,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
@@ -162,6 +165,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import { RpcSerialization, RpcServer } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import Credential, { PROVIDER_CLI } from "./Credential.ts";
@@ -259,9 +263,11 @@ import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
+import * as Documents from "./lib/Documents.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import * as Aside from "./lib/Aside.ts";
+import * as ProjectIcons from "./lib/ProjectIcons.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -636,6 +642,9 @@ const asApiError = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, A
 
 /** Where a project file's bytes live in the bucket. */
 const fileKey = (projectId: string, path: string) => `${projectId}/${path}`;
+
+/** R2 refuses a call that deletes more keys than this. */
+const R2_DELETE_LIMIT = 1000;
 
 const validPath = (raw: string) => {
   const path = normalizeFilePath(raw);
@@ -1101,7 +1110,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (target.fork !== null && target.write && !own)
           return denied("only the thread itself changes its copy of a repository");
 
-        const project = yield* projects.getByName(props.projectId).get();
+        const project = yield* projects.getByName(props.projectId).forNetwork();
 
         const listed = project.repositories.find(
           (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
@@ -1360,11 +1369,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /** Whether a host is a preview of one of the project's changes. */
-    const isOwnPreview = (projectId: string, host: string) =>
+    const isOwnPreview = (
+      projectId: string,
+      repositories: ReadonlyArray<Repository>,
+      host: string,
+    ) =>
       Effect.gen(function* () {
         if (!PreviewGate.isPreviewHost(host)) return false;
-
-        const { repositories } = yield* projects.getByName(projectId).get();
 
         const hosts = yield* Effect.forEach(
           repositories,
@@ -1383,11 +1394,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       );
 
     /** Whether an address is of a Worker that the project deployed to production. */
-    const isOwnSite = (projectId: string, url: URL) =>
+    const isOwnSite = (projectId: string, repositories: ReadonlyArray<Repository>, url: URL) =>
       Effect.gen(function* () {
         if (url.protocol !== "https:" || url.port !== "") return false;
-
-        const { repositories } = yield* projects.getByName(projectId).get();
 
         const live = yield* Effect.forEach(
           repositories.filter((repo) => serverOf(repo) === null || isOnGitHub(repo)),
@@ -1930,16 +1939,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** The project's environment (null when it has none) and its first repository's owner. */
     const environmentOf = (projectId: string) =>
       Effect.gen(function* () {
-        const project = yield* projects.getByName(projectId).get();
+        const { deploys, environmentId, repositories } = yield* projects
+          .getByName(projectId)
+          .forNetwork();
 
         const environment =
-          project.environmentId === null ? null : yield* owner().environment(project.environmentId);
+          environmentId === null ? null : yield* owner().environment(environmentId);
 
-        return {
-          environment,
-          deploys: project.deploys === true,
-          repositories: project.repositories,
-        };
+        return { environment, deploys, repositories };
       });
 
     /** The newest fresh manifest of an environment's setup cache, with the bytes of its parts. */
@@ -2015,9 +2022,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if ((yield* snapshots.head(key).pipe(Effect.orDie)) !== null)
           return HttpServerResponse.text("Already saved\n", { status: 409 });
 
-        yield* snapshots.put(key, request.body ?? "", { contentLength: size }).pipe(Effect.orDie);
+        // Another workspace can have sent it since that look: the bucket keeps the first.
+        const saved = yield* snapshots
+          .put(key, request.body ?? "", {
+            contentLength: size,
+            onlyIf: new Headers({ "if-none-match": "*" }),
+          })
+          .pipe(Effect.orDie);
 
-        return HttpServerResponse.empty({ status: 201 });
+        return saved === null
+          ? HttpServerResponse.text("Already saved\n", { status: 409 })
+          : HttpServerResponse.empty({ status: 201 });
       });
 
     /** A deploy step's request to Cloudflare, for production or for the preview of its change. */
@@ -2202,7 +2217,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           (policy.network === "limited" &&
             props.threadId !== null &&
             props.projectId !== null &&
-            (yield* isOwnPreview(props.projectId, url.hostname)));
+            (yield* isOwnPreview(props.projectId, place?.repositories ?? [], url.hostname)));
 
         const opened =
           linearHost ||
@@ -2219,7 +2234,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           props.projectId !== null &&
           props.ci === undefined &&
           props.reviewer !== true &&
-          (yield* isOwnSite(props.projectId, url));
+          (yield* isOwnSite(props.projectId, place?.repositories ?? [], url));
 
         const allowed = opened || (ownSite && isRead(request.method));
 
@@ -4246,10 +4261,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const deleteFiles = (projectId: string, rawPath: string) =>
       Effect.gen(function* () {
         const path = yield* validPath(rawPath);
-        const gone = yield* projects.getByName(projectId).removeFiles(path);
+        const stub = projects.getByName(projectId);
 
-        if (gone.length > 0)
-          yield* bucket.delete(gone.map((item) => fileKey(projectId, item))).pipe(Effect.orDie);
+        // The index goes last: when storage fails, a second try still finds what is left.
+        for (const group of Arr.chunksOf(yield* stub.pathsAt(path), R2_DELETE_LIMIT)) {
+          yield* bucket.delete(group.map((item) => fileKey(projectId, item))).pipe(Effect.orDie);
+          yield* stub.forgetFiles(group);
+        }
 
         if (Spaces.isGeneralScope(projectId)) yield* refreshGeneral;
       });
@@ -5005,6 +5023,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* stub.markTitleDone();
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
 
+    /**
+     * A new project's icon, from its name (lib/ProjectIcons.ts). In the background: the project is
+     * made with or without it. Only once, so an icon never changes later by itself.
+     */
+    const pickProjectIcon = (project: ProjectInfo) =>
+      Effect.gen(function* () {
+        const prompt = ProjectIcons.iconPrompt(project.name);
+
+        const icon =
+          (yield* askSmall(null, prompt, ProjectIcons.iconIn)) ??
+          (yield* SmallModel.askWorkersAi(ai, prompt, ProjectIcons.iconIn));
+
+        if (icon !== null) yield* projects.getByName(project.id).startIcon(icon);
+      }).pipe(
+        Effect.timeout(ICON_WITHIN_MS),
+        Effect.catchCause((cause) => Effect.logWarning("project icon not picked", cause)),
+      );
+
     /** Reads a provider's own list with the owner's credential, else the bundled one. */
     const readProviderModels = (provider: Provider) =>
       Effect.gen(function* () {
@@ -5639,14 +5675,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return people().settings(base, emailFrom());
     };
 
+    /** The projects on the caller's own list and on the organization's, which can have some that they may not open. */
+    const listedProjects = Effect.suspend(() =>
+      Effect.all([owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()], {
+        concurrency: 2,
+      }),
+    );
+
     /** The caller's own projects, and the shared ones that they may open. */
     const openProjects = Effect.gen(function* () {
       const who = yield* currentCaller;
-
-      const [list, team] = yield* Effect.all(
-        [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
-        { concurrency: 2 },
-      );
+      const [list, team] = yield* listedProjects;
 
       const [mine, theirs] = yield* Effect.all(
         [list, team].map((items) =>
@@ -5656,10 +5695,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       );
 
       return {
-        // One that was shared a moment ago can still be on its sharer's list.
-        own: (mine ?? []).filter((project) => project.sharing === undefined),
-        shared: (theirs ?? []).filter(
-          ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
+        own: (mine ?? []).filter(({ sharing }) => Spaces.isListed(sharing, who.userId, "own")),
+        shared: (theirs ?? []).filter(({ sharing }) =>
+          Spaces.isListed(sharing, who.userId, "team"),
         ),
       };
     });
@@ -5673,20 +5711,29 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** What needs the caller now, of every project that they may open. */
     const inboxNow = Effect.gen(function* () {
-      const { own, shared } = yield* openProjects;
+      const who = yield* currentCaller;
+      const [mine, team] = yield* listedProjects;
       const general = Spaces.generalScope(yield* Spaces.space);
 
-      const [put, did, edits, found] = yield* Effect.all(
+      const [put, did, edits, parts] = yield* Effect.all(
         [
           owner().inboxLater(),
           owner().inboxDeeds(),
           projects.getByName(general).agentEdits(),
           Effect.forEach(
-            [...own, ...shared],
-            (project) =>
+            [
+              ...mine.map(({ id }) => ({ id, list: "own" as const })),
+              ...team.map(({ id }) => ({ id, list: "team" as const })),
+            ],
+            ({ id, list }) =>
               Effect.gen(function* () {
-                const stub = projects.getByName(project.id);
-                const { working, ...part } = yield* stub.inbox();
+                const stub = projects.getByName(id);
+                // The project itself says if the caller may open it, so it is asked only once.
+                const answer = yield* stub.inboxFor(who.userId, list);
+
+                if (answer === null) return null;
+
+                const { working, ...part } = answer;
 
                 // The list does not wait for the Git hosts: the next one has the news.
                 if (
@@ -5709,9 +5756,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 const source: Inbox.Source = {
                   ...part,
-                  projectId: project.id,
-                  name: project.name,
-                  checks: commits.length === 0 ? [] : yield* checksOf(project.id, commits),
+                  projectId: id,
+                  checks: commits.length === 0 ? [] : yield* checksOf(id, commits),
                 };
 
                 return { source, working };
@@ -5721,6 +5767,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         ],
         { concurrency: 4 },
       );
+
+      const found = parts.filter((part) => part !== null);
 
       yield* exec.waitUntil(
         Effect.forEach(
@@ -5845,6 +5893,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               yield* owner().addProject({ id, name: project.name, createdAt: project.createdAt });
 
+              if (awaitsIcon(project, Date.now())) yield* exec.waitUntil(pickProjectIcon(project));
+
               return project;
             }).pipe(asApiError),
 
@@ -5897,7 +5947,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 fileKey(payload.projectId, file.path),
               );
 
-              if (paths.length > 0) yield* bucket.delete(paths).pipe(Effect.ignore);
+              // The index goes with the project, so this is the last time that they can be found.
+              yield* Effect.forEach(
+                Arr.chunksOf(paths, R2_DELETE_LIMIT),
+                (group) =>
+                  bucket.delete(group).pipe(
+                    Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
+                    Effect.catchCause((cause) =>
+                      Effect.logError(`files of ${payload.projectId} not deleted`, cause),
+                    ),
+                  ),
+                { discard: true },
+              );
 
               yield* readies.getByName(payload.projectId).forget();
               yield* stub.erase();
@@ -7595,10 +7656,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (waiting.length === 0)
                 return yield* new Invalid({ message: "There are no comments to send." });
 
+              const view = yield* project.artifact(payload.artifactId, null);
+              const markdown = view?.current.markdown ?? "";
+
               yield* deliver(yield* threadOf(document.threadId), {
-                text: commentsMessage(document, waiting),
+                text: commentsMessage({ ...document, markdown }, waiting),
                 comments: sentFromDocument(document, waiting),
-                requestId: payload.requestId,
+                requestId: Documents.sendId(document.id, waiting),
                 attachments: [],
                 source: "person",
                 forAgent: true,
@@ -8247,6 +8311,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const id = payload.id ?? EnvironmentId.make(newId("env"));
               const before = payload.id === null ? null : yield* owner().environment(payload.id);
               const secrets: Array<NetworkSecret> = [];
+
+              // One that was saved before this rule stays, so that the rest can be saved.
+              const wrongHost = Secrets.hostProblem(
+                payload.allowedHosts.filter((host) => before?.allowedHosts.includes(host) !== true),
+              );
+
+              if (wrongHost !== null) return yield* new Invalid({ message: wrongHost });
 
               for (const secret of payload.secrets) {
                 const old = before?.secrets.find((item) => item.name === secret.name);

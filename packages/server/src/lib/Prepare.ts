@@ -29,12 +29,14 @@ export const forWorker = (
   [
     "set -e",
     "mkdir -p /workspace /var/farstep",
-    // The work can go on without a repository beside the first one, so the agent hears it.
-    ...others.map(
+    ...WorkTree.startIn(
+      first,
+      others,
       (place) =>
-        `( ${WorkTree.checkout(place, worker, changed.includes(place.repo.slug))} ) || echo ${quote(`${NOT_READY}${place.repo.slug}`)}`,
+        WorkTree.checkout(place, worker, place === first || changed.includes(place.repo.slug)),
+      // The work can go on without a repository beside the first one, so the agent hears it.
+      ({ repo }) => `echo ${quote(`${NOT_READY}${repo.slug}`)}`,
     ),
-    `{ ${WorkTree.checkout(first, worker, true)}; } || exit 1`,
     `echo "$PWD" > /var/farstep/cwd`,
     `touch ${READY_FILE}`,
     NO_STEP,

@@ -151,6 +151,7 @@ import {
   filesOfPaste,
   SendWithFiles,
   StagedFile,
+  GoOnInCopy,
   stagedAgain,
   StageFiles,
   UnstageFile,
@@ -170,6 +171,7 @@ import { backgroundChip } from "./Background.ts";
 import { taskList } from "./Tasks.ts";
 import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
+import { CHAT_GONE, failedScreen, failureOf, PROJECT_GONE, threadGone } from "./LoadFailed.ts";
 import {
   activityLine,
   chatTitle,
@@ -309,6 +311,7 @@ import {
   statePill,
   tokenCount,
 } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /** The side panel's own tabs in the project chat. */
 const OwnTab = Schema.Literals(["threads", "issues", "context"]);
@@ -475,6 +478,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedExport: { name: Schema.String, text: Schema.String, type: Schema.String },
   ClickedFork: { upTo: Schema.NullOr(Schema.String) },
   Forked: { projectId: Schema.String, threadId: Schema.String, chat: Schema.Boolean },
+  /** Go on in a copy, because the last turn cannot start here. */
+  ClickedGoOnInCopy: {},
   /** Edit an earlier message in its place; sending it drops what came after. */
   StartedEdit: { entryId: Schema.String, text: Schema.String },
   ChangedEdit: { text: Schema.String },
@@ -1329,12 +1334,18 @@ const faultCard = (
   again: boolean,
   others: ReadonlyArray<ModelOption>,
 ) => {
+  const copies = fault.copy === true;
+
   const tryAgain = again
     ? h.button
         .class("button button-small")
         .attr("type", "button")
-        .on("click", ThreadPageMessage.ClickedTryAgain())
-        .children("Try again")
+        .disabled(copies && h.isRunning(GoOnInCopy))
+        .on(
+          "click",
+          copies ? ThreadPageMessage.ClickedGoOnInCopy() : ThreadPageMessage.ClickedTryAgain(),
+        )
+        .children(copies ? "Go on in a copy" : "Try again")
     : null;
 
   const offers = again && fault.otherModel === true && others.length > 0;
@@ -1415,14 +1426,34 @@ const noticeLine = (
         .children(
           ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
         )
-    : faultCard(h, entry.fault, times, last && entry.fault.retry, others);
+    : faultCard(h, entry.fault, times, last && hasButton(entry.fault), others);
 };
 
-/** Whether the chat ends with an error that it can try again. */
+const hasButton = (fault: Fault | undefined) => fault?.retry === true || fault?.copy === true;
+
+/** Whether the chat ends with an error that has a button. */
 const endsWithFault = (entries: ReadonlyArray<Entry>) => {
   const last = entries.findLast((entry) => !Entry.guards.StateChanged(entry));
 
-  return last !== undefined && Entry.guards.Notice(last) && last.fault?.retry === true;
+  return last !== undefined && Entry.guards.Notice(last) && hasButton(last.fault);
+};
+
+/**
+ * What a copy takes when a turn cannot start: all before the message of that turn, which goes to the
+ * copy as a new one. When the message is not from a person, or is the first, the copy takes it too.
+ */
+const copyOf = (entries: ReadonlyArray<Entry>) => {
+  const at = entries.findLastIndex(
+    (entry) =>
+      Entry.guards.User(entry) || (Entry.guards.Message(entry) && entry.direction === "in"),
+  );
+
+  const last = entries[at];
+  const before = entries[at - 1];
+
+  return last !== undefined && before !== undefined && Entry.guards.User(last)
+    ? { upTo: before.id, again: last }
+    : { upTo: entries.findLast((entry) => !Entry.guards.Notice(entry))?.id ?? null, again: null };
 };
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
@@ -2018,6 +2049,7 @@ const ATTEMPT_TOTALS = Array.from({ length: ATTEMPT_LIMIT - 1 }, (_, index) => i
 const attemptsMenu = (h: H) =>
   h.div
     .class("msg-menu thread-menu")
+    .onMount(LayerFocus())
     .attr("role", "menu")
     .children(
       h.p
@@ -2064,6 +2096,7 @@ const threadMenu = (
     edit.menuOpen && !edit.attempts
       ? h.div
           .class("msg-menu thread-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             edit.confirmDelete
@@ -2202,6 +2235,7 @@ const folderMark = (h: H, { folder, id }: ThreadSummary, open: boolean) =>
         open
           ? h.div
               .class("msg-menu thread-menu project-menu")
+              .onMount(LayerFocus())
               .attr("role", "menu")
               .children(
                 h.p.class("thread-menu-warn").children(`${folder.path} on ${folder.mac}`),
@@ -2234,6 +2268,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
     open
       ? h.div
           .class("msg-menu thread-menu project-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -2319,7 +2354,9 @@ const reactionMenu = (
   ui.menu === `react:${id}`
     ? h.div
         .class("msg-menu msg-reactions")
+        .onMount(LayerFocus())
         .attr("role", "menu")
+        .attr("aria-orientation", "horizontal")
         .children(
           QUICK_REACTIONS.map((emoji) => {
             const mine = (reactions ?? []).some(
@@ -3532,6 +3569,7 @@ const changeSheet = (
       .on("click", ThreadPageMessage.ClosedChange()),
     h.div
       .class("auth-sheet change-sheet")
+      .onMount(LayerFocus())
       .attr("role", "dialog")
       .attr("aria-modal", "true")
       .attr("aria-labelledby", "change-sheet-title")
@@ -4876,6 +4914,7 @@ const messageActions = (
     moreOpen
       ? h.div
           .class("msg-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -5111,11 +5150,9 @@ const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
   const text =
     fault === "lost"
       ? "No connection. Trying again"
-      : fault === "missing"
-        ? "This thread could not be loaded."
-        : entries.length === 0
-          ? "Loading thread"
-          : "Loading new messages";
+      : entries.length === 0
+        ? "Loading thread"
+        : "Loading new messages";
 
   return h.div
     .key("loading-line")
@@ -5268,7 +5305,7 @@ export const ThreadPageNoDeps = Html.component({
     threadId: ThreadId,
     /** A new chat's first message, shown until the transcript has it. */
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
-    /** Shown beside another thread: the page's title and keys stay with that one. */
+    /** Shown beside another thread: the page's keys stay with that one, and its title is of this one. */
     beside: Schema.optional(Schema.Boolean),
     /** The thread that stands beside this one, in the place of the side panel. */
     split: Schema.optional(Schema.NullOr(Schema.String)),
@@ -6097,6 +6134,25 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    ClickedGoOnInCopy: ($) => {
+      const { again, upTo } = copyOf(viewOf($.queries.feed)?.entries ?? []);
+
+      return $.evolve({ notice: null }).run(
+        GoOnInCopy.make({
+          threadId: $.props.threadId,
+          upTo,
+          text: again?.text ?? null,
+          files: stagedAgain(again?.attachments ?? []),
+        }).pipe(
+          Command.match({
+            onSuccess: (fork) =>
+              ThreadPageMessage.Forked({ ...fork, chat: fork.projectId !== $.props.projectId }),
+            onFailure: () =>
+              ThreadPageMessage.Failed({ reason: "Could not make a copy. Try again." }),
+          }),
+        ),
+      );
+    },
     Forked: ($, { projectId, threadId, chat }) =>
       $.run(
         (chat
@@ -6278,7 +6334,8 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
   head: ({ queries, props }) => {
-    if (props.beside === true) return [];
+    // The address is that of the thread beside this chat.
+    if ((props.split ?? null) !== null) return [];
 
     const view = viewOf(queries.feed);
     const summary = view?.summary ?? null;
@@ -6288,8 +6345,9 @@ export const ThreadPageNoDeps = Html.component({
     const project = Option.getOrNull(AsyncResult.value(queries.project));
 
     // A project's own chat, and a conversation, go by the project's name.
-    const title =
-      summary.kind === "orchestrator" ? (project?.name ?? summary.title) : summary.title;
+    const title = summary.kind === "orchestrator" ? project?.name : summary.title;
+
+    if (title === undefined) return [];
 
     return [Head.title(view.settled && summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },
@@ -6407,6 +6465,15 @@ export const ThreadPageNoDeps = Html.component({
                         : null,
       });
 
+    const gone =
+      project?.orchestratorId !== h.props.threadId
+        ? threadGone(h.props.projectId)
+        : project.kind === "conversation"
+          ? CHAT_GONE
+          : PROJECT_GONE;
+
+    const back = gone.way;
+
     return AsyncResult.match(h.queries.feed, {
       onInitial: () =>
         // From one tab to the next, only the chat has to load.
@@ -6459,8 +6526,17 @@ export const ThreadPageNoDeps = Html.component({
           : h.props.pending === undefined || h.props.pending === null
             ? h.div.class("page-loading").children("Loading thread")
             : pendingThread(h, h.props.pending, null),
-      onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
+      onFailure: (failure) =>
+        failedScreen(
+          h,
+          { ...failureOf(failure, "This thread did not load"), again: "reload" },
+          back,
+        ),
       onSuccess: ({ value }) => {
+        // The server may not know a chat that this page makes right now.
+        if (value.fault === "missing" && (h.props.pending ?? null) === null)
+          return failedScreen(h, gone, back);
+
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
 
@@ -7313,6 +7389,7 @@ export const ThreadPageNoDeps = Html.component({
                     .on("click", ThreadPageMessage.ClosedSignIn()),
                   h.div
                     .class("auth-sheet")
+                    .onMount(LayerFocus())
                     .attr("role", "dialog")
                     .attr("aria-modal", "true")
                     .attr("aria-labelledby", "auth-sheet-title")
@@ -7382,6 +7459,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ReadPagesAgain.layer,
     GetThreadShare.layer,
     ForkThread.layer,
+    GoOnInCopy.layer,
     RewindThread.layer,
     GetProject.layer,
     ListThreads.layer,

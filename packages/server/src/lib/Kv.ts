@@ -13,6 +13,8 @@ export interface ListRange {
   readonly end?: string;
   readonly limit?: number;
   readonly reverse?: boolean;
+  /** Leaves out rows that do not have this string anywhere, and does not decode them. */
+  readonly containing?: string;
 }
 
 const listOptions = (prefix: string, options?: ListRange) => {
@@ -61,9 +63,15 @@ export const make = Effect.gen(function* () {
     storage.list<string>(listOptions(prefix, options)).pipe(
       Effect.map((rows) => {
         const out: Array<readonly [string, S["Type"]]> = [];
+        // Once for all rows: to make it takes longer than to decode a row.
+        const decode = Schema.decodeUnknownOption(Schema.fromJsonString(schema));
+
+        const part = options?.containing === undefined ? null : JSON.stringify(options.containing);
 
         for (const [key, raw] of rows) {
-          const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(schema))(raw);
+          if (part !== null && !raw.includes(part)) continue;
+
+          const decoded = decode(raw);
 
           if (Option.isSome(decoded)) out.push([key, decoded.value]);
         }

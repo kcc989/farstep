@@ -17,6 +17,7 @@ import {
 import { AppRoute } from "../routes.ts";
 import { creditCount, money, tokenCount } from "../ui/View.ts";
 import { CloudflareCostSection } from "./CloudflareCost.ts";
+import { loadFailed } from "./LoadFailed.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedRefresh: {},
@@ -214,8 +215,8 @@ export const UsagePage = Html.component({
         ),
         plansLoading
           ? h.p.class("plan-note").children("Checking your plans…")
-          : plansUnread
-            ? h.p.class("plan-note").children("Your plans could not be read.")
+          : plansUnread && AsyncResult.isFailure(h.queries.plans)
+            ? loadFailed(h, h.queries.plans, "Your plans did not load")
             : plans.length === 0
               ? h.p
                   .class("plan-note")
@@ -404,11 +405,9 @@ export const UsagePage = Html.component({
         admin ? CloudflareCostSection(h, { key: "cloudflare-cost" }) : null,
         usageRead
           ? null
-          : h.p
-              .class("plan-note")
-              .children(
-                AsyncResult.isInitial(h.queries.usage) ? "Loading" : "Usage could not be read.",
-              ),
+          : AsyncResult.isFailure(h.queries.usage)
+            ? loadFailed(h, h.queries.usage, "Your usage did not load")
+            : h.p.class("plan-note").children("Loading"),
         usageRead && rows.length === 0
           ? h.div
               .class("empty")
