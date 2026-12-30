@@ -525,7 +525,6 @@ export const ReviewPanel = Html.component({
           : $.evolve({ notice: null }).run(
               SendReview.make({
                 threadId: ThreadId.make($.props.threadId),
-                requestId: crypto.randomUUID(),
                 comments: $.model.comments,
                 note: $.model.note,
                 repository: $.props.repository ?? undefined,

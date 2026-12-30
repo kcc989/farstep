@@ -1,12 +1,12 @@
 //! Review agents (`ReviewAgents.ts`): what they found in the change of the thread on show. The
 //! project's own choice of them is in `in_force.rs`.
 
-use crate::app::{Route, State, Update, entry_at, now_ms, run_jobs};
+use crate::app::{Route, State, Update, entry_at, run_jobs};
 use crate::generated::contract::{
     Entry, Finding, FindingStatus, GetProjectPayload, ListReviewAgents, ListReviews, ListReviewsPayload, Num, Proof,
     ProofResult, Review, ReviewAgent, ReviewComment, ReviewKind, ReviewNoApp, ReviewRun, ReviewRunResult, ReviewState,
-    SendMessage, SendReview, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity,
-    StartReview, StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
+    SendMessage, SendReviewPayload, SetFinding, SetFindingPayload, SetFindingPayloadStatus, Severity, StartReview,
+    StartReviewPayload, ThreadChange, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::integrations::error_text;
 use crate::reveal::steady_id;
@@ -508,19 +508,18 @@ pub fn ask_for_fix(s: &mut State, repository: &str, finding: &Finding) {
         code: finding.code.clone(),
         text,
     };
-    let request_id = format!("mac-review-{}-{}", finding.id, now_ms() as u64);
     s.reviews.expanded = None;
     change(s, move |client, thread_id| {
         let payload = SendReviewPayload {
             page: None,
             thread_id: thread_id.to_owned(),
-            request_id,
+            request_id: String::new(),
             comments: vec![comment],
             note: String::new(),
             repository: Some(Some(repository)),
             change: None,
         };
-        client.call::<SendReview>(&payload).map(drop).map_err(|e| error_text(e, "The finding was not sent. Try again."))
+        crate::review::send_once(client, payload).map_err(|e| error_text(e, "The finding was not sent. Try again."))
     });
 }
 

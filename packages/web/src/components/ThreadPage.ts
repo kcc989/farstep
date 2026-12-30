@@ -5284,7 +5284,7 @@ export const ThreadPageNoDeps = Html.component({
     threadId: ThreadId,
     /** A new chat's first message, shown until the transcript has it. */
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
-    /** Shown beside another thread: the page's title and keys stay with that one. */
+    /** Shown beside another thread: the page's keys stay with that one, and its title is of this one. */
     beside: Schema.optional(Schema.Boolean),
     /** The thread that stands beside this one, in the place of the side panel. */
     split: Schema.optional(Schema.NullOr(Schema.String)),
@@ -6296,7 +6296,8 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
   head: ({ queries, props }) => {
-    if (props.beside === true) return [];
+    // The address is that of the thread beside this chat.
+    if ((props.split ?? null) !== null) return [];
 
     const view = viewOf(queries.feed);
     const summary = view?.summary ?? null;
@@ -6306,8 +6307,9 @@ export const ThreadPageNoDeps = Html.component({
     const project = Option.getOrNull(AsyncResult.value(queries.project));
 
     // A project's own chat, and a conversation, go by the project's name.
-    const title =
-      summary.kind === "orchestrator" ? (project?.name ?? summary.title) : summary.title;
+    const title = summary.kind === "orchestrator" ? project?.name : summary.title;
+
+    if (title === undefined) return [];
 
     return [Head.title(view.settled && summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },

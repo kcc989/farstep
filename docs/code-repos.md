@@ -28,7 +28,8 @@ of agent work, forked from a baseline; branches only for people who share one
 lifecycle). The project's repository changes only when you merge.
 
 - The copy is stored as `<name>--<thread id>`. It takes a few seconds, so the
-  thread asks for it at its first message, while the workspace boots.
+  thread asks for it at its first message, while the workspace boots (the job `copy`
+  only starts the request, so the turn does not wait for it).
 - In the workspace, `origin` is the copy
   (`http://code.farstep.internal/fork/<thread>/<name>.git`) and `base` is the
   project's repository (`http://code.farstep.internal/<name>.git`). The egress
