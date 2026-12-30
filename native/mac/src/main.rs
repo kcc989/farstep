@@ -53,6 +53,7 @@ mod merging;
 mod model_menu;
 mod models;
 mod notices;
+mod once;
 mod page;
 mod plugins;
 mod preview;

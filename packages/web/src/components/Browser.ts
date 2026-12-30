@@ -595,7 +595,6 @@ export const BrowserPanel = Html.component({
         return $.evolve({ comments, open: null, notice: null }).run(
           SendReview.make({
             threadId: ThreadId.make($.props.threadId),
-            requestId: crypto.randomUUID(),
             comments: [],
             note: "",
             page: comments,

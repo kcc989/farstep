@@ -1,5 +1,6 @@
 import { GetInbox, ListProjects, NoteTimeZone } from "./client/Rpc.ts";
 import { ThreadId } from "@farstep/contract/Ids";
+import type { Project } from "@farstep/contract/Project";
 import { type Inbox, inboxCount } from "@farstep/contract/Inbox";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -45,7 +46,14 @@ import {
 import { Sidebar } from "./components/Sidebar.ts";
 import { ConnectAgentPage } from "./components/ConnectAgent.ts";
 import { SignInOnPage } from "./components/SignInOn.ts";
-import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
+import {
+  accountSettingsOf,
+  AppRoute,
+  focusOf,
+  pluginsOf,
+  projectSettingsOf,
+  type Section,
+} from "./routes.ts";
 import { arrows } from "./ui/Arrows.ts";
 import { resizer } from "./ui/Resizer.ts";
 import { icon, mark, scene } from "./ui/Icons.ts";
@@ -156,6 +164,47 @@ const pageUnder = (route: AppRoute): AppRoute => {
 
 /** A shared link is for visitors: it never checks, claims or asks for the owner token. */
 const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
+
+const pageNames: Partial<Record<Section, string>> = {
+  home: "New chat",
+  inbox: "Inbox",
+  projects: "Projects",
+  newProject: "New project",
+  plugins: "Plugins",
+  runs: "Run history",
+};
+
+/**
+ * The name of a page or a window in the title of the tab; null while it is not known. A thread, an
+ * artifact and a shared thread say their own.
+ */
+const nameOf = (route: AppRoute, projects: ReadonlyArray<Project>): string | null => {
+  const { guards } = AppRoute;
+
+  if (guards.Checks(route)) return `Checks: ${route.params.repository}`;
+
+  if (guards.Welcome(route)) return "Welcome";
+
+  if (guards.SignInOn(route)) return "Sign in";
+
+  if (guards.ConnectAgent(route)) return "Connect an agent";
+
+  if (guards.NotFound(route)) return "Page not found";
+
+  if (accountSettingsOf(route) !== null) return "Settings";
+
+  const { projectId, section } = focusOf(route);
+  const project = projects.find((one) => one.id === projectId)?.name ?? null;
+
+  if (projectSettingsOf(route) !== null)
+    return project === null ? "Project settings" : `Project settings · ${project}`;
+
+  return section === "project" || section === "chat" ? project : (pageNames[section] ?? null);
+};
+
+/** With the name of the app after it, but not twice for a project that is called Farstep too. */
+const inTab = (name: string | null) =>
+  name === null ? "Farstep" : /(^|· )Farstep$/.test(name) ? name : `${name} · Farstep`;
 
 const showCount = (count: number, at: number) =>
   Subscription.make("waiting", [count, at], ([shown]) =>
@@ -409,10 +458,29 @@ export const App = Html.component({
       Restoring: ($) => ($.model.restoring ? $ : $.evolve({ restoring: true })),
       ClickedRetry: ($) => $.evolve({ session: "checking" }).run(checkSession),
     },
-    head: () => [
-      Head.title("Farstep"),
-      Head.titleTemplate((title) => (title === "Farstep" ? title : `${title} · Farstep`)),
-    ],
+    head: ({ model, queries }) => {
+      const { link, restoring, route, session, shown } = model;
+
+      if (!isShared(route)) {
+        if (link !== null || session === "needs-token") return [Head.title(inTab("Sign in"))];
+
+        if (session === "unclaimed") return [Head.title(inTab("Set up"))];
+
+        // Until the session is known, the page can still turn out to be the sign-in.
+        if (restoring || session !== "ready") return [Head.title(inTab(null))];
+      }
+
+      const projects = AsyncResult.getOrElse(queries.projects, () => []);
+
+      return [
+        Head.title(inTab(nameOf(shown, projects))),
+        Head.titleTemplate(inTab),
+        // A window has an address of its own, so its name goes before that of the page under it.
+        ...(isWindow(route)
+          ? [Head.reduce(() => ({ title: inTab(nameOf(route, projects)) }))]
+          : []),
+      ];
+    },
     subscriptions: ({ model, queries }) => [
       waiting(model.session, queries.inbox),
       model.session === "ready" &&

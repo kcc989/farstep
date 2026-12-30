@@ -2,7 +2,7 @@ import { SharedEntry, SharedThread } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Component, Query, UiSchema, type View } from "effect/ui";
+import { Component, Head, Query, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
 import { ShownTag } from "../client/Rpc.ts";
 import { accessHeaders, apiUrl } from "../client/Session.ts";
@@ -122,6 +122,12 @@ export const SharedPage = Html.component({
   .make({
     init: () => ({}),
     update: { Ignored: ($) => $.model },
+    head: ({ queries }) =>
+      AsyncResult.match(queries.thread, {
+        onInitial: () => [],
+        onFailure: () => [],
+        onSuccess: ({ value }) => [Head.title(value?.title ?? "This link is off")],
+      }),
     view: (h) =>
       h.main.class("shared").children(
         AsyncResult.match(lastGood(h.queries.thread), {

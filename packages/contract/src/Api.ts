@@ -828,8 +828,8 @@ const SendReview = Rpc.make("SendReview", {
 });
 
 /**
- * The reviews of the project's changes, or those of one thread's change. The thread of a reviewer
- * gets those of the change that it reads.
+ * The reviews of one thread's changes, or of all threads with a change that is still open. The
+ * thread of a reviewer gets those of the change that it reads.
  */
 const ListReviews = Rpc.make("ListReviews", {
   payload: { projectId: ProjectId, threadId: Schema.NullOr(ThreadId) },

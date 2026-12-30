@@ -774,7 +774,8 @@ Package hosts are for downloads only (`requestAllowed`), unless the environment 
 A project's standing context is its instructions, its repositories and its files (the Context panel).
 
 - Instructions go into every prompt of the project.
-- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
+- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read. Up to four are cloned at once (`atOnce` in `lib/WorkTree.ts`).
+- The first turn of a worker on a CLI starts its workspace while Farstep looks for related memory (`bootAhead` in `Thread.ts`), after the thread has its place and its sign-in is checked.
 - Files live in project storage. Pinned text files (100 KB each at most) go into every prompt, up to 48,000 characters together; the prompt only names one that does not fit, and lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.

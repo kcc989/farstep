@@ -47,10 +47,16 @@ const MergeRequest = Schema.Struct({
   squash_commit_sha: Schema.optional(Schema.NullOr(Schema.String)),
   merge_user: Schema.optional(Schema.NullOr(Schema.Struct({ username: Schema.String }))),
   detailed_merge_status: Schema.optional(Schema.NullOr(Schema.String)),
-  head_pipeline: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.Number }))),
+  head_pipeline: Schema.optional(
+    Schema.NullOr(Schema.Struct({ id: Schema.Number, sha: Schema.optional(Schema.String) })),
+  ),
 });
 
 type MergeRequest = typeof MergeRequest.Type;
+
+const CommitRequests = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ iid: Schema.Number, state: Schema.String })),
+);
 
 const Note = Schema.Struct({
   id: Schema.Number,
@@ -343,9 +349,41 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
       ),
     );
 
+  /** The jobs of the pipeline that the open merge request of a commit names. */
+  const headJobs = (slug: string, sha: string, commit: string) =>
+    Effect.gen(function* () {
+      const answer = yield* call("GET", `${commit}/merge_requests`, null);
+
+      // A project can have merge requests turned off.
+      if (answer.status === 403 || answer.status === 404) return [];
+
+      if (answer.status !== 200) return yield* new HostRefused({ message: problemOf(answer) });
+
+      const found = yield* Schema.decodeUnknownEffect(CommitRequests)(answer.text).pipe(
+        Effect.mapError(
+          () => new HostRefused({ message: "GitLab sent an answer that cannot be read." }),
+        ),
+      );
+
+      const open = found.find((item) => item.state === "opened");
+      const request = open === undefined ? null : yield* read(slug, open.iid);
+      const pipeline = request?.sha === sha ? (request.head_pipeline ?? null) : null;
+
+      // The jobs of a pipeline on the commit itself are among its statuses.
+      if (pipeline === null || pipeline.sha === sha) return [];
+
+      const jobs = yield* pages(Job, `${root(slug)}/pipelines/${pipeline.id}/jobs?`, 10);
+
+      return jobs.map((job): Check => ({
+        ...checkOf({ ...job, target_url: job.web_url }),
+        job: String(job.id),
+      }));
+    });
+
   /**
    * The checks of a commit. GitLab can test a merge request as it would be after the merge:
-   * that pipeline belongs to another commit, so the merge request names it.
+   * that pipeline belongs to another commit, so the merge request names it. The commit can have
+   * statuses of its own beside it, such as those of another service.
    */
   const ci = (slug: string, sha: string) =>
     Effect.gen(function* () {
@@ -353,30 +391,9 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
       const statuses = yield* pages(Status, `${commit}/statuses?`, 10);
 
       const own: ReadonlyArray<Check> = statuses.map(checkOf);
-
-      const all =
-        own.length > 0
-          ? own
-          : yield* Effect.gen(function* () {
-              const found = yield* ask(
-                Schema.Array(Schema.Struct({ iid: Schema.Number, state: Schema.String })),
-                "GET",
-                `${commit}/merge_requests`,
-              );
-
-              const open = found.find((item) => item.state === "opened");
-              const request = open === undefined ? null : yield* read(slug, open.iid);
-              const pipeline = request?.sha === sha ? request.head_pipeline?.id : undefined;
-
-              if (pipeline === undefined) return own;
-
-              const jobs = yield* pages(Job, `${root(slug)}/pipelines/${pipeline}/jobs?`, 10);
-
-              return jobs.map((job): Check => ({
-                ...checkOf({ ...job, target_url: job.web_url }),
-                job: String(job.id),
-              }));
-            });
+      const known = new Set(own.map(({ job }) => job));
+      const jobs = yield* headJobs(slug, sha, commit);
+      const all = [...own, ...jobs.filter(({ job }) => !known.has(job))];
 
       const summary: CommitCi = { state: sumUp(all), checks: all, problem: null };
 
