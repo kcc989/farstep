@@ -10,10 +10,10 @@ use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
-    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, InboxItemDismissed,
-    InboxPast, InboxUnread, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num, QueueMerge,
-    QueueMergePayload, ReadAllThreads, RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload,
-    SetInboxLater, SetInboxLaterPayload, WarmThread, WarmThreadPayload,
+    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxDeedKind, InboxGroup, InboxItem,
+    InboxItemDismissed, InboxPast, InboxUnread, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num,
+    QueueMerge, QueueMergePayload, ReadAllThreads, RemindThread, RemindThreadPayload, ResumeThread,
+    ResumeThreadPayload, SetInboxLater, SetInboxLaterPayload, WarmThread, WarmThreadPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -129,6 +129,27 @@ pub fn items(s: &State) -> Vec<&InboxItem> {
             .any(|done| done.id == item.id && done.version == item.version && s.now - done.at < ANSWER_MS)
     };
     s.inbox.now.iter().flat_map(|now| &now.items).filter(|item| !gone(item)).collect()
+}
+
+/// "You answered 6 questions and approved 2 changes today." (`didToday`). `None`: nothing today.
+pub fn did_today(inbox: &Inbox, now: f64) -> Option<String> {
+    let zone = jiff::tz::TimeZone::system();
+    let day = |ms: f64| {
+        let at = jiff::Timestamp::from_millisecond(ms as i64).ok()?;
+        Some(at.to_zoned_datetime(zone.clone()).date())
+    };
+    let today = day(now)?;
+    let part = |kind: InboxDeedKind, verb: &str, what: &str| {
+        let all = inbox.did.iter().flatten();
+        let total = all.filter(|deed| deed.kind == kind && day(deed.at.0) == Some(today)).count();
+        (total > 0).then(|| format!("{verb} {total} {what}{}", if total == 1 { "" } else { "s" }))
+    };
+    let parts: Vec<_> =
+        [part(InboxDeedKind::Answered, "answered", "question"), part(InboxDeedKind::Approved, "approved", "change")]
+            .into_iter()
+            .flatten()
+            .collect();
+    (!parts.is_empty()).then(|| format!("You {} today.", parts.join(" and ")))
 }
 
 /// The number on the Inbox row: what waits for the person and what is there to read, each thing once

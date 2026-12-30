@@ -18,7 +18,7 @@ import { Api } from "@farstep/contract/Api";
 import { CLOUDFLARE_TOKEN_URL, CLOUDFLARE_USAGE_TOKEN_URL } from "@farstep/contract/Cloudflare";
 import { MCP_SANDBOX_HTML } from "@farstep/contract/McpSandbox";
 import * as Tokens from "@farstep/design/Tokens";
-import { iconPaths, markPaths } from "@farstep/web/ui/Icons";
+import { iconPaths, markPaths, SCENE, scenePaths } from "@farstep/web/ui/Icons";
 import * as Schema from "effect/Schema";
 import { OpenRpc } from "effect/rpc";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -659,6 +659,11 @@ const iconsRs = [
   ...Object.entries(markPaths).map(
     ([part, d]) =>
       `pub const MARK_${part.toUpperCase()}: Icon = Icon::svg("mark-${part}", ${JSON.stringify(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="currentColor" d="${d}"/></svg>`)});`,
+  ),
+  // An icon is square, so the rows below the scene are empty.
+  ...Object.entries(scenePaths).map(
+    ([part, d]) =>
+      `pub const SCENE_${part.toUpperCase()}: Icon = Icon::svg("scene-${part}", ${JSON.stringify(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="${SCENE.x} ${SCENE.y} ${SCENE.width} ${SCENE.width}"><path fill="currentColor" d="${d}"/></svg>`)});`,
   ),
   ...Object.entries(iconPaths).flatMap(([name, d]) =>
     strokeWidths.map(

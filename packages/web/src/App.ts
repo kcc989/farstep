@@ -45,7 +45,7 @@ import { SignInOnPage } from "./components/SignInOn.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
 import { arrows } from "./ui/Arrows.ts";
 import { resizer } from "./ui/Resizer.ts";
-import { icon, mark } from "./ui/Icons.ts";
+import { icon, mark, scene } from "./ui/Icons.ts";
 
 const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
 
@@ -797,10 +797,14 @@ export const App = Html.component({
         Shared: () => null,
         NotFound: () =>
           h.section
-            .class("page narrow")
+            .class("inbox-none not-found")
             .children(
-              h.h1.class("page-title").children("Page not found"),
-              h.a.attr("href", AppRoute.Home.href()).children("Go home"),
+              scene(h),
+              h.h1.children("Page not found"),
+              h.p.children(
+                "There is nothing at this address. The link can be old or mistyped. Pick a project in the sidebar, or start again from Home.",
+              ),
+              h.a.class("button").attr("href", AppRoute.Home.href()).children("Go to Home"),
             ),
       });
 

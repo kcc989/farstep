@@ -1043,6 +1043,20 @@ pub struct InboxUnread {
     pub at: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxDeedKind {
+    #[serde(rename = "answered")]
+    Answered,
+    #[serde(rename = "approved")]
+    Approved,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxDeed {
+    pub kind: InboxDeedKind,
+    pub at: Num,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
     pub items: Vec<InboxItem>,
@@ -1051,6 +1065,8 @@ pub struct Inbox {
     pub working: Num,
     #[serde(rename = "workingProjects")]
     pub working_projects: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did: Option<Vec<InboxDeed>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
