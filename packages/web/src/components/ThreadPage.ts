@@ -6213,8 +6213,15 @@ export const ThreadPageNoDeps = Html.component({
         ? Stream.empty
         : inFront.pipe(Stream.map(() => ThreadPageMessage.SawAnswer({ until }))),
     ),
-    Subscription.make("words", props.threadId, (to) =>
-      wordsFor(to).pipe(Stream.map((text) => ThreadPageMessage.GotWords({ text }))),
+    // The message box is drawn again when the summary comes, and would lose the focus: a device
+    // with no mouse does not give it back. So the words wait until then.
+    Subscription.make(
+      "words",
+      (viewOf(queries.feed)?.summary ?? null) === null ? null : props.threadId,
+      (to) =>
+        to === null
+          ? Stream.empty
+          : wordsFor(to).pipe(Stream.map((text) => ThreadPageMessage.GotWords({ text }))),
     ),
     Subscription.make("keep-draft", model.draft, (draft) =>
       Stream.fromEffectDrain(keepDraft(props.threadId, draft)),
