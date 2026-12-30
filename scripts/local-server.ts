@@ -223,6 +223,7 @@ try {
     await run(api, ["smoke"]);
     await run(api, ["resolved"]);
     await run(api, ["fallback"]);
+    await run(api, ["signed-out"]);
     await run(api, ["workflow"]);
     await checkSecret(api);
     // Last: a restore replaces all that is there.
