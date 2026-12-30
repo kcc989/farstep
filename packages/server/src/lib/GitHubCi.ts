@@ -44,6 +44,9 @@ export interface CommitCi {
 }
 
 const CheckRun = Schema.Struct({
+  id: Schema.optional(Schema.Number),
+  head_sha: Schema.optional(Schema.String),
+  app: Schema.optional(Schema.NullOr(Schema.Struct({ id: Schema.Number }))),
   name: Schema.String,
   status: Schema.String,
   conclusion: Schema.NullOr(Schema.String),
@@ -59,7 +62,22 @@ const CheckRun = Schema.Struct({
   ),
 });
 
+type CheckRun = typeof CheckRun.Type;
+
 const CheckRuns = Schema.Struct({ check_runs: Schema.Array(CheckRun) });
+
+/** One run of a workflow of GitHub Actions. Each of its jobs is a check run. */
+const WorkflowRun = Schema.Struct({
+  id: Schema.Number,
+  workflow_id: Schema.Number,
+  status: Schema.NullOr(Schema.String),
+  /** When its newest attempt began. */
+  run_started_at: Schema.String,
+});
+
+type WorkflowRun = typeof WorkflowRun.Type;
+
+const WorkflowRuns = Schema.Struct({ workflow_runs: Schema.Array(WorkflowRun) });
 
 /** One row for each service: its newest status. */
 const Status = Schema.Struct({
@@ -145,7 +163,8 @@ const PAGE = 100;
 /** GitHub keeps at most 1000 of either on one commit. */
 const MAX_PAGES = 10;
 
-const pages = <A, E, R>(read: (page: number) => Effect.Effect<ReadonlyArray<A>, E, R>) =>
+/** All rows of a list with PAGE rows on a page. */
+export const pages = <A, E, R>(read: (page: number) => Effect.Effect<ReadonlyArray<A>, E, R>) =>
   Effect.gen(function* () {
     const all: Array<A> = [];
 
@@ -158,6 +177,82 @@ const pages = <A, E, R>(read: (page: number) => Effect.Effect<ReadonlyArray<A>, 
     }
 
     return all;
+  });
+
+const runIdOf = (check: CheckRun) => ACTIONS_JOB.exec(check.details_url ?? "")?.[1];
+
+const isNewer = (one: WorkflowRun, other: WorkflowRun) => {
+  const later = Date.parse(one.run_started_at) - Date.parse(other.run_started_at);
+
+  return later === 0 ? one.id > other.id : later > 0;
+};
+
+/**
+ * The check runs of a commit, without the cancelled ones that a newer run replaced: GitHub keeps
+ * both. Two workflows can have a job of the same name, and only their runs tell them apart, so
+ * without those a cancelled check still counts. A newer check that was skipped tested nothing and
+ * replaces none. While the newer run goes on and does not have the check yet, the check is pending.
+ */
+const withoutReplaced = (call: GitHubWork.Call, slug: string, checks: ReadonlyArray<CheckRun>) =>
+  Effect.gen(function* () {
+    const cancelled = checks.filter((check) => check.conclusion === "cancelled");
+
+    // Not the name that was asked for: it can be a branch.
+    const sha = cancelled.find((check) => runIdOf(check) !== undefined)?.head_sha;
+
+    const runs =
+      sha === undefined
+        ? []
+        : yield* pages((page) =>
+            GitHubWork.ask(
+              call,
+              WorkflowRuns,
+              "GET",
+              `${GitHubWork.repoPath(slug)}/actions/runs?head_sha=${sha}&per_page=${PAGE}&page=${page}`,
+            ).pipe(Effect.map((found) => found.workflow_runs)),
+          ).pipe(Effect.orElseSucceed((): ReadonlyArray<WorkflowRun> => []));
+
+    const byId = new Map(runs.map((run) => [String(run.id), run]));
+
+    return checks.flatMap((check): ReadonlyArray<CheckRun> => {
+      if (check.conclusion !== "cancelled") return [check];
+
+      const runId = runIdOf(check);
+      const run = byId.get(runId ?? "");
+
+      const newer =
+        run === undefined
+          ? []
+          : runs.filter((other) => other.workflow_id === run.workflow_id && isNewer(other, run));
+
+      const replaced = checks.some((other) => {
+        if (
+          other.name !== check.name ||
+          check.app == null ||
+          other.app?.id !== check.app.id ||
+          other.conclusion === "skipped"
+        )
+          return false;
+
+        return runId === undefined
+          ? (other.id ?? 0) > (check.id ?? 0)
+          : newer.some(({ id }) => String(id) === runIdOf(other));
+      });
+
+      if (replaced) return [];
+
+      const going = newer.find(({ status }) => status !== "completed");
+
+      return going === undefined
+        ? [check]
+        : [
+            {
+              ...check,
+              status: going.status === "waiting" ? "waiting" : "queued",
+              conclusion: null,
+            },
+          ];
+    });
   });
 
 /**
@@ -177,7 +272,10 @@ export const read = (call: GitHubWork.Call, slug: string, sha: string) =>
               CheckRuns,
               "GET",
               `${commit}/check-runs?per_page=${PAGE}&page=${page}`,
-            ).pipe(Effect.map((found) => found.check_runs.map(ofRun))),
+            ).pipe(Effect.map((found) => found.check_runs)),
+          ).pipe(
+            Effect.flatMap((found) => withoutReplaced(call, slug, found)),
+            Effect.map((found) => found.map(ofRun)),
           ),
         ),
         Effect.result(

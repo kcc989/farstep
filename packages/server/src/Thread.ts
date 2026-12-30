@@ -154,7 +154,14 @@ import type { Review } from "@farstep/contract/ReviewAgent";
 import * as ReviewComment from "./lib/ReviewComment.ts";
 import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
-import { type Host, type HostRefused, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
+import {
+  type Host,
+  type HostRefused,
+  type Pull,
+  type PullAt,
+  pullAt,
+  type Remark,
+} from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
 import * as Aside from "./lib/Aside.ts";
 import * as AsideTools from "./lib/AsideTools.ts";
@@ -983,8 +990,9 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
 /** Comments on GitHub that came here as messages, the newest last. */
 const TAKEN_COMMENTS = "taken-comments";
 
-const commentKey = ({ who, at }: { readonly who: string; readonly at: string }) =>
-  `${who} ${Date.parse(at)}`;
+/** A webhook has the time when a comment was written, also for one that waited for its review. */
+const commentKey = ({ who, at, draftedAt }: Pick<Remark, "who" | "at" | "draftedAt">) =>
+  `${who} ${Date.parse(draftedAt ?? at)}`;
 
 /** What the owner asked in a turn: its message, and the ones that joined it. */
 const askedIn = (turn: Turn) => ({

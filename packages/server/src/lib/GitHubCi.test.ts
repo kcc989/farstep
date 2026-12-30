@@ -65,6 +65,57 @@ it("does not call a deploy that waits for an approval running, and lets a failur
   expect((await ciWith(run("test", "failure"), run("lint", null))).state).toBe("pending");
 });
 
+const job = (name: string, runId: number, conclusion: string | null) => ({
+  ...run(name, conclusion),
+  id: runId * 10,
+  head_sha: "abc",
+  app: { id: 15368 },
+  details_url: `https://github.com/acme/app/actions/runs/${runId}/job/${runId * 10}`,
+});
+
+const workflowRun = (id: number, workflow_id: number, status = "completed") => ({
+  id,
+  workflow_id,
+  status,
+  run_started_at: `2026-12-28T14:38:0${id}Z`,
+});
+
+const ciOf = async (jobs: ReadonlyArray<object>, runs: ReadonlyArray<object> | null) => {
+  const { state, checks } = await read([
+    ["/check-runs", { check_runs: jobs }],
+    ["/status", { statuses: [] }],
+    ...(runs === null ? [] : [["/actions/runs?head_sha=abc", { workflow_runs: runs }] as const]),
+  ]);
+
+  return [state, checks.length];
+};
+
+it("drops a cancelled check only when a newer run of its own workflow has it", async () => {
+  const jobs = [job("test", 2, "success"), job("test", 1, "cancelled")];
+
+  expect(await ciOf(jobs, [workflowRun(2, 7), workflowRun(1, 7)])).toEqual(["success", 1]);
+  // Another workflow with a job of the same name, and runs that the token may not read.
+  expect(await ciOf(jobs, [workflowRun(2, 8), workflowRun(1, 7)])).toEqual(["failure", 2]);
+  expect(await ciOf(jobs, null)).toEqual(["failure", 2]);
+
+  // The newest one was cancelled, or the newer one tested nothing.
+  const both = [workflowRun(2, 7), workflowRun(1, 7)];
+
+  expect(await ciOf([job("test", 1, "success"), job("test", 2, "cancelled")], both)).toEqual([
+    "failure",
+    2,
+  ]);
+  expect(await ciOf([job("test", 2, "skipped"), job("test", 1, "cancelled")], both)).toEqual([
+    "failure",
+    2,
+  ]);
+
+  // The newer run has no jobs yet.
+  expect(
+    await ciOf([job("test", 1, "cancelled")], [workflowRun(2, 7, "pending"), workflowRun(1, 7)]),
+  ).toEqual(["pending", 1]);
+});
+
 it("reads every page", async () => {
   const ci = await read([
     [
