@@ -52,6 +52,7 @@ import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -473,6 +474,7 @@ const ProjectEditor = Html.component({
             model.lookOpen
               ? h.div
                   .class("msg-menu look-menu")
+                  .onMount(LayerFocus())
                   .attr("role", "dialog")
                   .attr("aria-label", "Icon and color")
                   .children(

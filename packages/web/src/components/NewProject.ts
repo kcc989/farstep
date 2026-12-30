@@ -29,6 +29,7 @@ import { ModelMenu } from "./ModelMenu.ts";
 import { choiceOf, newChatOptions, readNewChatModel } from "./Pages.ts";
 import { accessChoices, noTeamKey, personRow } from "./ProjectPeople.ts";
 import { RepoPicker } from "./Repositories.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -312,6 +313,7 @@ export const NewProjectDialog = Html.component({
           .on("click", Message.ClickedCancel()),
         h.form
           .class("auth-sheet np-sheet")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-labelledby", "np-title")
