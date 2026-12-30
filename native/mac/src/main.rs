@@ -320,6 +320,7 @@ const SCENES: &[Scene] = &[
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
     }),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
+    ("held", |s| open(s, Route::Thread("proj_farstep".into(), "thr_place_wait".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
     // Two subagents, with their steps open, and the list of what runs in the background.
