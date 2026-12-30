@@ -28,6 +28,9 @@ that is typed as an answer, as an older app can.
 
 Last, it runs `scripts/backup-check.ts`: a backup, and a restore over changed data ([backups.md](backups.md)).
 
+CI runs these in two jobs beside each other, each with a server of its own: `check agents` has all but the
+backup, and `check backup` has only that. The deploy waits for both.
+
 ## What is real
 
 | Real                                                                     | Stand-in                                                            |

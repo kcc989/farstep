@@ -3,6 +3,7 @@
  *
  *   bun scripts/local-server.ts          start it, and leave it until Ctrl+C
  *   bun scripts/local-server.ts check    start it, run its checks, and stop it
+ *   … check agents, … check backup       only one part of the checks, as each job of CI does
  *
  * The Workers, Durable Objects and the web app are the code of this folder, in Cloudflare's own
  * runtime (`alchemy dev`). A model with a script answers for OpenRouter. Each start is a new, empty
@@ -32,10 +33,10 @@ const MODEL = "deepseek/deepseek-v4.1-flash-1214";
 const START_MS = 120_000;
 const LOG = "test-results/local-server.log";
 
-const [command = "up"] = process.argv.slice(2);
+const [command = "up", part = "all"] = process.argv.slice(2);
 
-if (command !== "up" && command !== "check") {
-  console.error("commands: up, check");
+if ((command !== "up" && command !== "check") || !["all", "agents", "backup"].includes(part)) {
+  console.error("commands: up, check, check agents, check backup");
   process.exit(1);
 }
 
@@ -251,14 +252,20 @@ try {
   await run(api, ["key"]);
 
   if (command === "check") {
-    await run(api, ["smoke"]);
-    await run(api, ["resolved"]);
-    await run(api, ["fallback"]);
-    await run(api, ["workflow"]);
-    await checkSecret(api);
+    if (part !== "backup") {
+      await run(api, ["smoke"]);
+      await run(api, ["resolved"]);
+      await run(api, ["fallback"]);
+      await run(api, ["workflow"]);
+      await checkSecret(api);
+    }
+
     // Last: a restore replaces all that is there.
-    await run(api, ["scripts/backup-check.ts"]);
-    await checkOpens(api);
+    if (part !== "agents") {
+      await run(api, ["scripts/backup-check.ts"]);
+      await checkOpens(api);
+    }
+
     await stop(0);
   }
 
