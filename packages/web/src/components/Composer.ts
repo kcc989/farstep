@@ -65,6 +65,17 @@ export const ComposerFocus = Mount.make("ComposerFocus", {}, (input: HTMLTextAre
   }),
 );
 
+/** Puts the keys in the message box of Home. */
+export const FocusNewChat = Command.make("farstep/FocusNewChat", {}, () =>
+  Effect.sync(() => {
+    const input = globalThis.document.querySelector<HTMLTextAreaElement>(
+      ".new-chat .composer-input",
+    );
+
+    if (input !== null) toEnd(input);
+  }),
+);
+
 /* ---------- The / and @ menu ---------- */
 
 export const slashMenu = <Msg>(

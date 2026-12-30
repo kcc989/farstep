@@ -5,6 +5,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { ListAllThreads, ListProjects } from "../client/Rpc.ts";
+import { HandWords, NEW_CHAT } from "../client/Words.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { stateLabel } from "../ui/View.ts";
@@ -23,6 +24,10 @@ const Target = Schema.TaggedUnion({
   Credentials: {},
   NewProject: {},
   Welcome: {},
+  /** A new chat with these words in its message box. */
+  Ask: { text: Schema.String },
+  /** The project's chat with them. */
+  AskProject: { projectId: Schema.String, chatId: Schema.String, text: Schema.String },
 });
 
 type Target = typeof Target.Type;
@@ -61,7 +66,21 @@ const go = (target: Target) =>
     Credentials: () => Navigation.Settings.push({}),
     NewProject: () => Navigation.NewProject.push({}),
     Welcome: () => Navigation.Welcome.push({}),
+    Ask: () => Navigation.Home.push({}),
+    AskProject: ({ projectId }) => Navigation.Project.push({ params: { projectId } }),
   });
+
+const open = (target: Target) => go(target).pipe(Command.map(() => Message.Navigated()));
+
+/** Puts the words of a target in the message box that it opens. Most targets have none. */
+const handOver = (target: Target) =>
+  HandWords.make({
+    words: Target.guards.Ask(target)
+      ? { to: NEW_CHAT, text: target.text }
+      : Target.guards.AskProject(target)
+        ? { to: target.chatId, text: target.text }
+        : null,
+  }).pipe(Command.asNoop);
 
 const matches = (query: string, text: string) =>
   query === "" || text.toLowerCase().includes(query.toLowerCase());
@@ -71,7 +90,48 @@ const RESULT_LIMIT = 12;
 /** Threads leave room for the projects and pages that match too. */
 const THREAD_LIMIT = 8;
 
-const resultsOf = (
+/** The open project. A conversation is none. */
+const currentOf = (projectId: string | null, projects: ReadonlyArray<Project>) =>
+  projects.find((project) => project.id === projectId && project.kind !== "conversation");
+
+const isAsk = ({ target }: Result) => Target.guards.Ask(target) || Target.guards.AskProject(target);
+
+/**
+ * What to do with the words when they are no name of anything: ask them. These rows stand last, so
+ * that Enter opens what was found.
+ */
+const asksOf = (text: string, project: Project | undefined): ReadonlyArray<Result> => {
+  if (text === "") return [];
+
+  const ask: Result = {
+    key: "ask",
+    label: `Ask Farstep: ${text}`,
+    meta: "New chat",
+    icon: "pen",
+    thread: null,
+    target: Target.cases.Ask.make({ text }),
+  };
+
+  return project === undefined
+    ? [ask]
+    : [
+        ask,
+        {
+          key: "ask-project",
+          label: `Ask in the ${project.name} project: ${text}`,
+          meta: "Project chat",
+          icon: "chat",
+          thread: null,
+          target: Target.cases.AskProject.make({
+            projectId: project.id,
+            chatId: project.orchestratorId,
+            text,
+          }),
+        },
+      ];
+};
+
+const namedOf = (
   query: string,
   projectId: string | null,
   projects: ReadonlyArray<Project>,
@@ -79,9 +139,7 @@ const resultsOf = (
 ): ReadonlyArray<Result> => {
   const results: Array<Result> = [];
 
-  const current = projects.find(
-    (project) => project.id === projectId && project.kind !== "conversation",
-  );
+  const current = currentOf(projectId, projects);
 
   // With no words yet: the threads of the open project. Then those of all, its own first.
   const found = threads
@@ -178,7 +236,27 @@ const resultsOf = (
       target: Target.cases.Welcome.make({}),
     });
 
-  return results.slice(0, RESULT_LIMIT);
+  return results;
+};
+
+interface Lists {
+  readonly projects: AsyncResult.AsyncResult<ReadonlyArray<Project>, unknown>;
+  readonly threads: AsyncResult.AsyncResult<ReadonlyArray<ThreadSummary>, unknown>;
+}
+
+/** Until both lists are there, nobody knows that nothing matches. */
+const isSearching = ({ projects, threads }: Lists) =>
+  AsyncResult.isInitial(projects) || AsyncResult.isInitial(threads);
+
+const resultsOf = (typed: string, projectId: string | null, lists: Lists) => {
+  const query = typed.trim();
+  const projects = AsyncResult.getOrElse(lists.projects, (): ReadonlyArray<Project> => []);
+  const threads = AsyncResult.getOrElse(lists.threads, (): ReadonlyArray<ThreadSummary> => []);
+  // While more can come, Enter must not take the words away from a result that is on its way.
+  const asks = isSearching(lists) ? [] : asksOf(query, currentOf(projectId, projects));
+  const named = namedOf(query, projectId, projects, threads);
+
+  return [...named.slice(0, RESULT_LIMIT - asks.length), ...asks];
 };
 
 const resultRow = (h: H, result: Result, selected: boolean) =>
@@ -218,12 +296,7 @@ export const SearchPalette = Html.component({
     update: {
       ChangedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
       PressedKey: ($, { key }) => {
-        const results = resultsOf(
-          $.model.query,
-          $.props.projectId,
-          AsyncResult.getOrElse($.queries.projects, (): ReadonlyArray<Project> => []),
-          AsyncResult.getOrElse($.queries.threads, (): ReadonlyArray<ThreadSummary> => []),
-        );
+        const results = resultsOf($.model.query, $.props.projectId, $.queries);
 
         if (key === "ArrowDown")
           return $.evolve({ index: Math.min(results.length - 1, $.model.index + 1) });
@@ -234,20 +307,17 @@ export const SearchPalette = Html.component({
 
         if (key !== "Enter" || picked === undefined) return $.model;
 
-        return $.run(go(picked.target).pipe(Command.map(() => Message.Navigated())));
+        return $.run(handOver(picked.target)).run(open(picked.target));
       },
-      Picked: ($, { target }) => $.run(go(target).pipe(Command.map(() => Message.Navigated()))),
+      Picked: ($, { target }) => $.run(handOver(target)).run(open(target)),
       ClickedScrim: ($) => $.emit(Events.Closed()),
       Navigated: ($) => $.emit(Events.Closed()),
       Focused: ($) => $.model,
     },
     view: (h, model) => {
-      const results = resultsOf(
-        model.query,
-        h.props.projectId,
-        AsyncResult.getOrElse(h.queries.projects, (): ReadonlyArray<Project> => []),
-        AsyncResult.getOrElse(h.queries.threads, (): ReadonlyArray<ThreadSummary> => []),
-      );
+      const results = resultsOf(model.query, h.props.projectId, h.queries);
+      const named = results.filter((result) => !isAsk(result));
+      const asks = results.filter(isAsk);
 
       return h.div.class("search-layer").children(
         h.button
@@ -272,24 +342,42 @@ export const SearchPalette = Html.component({
                 .attr("aria-expanded", "true")
                 .value(model.query)
                 .on("input", ({ value }) => Message.ChangedQuery({ value }))
-                .on("keydown", ({ key }) =>
-                  key === "ArrowDown" || key === "ArrowUp" || key === "Enter"
+                .on("keydown", ({ composing, key }) =>
+                  !composing && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter")
                     ? Message.PressedKey({ key })
                     : undefined,
                 ),
               h.kbd.class("search-kbd").children("esc"),
             ),
-            results.length === 0
+            named.length === 0
               ? h.p
                   .class("search-empty")
-                  .children(
-                    AsyncResult.isInitial(h.queries.threads) ? "Searching" : "Nothing matches.",
-                  )
+                  .children(isSearching(h.queries) ? "Searching" : "Nothing matches.")
+              : null,
+            results.length === 0
+              ? null
               : h.div
-                  .class("search-results")
+                  .class("search-list")
                   .attr("role", "listbox")
                   .children(
-                    results.map((result, index) => resultRow(h, result, index === model.index)),
+                    named.length === 0
+                      ? null
+                      : h.div
+                          .class("search-results")
+                          .children(
+                            named.map((result, index) =>
+                              resultRow(h, result, index === model.index),
+                            ),
+                          ),
+                    asks.length === 0
+                      ? null
+                      : h.div
+                          .class("search-asks")
+                          .children(
+                            asks.map((result, index) =>
+                              resultRow(h, result, named.length + index === model.index),
+                            ),
+                          ),
                   ),
           ),
       );

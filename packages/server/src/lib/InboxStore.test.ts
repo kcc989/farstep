@@ -1,6 +1,6 @@
 import { RuntimeContext } from "alchemy/RuntimeContext";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { InboxItem } from "@farstep/contract/Inbox";
+import { didToday, type InboxItem } from "@farstep/contract/Inbox";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -72,6 +72,31 @@ const stopped: InboxItem = {
   later: false,
   at: 1,
 };
+
+it("counts what the person did once, and nothing that ended without them", () =>
+  Effect.gen(function* () {
+    const { store } = memory();
+    const yes = { answer: { action: "accept" as const, content: { answer: "Yes" } } };
+    const no = { answer: { action: "decline" as const } };
+
+    yield* store.actedOnInbox(Inbox.approvalAct("1", "a", "once"));
+    yield* store.actedOnInbox(Inbox.approvalAct("1", "a", "once"));
+    yield* store.actedOnInbox(Inbox.inputAct("1", "b", yes, true));
+    yield* store.actedOnInbox({ id: "thread:1", how: "Merge", approved: ["pull/1", "pull/2"] });
+    // Something else closed the card, the words were dropped, no answer, and no question.
+    yield* store.actedOnInbox(Inbox.approvalAct("1", "c", "once", null, false));
+    yield* store.actedOnInbox(Inbox.inputAct("1", "d", yes, false));
+    yield* store.actedOnInbox(Inbox.inputAct("1", "e", no, true));
+    yield* store.actedOnInbox({ id: "thread:1", how: "You replied in the thread." });
+    yield* store.sawInbox([stopped]);
+    yield* store.sawInbox([]);
+
+    const did = yield* store.inboxDeeds();
+
+    expect(did.map(({ about }) => about)).toEqual(["a", "b", "pull/1", "pull/2"]);
+    expect(didToday({ did }, 0)).toBe("You answered 2 questions and approved 2 changes today.");
+    expect(didToday({ did }, Date.now() + 1)).toBeNull();
+  }).pipe(run));
 
 it("ends a dismissal when the thread goes on, so the next stop shows", () =>
   Effect.gen(function* () {

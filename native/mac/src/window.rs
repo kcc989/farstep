@@ -29,6 +29,7 @@ fn open(s: &mut State, route: &Route) {
 
 /// Puts the page in use again. Returns whether it shows old data.
 fn leave(s: &mut State) -> bool {
+    crate::forms::follow(s);
     let Some(mut window) = s.under.take() else { return false };
     std::mem::swap(s, &mut *window);
     trade(s, &mut window);
@@ -56,7 +57,9 @@ pub fn close(s: &mut State) {
     if s.route == Route::Preferences {
         save_preferences(s);
     }
-    if leave(s) {
+    let old = leave(s);
+    crate::forms::save(s);
+    if old {
         navigate(s, s.route.clone());
     }
 }

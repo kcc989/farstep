@@ -523,6 +523,34 @@ describe("automations", () => {
       ).state,
     ).toBe("none");
 
+    // The event of a commit comes before the thread has it: its result waits for the thread, and
+    // the action does not run a second time.
+    file.answer = {
+      calls: [
+        Call.cases.Check.make({ name: "Size", state: "failed", text: "Too large again." }),
+        Call.cases.Agent.make({ title: "Make it small again", prompt: "Split it." }),
+      ],
+      problem: null,
+    };
+    await happenedTo("c");
+    expect(await standing()).toEqual({ running: false, problem: null });
+    threads.set("thr_a", { changes: [{ ...change, head: "c" }] });
+    expect((await standing()).problem).toContain("Too large again.");
+    await work();
+    expect(started).toHaveLength(2);
+
+    // The result of an older commit that comes late does not count for the newest one.
+    file.answer = {
+      calls: [Call.cases.Check.make({ name: "Size", state: "passed" })],
+      problem: null,
+    };
+    await happenedTo("old");
+    expect((await standing()).problem).toContain("Too large again.");
+
+    threads.set("thr_a", { changes: [{ ...change, head: "b2" }] });
+    await happenedTo("b2");
+    expect(await standing()).toEqual({ running: false, problem: null });
+
     // An extension has a check of its own, also with the same names, and none after it is removed.
     file.extensions = ["acme/limits"];
     file.answer = {
@@ -532,7 +560,7 @@ describe("automations", () => {
     expect((await standing()).running).toBe(true);
     await work();
     expect((await standing()).problem).toContain("Not so.");
-    expect((await run(actions.checks("shop", "b"))).map(({ name }) => name).toSorted()).toEqual([
+    expect((await run(actions.checks("shop", "b2"))).map(({ name }) => name).toSorted()).toEqual([
       "Size",
       "Size (acme/limits)",
     ]);
@@ -544,7 +572,7 @@ describe("automations", () => {
 
     const [first] = (await run(automations.list)).filter((item) => item.file !== undefined);
 
-    expect(first?.runs).toBe(2);
+    expect(first?.runs).toBe(5);
     expect(await run(automations.remove(AutomationId.make(first?.id ?? "")))).toContain("file");
 
     // A file that cannot be read holds changes, and its actions stay.

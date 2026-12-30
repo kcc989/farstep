@@ -227,6 +227,9 @@ let here = false;
 /** The end of a key whose plan is used up, for the check `fallback`. */
 const USED_UP = "-used-up";
 
+/** The end of a key that is no longer good, for the check `signed-out`. */
+const REFUSED = "-refused";
+
 const OPENROUTER = "https://openrouter.ai/api/v1/";
 
 /**
@@ -246,13 +249,18 @@ export const answerHere = (key = null) => {
     const asks = request.headers.get("authorization");
     const usedUp = key !== null && asks === `Bearer ${key}${USED_UP}`;
 
-    if (key !== null && !usedUp && asks !== `Bearer ${key}`) return send(input, init);
+    const refused = key !== null && asks === `Bearer ${key}${REFUSED}`;
+
+    if (key !== null && !usedUp && !refused && asks !== `Bearer ${key}`) return send(input, init);
 
     if (usedUp && request.url === `${OPENROUTER}chat/completions`)
       return Response.json(
         { error: { code: 400, message: "You have hit your usage limit. Try again in ~95 min." } },
         { status: 400 },
       );
+
+    if (refused && request.url === `${OPENROUTER}chat/completions`)
+      return Response.json({ error: { code: 401, message: "401 Unauthorized" } }, { status: 401 });
 
     if (request.url === `${OPENROUTER}chat/completions`) {
       const asked = await request.json();

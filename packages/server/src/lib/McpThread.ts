@@ -1471,6 +1471,23 @@ export const make = <R>(host: Host<R>) => {
     if (Number.isFinite(next)) yield* host.schedulePoll(next);
   });
 
+  /**
+   * After a restore no result of an old call starts the agent. A task that asks a person something
+   * stays: their answer goes on with it. True: there was one to forget.
+   */
+  const reset = Effect.gen(function* () {
+    const keys = [
+      ...(yield* kv.list(LateCall, "mcplate:")).map(([key]) => key),
+      ...(yield* kv.list(TrackedTask, "mcptask:")).flatMap(([key, { seen }]) =>
+        seen === "input_required" ? [] : [key],
+      ),
+    ];
+
+    for (const key of keys) yield* kv.remove(key);
+
+    return keys.length > 0;
+  });
+
   const app = (appId: string) =>
     kv.get(StoredApp, `mcpapp:${appId}`).pipe(
       Effect.flatMap(
@@ -1571,6 +1588,7 @@ export const make = <R>(host: Host<R>) => {
     answer: (inputId: string, answers: Readonly<Record<string, McpInputAnswer>>) =>
       answer(inputId, answers).pipe(Effect.ensuring(flush)),
     pollTasks: pollTasks.pipe(Effect.ensuring(flush)),
+    reset,
     openInputs: openInputs(kv),
     app,
     appRequest,

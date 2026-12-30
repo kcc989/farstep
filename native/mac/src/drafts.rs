@@ -116,6 +116,12 @@ pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>, answ
     save(s);
 }
 
+/// Adds words to the message box on show, after what was typed there.
+pub fn add(s: &mut State, words: &str) {
+    let typed = s.draft.text.trim_end();
+    s.set_draft(if typed.is_empty() { words.to_owned() } else { format!("{typed}\n\n{words}") });
+}
+
 /// Whether the chat has text or files that wait to be sent.
 pub fn waits(s: &State, route: &Route) -> bool {
     let shared = |key: &str| SHARED.with_borrow(|shared| shared.get(key).map(|text| !text.trim().is_empty()));
@@ -134,6 +140,7 @@ pub fn put_away(s: &mut State, side: &mut State) {
 
 /// Reads what the last run left. Files are not kept: they may have moved.
 pub fn restore(s: &mut State) {
+    crate::forms::restore(s);
     let texts = crate::config::read_drafts();
     s.drafts = Drafts(texts.into_iter().map(|(key, text)| (key, (TextEdit::new(text), Vec::new(), None))).collect());
     if let Some((text, ..)) = key_of(&s.route).and_then(|key| s.drafts.0.remove(&key)) {
@@ -145,6 +152,9 @@ pub fn restore(s: &mut State) {
 pub fn save(s: &State) {
     crate::review::keep(s);
     crate::document::keep_all(s);
+    if s.alone.is_none() {
+        crate::forms::save(s);
+    }
     write(s, key_of(&s.route));
 }
 
