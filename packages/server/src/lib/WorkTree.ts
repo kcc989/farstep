@@ -165,15 +165,20 @@ const enter = ({ repo, dir, first }: Place, branch: string) =>
       : `case "$(git branch --show-current)" in ${quote(branch)}|"$D") ;; *) exit 0;; esac`,
   ].join("\n");
 
-/** Commit what is not committed. Prints "work" when the repository has work of the thread. */
+/**
+ * Commit what is not committed. Prints "work" when the repository has work of the thread, and what
+ * `notCommitted` reads. A hook of the repository, such as a linter, must not keep the work here.
+ */
 export const commit = (place: Place, branch: string, title: string) =>
   [
     enter(place, branch),
     `if [ -z "$(git status --porcelain)" ] && git merge-base --is-ancestor HEAD "$B/$D" 2>/dev/null; then exit 0; fi`,
-    "git add -A",
-    `git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q -m ${quote(`WIP: ${title}`)}`,
+    `SAID=$({ git add -A && { git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q --no-verify -m ${quote(`WIP: ${title}`)}; }; } 2>&1) || echo "commit:$(echo "$SAID" | grep -m 1 -E '^(fatal|error):' || echo "$SAID" | tail -n 3 | tr '\\n' ' ')"`,
     "echo work",
   ].join("\n");
+
+/** Why `commit` left work that is not committed, or null. */
+export const notCommitted = (output: string) => /^commit:(.*)$/m.exec(output)?.[1]?.trim() ?? null;
 
 /** Whether tracked files have changes that are not committed: then it prints "dirty". */
 export const dirty = (place: Place, branch: string) =>
