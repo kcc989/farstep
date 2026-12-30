@@ -86,4 +86,5 @@ repositories, and not in another account or after the deployment is removed. So 
 
 `bun scripts/backup-check.ts` with `FARSTEP_API` and `FARSTEP_TOKEN` makes chats, files and memory, backs up,
 changes them, restores, and looks at each. With `FARSTEP_TO`, the address of a second server with the same
-token, it also restores there. It refuses all but a local server and a test deployment. `bun scripts/local-server.ts check` runs it.
+token, it also restores there. It refuses all but a local server and a test deployment. `bun scripts/local-server.ts check` runs it, and so does
+the check `backup` of a [test deployment](test-deployments.md), on real storage.

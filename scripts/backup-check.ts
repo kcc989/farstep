@@ -7,6 +7,7 @@
  * It fills the server, makes a backup, changes everything and restores: all must be as it was, and an
  * agent must answer. With FARSTEP_TO the file goes there after that, and must do the same. Only for
  * a server on this machine or a test deployment, since a restore replaces all that is there.
+ * With no model account on the server, no agent is asked.
  */
 import { Api } from "@farstep/contract/Api";
 import {
@@ -35,7 +36,8 @@ for (const api of [from, to])
   if (api !== "" && !isTestApi(api) && new URL(api).hostname !== "localhost")
     throw new Error("Only a server on this machine or a test deployment: a restore replaces it.");
 
-const LIMIT = 90_000;
+/** The storage of a real deployment is slower than the one of a local server. */
+const LIMIT = 300_000;
 const LARGE = 20 * 1024 * 1024;
 
 const must = (good: boolean, what: string) => {
@@ -115,6 +117,9 @@ const said = (client: Client, threadId: ThreadId) =>
 
 const answers = (client: Client, threadId: ThreadId, words: string) =>
   Effect.gen(function* () {
+    if ((yield* client.ListCredentials()).length === 0)
+      return console.log(`backup: no model account, so no agent was asked (${words})`);
+
     const { length } = yield* said(client, threadId);
 
     yield* client.SendMessage({
