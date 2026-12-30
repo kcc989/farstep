@@ -176,8 +176,9 @@ at the first failure after a commit on which something passed and nothing failed
 `lib/AutoFix.ts`).
 
 **A run by hand and the merge queue.** Checks that a person starts on the default branch do not change how a
-merge went. A deploy by hand repairs a merge only when that same action failed after it: it does not run
-the tests that failed (`mainEnded` in `lib/MergeQueue.ts`). A pipeline can have several deploy steps, and one
+merge went. A deploy by hand that runs one action of a list repairs a merge only when that same action
+failed after it: it does not run the tests that failed. With no list of actions, a deploy by hand runs the
+tests too, so it repairs all that failed here (`mainEnded` in `lib/MergeQueue.ts`). A pipeline can have several deploy steps, and one
 that failed is a failed deploy (`deployed` in `lib/Checks.ts`).
 
 **Auto-fix** on the thread's change card turns the first one off. It is on for every thread. For a

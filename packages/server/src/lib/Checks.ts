@@ -600,6 +600,13 @@ export const failedActions = (pipeline: Pipeline): ReadonlyArray<string> => {
     : [...new Set(failed)];
 };
 
+/**
+ * Whether a run by hand ran only the action that was asked for. A repository with no list of actions
+ * runs all for a deploy by hand, its checks too, and then no step has the name of an action.
+ */
+export const ranOneAction = ({ action, steps }: Pipeline) =>
+  action !== undefined && steps.every((step) => step.name.startsWith(`${action} / `));
+
 /** A failed step fails the pipeline, also when the CI file caught the error. */
 export const endState = (
   steps: ReadonlyArray<PipelineStep>,

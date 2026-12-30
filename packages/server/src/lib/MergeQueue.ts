@@ -1677,8 +1677,8 @@ export const make = (deps: Deps) => {
 
     /**
      * A pipeline of a default branch passed or failed. True: its failure is dealt with here.
-     * Checks that somebody started by hand say nothing about a merge. A deploy by hand runs one
-     * action, so it repairs only what failed in that one.
+     * Checks that somebody started by hand say nothing about a merge. A deploy by hand that ran one
+     * action repairs only what failed in that one.
      */
     mainEnded: (pipeline: Pipeline, problem: string) =>
       Effect.gen(function* () {
@@ -1687,13 +1687,14 @@ export const make = (deps: Deps) => {
         const { repository, sha: commit } = pipeline;
         const ok = pipeline.state === "success";
         const byHand = pipeline.trigger === "manual";
+        const one = byHand && Checks.ranOneAction(pipeline);
 
-        // One that started before the merge says nothing about it.
-        if (ok)
+        // One that started before the merge says nothing about it. By hand, a deploy can be left out.
+        if (ok && (!byHand || Checks.deployed(pipeline) === true))
           for (const item of yield* records)
             if (item.repository === repository && isBroken(item) && item.at < pipeline.createdAt)
               yield* fixed(item, (part) =>
-                byHand ? part === actionPart(pipeline.action ?? "") : part !== HOST,
+                one ? part === actionPart(pipeline.action ?? "") : part !== HOST,
               );
 
         // The checks of the merge can still fail: its own pipeline says how it went.

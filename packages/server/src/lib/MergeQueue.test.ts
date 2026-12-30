@@ -371,6 +371,21 @@ it("takes a run by hand as the repair of a failed merge only when it deploys wha
   expect(await after({}, byHand("api", ship))).toBe("failed");
   expect(await after({}, { state: "success", steps: ship })).toBe("passed");
 
+  // With no list of actions, a deploy by hand runs the tests too. "Checks" leaves the deploy out.
+  const whole = (test: PipelineStep["state"], deploy: PipelineStep["state"]) => [
+    stepOf("test", "check", test),
+    stepOf("deploy", "deploy", deploy),
+  ];
+
+  const noTests = { steps: [stepOf("test", "check", "failure")] } as const;
+  const noDeploy = { steps: whole("success", "failure") };
+  const flaky = { ...byHand("deploy", noTests.steps), state: "failure" } as const;
+  const good = byHand("deploy", whole("success", "success"));
+
+  expect(await after(noTests, good)).toBe("passed");
+  expect(await after(noDeploy, flaky, good)).toBe("passed");
+  expect(await after(noDeploy, byHand("checks", whole("success", "skipped")))).toBe("failed");
+
   // Checks by hand that fail do not break a merge, and a deploy by hand does not pass it.
   expect(
     await after({
