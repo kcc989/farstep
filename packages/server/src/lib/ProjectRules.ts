@@ -11,7 +11,13 @@ import {
   mergeRuleText,
 } from "@farstep/contract/Merge";
 import { Effort, EFFORT_LABELS } from "@farstep/contract/Controls";
-import { MergeMethod, modelOf, type Project } from "@farstep/contract/Project";
+import {
+  MAX_THREAD_LIMIT,
+  MergeMethod,
+  modelOf,
+  type Project,
+  threadLimitProblem,
+} from "@farstep/contract/Project";
 import {
   isVerifier,
   type ReviewAgent,
@@ -120,6 +126,13 @@ export const FIELDS = {
     enum: MergeMethod.literals,
     description: "How a change goes into the default branch. auto follows each repository.",
   },
+  threadLimit: {
+    type: "integer",
+    minimum: 0,
+    maximum: MAX_THREAD_LIMIT,
+    description:
+      "How many threads work at the same time, for the whole project. 0: no limit. The other threads wait for a place and start by themselves, and one that a person writes to starts at once.",
+  },
   reviewAgent: {
     type: "object",
     description:
@@ -200,6 +213,7 @@ export const SUBJECTS = {
   /** One for the project and its repositories: a new rule for the one can undo the other. */
   merge: "merge",
   mergeMethod: "mergeMethod",
+  threadLimit: "threadLimit",
   reviewAgent: (name: string) => `reviewAgent:${name.toLowerCase()}`,
   runNotes: "runNotes",
   learning: "learnFromThreads",
@@ -412,6 +426,32 @@ export const askMethod = (
           after: METHODS[next],
         },
       };
+
+const limitText = (limit: number | null) => (limit === null ? "no limit" : `at most ${limit}`);
+
+export const askThreadLimit = (
+  before: number | null,
+  next: number | null,
+  reason: string,
+): Asked<number | null> | string =>
+  threadLimitProblem(next) ??
+  (before === next
+    ? "It is this limit already."
+    : {
+        next,
+        input: JSON.stringify({ threadLimit: next }),
+        card: cardOf(
+          "Change how many threads work at the same time?",
+          reason,
+          [["At the same time", limitText(next)]],
+          "Threads that work now go on. More threads use up your plans sooner.",
+        ),
+        wanted: {
+          what: "How many threads of the project work at the same time",
+          before: limitText(before),
+          after: limitText(next),
+        },
+      });
 
 const reviewerQuestion = (before: ReviewAgent | undefined, after: ReviewAgent) => {
   if (before === undefined) return `Add the review agent “${after.name}”?`;
@@ -708,6 +748,7 @@ export interface Now {
   readonly defaults: Defaults;
   readonly rules: MergeRules;
   readonly mergeMethod: MergeMethod;
+  readonly threadLimit: number | null;
   readonly reviewAgents: ReadonlyArray<ReviewAgent>;
   readonly runNotes: ReadonlyArray<RunNotes>;
   readonly learning: boolean;
@@ -787,6 +828,7 @@ export const describe = (now: Now): ReadonlyArray<string> => [
         ],
   ),
   `Learning from threads: ${now.learning ? "on" : "off"}`,
+  `Threads that work at the same time: ${limitText(now.threadLimit)}. The rest wait for a place, and start by themselves.`,
   ...(["threadModel", "threadEffort", "chatModel"] as const).map(
     (key) => `${DEFAULT_NAMES[key]}: ${defaultText(key, now.defaults)}`,
   ),
@@ -812,6 +854,7 @@ const Input = Schema.fromJsonString(
       }),
     }),
     Schema.Struct({ mergeMethod: MergeMethod }),
+    Schema.Struct({ threadLimit: Schema.NullOr(Schema.Number) }),
     Schema.Struct({
       reviewAgent: Schema.Struct({
         name: Schema.String,
@@ -835,7 +878,7 @@ const Input = Schema.fromJsonString(
 /** Which of `SUBJECTS` the input of a card is about, or null. A chat keeps a long one cut. */
 export const subjectOf = (input: string): string | null => {
   const [, field, name] =
-    /^\{"(until|merge|mergeMethod|reviewAgent|runNotes|learnFromThreads|defaults)":(?:\{"name":("(?:[^"\\]|\\.)*"))?/.exec(
+    /^\{"(until|merge|mergeMethod|threadLimit|reviewAgent|runNotes|learnFromThreads|defaults)":(?:\{"name":("(?:[^"\\]|\\.)*"))?/.exec(
       input,
     ) ?? [];
 
@@ -846,6 +889,8 @@ export const subjectOf = (input: string): string | null => {
       return SUBJECTS.merge;
     case "mergeMethod":
       return SUBJECTS.mergeMethod;
+    case "threadLimit":
+      return SUBJECTS.threadLimit;
     case "reviewAgent":
       return name === undefined ? null : SUBJECTS.reviewAgent(String(JSON.parse(name)));
     case "runNotes":
@@ -903,6 +948,8 @@ export const isSaved = (input: string, now: Now): boolean => {
   if (asked === null) return false;
 
   if ("mergeMethod" in asked) return asked.mergeMethod === now.mergeMethod;
+
+  if ("threadLimit" in asked) return asked.threadLimit === now.threadLimit;
 
   if ("learnFromThreads" in asked) return asked.learnFromThreads === now.learning;
 

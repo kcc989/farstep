@@ -43,6 +43,8 @@ file is silent, the Claude Code Projects design applies.
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
+- A project lets 10 worker threads work at the same time, and the others wait for a place
+  ([places.md](places.md)).
 - The owner can write to any worker thread directly.
 - Threads message each other directly with the `message_thread` tool, and read each other's
   messages with `thread_read`. The Project DO checks both threads belong to it, notes the

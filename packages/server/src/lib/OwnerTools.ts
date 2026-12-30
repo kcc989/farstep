@@ -33,7 +33,13 @@ import {
   type Merges,
 } from "@farstep/contract/Merge";
 import { DEFAULT_POLICY, requestAllowed } from "@farstep/contract/Network";
-import { type McpEventType, MergeMethod, modelOf, type Project } from "@farstep/contract/Project";
+import {
+  type McpEventType,
+  MergeMethod,
+  modelOf,
+  type Project,
+  threadLimitOf,
+} from "@farstep/contract/Project";
 import type { ReviewAgent, RunNotes } from "@farstep/contract/ReviewAgent";
 import { hostsOf, secretProblem } from "@farstep/contract/Secrets";
 import type { ModelChoice } from "@farstep/contract/Credential";
@@ -127,6 +133,7 @@ export interface Deps {
       | "instructions"
       | "repositories"
       | "mergeMethod"
+      | "threadLimit"
       | "model"
       | "orchestratorModel"
       | "threadEffort"
@@ -141,6 +148,8 @@ export interface Deps {
   /** Save what a person just asked for in words, or confirmed on a card. */
   readonly saveRule: (next: ProjectRules.NextRule) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly saveMergeMethod: (next: MergeMethod) => Effect.Effect<unknown, never, RuntimeContext>;
+  /** Null: no limit. */
+  readonly saveThreadLimit: (next: number | null) => Effect.Effect<unknown, never, RuntimeContext>;
   readonly reviewAgents: Effect.Effect<ReadonlyArray<ReviewAgent>, never, RuntimeContext>;
   /** Null: the project has as many as it may have. */
   readonly saveReviewAgent: (
@@ -449,7 +458,7 @@ export const PROJECT_TOOLS = [
   ),
   tool(
     SETTINGS_TOOL,
-    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), the default model and reasoning level (defaults), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). Most have no form in the settings, so the owner asks you for them. Their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, reviewAgent, runNotes, learnFromThreads, defaults and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
+    "Change the project's settings, when the owner asks for it or agreed: when finished changes merge (merge), how they go in (mergeMethod), how many threads work at the same time (threadLimit), a review agent (reviewAgent), how to run the app (runNotes), learning from threads (learnFromThreads), the default model and reasoning level (defaults), deploys to the connected Cloudflare account (deploys), or the environment (the other fields). Most have no form in the settings, so the owner asks you for them. Their clear words in the chat are enough, and only when these are not clear do they get a card. Do not ask in words first. Give only what changes, and each of merge, mergeMethod, threadLimit, reviewAgent, runNotes, learnFromThreads, defaults and deploys in a call of its own. Never put a key or password in a variable: use secret_request. For the project's instructions use customize.",
     {
       setupScript: { type: "string", description: "Replaces the whole setup script." },
       network: { type: "string", enum: ["none", "limited", "full"] },
@@ -584,6 +593,7 @@ export const Args = Schema.Struct({
   deploys: Schema.optional(Schema.Boolean),
   merge: Schema.optional(ProjectRules.MergeArgs),
   mergeMethod: Schema.optional(MergeMethod),
+  threadLimit: Schema.optional(Schema.Finite),
   reviewAgent: Schema.optional(ProjectRules.ReviewerArgs),
   runNotes: Schema.optional(ProjectRules.NotesArgs),
   learnFromThreads: Schema.optional(Schema.Boolean),
@@ -805,6 +815,7 @@ const readSettings = (deps: Deps) =>
       ...ProjectRules.describe({
         rules,
         mergeMethod: project.mergeMethod ?? "auto",
+        threadLimit: threadLimitOf(project),
         reviewAgents: yield* deps.reviewAgents,
         runNotes: yield* deps.runNotes,
         learning: yield* deps.learning,
@@ -1064,6 +1075,19 @@ const setMethod = (deps: Deps, method: MergeMethod, reason: string) =>
     );
   });
 
+/** `wanted` is 0 for no limit: a missing field and null look the same to some models. */
+const setThreadLimit = (deps: Deps, wanted: number, reason: string) =>
+  Effect.gen(function* () {
+    const before = threadLimitOf(yield* deps.project);
+    const next = wanted === 0 ? null : wanted;
+
+    return yield* confirmed(deps, ProjectRules.askThreadLimit(before, next, reason), (limit) =>
+      deps
+        .saveThreadLimit(limit)
+        .pipe(Effect.as(ok("Saved. Threads that work now go on, also when they are more."))),
+    );
+  });
+
 const newReviewerId = () => `agent-${crypto.randomUUID().slice(0, 8)}`;
 
 /** What a reviewer runs on, by the name that the owner used. A string is why not. */
@@ -1193,6 +1217,7 @@ const updateSettings = (deps: Deps, args: Args) =>
       args.deploys,
       args.merge,
       args.mergeMethod,
+      args.threadLimit,
       args.reviewAgent,
       args.runNotes,
       args.learnFromThreads,
@@ -1203,7 +1228,7 @@ const updateSettings = (deps: Deps, args: Args) =>
 
     if (alone > 1 || (!none && alone > 0))
       return fail(
-        "Change merge, mergeMethod, reviewAgent, runNotes, learnFromThreads, defaults and deploys each in a call of its own.",
+        "Change merge, mergeMethod, threadLimit, reviewAgent, runNotes, learnFromThreads, defaults and deploys each in a call of its own.",
       );
 
     const reason = reasonOf(args);
@@ -1215,6 +1240,9 @@ const updateSettings = (deps: Deps, args: Args) =>
     if (args.merge !== undefined) return yield* setRule(deps, args.merge, reason);
 
     if (args.mergeMethod !== undefined) return yield* setMethod(deps, args.mergeMethod, reason);
+
+    if (args.threadLimit !== undefined)
+      return yield* setThreadLimit(deps, args.threadLimit, reason);
 
     if (args.reviewAgent !== undefined) return yield* setReviewer(deps, args.reviewAgent, reason);
 
