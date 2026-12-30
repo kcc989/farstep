@@ -283,7 +283,8 @@ fn drop_hint(s: &State, p: &Palette, context: Option<f32>) -> Option<El> {
 /// The bar of the side panel stays over it, level with the chat's bar, and starts `lead` from the left.
 /// `room`: the window has room for the chat too.
 fn beside(page: &State, s: &State, p: &Palette, width: f32, lead: f32, room: bool) -> El {
-    let panel = chat::has_panel(page).then(|| chat::panel_head(page, p, width - 1.0, lead, Some(room)));
+    let panel = chat::has_panel(page)
+        .then(|| chat::panel_head(page, p, width - 1.0, lead, Some(room), &threads::Listed::of(page)));
     let bar = if panel.is_some() { THREAD_BAR } else { tokens::BAR_HEIGHT };
     let close = icon_button(p, &icons::BACK)
         .size(30.0, 30.0)

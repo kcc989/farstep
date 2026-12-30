@@ -83,8 +83,8 @@ fn group_of(s: &State, thread: &ThreadSummary) -> Group {
 }
 
 /// The person has something to do or to read there (`isTheirs`).
-fn is_theirs(s: &State, thread: &ThreadSummary) -> bool {
-    group_of(s, thread) == Group::Waiting || changes::is_unread(thread)
+fn is_theirs(thread: &ThreadSummary, group: Group) -> bool {
+    group == Group::Waiting || changes::is_unread(thread)
 }
 
 /// Merges that broke the default branch, and no thread reverts them yet.
@@ -100,10 +100,24 @@ fn workers(s: &State) -> Vec<&ThreadSummary> {
     threads
 }
 
-/// How many things in this project need the person or are there to read. A thread that is both counts
-/// once (`forPerson`).
-pub fn for_person(s: &State) -> usize {
-    workers(s).iter().filter(|thread| is_theirs(s, thread)).count() + broken(s).len()
+/// The threads of a project in their order, each with its group. The panel and the count on its tab
+/// need the same, so a redraw finds it once.
+pub struct Listed<'a> {
+    threads: Vec<(&'a ThreadSummary, Group)>,
+    broken: Vec<&'a MergeRecord>,
+}
+
+impl<'a> Listed<'a> {
+    pub fn of(s: &'a State) -> Self {
+        let threads = workers(s).into_iter().map(|thread| (thread, group_of(s, thread))).collect();
+        Self { threads, broken: broken(s) }
+    }
+
+    /// How many things in this project need the person or are there to read. A thread that is both
+    /// counts once (`forPerson`).
+    pub fn for_person(&self) -> usize {
+        self.threads.iter().filter(|(thread, group)| is_theirs(thread, *group)).count() + self.broken.len()
+    }
 }
 
 const FILTERS: [(Filter, &str, &str); 3] = [
@@ -403,8 +417,7 @@ fn name_row(p: &Palette, glyph: El, name: &rune::TextEdit) -> El {
         .child(field)
 }
 
-fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
-    let group = group_of(s, thread);
+fn thread_row(s: &State, p: &Palette, thread: &ThreadSummary, group: Group) -> El {
     let sign_in = group == Group::Waiting && thread.reauth_url.is_some();
     let entry = queued(s, thread);
     let glyph = state_glyph(group.state(), sign_in, p, p.ink2.c());
@@ -549,21 +562,16 @@ fn section(head: El, rows: Vec<El>, first: bool) -> El {
 }
 
 /// The groups that have something in them.
-fn groups(s: &State, p: &Palette) -> Vec<El> {
-    let broken = broken(s);
+fn groups(s: &State, p: &Palette, listed: &Listed) -> Vec<El> {
     let theirs = s.thread_filter == Filter::Waiting;
-    let workers = workers(s);
     let of = |group: Group| -> Vec<&ThreadSummary> {
-        workers
-            .iter()
-            .copied()
-            .filter(|thread| group_of(s, thread) == group && (!theirs || is_theirs(s, thread)))
-            .collect()
+        let threads = listed.threads.iter().filter(|(_, of)| *of == group);
+        threads.filter(|(thread, _)| !theirs || is_theirs(thread, group)).map(|(thread, _)| *thread).collect()
     };
     let mut parts = Vec::new();
     for (group, key, title) in GROUPS {
         let threads = of(group);
-        let extra: &[&MergeRecord] = if group == Group::Waiting { &broken } else { &[] };
+        let extra: &[&MergeRecord] = if group == Group::Waiting { &listed.broken } else { &[] };
         let total = threads.len() + extra.len();
         if total == 0 {
             continue;
@@ -579,32 +587,33 @@ fn groups(s: &State, p: &Palette) -> Vec<El> {
         let mut rows = Vec::new();
         if shows {
             rows.extend(extra.iter().map(|record| broken_row(s, p, record)));
-            rows.extend(threads.into_iter().map(|thread| thread_row(s, p, thread)));
+            rows.extend(threads.into_iter().map(|thread| thread_row(s, p, thread, group)));
         }
         parts.push(section(fold(p, format!("{title} · {total}"), shows, key, mark), rows, parts.is_empty()));
     }
     parts
 }
 
-pub fn panel(s: &State, p: &Palette, width: f32) -> El {
+pub fn panel(s: &State, p: &Palette, width: f32, listed: &Listed) -> El {
     let words = s.thread_query.text.trim().to_lowercase();
     let list = |fits: &dyn Fn(&ThreadSummary) -> bool| -> Vec<El> {
-        workers(s).into_iter().filter(|thread| fits(thread)).map(|thread| thread_row(s, p, thread)).collect()
+        let threads = listed.threads.iter().filter(|(thread, _)| fits(thread));
+        threads.map(|(thread, group)| thread_row(s, p, thread, *group)).collect()
     };
-    let any = s.data.threads.iter().any(|thread| thread.kind == ThreadKind::Worker);
+    let any = !listed.threads.is_empty();
     let (rows, none) = match s.thread_filter {
         _ if !words.is_empty() => {
             (list(&|thread| thread.title.to_lowercase().contains(&words)), "No thread has that in its title.")
         }
         Filter::Resolved => (list(&|thread| thread.state == ThreadState::Resolved), "No resolved threads."),
-        Filter::Waiting => (groups(s, p), "Nothing needs you."),
+        Filter::Waiting => (groups(s, p, listed), "Nothing needs you."),
         Filter::Open => {
             let none = match (any, s.data.loaded) {
                 (true, _) => "No open threads.",
                 (false, true) => "No threads yet. Ask for some work and it shows up here.",
                 (false, false) => "Loading",
             };
-            (groups(s, p), none)
+            (groups(s, p, listed), none)
         }
     };
     let body = if rows.is_empty() {

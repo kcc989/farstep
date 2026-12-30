@@ -18,6 +18,7 @@ use super::prose::{live_prose, message_prose};
 use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
+use super::threads::Listed;
 use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
@@ -223,6 +224,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
+        let listed = Listed::of(s);
         let body = if let Some(id) = page::on_show(s) {
             super::page::panel(s, p, width, id, None)
         } else if let Some(screen) = crate::screen::on_show(s) {
@@ -239,13 +241,13 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         } else if s.context.open {
             super::context::panel(s, p, width)
         } else {
-            super::threads::panel(s, p, width)
+            super::threads::panel(s, p, width, &listed)
         };
         let panel = col()
             .w(width)
             .h_full()
             // In full screen the button that shows the sidebar can stand before the tabs.
-            .child(panel_head(s, p, width, if full && s.sidebar_hidden { title_at } else { 12.0 }, None))
+            .child(panel_head(s, p, width, if full && s.sidebar_hidden { title_at } else { 12.0 }, None, &listed))
             .child(row().w_full().grow(1.0).min_h(0.0).child(body));
         if context_width(s, split, window).is_some() { super::context::takes_files(s, p, panel) } else { panel }
     });
@@ -299,7 +301,7 @@ pub fn has_panel(s: &State) -> bool {
 /// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel. `over`: a
 /// thread has the panel's place under it, and a tab gives the place back; `Some(false)`: the window
 /// has no room for the chat beside it. The tabs start `lead` from the left.
-pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bool>) -> El {
+pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bool>, listed: &Listed) -> El {
     let chat_fits = over != Some(false);
     let over = over.is_some();
     // The pointer is on the thread's side, but the bar belongs to the page. With one side this does nothing.
@@ -345,17 +347,12 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .gap(2.0)
         .items_center()
         .child(
-            tab(
-                &icons::THREADS,
-                "Threads",
-                !context && !issues && !flows && added.is_none(),
-                super::threads::for_person(s),
-            )
-            .key("tab-threads")
-            .on_press(move |s: &mut State| {
-                back(s);
-                crate::context::show_threads(s);
-            }),
+            tab(&icons::THREADS, "Threads", !context && !issues && !flows && added.is_none(), listed.for_person())
+                .key("tab-threads")
+                .on_press(move |s: &mut State| {
+                    back(s);
+                    crate::context::show_threads(s);
+                }),
         )
         .child(tab(&icons::REPORT, "Issues", issues, 0).key("tab-issues").on_press(move |s: &mut State| {
             back(s);
@@ -422,7 +419,7 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
 /// or has something to read.
 fn panel_toggle(s: &State, p: &Palette) -> El {
     let hidden = s.panel_hidden;
-    let dot = hidden && super::threads::for_person(s) > 0;
+    let dot = hidden && Listed::of(s).for_person() > 0;
     icon_button(p, &icons::PANEL_RIGHT)
         .children(dot.then(|| {
             el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)

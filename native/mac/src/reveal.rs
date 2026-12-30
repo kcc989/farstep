@@ -423,7 +423,7 @@ mod tests {
             r#"{"id":"t","projectId":"p","kind":"orchestrator","title":"x","state":"Working","updatedAt":1}"#,
         )
         .ok();
-        s.data.entries = vec![entry("1", &"Old text here. ".repeat(200))];
+        s.data.entries = vec![entry("1", &"Old text here. ".repeat(200))].into();
         let view = |s: &crate::app::State, _: &mut rune::Cx<crate::app::State>| {
             let palette = &crate::generated::tokens::LIGHT;
             rune::col().w_full().h_full().child(crate::ui::thread::conversation(s, palette, false, 1000.0, 24.0))
@@ -465,7 +465,7 @@ mod tests {
         let input = "{\"command\":\"ls\"}\n".repeat(20);
         let call = serde_json::json!({ "_tag": "ToolCall", "id": "c1", "at": 1, "callId": "c1", "name": "bash", "input": input });
         s.data.entries =
-            vec![entry("1", "Old text here."), serde_json::from_value(call).unwrap(), entry("2", "After.")];
+            vec![entry("1", "Old text here."), serde_json::from_value(call).unwrap(), entry("2", "After.")].into();
         let view = |s: &crate::app::State, _: &mut rune::Cx<crate::app::State>| {
             let palette = &crate::generated::tokens::LIGHT;
             rune::col().w_full().h_full().child(crate::ui::thread::conversation(s, palette, false, 1000.0, 24.0))
