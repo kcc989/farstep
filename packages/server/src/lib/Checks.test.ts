@@ -13,6 +13,7 @@ import {
   stepCommand,
   summaryOf,
 } from "./Checks.ts";
+import { ofPipeline } from "./Events.ts";
 
 const SHA = "a".repeat(40);
 const facts = { repository: "shop", branch: "main", sha: SHA };
@@ -56,6 +57,13 @@ describe("the cache", () => {
   });
 });
 
+const ship = (name: string, success: boolean) =>
+  endStep(
+    startStep([], { name, kind: "deploy", command: "d" }, 1),
+    { name, success, exitCode: null },
+    2,
+  );
+
 describe("a pipeline as it runs", () => {
   it("adds steps as they start, takes a second try as the same step, and gives the commit its checks", () => {
     const lint = { name: "lint", kind: "check", command: "a" } as const;
@@ -98,6 +106,19 @@ describe("a pipeline as it runs", () => {
     // Checks that failed are no failed deploy, but a Deploy that never got to its step is one.
     expect(deployed(pipeline)).toBeNull();
     expect(deployed({ ...pipeline, action: "deploy" })).toBe(false);
+
+    // One of two deploy steps failed, in either order.
+    for (const both of [
+      [...ship("web", true), ...ship("api", false)],
+      [...ship("web", false), ...ship("api", true)],
+    ]) {
+      const failed = { ...pipeline, steps: both };
+
+      expect(deployed(failed)).toBe(false);
+      expect(
+        ofPipeline({ pipeline: failed, defaultBranch: "main", fork: null, output: "" }, null),
+      ).toMatchObject([{ name: "deploy.failed" }]);
+    }
   });
 });
 

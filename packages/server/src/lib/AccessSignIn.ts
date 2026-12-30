@@ -2,13 +2,14 @@ import * as Base64Url from "effect/encoding/Base64Url";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import { member, mintDevice, type SqlLike } from "./Auth.ts";
+import { getSetting, member, members, mintDevice, putSetting, type SqlLike } from "./Auth.ts";
 
 /**
  * Sign-in with the login of Cloudflare Access, for a deployment that has Access in front of it.
- * Access puts a signed token on each request that it lets through. A person links their Access
- * login while signed in here (Settings > Account), and from then on it signs them in on any
- * browser. Off until a person links it: without that, Access is only the outer gate.
+ * Access puts a signed token on each request that it lets through. A login is linked to a person
+ * while they are signed in here: by itself when it is surely theirs (`adopt`), else in Settings >
+ * Account. From then on it signs them in on any browser. A login that is not linked opens the
+ * outer gate and no more.
  */
 
 export const ACCESS_HEADER = "cf-access-jwt-assertion";
@@ -117,8 +118,12 @@ export const linked = (sql: SqlLike, userId: string) => {
   return row === undefined ? null : String(row["email"]);
 };
 
+const offKey = (userId: string) => `access-off:${userId}`;
+
+/** Turn it off. It stays off until the person turns it on again. */
 export const unlink = (sql: SqlLike, userId: string) => {
   sql.exec(`delete from "accessLogin" where "userId" = ?`, userId);
+  putSetting(sql, offKey(userId), "1");
 };
 
 /** One login for each person. A login that another person here linked before is theirs no more. */
@@ -127,7 +132,8 @@ export const link = (sql: SqlLike, userId: string, login: AccessLogin) => {
 
   if (audience === undefined) return;
 
-  unlink(sql, userId);
+  putSetting(sql, offKey(userId), null);
+  sql.exec(`delete from "accessLogin" where "userId" = ?`, userId);
   sql.exec(
     `insert or replace into "accessLogin" ("issuer", "audience", "subject", "email", "userId") values (?, ?, ?, ?, ?)`,
     login.issuer,
@@ -156,6 +162,26 @@ export const personOf = (sql: SqlLike, login: AccessLogin) => {
   }
 
   return null;
+};
+
+/** Whether a login can be linked to this person by itself: none is, and they did not turn it off. */
+export const isOpen = (sql: SqlLike, userId: string) =>
+  linked(sql, userId) === null && getSetting(sql, offKey(userId)) === null;
+
+/**
+ * Link the login that a signed-in device of this person came with, so that their next phone needs
+ * no other device. Only when it is surely theirs: they are the only person here, or it has their
+ * email address. A person can also be signed in on a browser with the login of another one, such
+ * as an admin who opens the invite of someone else.
+ */
+export const adopt = (sql: SqlLike, userId: string, login: AccessLogin) => {
+  const people = members(sql);
+  const email = people.find(({ id }) => id === userId)?.email.toLowerCase();
+
+  const theirs =
+    email !== undefined && (people.length === 1 || email === login.email.toLowerCase());
+
+  if (theirs && isOpen(sql, userId) && personOf(sql, login) === null) link(sql, userId, login);
 };
 
 /** A device token for the person who linked this login, or null when nobody did. */

@@ -209,7 +209,7 @@ fn foot(p: &Palette, hint_text: El, busy: bool) -> El {
         .gap(8.0)
         .items_center()
         .child(hint_text)
-        .child(quiet_button(p, "Cancel").key("mem-cancel").on_press(memory::cancel))
+        .child(quiet_button(p, "Cancel").key("mem-cancel").on_press(memory::discard))
         .child(save)
 }
 
@@ -338,9 +338,10 @@ fn reader(s: &State, p: &Palette, file: &MemoryFile, change: Option<&Change>) ->
     }
     let in_history = s.memory.mode == Mode::History;
     let content = file.content.clone();
-    let history_path = file.path.clone();
+    let (edit_path, history_path) = (file.path.clone(), file.path.clone());
     let mut actions = vec![
-        action(p, "mem-edit", &icons::PEN, false).on_press(move |s: &mut State| memory::edit(s, content.clone())),
+        action(p, "mem-edit", &icons::PEN, false)
+            .on_press(move |s: &mut State| memory::edit(s, edit_path.clone(), content.clone())),
         action(p, "mem-history", &icons::CLOCK, in_history)
             .on_press(move |s: &mut State| memory::toggle_history(s, history_path.clone())),
     ];

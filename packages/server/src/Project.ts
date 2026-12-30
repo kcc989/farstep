@@ -268,6 +268,8 @@ interface MergeNews {
   /** `merge` names the merge, which can be told more than once. */
   merged: (threadId: ThreadId, merge: string) => Effect.Effect<void, never, RuntimeContext>;
   found: MergeQueue.Deps["stopped"];
+  /** Checks or a review of its change ended. */
+  settled: MergeQueue.Deps["stopped"];
 }
 
 /** Runs what an automation or its timer starts; set once the automations exist. */
@@ -826,6 +828,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           if (target === null)
             return yield* new McpConnections.McpConnectionError({
               message: `${found.connection.name} needs sign-in`,
+            });
+
+          if (target === "unavailable")
+            return yield* new McpConnections.McpConnectionError({
+              message: `The sign-in provider of ${found.connection.name} did not answer. Try again later.`,
             });
 
           return {
@@ -1754,39 +1761,6 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* tell(notification);
         });
 
-      /** A worker finished a turn with a new report: the orchestrator reads it. */
-      const deliverReport = (previous: ThreadSummary | null, next: ThreadSummary) =>
-        Effect.gen(function* () {
-          if (next.kind !== "worker" || next.report === null) return;
-
-          if (previous !== null && previous.updatedAt >= next.updatedAt) return;
-
-          if (
-            previous?.report !== null &&
-            previous?.report !== undefined &&
-            JSON.stringify(previous.report) === JSON.stringify(next.report)
-          )
-            return;
-
-          const project = yield* info;
-
-          // A report without its pictures is better than none.
-          const shown = yield* threads
-            .getByName(next.id)
-            .sharedLately()
-            .pipe(Effect.catchCause(() => Effect.succeed([])));
-
-          yield* threads.getByName(project.orchestratorId).note(
-            Entry.cases.Report.make({
-              id: "",
-              at: 0,
-              threadId: next.id,
-              report: next.report,
-              attachments: shown,
-            }),
-          );
-        });
-
       /** Give a thread's result to the worker that waits for it. False when none does. */
       const handBack = (next: ThreadSummary) =>
         Effect.gen(function* () {
@@ -2223,6 +2197,8 @@ This project is shared, so it has no general memory: use only the project scope,
                   Effect.gen(function* () {
                     yield* emit(Events.ofReview(review, author));
                     yield* merges.reviewEnded(author.id);
+                    // After the queue, which can take the change now: then there is nothing to ask.
+                    yield* mergeNews.settled(author.id);
 
                     const change = changesOf(author).find(
                       (item) => item.repository === review.repository,
@@ -2361,6 +2337,7 @@ This project is shared, so it has no general memory: use only the project scope,
         stopped: () => Effect.void,
         merged: () => Effect.void,
         found: () => Effect.void,
+        settled: () => Effect.void,
       };
 
       // The actions are made after the queue that asks for them, so it reads them here.
@@ -3023,6 +3000,7 @@ This project is shared, so it has no general memory: use only the project scope,
               .getByName(thread.id)
               .checksEnded(Lifecycle.ofAction(change, failed, Date.now()));
             yield* merges.reviewEnded(thread.id);
+            yield* mergeNews.settled(thread.id);
           }),
       });
 
@@ -4153,6 +4131,20 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
         merging: merges.standing,
         authorOf,
+        show: (threadId, report, attachments) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads.getByName(project.orchestratorId).note(
+              Entry.cases.Report.make({
+                id: "",
+                at: 0,
+                threadId,
+                report,
+                attachments: [...attachments],
+              }),
+            );
+          }),
         wake: (requestId, text, author) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -4195,6 +4187,7 @@ This project is shared, so it has no general memory: use only the project scope,
       mergeNews.stopped = news.stopped;
       mergeNews.merged = news.merged;
       mergeNews.found = news.found;
+      mergeNews.settled = news.settled;
 
       return {
         ...BackupParts.make(kv.state),
@@ -4226,6 +4219,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* places.reset;
             yield* workflows.reset;
             yield* reviewTests.reset;
+            yield* mcpEvents.restored(elsewhere);
 
             for (const { id, enabled } of yield* automations.list)
               if (enabled) yield* automations.setEnabled(id, !elsewhere);
@@ -4234,6 +4228,17 @@ This project is shared, so it has no general memory: use only the project scope,
 
             for (const threadId of new Set(queue.map((item) => item.threadId)))
               yield* merges.leave(threadId);
+
+            yield* merges.reset;
+
+            // What the memory did not learn yet from the chats.
+            for (const [key, pending] of yield* kv.list(Learn.Pending, lessonsKey(""))) {
+              const id = key.slice(lessonsKey("").length);
+
+              yield* learn
+                .schedule(id, { after: Learn.delay(pending, Date.now()), payload: { id } })
+                .pipe(Effect.orDie);
+            }
           }),
 
         init: (args: ProjectInit) =>
@@ -4555,7 +4560,10 @@ This project is shared, so it has no general memory: use only the project scope,
                   (fork === null || item.id === fork),
               );
 
-              if (owns !== undefined) yield* threads.getByName(owns.id).checksEnded(ended);
+              if (owns !== undefined) {
+                yield* threads.getByName(owns.id).checksEnded(ended);
+                yield* news.settled(owns.id);
+              }
 
               yield* Effect.forEach(Events.ofPipeline(ended, owns?.id ?? null), (event) =>
                 emit(event),
@@ -4571,14 +4579,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             // The queue can take the merge back by itself. Who hears of the failure must know that.
             const dealt =
-              decided &&
-              (yield* merges.mainEnded(
-                pipeline.repository,
-                pipeline.sha,
-                pipeline.state === "success",
-                Lifecycle.failureText(ended),
-                pipeline.createdAt,
-              ));
+              decided && (yield* merges.mainEnded(pipeline, Lifecycle.failureText(ended)));
 
             if (notice !== null)
               yield* threads
@@ -4996,7 +4997,6 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* replyToGithub(previous, next);
-            yield* deliverReport(previous, next);
 
             const isWorkflows = yield* workflows.threadChanged(next);
 
@@ -6972,7 +6972,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const target = yield* owners.getByName(found.space).mcpTarget(found.connection.id);
 
-            return target === null ? null : { ...target, tools: found.tools };
+            return target === null || target === "unavailable"
+              ? target
+              : { ...target, tools: found.tools };
           }),
 
         mcpRejected: (

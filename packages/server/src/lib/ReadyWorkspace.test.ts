@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import * as Prepare from "./Prepare.ts";
 import * as ReadyWorkspace from "./ReadyWorkspace.ts";
 import * as WorkTree from "./WorkTree.ts";
 
@@ -90,13 +91,13 @@ const thread = (script = "") => {
 
   if (first === undefined) return "";
 
-  const places = [first, ...others];
-
-  return [
-    "set -e",
-    ...WorkTree.checkoutAll(first, others, worker, ["notes"]),
-    ...ReadyWorkspace.catchUp(places, spec(script).setup),
-  ].join("\n");
+  return Prepare.forWorker(
+    first,
+    others,
+    worker,
+    ["notes"],
+    ReadyWorkspace.catchUp([first, ...others], spec(script).setup),
+  );
 };
 
 it("installs once, and a thread that starts from it has the newest code", () => {
@@ -214,4 +215,63 @@ it("uses a save for its own project setup, image and time", () => {
   });
   expect(ReadyWorkspace.mayBuild({ key, at: 0 }, key, HOUR / 2)).toBe(false);
   expect(ReadyWorkspace.mayBuild({ key, at: 0 }, key, HOUR)).toBe(true);
+});
+
+it("marks a workspace whose setup failed, so its work is saved, and none without its code", () => {
+  const worker = { threadId: "thr_1", branch: "farstep/x", baseBranch: null, baseThread: null };
+  const { sh } = machine();
+  const marked = () => sh(`test -f ${Prepare.READY_FILE} && echo yes || echo no`).trim();
+
+  const prepare = (slug: string) => {
+    const [first] = WorkTree.placesOf([{ slug, defaultBranch: "main" }]);
+
+    if (first === undefined) throw new Error("no place");
+
+    return () => sh(Prepare.forWorker(first, [], worker, [], ["exit 3"]));
+  };
+
+  expect(prepare("acme/missing")).toThrow("Command failed");
+  expect(marked()).toBe("no");
+  expect(prepare("acme/app")).toThrow("Command failed");
+  expect(marked()).toBe("yes");
+});
+
+it("names each repository that is missing, and stops only without the first one", () => {
+  const { sh } = machine();
+  const worker = { threadId: "thr_1", branch: "farstep/x", baseBranch: null, baseThread: null };
+
+  const gone = ["a", "b", "c", "d"].map((name) => ({
+    slug: `acme/${name}`,
+    defaultBranch: "main",
+  }));
+
+  const [app, notes] = REPOSITORIES;
+
+  const start = (repositories: ReadonlyArray<Repository | undefined>) => {
+    const [first, ...others] = WorkTree.placesOf(repositories.flatMap((repo) => repo ?? []));
+
+    if (first === undefined) throw new Error("no place");
+
+    // What the script said before it failed, and how it ended.
+    return sh(
+      `exec 2>/dev/null; ( ${Prepare.forWorker(first, others, worker, [], ["pwd"])}\n) || echo "exit $?"`,
+    )
+      .trim()
+      .split("\n");
+  };
+
+  const missing = gone.map(({ slug }) => `${Prepare.NOT_READY}${slug}`);
+  const branch = () => sh("git -C /workspace/notes branch --show-current").trim();
+
+  // More than run at once, with one that is there at the end.
+  const said = start([app, ...gone, notes]);
+
+  expect(said.slice(0, -1)).toEqual(missing);
+  expect(said.at(-1)).toMatch(/\/workspace\/app$/);
+  expect(branch()).toBe("farstep/x");
+
+  sh("rm -rf /workspace/app /workspace/notes");
+  expect(start([...gone, notes])).toEqual([...missing.slice(1), "exit 1"]);
+  // The others are there all the same.
+  expect(branch()).toBe("farstep/x");
 });
