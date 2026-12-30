@@ -5,9 +5,10 @@ use std::borrow::Cow;
 
 use crate::generated::contract::{
     ChangeRequestState, Check, CheckState, CheckSummary, InboxChange, InboxChangeTone, MergeRecord, Merges, Num,
-    QueuedMerge, QueuedMergeState, Review, ThreadChange, ThreadChangeChecksState as Checks, ThreadState, ThreadSummary,
+    QueuedMerge, QueuedMergeState, Review, ThreadChange, ThreadChangeChecksState as Checks, ThreadNowKind, ThreadState,
+    ThreadStatus, ThreadStatusGroup, ThreadSummary,
 };
-use crate::thread_menu::is_aside;
+use crate::thread_menu::{is_aside, is_due};
 
 /// The thread's changes, also of a thread from before it could have several.
 pub fn of(thread: &ThreadSummary) -> Cow<'_, [ThreadChange]> {
@@ -164,8 +165,8 @@ pub fn checks_result(checks: &[(CheckState, Option<Aside>)]) -> (CheckState, Str
 
 /// Finished, and a person says what happens to the change: it is not in the merge queue yet
 /// (`isForReview`).
-pub fn is_for_review(thread: &ThreadSummary, merges: Option<&Merges>) -> bool {
-    let queued = || merges.is_some_and(|merges| merges.queue.iter().any(|entry| entry.thread_id == thread.id));
+fn is_for_review(thread: &ThreadSummary, queue: &[QueuedMerge]) -> bool {
+    let queued = || queue.iter().any(|entry| entry.thread_id == thread.id);
     thread.state == ThreadState::ReadyForReview && !is_aside(thread) && has_open(thread) && !queued()
 }
 
@@ -292,9 +293,58 @@ const CHECK_MS: f64 = 60.0 * 60_000.0;
 
 /// Nothing to decide yet: the change comes to the person when its checks and reviews end
 /// (`isStillChecked`).
-pub fn is_still_checked(thread: &ThreadSummary, change: Option<&InboxChange>, now: f64) -> bool {
-    change.is_some_and(|change| matches!(change.status.as_str(), "Checks running" | "In review"))
-        && now - thread.updated_at.0 < CHECK_MS
+fn is_still_checked(thread: &ThreadSummary, status: Option<&str>, now: f64) -> bool {
+    matches!(status, Some("Checks running" | "In review")) && now - thread.updated_at.0 < CHECK_MS
+}
+
+/// How the merge of a change in the queue goes (`MERGE_WORDS`).
+fn merge_word(state: QueuedMergeState) -> &'static str {
+    match state {
+        QueuedMergeState::Merging => "Merging",
+        QueuedMergeState::Fixing => "Fixing before merge",
+        QueuedMergeState::Waiting => "Waiting to merge",
+    }
+}
+
+/// The one status of a thread, in the Threads tab, at the top of the thread, in the project chat and in
+/// the search (`threadStatus`). The words never say something else than the group: a change that merges
+/// is not "Ready for review".
+pub fn thread_status(
+    thread: &ThreadSummary,
+    checks: &[CheckSummary],
+    reviews: &[Review],
+    queue: &[QueuedMerge],
+    now: f64,
+) -> ThreadStatus {
+    use ThreadStatusGroup::{Idle, Resolved, Waiting, Working};
+    let is = |group, text: &str| ThreadStatus { group, text: text.to_owned() };
+    if thread.state == ThreadState::Resolved {
+        return is(Resolved, "Resolved");
+    }
+    let change = is_for_review(thread, queue).then(|| status_of(thread, checks, reviews, now)).flatten();
+    // Set aside by the person: it asks for nothing until its reminder is due.
+    let asks = !is_aside(thread) && (thread.state == ThreadState::WaitingOnYou || is_due(thread));
+    match change {
+        Some((text, _)) if !asks && is_still_checked(thread, Some(&text), now) => return is(Working, &text),
+        // With no tone the change asks for nothing, but the thread does.
+        Some((text, Some(_))) => return is(Waiting, &text),
+        Some(_) => return is(Waiting, "Waiting on you"),
+        None if asks => return is(Waiting, "Waiting on you"),
+        None => {}
+    }
+    if let Some(queued) = queue.iter().find(|item| item.thread_id == thread.id) {
+        return is(Working, merge_word(queued.state));
+    }
+    if thread.state == ThreadState::Landing {
+        return is(Working, merge_word(QueuedMergeState::Merging));
+    }
+    let group = if thread.state == ThreadState::Working { Working } else { Idle };
+    // One that runs no turn says what it waits for.
+    let waits = thread.now.as_ref().filter(|now| !matches!(now.kind, ThreadNowKind::Task | ThreadNowKind::Command));
+    match waits {
+        Some(now) => is(group, &now.title),
+        None => is(group, if group == Working { "Working" } else { "Idle" }),
+    }
 }
 
 /// The one status of a thread's open change over the message box.
@@ -315,12 +365,7 @@ pub fn chip_status(
 ) -> Option<ChipStatus> {
     let calm = |text: &str, note| Some(ChipStatus { text: text.to_owned(), danger: false, note });
     if let Some(queued) = queue.iter().find(|item| item.thread_id == thread.id) {
-        let text = match queued.state {
-            QueuedMergeState::Merging => "Merging",
-            QueuedMergeState::Fixing => "Fixing before merge",
-            QueuedMergeState::Waiting => "Waiting to merge",
-        };
-        return calm(text, Some(queued.note.clone()));
+        return calm(merge_word(queued.state), Some(queued.note.clone()));
     }
     if thread.state == ThreadState::Landing {
         return calm("Merging", None);
@@ -491,8 +536,20 @@ mod tests {
         assert!(!has_open(&merged[0]));
         // The next change of the same thread is still to merge.
         let mut next = ready("https://github.com/acme/notes/pull/4");
-        assert!(!mark_merged(&mut next, &[record]));
+        assert!(!mark_merged(&mut next, std::slice::from_ref(&record)));
         assert!(has_open(&next[0]));
+        // The thread on show has its own copy, and the server can send an old one again.
+        let merges = serde_json::from_value(serde_json::json!({
+            "rules": {
+                "project": { "mode": "ask", "needsChecks": true, "needsProof": false, "maxLines": null, "askPaths": [] },
+                "repositories": {},
+            },
+            "grant": null, "queue": [], "held": [], "records": [record],
+        }));
+        let mut data = crate::app::Data { merges: Some(merges.unwrap()), ..Default::default() };
+        let old = crate::generated::contract::ThreadEvent::Summary { thread: ready(url).remove(0) };
+        crate::app::apply(&mut data, old);
+        assert!(!has_open(data.thread.as_ref().unwrap()));
     }
 
     #[test]
@@ -566,5 +623,43 @@ mod tests {
         };
         assert_eq!(says("success"), "Ready for review");
         assert_eq!(says("pending"), "Checks running");
+    }
+
+    /// The same cases as in `ChangeStatus.test.ts`.
+    #[test]
+    fn says_one_thing_about_a_thread() {
+        let says = |more: serde_json::Value, state: &str, queued: bool, now: f64| {
+            let mut all = serde_json::json!({
+                "state": "ReadyForReview", "changes": [change("notes", serde_json::json!({}))],
+            });
+            all.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            let checks: CheckSummary = serde_json::from_value(serde_json::json!({
+                "repository": "notes", "sha": "abc", "state": state, "checks": [], "pipelineId": null, "updatedAt": 1,
+            }))
+            .unwrap();
+            let entry: QueuedMerge = serde_json::from_value(serde_json::json!({
+                "id": "t:notes", "threadId": "t", "title": "t", "repository": "notes", "state": "merging", "note": "",
+                "allowed": { "_tag": "Rule" }, "at": 1,
+            }))
+            .unwrap();
+            let queue: Vec<_> = queued.then_some(entry).into_iter().collect();
+            let status = thread_status(&thread(all), &[checks], &[], &queue, now);
+            format!("{:?}: {}", status.group, status.text)
+        };
+        let none = || serde_json::json!({});
+        let deploy = serde_json::json!({ "kind": "deploy", "title": "Waits for the deploy", "startedAt": 1 });
+        assert_eq!(says(none(), "success", false, 2.0), "Waiting: Ready to merge");
+        assert_eq!(says(none(), "failure", false, 2.0), "Waiting: Checks failed");
+        assert_eq!(says(none(), "pending", false, 2.0), "Working: Checks running");
+        assert_eq!(says(none(), "pending", false, 7_200_000.0), "Waiting: Waiting on you");
+        assert_eq!(says(none(), "success", true, 2.0), "Working: Merging");
+        let asks = serde_json::json!({ "state": "WaitingOnYou" });
+        assert_eq!(says(asks, "success", true, 2.0), "Waiting: Waiting on you");
+        let aside = serde_json::json!({ "reminder": { "at": 9, "due": false } });
+        assert_eq!(says(aside, "success", false, 2.0), "Idle: Idle");
+        let rests = serde_json::json!({ "state": "Idle", "now": deploy });
+        assert_eq!(says(rests, "none", false, 2.0), "Idle: Waits for the deploy");
+        let over = serde_json::json!({ "state": "Resolved", "now": deploy });
+        assert_eq!(says(over, "none", false, 2.0), "Resolved: Resolved");
     }
 }

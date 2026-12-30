@@ -7,8 +7,10 @@ use crate::app::{FormSave, Route, State, Update, report, thread_on_show};
 use crate::beside::{go, on_side};
 use crate::generated::contract::{
     DeleteProject, DeleteProjectPayload, Entry, ListAllThreads, Project, ProjectHue, ProjectIcon, ProjectKind,
-    SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, ThreadSummary, UpdateProject, UpdateProjectPayload,
+    SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, ThreadStatus, ThreadStatusGroup, ThreadSummary,
+    UpdateProject, UpdateProjectPayload,
 };
+use crate::ui::threads::group_state;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Layer {
@@ -74,6 +76,14 @@ const RESULT_LIMIT: usize = 12;
 /// Threads leave room for the projects and pages that match too.
 const THREAD_LIMIT: usize = 8;
 
+/// Where a found thread stands. The project chat has the facts of its own threads. Elsewhere the list
+/// of all threads says it, and an older deployment does not: then the thread itself is all there is.
+fn status(s: &State, thread: &ThreadSummary) -> ThreadStatus {
+    let listed = || s.data.all_threads.iter().flatten().find(|one| one.id == thread.id)?.status.clone();
+    let own = matches!(&s.route, Route::Project(id) if *id == thread.project_id);
+    (!own).then(listed).flatten().unwrap_or_else(|| crate::ui::threads::status(s, thread))
+}
+
 /// Until the lists are there, nobody knows that nothing matches (`isSearching`).
 pub fn searching(s: &State) -> bool {
     !s.data.loaded || s.data.projects_read.is_none() || s.data.all_threads.is_none()
@@ -129,13 +139,13 @@ fn named(s: &State, query: &str) -> Vec<Found> {
     }
     let threads = threads.into_iter().filter(|thread| thread.title.to_lowercase().contains(query));
     let threads = threads.take(THREAD_LIMIT).map(|thread| {
-        let state = crate::ui::thread::state_label(thread.state);
+        let ThreadStatus { group, text } = status(s, thread);
         let mut projects = s.data.projects.iter().filter(|project| Some(project.id.as_str()) != here);
         let elsewhere = projects.find(|project| project.id == thread.project_id);
         Found {
             label: thread.title.clone(),
-            meta: elsewhere.map_or_else(|| state.to_owned(), |project| format!("{} · {state}", project.name)),
-            mark: Mark::Thread(thread.state, thread.reauth_url.is_some()),
+            meta: elsewhere.map_or_else(|| text.clone(), |project| format!("{} · {text}", project.name)),
+            mark: Mark::Thread(group_state(group), group == ThreadStatusGroup::Waiting && thread.reauth_url.is_some()),
             to: To::Page(Route::Thread(thread.project_id.clone(), thread.id.clone())),
         }
     });

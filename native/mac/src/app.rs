@@ -2673,6 +2673,7 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
                 *known = thread.clone();
             }
             data.thread = Some(thread);
+            crate::merging::mark(data);
         }
         ThreadEvent::Appended { entry } => {
             // An entry that is here already comes again in a replay, or when its reactions changed.

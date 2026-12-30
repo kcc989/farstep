@@ -27,7 +27,7 @@ use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
-    ThreadNow, ThreadNowKind, ThreadState, ThreadSummary,
+    ThreadState, ThreadStatus, ThreadStatusGroup, ThreadSummary,
 };
 use crate::generated::contract::{Forwarded, ProjectRef, ReplyTo, SentComments};
 use crate::generated::icons;
@@ -324,21 +324,12 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .collect()
 }
 
-/// The state in words (`labelOf`). A thread that runs no turn says what it waits for.
-fn said_state(thread: &ThreadSummary) -> &str {
-    let waits = |now: &&ThreadNow| !matches!(now.kind, ThreadNowKind::Task | ThreadNowKind::Command);
-    thread.now.as_ref().filter(waits).map_or(state_label(thread.state), |now| now.title.as_str())
-}
-
-pub fn state_label(state: ThreadState) -> &'static str {
-    match state {
-        ThreadState::WaitingOnYou => "Waiting on you",
-        ThreadState::ReadyForReview => "Ready for review",
-        ThreadState::Working => "Working",
-        ThreadState::Landing => "Landing",
-        ThreadState::Idle => "Idle",
-        ThreadState::Resolved => "Resolved",
-    }
+/// Where the thread on show stands. `None`: not known yet. The Merge button beside it has the same facts.
+pub fn own_status(s: &State, thread: &ThreadSummary) -> Option<ThreadStatus> {
+    let read = s.data.loaded || !s.data.reviews.is_empty() || !changes::has_open(thread);
+    let queue = s.data.merges.as_ref().map(|merges| merges.queue.as_slice()).unwrap_or_default();
+    (read && crate::app::state_known(s, thread))
+        .then(|| changes::thread_status(thread, &s.data.change_checks, &s.data.reviews, queue, s.now))
 }
 
 /// If the thread's own panel is on show, in a thread `room` wide. It stands beside the chat where
@@ -532,22 +523,25 @@ fn header(
     tabs: Option<El>,
 ) -> El {
     let project_id = &thread.project_id;
-    let glyph = match thread.state {
-        ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
-        ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
-        _ => icon(&icons::CLOCK_W22, 12.0, p.ink2.c()),
+    let pill = |status: ThreadStatus| {
+        let waits = status.group == ThreadStatusGroup::Waiting;
+        let ink = if waits { p.signal.c() } else { p.ink2.c() };
+        let glyph = if waits {
+            el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(ink)
+        } else {
+            icon(&icons::CLOCK_W22, 12.0, ink)
+        };
+        row()
+            .h(24.0)
+            .px(9.0)
+            .gap(6.0)
+            .items_center()
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.sunken.c())
+            .border(1.0, p.line.c())
+            .child(glyph)
+            .child(label(status.text, sans(tokens::TYPE_META, 18.75, 500.0), ink))
     };
-    let pill_ink = if thread.state == ThreadState::WaitingOnYou { p.signal.c() } else { p.ink2.c() };
-    let pill = row()
-        .h(24.0)
-        .px(9.0)
-        .gap(6.0)
-        .items_center()
-        .radius(tokens::RADIUS_PILL)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .child(glyph)
-        .child(label(said_state(thread), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
     let look = s.data.project.as_ref().filter(|project| !is_chat(project));
@@ -617,7 +611,7 @@ fn header(
             None => title(500.0, p.ink.c()).help(&thread.title),
         })
         // Beside another chat the width goes to the title.
-        .children((!right && crate::app::state_known(s, thread)).then(|| row().pl(10.0).child(pill)))
+        .children((!right).then(|| own_status(s, thread)).flatten().map(|status| row().pl(10.0).child(pill(status))))
         .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));

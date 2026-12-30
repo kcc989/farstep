@@ -450,6 +450,14 @@ export const Attempt = Schema.Struct({
 
 export type Attempt = typeof Attempt.Type;
 
+/** What a list shows of a thread: the group that it is in, and its state in a few words. */
+export const ThreadStatus = Schema.Struct({
+  group: Schema.Literals(["waiting", "working", "idle", "resolved"]),
+  text: Schema.String,
+});
+
+export type ThreadStatus = typeof ThreadStatus.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -512,6 +520,11 @@ export const ThreadSummary = Schema.Struct({
   /** The folder on a person's Mac that the thread works in, in place of a workspace. */
   folder: Schema.optionalKey(ThreadFolder),
   attempt: Schema.optionalKey(Attempt),
+  /**
+   * `threadStatus`, only in the list of the threads of all projects: who reads that has not the
+   * checks, reviews and merges of each project. Missing on an older deployment.
+   */
+  status: Schema.optionalKey(ThreadStatus),
   /** A person or Farstep stopped its work, and nothing ran since. Missing: no, or an older deployment. */
   stopped: Schema.optionalKey(Schema.Boolean),
 });
