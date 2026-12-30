@@ -55,3 +55,6 @@ a Git host does not answer, it tries again up to 5 times over about 10 minutes, 
 says in its chat which change is still open.
 
 After the choice the rules for merges count again for the kept one.
+
+Attempts stand in the line for a place like all other threads ([places](places.md)). One that waits is
+at work, so the comparison starts only after it ended too.

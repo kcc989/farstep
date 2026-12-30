@@ -363,6 +363,7 @@ const setup = (
       }),
       merges: Effect.succeed({ rules, grant: caller.grant ?? null }),
       saveRule: (next) => Effect.sync(() => void acts.push(`rule ${JSON.stringify(next)}`)),
+      saveThreadLimit: () => Effect.void,
       saveMergeMethod: (next) => Effect.sync(() => void acts.push(`method ${next}`)),
       reviewAgents: Effect.succeed([VERIFIER, ...REVIEW_PRESETS]),
       saveReviewAgent: (next) =>

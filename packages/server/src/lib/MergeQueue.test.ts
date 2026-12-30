@@ -997,11 +997,12 @@ it("merges in the newest order, and no two changes wait for each other", async (
   expect(flow.tickets.slice(3).map((item) => item.thread)).toEqual(["d"]);
 });
 
+const attempt = (number: number, kept?: boolean) => ({
+  attempt: { group: "g", number, ...(kept === undefined ? undefined : { kept }) },
+});
+
 it("merges none of several attempts by a rule before a person keeps one", async () => {
   const flow = project();
-  const attempt = (number: number, kept?: boolean) => ({
-    attempt: { group: "g", number, ...(kept === undefined ? undefined : { kept }) },
-  });
 
   await run(flow.queue.saveRule(null, AUTO));
   await flow.change("b", { ...attempt(2), state: "Working" });

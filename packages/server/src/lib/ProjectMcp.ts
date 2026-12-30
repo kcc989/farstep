@@ -3,6 +3,7 @@ import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
 import {
   ATTEMPT_LIMIT,
   changesOf,
+  isWait,
   THREAD_TITLE_LIMIT,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
@@ -721,6 +722,7 @@ export const threadText = (
     `${thread.id} "${thread.title}"${mark}`,
     `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
     `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
+    ...(thread.now !== undefined && isWait(thread.now) ? [thread.now.title] : []),
     ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
     ...changesOf(thread).map((change) =>
       change.url === null

@@ -64,6 +64,7 @@ const NOW: Now = {
   project: {
     rules: DEFAULT_MERGE_RULES,
     mergeMethod: "auto",
+    threadLimit: 10,
     reviewAgents: [VERIFIER],
     runNotes: [],
     learning: true,
