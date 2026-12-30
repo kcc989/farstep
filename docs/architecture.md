@@ -43,6 +43,8 @@ file is silent, the Claude Code Projects design applies.
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
+- A project lets 10 worker threads work at the same time, and the others wait for a place
+  ([places.md](places.md)).
 - The owner can write to any worker thread directly.
 - Threads message each other directly with the `message_thread` tool, and read each other's
   messages with `thread_read`. The Project DO checks both threads belong to it, notes the
@@ -375,9 +377,15 @@ agent answers. It shares the workspace with the agent of the thread, so it only 
   (`farstep_background`, `farstep_background_end`). The thread keeps it in `ThreadSummary.background`,
   and both apps show it over the message box. What came of such work is a second result of the call
   that started it. A stop of the workspace or of the turn clears the list.
-- A call that a subagent of Claude Code made has the `parent` that started the subagent, so the apps
-  show it in the row of that call. The words of a subagent never go into the answer. What it does
-  between two turns comes to the thread at the start of the next one.
+- A call that a subagent made has the `parent` that started the subagent, so the apps show it in the
+  row of that call. The words of a subagent never go into the answer. What a subagent of Claude Code
+  does between two turns comes to the thread at the start of the next one.
+- Worker threads of Mode A have a `task` tool with two subagents from the start, `Explore` and
+  `general-purpose` (`adapter/PiSubagents.ts`), and those of `.claude/agents`. Each call is a child
+  conversation of Pi. `Explore` gets no shell, no tool that writes and no connected server. No subagent
+  gets the task list, the report or subagents of its own. The session reads the child conversations
+  with the main one: their calls go under the call of `task`, and what they used counts for the run.
+  How far each one was read is in storage (`pi:sub:<turn>`), so a restart counts nothing twice.
 - Git is the durable store. Worker threads commit and push work in progress after each
   turn. A snapshot is a cache only.
 
@@ -486,8 +494,8 @@ What the counts cannot show:
 
 - Whether a repeat was a mistake. A read can wait for a file that another process writes.
 - Repeated shells and MCP calls, and repeats with another call between them.
-- Calls that the thread does not see: those of a program (code mode) or of Pi's subagents, and all
-  calls of a CLI that reports only its answer. Such a run can have zeros.
+- Calls that the thread does not see: those of a program (code mode), and all calls of a
+  CLI that reports only its answer. Such a run can have zeros.
 - What the tool changes in its own answer. If a CLI answers a second read with "unchanged since the
   last read", the first read does not count. If the Antigravity CLI writes a new description into the
   input each time, the calls are not the same.

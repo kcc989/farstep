@@ -195,6 +195,8 @@ const UpdateProject = Rpc.make("UpdateProject", {
     mergeMethod: Schema.optional(MergeMethod),
     /** False also forgets the projects that it may always message. */
     projectMessages: Schema.optional(Schema.Boolean),
+    /** Null: no limit. */
+    threadLimit: Schema.optional(Schema.NullOr(Schema.Number)),
   },
   success: Project,
   error: ApiError,

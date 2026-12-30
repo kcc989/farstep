@@ -247,6 +247,7 @@ const piHost = (grant: AccessGrant, sh: ReturnType<typeof shell>, approvals: App
       get: (turn) => Effect.sync(() => cursors.get(turn)),
       put: (turn, entry) => Effect.sync(() => void cursors.set(turn, entry)),
     },
+    followed: { get: () => Effect.succeed([]), put: () => Effect.void },
     stopped: {
       get: Effect.sync(() => stopped),
       put: (answer) =>

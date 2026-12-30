@@ -44,7 +44,7 @@ and on secrets, because each subagent pays for the text.
 | ----------- | --------------------------------------------------------------------------------------- |
 | Claude Code | `--append-subagent-system-prompt`, also for subagents of the project (`.claude/agents`) |
 | Antigravity | `~/.gemini/config/rules/farstep.md`, which its main agent reads too                     |
-| Pi          | All of `WORK_RULES`, ahead of the text of the project's subagent                        |
+| Pi          | All of `WORK_RULES`, ahead of the subagent's own text (`PiSubagents.ts` or a file)      |
 
 A fork in Claude Code has the prompt of the main agent. `bun scripts/agent-check.ts --check
 subagent-rules` shows what each one gets.
