@@ -40,7 +40,7 @@ Right-click a thread in the list for its menu. You can open it in a new window, 
 
 Inside a thread you see each step the agent took. Press ⌘' to show more or less detail: **Normal**, **Thinking** or **Everything**.
 
-A subagent that Claude Code starts has one row among the steps. Open it to see what it was asked, its own steps and its answer.
+An agent can give a part of its work to a subagent, such as a search through many files. On Claude, ChatGPT, OpenRouter and Anthropic API, the subagent has one row among the steps. Open it to see what it was asked, its own steps and its answer.
 
 An agent can leave a command or a subagent running in the background. A button over the message box then says how many run, also when the agent itself has stopped. Press it to see what each one does and for how long. What a subagent does while the agent rests shows when the agent goes on.
 
