@@ -132,6 +132,11 @@ const measure = async (page: Page, on: string) => {
     await page.setViewportSize(size);
     await page.waitForTimeout(80);
 
+    if ((await page.evaluate(faultsInPage)).length === 0) continue;
+
+    // The app can still be busy with its new size: a fault counts when it stays.
+    await page.waitForTimeout(500);
+
     const faults = await page.evaluate(faultsInPage);
 
     if (faults.length === 0) continue;
