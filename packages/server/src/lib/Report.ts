@@ -230,13 +230,9 @@ export const filesOf = ({
 
   const more = pictures.length === 0 && goesOn ? (last.morePictures ?? 0) : pictures.length;
 
-  const out: { files?: ReadonlyArray<Attachment>; morePictures?: number } = {};
+  if (more === 0) return files.length === 0 ? {} : { files };
 
-  if (files.length > 0) out.files = files;
-
-  if (more > 0) out.morePictures = more;
-
-  return out;
+  return files.length === 0 ? { morePictures: more } : { files, morePictures: more };
 };
 
 /**
