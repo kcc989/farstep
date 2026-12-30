@@ -221,3 +221,21 @@ it("tells at once why a merge stopped that the owner said yes to", async () => {
   await look();
   expect(turns).toHaveLength(1);
 });
+
+it("tells of several attempts at one task together, when the last one ended", async () => {
+  const { change, look, turn, turns, world } = project();
+  const attempt = (number: number) => ({ attempt: { group: "g", number } });
+
+  world.checks = { state: "success", text: "" };
+  await change({ ...working("thr_b"), ...attempt(2) });
+  await turn({ ...finished("thr_a"), ...attempt(1) });
+  await look();
+  expect(turns).toEqual([]);
+
+  await change({ ...finished("thr_b"), ...attempt(2) });
+  await look();
+  expect(turns).toHaveLength(1);
+  expect(turns[0]).toContain("Title of thr_a");
+  expect(turns[0]).toContain("Title of thr_b");
+  expect(turns[0]).toContain("attempt_keep");
+});

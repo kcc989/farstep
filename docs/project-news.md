@@ -18,6 +18,8 @@ message to the agent is not shown in the chat; its answer is.
 | merged, and a review then found a fault | at once: it tells the owner and offers a thread that fixes it                          |
 | had a yes to its merge, and it stopped  | at once, with the reason: it calls `change_merge` again, or says what stops it         |
 
+Several attempts at one task are told together, when the last one ended ([attempts.md](attempts.md)).
+
 A merge is told by the event `change.merged` (`automations.md`). The owner can have said "when it merges,
 tell the other thread", and then no other turn would come to do it.
 

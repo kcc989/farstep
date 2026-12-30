@@ -212,7 +212,7 @@ pub fn in_review(thread: &ThreadSummary, reviews: &[Review], now: f64) -> bool {
 /// to do anything. "Ready to merge" is a promise: it needs checks that passed. The checks of a pull
 /// request come with the change itself, as last read from its Git host. While only the preview of a
 /// change deploys, the change is the person's to look at.
-fn status_of(
+pub fn status_of(
     thread: &ThreadSummary,
     checks: &[CheckSummary],
     reviews: &[Review],

@@ -41,6 +41,8 @@ file is silent, the Claude Code Projects design applies.
   thread gets the person's message word for word, and at most a short note from the project chat. It reads worker
   reports, and a thread's messages when a report is not enough. When a thread ends, it gets a
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
+- When a person asks for it, several worker threads do the same task, and the owner keeps one
+  (`docs/attempts.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
   pushes work in progress, opens a PR, and sends a report when it stops.
 - The owner can write to any worker thread directly.

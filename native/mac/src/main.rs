@@ -6,6 +6,7 @@
 
 mod account;
 mod app;
+mod attempts;
 mod audio;
 mod auto_notice;
 mod beside;
@@ -171,6 +172,11 @@ const SCENES: &[Scene] = &[
     ("pull-requests", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_two".into()));
         pulls::show_now(s, &app::client());
+    }),
+    // Three attempts at one task, of which the owner keeps one.
+    ("attempts", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_search_1".into()));
+        s.attempts.on = true;
     }),
     // The diff of that change, and what changed since the last message.
     ("review", |s| {

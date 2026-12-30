@@ -6839,6 +6839,37 @@
                   "mac"
                 ],
                 "additionalProperties": false
+              },
+              "attempt": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "kept": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "group",
+                  "number"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [
@@ -8467,6 +8498,37 @@
                   "name",
                   "path",
                   "mac"
+                ],
+                "additionalProperties": false
+              },
+              "attempt": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "kept": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "group",
+                  "number"
                 ],
                 "additionalProperties": false
               }
@@ -13583,6 +13645,37 @@
                         "mac"
                       ],
                       "additionalProperties": false
+                    },
+                    "attempt": {
+                      "type": "object",
+                      "properties": {
+                        "group": {
+                          "type": "string"
+                        },
+                        "number": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "kept": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "group",
+                        "number"
+                      ],
+                      "additionalProperties": false
                     }
                   },
                   "required": [
@@ -17175,6 +17268,37 @@
                             "mac"
                           ],
                           "additionalProperties": false
+                        },
+                        "attempt": {
+                          "type": "object",
+                          "properties": {
+                            "group": {
+                              "type": "string"
+                            },
+                            "number": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            },
+                            "kept": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "group",
+                            "number"
+                          ],
+                          "additionalProperties": false
                         }
                       },
                       "required": [
@@ -20764,6 +20888,37 @@
                           "mac"
                         ],
                         "additionalProperties": false
+                      },
+                      "attempt": {
+                        "type": "object",
+                        "properties": {
+                          "group": {
+                            "type": "string"
+                          },
+                          "number": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "kept": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "group",
+                          "number"
+                        ],
+                        "additionalProperties": false
                       }
                     },
                     "required": [
@@ -21455,6 +21610,20 @@
             "type": "boolean"
           },
           "required": true
+        },
+        {
+          "name": "keep",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -21471,6 +21640,16 @@
           },
           "resolved": {
             "type": "boolean"
+          },
+          "keep": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -36033,6 +36212,37 @@
                 "mac"
               ],
               "additionalProperties": false
+            },
+            "attempt": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "number": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "kept": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "group",
+                "number"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -36381,6 +36591,28 @@
             ]
           },
           "required": true
+        },
+        {
+          "name": "attempts",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -36412,6 +36644,24 @@
             "anyOf": [
               {
                 "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "attempts": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
               },
               {
                 "type": "null"
@@ -41248,6 +41498,37 @@
                   "name",
                   "path",
                   "mac"
+                ],
+                "additionalProperties": false
+              },
+              "attempt": {
+                "type": "object",
+                "properties": {
+                  "group": {
+                    "type": "string"
+                  },
+                  "number": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "kept": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "group",
+                  "number"
                 ],
                 "additionalProperties": false
               }
@@ -61609,6 +61890,37 @@
                 "mac"
               ],
               "additionalProperties": false
+            },
+            "attempt": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "number": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "kept": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "group",
+                "number"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -63363,6 +63675,37 @@
                 "name",
                 "path",
                 "mac"
+              ],
+              "additionalProperties": false
+            },
+            "attempt": {
+              "type": "object",
+              "properties": {
+                "group": {
+                  "type": "string"
+                },
+                "number": {
+                  "anyOf": [
+                    {
+                      "type": "number"
+                    },
+                    {
+                      "type": "string",
+                      "enum": [
+                        "Infinity",
+                        "-Infinity",
+                        "NaN"
+                      ]
+                    }
+                  ]
+                },
+                "kept": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "group",
+                "number"
               ],
               "additionalProperties": false
             }

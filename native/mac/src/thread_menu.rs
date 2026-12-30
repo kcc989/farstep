@@ -337,7 +337,7 @@ pub fn act(s: &mut State, act: &Act, tx: &mut Tx) {
             Act::Remind(at) => remind(s, id, *at),
             Act::Resolve => {
                 let resolved = thread.state != ThreadState::Resolved;
-                let payload = ResolveThreadPayload { thread_id: id.clone(), resolved };
+                let payload = ResolveThreadPayload { thread_id: id.clone(), resolved, keep: None };
                 change(
                     s,
                     &id,

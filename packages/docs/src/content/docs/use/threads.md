@@ -19,6 +19,18 @@ Small questions get an answer in the chat, with no thread.
 
 You can also ask how a thread's work goes, for example "How is the login fix going?". The thread answers in the project chat, under its own title, and goes on with its work. It answers after its current step, so a long command can delay the answer.
 
+## Try a task several times
+
+For a task with more than one good answer, let 2 to 4 threads do it and keep the best result. Ask for it in the project chat:
+
+> Redesign the search page. Try it 3 times, and I pick one.
+
+You can also press **Try several times** in the menu of a thread. That thread goes on as the first attempt, and the others start from the beginning. Each attempt costs about as much as the task itself.
+
+When all attempts end, the project chat compares them and says which one it would keep. The **Attempts** tab in each of these threads shows them side by side, with the report, the size of the change, its checks and the cost. Press **Keep this one**, or tell the project chat which one to keep. The others stop, and their changes are closed without a merge. Their branches stay.
+
+No attempt merges by itself before you choose. When you merge one, you also keep it.
+
 ## Follow threads
 
 The **Threads** tab beside the project chat lists every thread once, in four groups. Each group has its own icon:

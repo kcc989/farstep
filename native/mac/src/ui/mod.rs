@@ -5,6 +5,7 @@ mod account;
 mod accounts;
 mod app_general;
 pub mod ask;
+mod attempts;
 mod auto_notice;
 mod cards;
 mod chat;
@@ -70,7 +71,7 @@ mod workspace_browser;
 
 use rune::{Cursor, Cx, El, Tx, col, el, row};
 
-pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
+pub use thread::{apps_on_show, cards_on_show, favicon_hosts, show_attempts};
 
 use self::parts::{icon, icon_button, label};
 use crate::app::{Route, State, stage_files};
@@ -239,6 +240,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         on_side(s, right, |s| {
             // The files show in the message box, which the tab Pull request does not have.
             s.pulls = false;
+            s.attempts.on = false;
             stage_files(s, paths);
         });
     })

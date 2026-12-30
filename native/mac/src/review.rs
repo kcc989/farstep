@@ -560,6 +560,7 @@ pub fn take(s: &mut State, news: News) {
             pane.note = TextEdit::default();
             close(s);
             s.pulls = false;
+            s.attempts.on = false;
         }
         News::Sent(place, false) if place == pane.name() => {
             pane.sending = false;

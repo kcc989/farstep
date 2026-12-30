@@ -841,6 +841,14 @@ pub struct ThreadFolder {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub group: String,
+    pub number: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -900,6 +908,8 @@ pub struct ThreadSummary {
     pub background: Option<Vec<BackgroundTask>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<ThreadFolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<Attempt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1485,6 +1495,8 @@ pub struct ResolveThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub keep: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2831,6 +2843,8 @@ pub struct ForkThreadPayload {
     pub thread_id: String,
     #[serde(rename = "upTo", default)]
     pub up_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub attempts: Option<Option<Num>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
