@@ -162,7 +162,10 @@ const pictureOf = (api: string, client: Client) =>
           write: false,
         });
 
-        heads.push(yield* Effect.promise(() => git("ls-remote", access.remote)));
+        const secret = access.token.split("?expires=")[0] ?? access.token;
+        const remote = access.remote.replace("://", `://x:${secret}@`);
+
+        heads.push(yield* Effect.promise(() => git("ls-remote", remote)));
       }
 
       const sums: Array<string> = [];
