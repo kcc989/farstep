@@ -4,10 +4,12 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Component, Query, UiSchema, type View } from "effect/ui";
 import { Html, Markdown, MarkdownParser } from "effect/ui/html";
+import { ShownTag } from "../client/Rpc.ts";
 import { accessHeaders, apiUrl } from "../client/Session.ts";
 import { icon } from "../ui/Icons.ts";
 import { said } from "./SentComments.ts";
 import { pictureLinks } from "./Picture.ts";
+import { loadFailed } from "./LoadFailed.ts";
 
 /**
  * A shared thread, read with no owner token. Null when the link is off or never existed.
@@ -17,6 +19,7 @@ export class GetSharedThread extends Query.Service<GetSharedThread>()("farstep/G
   args: { token: Schema.String },
   success: Schema.NullOr(SharedThread),
   staleTime: "1 minute",
+  tags: [ShownTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.succeed(({ token }) =>
@@ -123,8 +126,10 @@ export const SharedPage = Html.component({
       h.main.class("shared").children(
         AsyncResult.match(h.queries.thread, {
           onInitial: () => h.div.class("page-loading").children("Loading"),
-          onFailure: () =>
-            h.div.class("page-loading").children("This shared thread could not be loaded."),
+          onFailure: (failure) =>
+            h.div
+              .class("failed-screen")
+              .children(loadFailed(h, failure, "This shared thread did not load")),
           onSuccess: ({ value }) =>
             value === null
               ? h.div

@@ -32,6 +32,7 @@ import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
 import { OpenWindow } from "../ui/ThreadMenu.ts";
 import { ago, unreadDot } from "../ui/View.ts";
+import { loadFailed } from "./LoadFailed.ts";
 
 /** What needs the person, of all projects. An item goes away when nothing waits for them any more. */
 
@@ -793,7 +794,7 @@ export const InboxPage = Html.component({
       const body = (menu: ContextMenuParts) =>
         AsyncResult.match(inbox, {
           onInitial: () => h.p.class("muted").children("Loading"),
-          onFailure: () => h.p.class("muted").children("The inbox could not be loaded."),
+          onFailure: (result) => loadFailed(h, result, "The inbox did not load"),
           onSuccess: ({ value }) => {
             const inGroup = (name: InboxGroup) =>
               listed.filter((item) => item.group === name && !item.later);
@@ -816,7 +817,7 @@ export const InboxPage = Html.component({
                       ),
                 AsyncResult.match(h.queries.history, {
                   onInitial: () => h.p.class("muted").children("Loading"),
-                  onFailure: () => h.p.class("muted").children("The history could not be loaded."),
+                  onFailure: (result) => loadFailed(h, result, "The history did not load"),
                   onSuccess: ({ value: past }) =>
                     past.items.length === 0
                       ? dismissed.length === 0

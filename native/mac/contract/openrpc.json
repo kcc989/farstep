@@ -11606,6 +11606,9 @@
                             },
                             "otherModel": {
                               "type": "boolean"
+                            },
+                            "copy": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -15235,6 +15238,9 @@
                                 },
                                 "otherModel": {
                                   "type": "boolean"
+                                },
+                                "copy": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -18860,6 +18866,9 @@
                                 ]
                               },
                               "otherModel": {
+                                "type": "boolean"
+                              },
+                              "copy": {
                                 "type": "boolean"
                               }
                             },

@@ -6,13 +6,14 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html, HtmlMount, Markdown, MarkdownParser } from "effect/ui/html";
 import { readAttachment } from "../client/Attachments.ts";
-import { WriteTextFile } from "../client/Rpc.ts";
+import { ShownTag, WriteTextFile } from "../client/Rpc.ts";
 import { codeSpans } from "./Code.ts";
 import { isPlain, languageOfPath } from "../ui/Code.ts";
 import { icon } from "../ui/Icons.ts";
 import { FocusStart } from "./Focus.ts";
 import { pictureLinks } from "./Picture.ts";
 import { FileViewer } from "./Screen.ts";
+import { loadFailed } from "./LoadFailed.ts";
 
 /**
  * One file: Markdown, text, an image, a link to a PDF, or the screen of an extension that opens its type. The Context panel shows project files, whose text
@@ -52,6 +53,7 @@ class FileContent extends Query.Service<FileContent>()("farstep/FileContent", {
   success: Schema.String,
   error: Schema.String,
   staleTime: "1 hour",
+  tags: [ShownTag],
 }) {
   static readonly layer = this.toLayer(
     Effect.succeed(({ projectId, path, kind }) =>
@@ -168,7 +170,7 @@ const content = Html.component({
 
     return AsyncResult.match(h.queries.content, {
       onInitial: () => h.p.class("ctx-empty").children("Loading the file"),
-      onFailure: () => h.p.class("ctx-empty").children("The file could not be loaded."),
+      onFailure: (failure) => loadFailed(h, failure, "The file did not load"),
       onSuccess: ({ value }) => {
         if (h.props.kind === "image")
           return h.img.class("file-image").attr("src", value).attr("alt", h.props.file.path);

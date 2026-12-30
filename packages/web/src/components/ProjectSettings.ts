@@ -52,6 +52,7 @@ import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
+import { loadFailed, PROJECT_GONE } from "./LoadFailed.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -747,10 +748,10 @@ export const ProjectSettingsPage = Html.component({
       // The form takes its fields from the project once, so it opens only when all of them are here.
       return AsyncResult.match(h.queries.project, {
         onInitial: () => loading,
-        onFailure: () =>
+        onFailure: (failure) =>
           h.section
             .class("page settings-page")
-            .children(h.p.class("bad").children("This project could not be loaded.")),
+            .children(loadFailed(h, failure, "This project did not load", PROJECT_GONE)),
         onSuccess: ({ value }) => {
           // A shared project runs on the organization's keys only.
           const credentials =

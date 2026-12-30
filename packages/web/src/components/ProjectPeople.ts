@@ -17,6 +17,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName, spinner } from "../ui/Icons.ts";
+import { loadFailed, PROJECT_GONE } from "./LoadFailed.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -544,10 +545,10 @@ export const ProjectPeoplePage = Html.component({
 
       return AsyncResult.match(h.queries.project, {
         onInitial: () => loading,
-        onFailure: () =>
+        onFailure: (failure) =>
           h.section
             .class("page settings-page")
-            .children(h.p.class("bad").children("This project could not be loaded.")),
+            .children(loadFailed(h, failure, "This project did not load", PROJECT_GONE)),
         onSuccess: ({ value }) =>
           value.sharing === undefined ? shareForm(value) : manage(value, value.sharing),
       });

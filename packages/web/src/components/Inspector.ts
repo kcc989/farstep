@@ -7,6 +7,7 @@ import { Html } from "effect/ui/html";
 import { InspectThread } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { duration, modelName, money, tokenCount } from "../ui/View.ts";
+import { loadFailed } from "./LoadFailed.ts";
 
 const Message = UiSchema.TaggedEnum({ ClickedOlder: {} });
 
@@ -267,7 +268,7 @@ export const Inspector = Html.component({
         h.div.class("pulls-column inspect").children(
           AsyncResult.match(h.queries.inspection, {
             onInitial: () => h.p.class("inspect-note").children("Loading"),
-            onFailure: () => h.p.class("inspect-note").children("This session could not be read."),
+            onFailure: (failure) => loadFailed(h, failure, "This session did not load"),
             onSuccess: ({ value: { context, prompt, runs } }) => {
               const { parts, usedTokens, windowTokens } = context;
               const most = parts[0]?.tokens ?? 0;

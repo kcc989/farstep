@@ -8,6 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DecideAgentEdit, ListAgentEdits } from "../client/Rpc.ts";
+import { loadFailed } from "./LoadFailed.ts";
 
 /**
  * What agents changed, or ask to change, in how agents work: as a card in a chat, and as the
@@ -187,11 +188,7 @@ export const AgentEdits = Html.component({
           ),
         AsyncResult.match(h.queries.edits, {
           onInitial: () => null,
-          onFailure: () =>
-            h.p
-              .class("mcp-error bad")
-              .attr("role", "alert")
-              .children("Could not load the changes."),
+          onFailure: (failure) => loadFailed(h, failure, "The changes did not load"),
           onSuccess: ({ value }) =>
             value.length === 0
               ? h.p.class("st-none").children("No changes by agents yet.")

@@ -28,6 +28,9 @@ const MergesTag = Query.Tag("merges");
 
 const InboxTag = Query.Tag("inbox");
 
+/** What a screen can show that it did not load, so "Try again" asks for it (`LoadFailed.ts`). */
+export const ShownTag = Query.Tag("shown");
+
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
  * A `persist` query shows its last answer after a reload, while it is asked again (Kept.ts).
@@ -37,7 +40,7 @@ export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/Li
   group: Api,
   client: ApiClient,
   tag: "ListProjects",
-  tags: [ProjectsTag],
+  tags: [ProjectsTag, ShownTag],
   staleTime: "10 seconds",
   persist: true,
   // The sidebar shows which chats work or need the owner.
@@ -48,7 +51,7 @@ export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetPro
   group: Api,
   client: ApiClient,
   tag: "GetProject",
-  tags: [ProjectsTag],
+  tags: [ProjectsTag, ShownTag],
   staleTime: "10 seconds",
   persist: true,
   // An agent or another person can add a tab to it.
@@ -79,7 +82,7 @@ export class GetInbox extends UiRpc.QueryService<GetInbox>()("farstep/GetInbox",
   group: Api,
   client: ApiClient,
   tag: "GetInbox",
-  tags: [InboxTag, ThreadsTag, MergesTag],
+  tags: [InboxTag, ThreadsTag, MergesTag, ShownTag],
   staleTime: "5 seconds",
   // Not kept in the browser: what was answered elsewhere since would still ask.
   refetchInterval: "20 seconds",
@@ -92,7 +95,7 @@ export class ListInboxHistory extends UiRpc.QueryService<ListInboxHistory>()(
     group: Api,
     client: ApiClient,
     tag: "ListInboxHistory",
-    tags: [InboxTag, ThreadsTag, MergesTag],
+    tags: [InboxTag, ThreadsTag, MergesTag, ShownTag],
     staleTime: "5 seconds",
     refetchInterval: "20 seconds",
   },
@@ -152,7 +155,7 @@ export class ListEnvironments extends UiRpc.QueryService<ListEnvironments>()(
     group: Api,
     client: ApiClient,
     tag: "ListEnvironments",
-    tags: [EnvironmentsTag],
+    tags: [EnvironmentsTag, ShownTag],
     staleTime: "30 seconds",
   },
 ) {}
@@ -177,7 +180,7 @@ export class GetArtifact extends UiRpc.QueryService<GetArtifact>()("farstep/GetA
   group: Api,
   client: ApiClient,
   tag: "GetArtifact",
-  tags: [ArtifactsTag],
+  tags: [ArtifactsTag, ShownTag],
   staleTime: "10 seconds",
   // A page in the side panel stays open while threads save new versions of it.
   refetchInterval: "60 seconds",
@@ -188,6 +191,7 @@ export class GetScreen extends UiRpc.QueryService<GetScreen>()("farstep/GetScree
   group: Api,
   client: ApiClient,
   tag: "GetScreen",
+  tags: [ShownTag],
   staleTime: "10 seconds",
 }) {}
 
@@ -554,7 +558,7 @@ export class GetMerges extends UiRpc.QueryService<GetMerges>()("farstep/GetMerge
   group: Api,
   client: ApiClient,
   tag: "GetMerges",
-  tags: [MergesTag],
+  tags: [MergesTag, ShownTag],
   staleTime: "3 seconds",
   refetchInterval: "6 seconds",
 }) {}
@@ -824,7 +828,7 @@ export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
     group: Api,
     client: ApiClient,
     tag: "ListAutomations",
-    tags: [AutomationsTag],
+    tags: [AutomationsTag, ShownTag],
     staleTime: "10 seconds",
     refetchInterval: "30 seconds",
   },
@@ -993,7 +997,7 @@ export class ListPlanUsage extends UiRpc.QueryService<ListPlanUsage>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "ListPlanUsage",
-  tags: [PlanUsageTag],
+  tags: [PlanUsageTag, ShownTag],
   staleTime: "1 minute",
   persist: true,
   refetchInterval: "5 minutes",
@@ -1083,7 +1087,7 @@ export class ListUsage extends UiRpc.QueryService<ListUsage>()("farstep/ListUsag
   group: Api,
   client: ApiClient,
   tag: "ListUsage",
-  tags: [],
+  tags: [ShownTag],
   staleTime: "1 minute",
   persist: true,
 }) {}
@@ -1102,7 +1106,7 @@ export class InspectThread extends UiRpc.QueryService<InspectThread>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "InspectThread",
-  tags: [],
+  tags: [ShownTag],
   staleTime: "5 seconds",
   refetchInterval: "10 seconds",
 }) {}
@@ -1139,7 +1143,7 @@ export class ListAgentEdits extends UiRpc.QueryService<ListAgentEdits>()("farste
   group: Api,
   client: ApiClient,
   tag: "ListAgentEdits",
-  tags: [CustomizationsTag],
+  tags: [CustomizationsTag, ShownTag],
   staleTime: "5 seconds",
   refetchInterval: "20 seconds",
 }) {}
@@ -1185,7 +1189,7 @@ export class GetMcpApp extends UiRpc.QueryService<GetMcpApp>()("farstep/GetMcpAp
   group: Api,
   client: ApiClient,
   tag: "GetMcpApp",
-  tags: [],
+  tags: [ShownTag],
   staleTime: "1 hour",
 }) {}
 
@@ -1215,7 +1219,7 @@ export class GetControls extends UiRpc.QueryService<GetControls>()("farstep/GetC
   group: Api,
   client: ApiClient,
   tag: "GetControls",
-  tags: [ControlsTag],
+  tags: [ControlsTag, ShownTag],
   staleTime: "10 seconds",
   // The project chat can change what a thread beside it runs at.
   refetchInterval: "20 seconds",
@@ -1262,7 +1266,7 @@ export class GetGitHub extends UiRpc.QueryService<GetGitHub>()("farstep/GetGitHu
   group: Api,
   client: ApiClient,
   tag: "GetGitHub",
-  tags: [GitHubTag],
+  tags: [GitHubTag, ShownTag],
   staleTime: "5 seconds",
   // The owner comes back from GitHub to this page: show the new App and installs.
   refetchInterval: "10 seconds",
@@ -1287,7 +1291,7 @@ export class ListGitHubRepos extends UiRpc.QueryService<ListGitHubRepos>()(
     group: Api,
     client: ApiClient,
     tag: "ListGitHubRepos",
-    tags: [GitHubTag],
+    tags: [GitHubTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}
@@ -1296,7 +1300,7 @@ export class FindGitHubRepo extends UiRpc.QueryService<FindGitHubRepo>()("farste
   group: Api,
   client: ApiClient,
   tag: "FindGitHubRepo",
-  tags: [GitHubTag],
+  tags: [GitHubTag, ShownTag],
   staleTime: "10 seconds",
 }) {}
 
@@ -1335,7 +1339,7 @@ export class ListGitHostRepos extends UiRpc.QueryService<ListGitHostRepos>()(
     group: Api,
     client: ApiClient,
     tag: "ListGitHostRepos",
-    tags: [GitHostsTag],
+    tags: [GitHostsTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}
@@ -1346,7 +1350,7 @@ export class FindGitHostRepo extends UiRpc.QueryService<FindGitHostRepo>()(
     group: Api,
     client: ApiClient,
     tag: "FindGitHostRepo",
-    tags: [GitHostsTag],
+    tags: [GitHostsTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}
@@ -1359,7 +1363,7 @@ export class GetLinear extends UiRpc.QueryService<GetLinear>()("farstep/GetLinea
   group: Api,
   client: ApiClient,
   tag: "GetLinear",
-  tags: [LinearTag],
+  tags: [LinearTag, ShownTag],
   staleTime: "5 seconds",
   // The owner comes back from Linear's consent page to this one: show the workspace.
   refetchInterval: "10 seconds",
@@ -1402,7 +1406,7 @@ export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "GetCloudflare",
-  tags: [CloudflareTag],
+  tags: [CloudflareTag, ShownTag],
   staleTime: "10 seconds",
 }) {}
 
@@ -1434,7 +1438,7 @@ export class GetCloudflareCost extends UiRpc.QueryService<GetCloudflareCost>()(
     group: Api,
     client: ApiClient,
     tag: "GetCloudflareCost",
-    tags: [CloudflareCostTag],
+    tags: [CloudflareCostTag, ShownTag],
     staleTime: "5 minutes",
   },
 ) {}
@@ -1538,7 +1542,7 @@ export class GetThreadDiff extends UiRpc.QueryService<GetThreadDiff>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "GetThreadDiff",
-  tags: [DiffTag],
+  tags: [DiffTag, ShownTag],
   staleTime: "30 seconds",
 }) {}
 
@@ -1547,7 +1551,7 @@ export class GetChangeAbout extends UiRpc.QueryService<GetChangeAbout>()("farste
   group: Api,
   client: ApiClient,
   tag: "GetThreadDiff",
-  tags: [DiffTag],
+  tags: [DiffTag, ShownTag],
   staleTime: "20 seconds",
   refetchInterval: "60 seconds",
 }) {}
@@ -1577,7 +1581,7 @@ export class ListReviewAgents extends UiRpc.QueryService<ListReviewAgents>()(
     group: Api,
     client: ApiClient,
     tag: "ListReviewAgents",
-    tags: [ReviewsTag],
+    tags: [ReviewsTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}

@@ -1979,6 +1979,21 @@ button.side-row {
   gap: 8px;
 }
 
+/* Something that did not load, in the place where it would be. */
+.load-failed {
+  width: 100%;
+  max-width: 560px;
+}
+
+/* The same in place of a whole screen, or of all that a panel shows. */
+.failed-screen {
+  display: flex;
+  flex: 1;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 48px 20px;
+}
+
 .loading-line {
   height: 24px;
   color: var(--ink-3);

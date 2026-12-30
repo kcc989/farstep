@@ -9,6 +9,7 @@ import { icon } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 import { codeBlock } from "./Code.ts";
 import { ChangeExplanation } from "./Explain.ts";
+import { loadFailed } from "./LoadFailed.ts";
 import { pictureLinks } from "./Picture.ts";
 
 /** What a change is, under its merge card: its text, its commits and its files. */
@@ -106,7 +107,7 @@ export const ChangeDetails = Html.component({
 
       const found = AsyncResult.getOrElse(h.queries.about, (): ThreadDiff => ({
         diff: null,
-        problem: "Farstep could not read this change.",
+        problem: null,
       }));
 
       // A deployment from before this page gives only the files.
@@ -190,45 +191,47 @@ export const ChangeDetails = Html.component({
                   .attr("data-review", "")
                   .children("Review changes"),
               ),
-            loading
-              ? loadingLine
-              : files.length === 0
-                ? h.p.class("pull-none").children(found.problem ?? "No files changed")
-                : h.div.class("pull-list").children(
-                    h.ul.class("pull-rows").children(
-                      shownFiles.map((file) =>
-                        h.li.key(file.path).children(
-                          toDiff()
-                            .class("pull-row pull-file")
-                            .attr("title", file.path)
-                            .children(
-                              h.span
-                                .class("pull-file-path")
-                                // The end of a long path says more. The marks keep its signs in order.
-                                .children(`\u200E${file.path}\u200E`),
-                              STATUS[file.status] === ""
-                                ? null
-                                : h.span.class("pull-row-note").children(STATUS[file.status]),
-                              h.span.class("spacer"),
-                              h.span
-                                .class("pull-row-count")
-                                .children(
-                                  h.span.class("change-add").children(`+${file.additions}`),
-                                  h.span.class("change-del").children(`−${file.deletions}`),
-                                ),
-                              icon(h, "chevronRight", 12, 2),
-                            ),
+            AsyncResult.isFailure(h.queries.about)
+              ? loadFailed(h, h.queries.about, "This change did not load")
+              : loading
+                ? loadingLine
+                : files.length === 0
+                  ? h.p.class("pull-none").children(found.problem ?? "No files changed")
+                  : h.div.class("pull-list").children(
+                      h.ul.class("pull-rows").children(
+                        shownFiles.map((file) =>
+                          h.li.key(file.path).children(
+                            toDiff()
+                              .class("pull-row pull-file")
+                              .attr("title", file.path)
+                              .children(
+                                h.span
+                                  .class("pull-file-path")
+                                  // The end of a long path says more. The marks keep its signs in order.
+                                  .children(`\u200E${file.path}\u200E`),
+                                STATUS[file.status] === ""
+                                  ? null
+                                  : h.span.class("pull-row-note").children(STATUS[file.status]),
+                                h.span.class("spacer"),
+                                h.span
+                                  .class("pull-row-count")
+                                  .children(
+                                    h.span.class("change-add").children(`+${file.additions}`),
+                                    h.span.class("change-del").children(`−${file.deletions}`),
+                                  ),
+                                icon(h, "chevronRight", 12, 2),
+                              ),
+                          ),
                         ),
                       ),
+                      shownFiles.length < files.length
+                        ? more(
+                            h,
+                            `Show ${files.length - shownFiles.length} more files`,
+                            Message.ShowedFiles(),
+                          )
+                        : null,
                     ),
-                    shownFiles.length < files.length
-                      ? more(
-                          h,
-                          `Show ${files.length - shownFiles.length} more files`,
-                          Message.ShowedFiles(),
-                        )
-                      : null,
-                  ),
             diff?.truncated === true
               ? h.p.class("pull-none").children("Only a part of the files is here.")
               : null,

@@ -25,6 +25,7 @@ import {
 import { toggle } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 import { controlFacts } from "./Controls.ts";
+import { CHECK_CONNECTION, failedBox } from "./LoadFailed.ts";
 
 /**
  * What a person said in the chat that still holds in a project, besides its merges (Merging.ts).
@@ -407,7 +408,7 @@ export const InForce = Html.component({
               ),
             ),
         failed
-          ? h.p.class("setting-sub").children("Farstep could not load all that holds here.")
+          ? failedBox(h, { title: "Not all that holds here loaded", hint: CHECK_CONNECTION })
           : null,
         model.problem === null
           ? null

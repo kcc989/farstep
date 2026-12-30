@@ -19,6 +19,7 @@ import { icon } from "../ui/Icons.ts";
 import { serviceButton, serviceDialog, serviceLogo, settingsRow } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
 import { Dropdown } from "./Dropdown.ts";
+import { CHECK_CONNECTION, TryAgain } from "./LoadFailed.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedClientId: { value: Schema.String },
@@ -446,7 +447,8 @@ export const LinearSection = Html.component({
       const workspace = status?.workspace ?? null;
 
       const sub = () => {
-        if (AsyncResult.isFailure(h.queries.linear)) return "Could not load Linear.";
+        if (AsyncResult.isFailure(h.queries.linear))
+          return `Linear did not load. ${CHECK_CONNECTION}`;
 
         if (status === null) return "Loading";
 
@@ -510,7 +512,9 @@ export const LinearSection = Html.component({
             h,
             { label: "Linear", sub: sub(), lead: serviceLogo(h, "linear") },
             status === null
-              ? null
+              ? AsyncResult.isFailure(h.queries.linear)
+                ? TryAgain(h, { key: "again", props: {} })
+                : null
               : serviceButton(
                   h,
                   "Linear",
