@@ -5,7 +5,7 @@ import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { expect, test } from "vitest";
-import { applyLive, emptyLive, applyEvent, SILENT_AFTER_MS, whileAlive } from "./Feeds.ts";
+import { applyLive, arrive, emptyLive, applyEvent, SILENT_AFTER_MS, whileAlive } from "./Feeds.ts";
 
 const delta = (text: string, offset: number) =>
   ThreadEvent.cases.Delta.make({ entryId: "3", text, offset });
@@ -30,6 +30,7 @@ test("partial text shows as one entry, and the stored entry replaces it", () => 
 
 test("a replay fills in the kept messages and adds the new ones", () => {
   const kept = {
+    ...emptyLive.view,
     summary: null,
     entries: [said("1", "One"), said("2", "Tw")],
     live: null,
@@ -81,4 +82,41 @@ test("a connection that goes silent fails, but not one of a server that sends no
   });
   // An older server gets a beat ahead, which settles the view.
   expect(await ends(stored("1", "One"))).toEqual({ over: false, seen: 2 });
+});
+
+test("a chat opens with a part, takes older messages above it, and keeps them when it connects again", () => {
+  const events = [stored("5", "Five"), stored("6", "Six")];
+  const part = { from: "5", older: true, readTo: "5", above: [] };
+  const replay = { _tag: "Replay" as const, part, events };
+  const first = { live: emptyLive, answer: null };
+  const opened = arrive(first, replay);
+
+  expect(opened.live.view).toMatchObject({ from: "5", older: true, settled: true, readTo: "5" });
+  // Its reactions changed, but it is above what is here.
+  expect(arrive(opened, stored("2", "Two")).live.view).toBe(opened.live.view);
+
+  const page = {
+    _tag: "OlderPage" as const,
+    before: "5",
+    from: "3",
+    older: false,
+    entries: [said("3", "Three"), said("4", "Four")],
+  };
+
+  const longer = arrive(opened, page);
+  const ids = ({ live }: typeof opened) => live.view.entries.map(({ id }) => id);
+
+  expect(ids(longer)).toEqual(["3", "4", "5", "6"]);
+  // The same page again belongs above another message.
+  expect(ids(arrive(longer, page))).toEqual(["3", "4", "5", "6"]);
+
+  // 6 was taken back while the connection was lost, and 7 is new.
+  const again = arrive(longer, {
+    ...replay,
+    part: { ...part, readTo: "7" },
+    events: [stored("5", "Five"), stored("7", "Seven")],
+  });
+
+  expect(ids(again)).toEqual(["3", "4", "5", "7"]);
+  expect(again.live.view).toMatchObject({ from: "3", older: false, readTo: "5" });
 });

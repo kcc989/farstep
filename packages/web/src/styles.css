@@ -1318,11 +1318,18 @@ button.side-row {
   --transcript-gap: 16px;
 }
 
-/* Out of the flow, so that it adds no gap (client/Older.ts). */
+/* Out of the flow, so that it adds no gap: its words stand over the first row (client/Older.ts). */
 .transcript-older {
   position: absolute;
   top: 0;
+  right: 0;
+  left: 0;
   height: 1px;
+  color: var(--ink-3);
+  font-size: var(--type-meta);
+  line-height: 18px;
+  text-align: center;
+  translate: 0 -26px;
 }
 
 /* One turn reads as one piece: its steps and its text stand closer than two turns do. */

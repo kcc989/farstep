@@ -46,6 +46,7 @@ import {
   attachmentPath,
   type BackgroundTask,
   BEAT_EVERY_MS,
+  MESSAGES_ABOVE,
   Forwarded,
   MAX_ATTACHMENTS,
   Author,
@@ -145,7 +146,7 @@ import * as AutoFix from "./lib/AutoFix.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Kv from "./lib/Kv.ts";
-import { allAfter } from "./lib/Replay.ts";
+import { allAfter, PAGE_OF_OLDER, partFrom, seqOf, startAt } from "./lib/Replay.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Customize from "./lib/Customize.ts";
 import * as Acceptance from "./lib/Acceptance.ts";
@@ -825,6 +826,9 @@ const BUSY_AGAIN_MS = 5 * 60 * 1000;
 
 /** Set while the workspace is stopped because nobody used it (see `stopUnused`). */
 const RESTED_KEY = "box:rested";
+
+/** The newest entry that a person read, by their id. */
+const readToKey = (reader: string) => `read-to:${reader}`;
 
 /** Set when a worker lost the folder on the person's Mac: its next turn gets a workspace with the code. */
 const FOLDER_LEFT_KEY = "folder:left";
@@ -2006,6 +2010,38 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         kv
           .list(Entry, "e:", { start: entryKey(after + 1), limit })
           .pipe(Effect.map((rows) => rows.map(([, entry]) => entry)));
+
+      /** The part of the transcript that a person gets when they open it. */
+      const partOf = (current: Meta, { from, reader }: { from: string | null; reader: string }) =>
+        Effect.gen(function* () {
+          const read = Option.getOrNull(yield* kv.get(Schema.Number, readToKey(reader)));
+
+          const start =
+            from === null
+              ? yield* partFrom(entriesAfter, Math.min(read ?? current.seq, current.seq))
+              : yield* startAt(entriesAfter, seqOf(from));
+
+          const above = yield* Effect.forEach(
+            History.neededAbove(yield* ledger, start.from),
+            // What was taken back is gone from here.
+            (seq) => kv.get(Entry, entryKey(seq)),
+          );
+
+          const [first] = (yield* entriesAfter(0, 20)).filter(Entry.guards.User);
+          const needed = above.flatMap(Option.toArray);
+
+          return {
+            from: String(start.from),
+            older: start.older,
+            ...(read !== null && { readTo: String(read) }),
+            above:
+              first === undefined ||
+              Number(first.id) >= start.from ||
+              needed.some(({ id }) => id === first.id)
+                ? needed
+                : [first, ...needed],
+          };
+        });
 
       /** Every entry from id 1 to `upTo`, in order. */
       const entriesUpTo = (upTo: number) => entriesBetween(0, upTo);
@@ -9293,8 +9329,52 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.map((entries) => entries.find(Entry.guards.User)?.text ?? null),
           ),
 
-        /** With `beats`, it also says all the time that the connection is alive. */
-        watch: (after: number, beats: boolean) =>
+        /** A person read as far as this entry. It only goes forward. */
+        readTo: (reader: string, entryId: string) =>
+          Effect.gen(function* () {
+            const seq = Number(entryId);
+            const key = readToKey(reader);
+            const before = Option.getOrElse(yield* kv.get(Schema.Number, key), () => 0);
+
+            if (Number.isSafeInteger(seq) && seq > before && seq <= (yield* meta).seq)
+              yield* kv.put(Schema.Number, key, seq);
+          }),
+
+        /** Entries above `before`: one page, or all from `from` on. Then it ends. */
+        older: (before: string, from: string | null) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              const end = seqOf(before) - 1;
+
+              const start = yield* partFrom(entriesAfter, Math.min(end, seqOf(from ?? before)), {
+                above: from === null ? PAGE_OF_OLDER : MESSAGES_ABOVE,
+              });
+
+              return Stream.fromIterable([
+                ThreadEvent.cases.Beat.make({
+                  replay: "started",
+                  part: { from: String(start.from), older: start.older, above: [] },
+                }),
+              ]).pipe(
+                Stream.concat(
+                  allAfter(entriesAfter, start.from - 1).pipe(
+                    Stream.takeWhile((entry) => Number(entry.id) <= end),
+                    Stream.filter((entry) => !isAgentNote(entry)),
+                    Stream.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+                  ),
+                ),
+                Stream.concat(
+                  Stream.fromIterable([ThreadEvent.cases.Beat.make({ replay: "ended" })]),
+                ),
+              );
+            }),
+          ),
+
+        /**
+         * With `beats`, it also says all the time that the connection is alive. With `part`, the
+         * transcript starts near the place that `reader` read to, or at `from`.
+         */
+        watch: (beats: boolean, part: { from: string | null; reader: string } | null) =>
           Stream.unwrap(
             Effect.gen(function* () {
               // Subscribe before the replay is read: an entry written between the read and the
@@ -9336,8 +9416,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   )
                 : Stream.fromSubscription(subscription);
 
+              // The chat of a reviewer lists all of its runs, so it needs all of its tasks.
+              const shown =
+                part === null || !beats || current.summary.kind === "reviewer"
+                  ? null
+                  : yield* partOf(current, part);
+
               const head = [
-                ...(beats ? [ThreadEvent.cases.Beat.make({ replay: "started" })] : []),
+                ...(beats
+                  ? [
+                      ThreadEvent.cases.Beat.make({
+                        replay: "started",
+                        ...(shown !== null && { part: shown }),
+                      }),
+                    ]
+                  : []),
                 ThreadEvent.cases.Summary.make({ thread: current.summary }),
                 ...(current.rewoundFrom === undefined
                   ? []
@@ -9347,7 +9440,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               // An entry can come twice: its id says so, and the later one has the newer reactions.
               return Stream.fromIterable(head).pipe(
                 Stream.concat(
-                  allAfter(entriesAfter, after).pipe(
+                  allAfter(entriesAfter, shown === null ? 0 : seqOf(shown.from) - 1).pipe(
                     Stream.filter((entry) => !isAgentNote(entry)),
                     Stream.map((entry) => ThreadEvent.cases.Appended.make({ entry })),
                   ),

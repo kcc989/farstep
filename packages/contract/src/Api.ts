@@ -291,6 +291,18 @@ const WatchThread = Rpc.make("WatchThread", {
     threadId: ThreadId,
     /** The client knows `Beat` events and wants them. */
     beats: Schema.optionalKey(Schema.Boolean),
+    /**
+     * Only a part of the transcript. An empty one starts a few messages above the place that the
+     * caller read to. Without it, all of the transcript comes. An older server sends all too.
+     */
+    part: Schema.optionalKey(
+      Schema.Struct({
+        /** Start at this entry: the client has the ones from here on, or wants to show it. */
+        from: Schema.optionalKey(Schema.String),
+        /** Only entries above this one, and then the stream ends: a page of them, or all to `from`. */
+        before: Schema.optionalKey(Schema.String),
+      }),
+    ),
   },
   success: RpcSchema.Stream(ThreadEvent, ApiError),
   error: ApiError,
@@ -338,6 +350,11 @@ const WarmThread = Rpc.make("WarmThread", {
     threadId: ThreadId,
     /** The person saw the answer that came at this time (`unread`). Then no workspace starts. */
     read: Schema.optionalKey(Schema.Number),
+    /**
+     * The newest entry that the person read. Their next `WatchThread` starts there, on each device.
+     * It goes with `read`, also when that is 0: an older server knows only that one.
+     */
+    readTo: Schema.optionalKey(Schema.String),
   },
   success: Schema.Void,
   error: ApiError,

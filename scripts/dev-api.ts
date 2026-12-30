@@ -188,6 +188,7 @@ import {
   type Notification,
   sharedEntriesOf,
   shellCommand,
+  partStart,
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
@@ -4012,6 +4013,9 @@ const sampleMerges = (key: string): Merges => {
 
 const inboxLater = new Map<string, Inbox.Later>();
 
+/** The newest entry that a person read, by person and thread. */
+const readTos = new Map<string, string>();
+
 let inboxSeen: ReadonlyArray<Inbox.Seen> = [];
 
 let inboxEnded: ReadonlyArray<Inbox.Ended> = [];
@@ -5457,9 +5461,47 @@ const mainHandlers = MainApi.toLayer({
         ]),
       ),
     })),
-  WatchThread: ({ beats, threadId }) =>
+  WatchThread: ({ beats, part, threadId }, { headers }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
+      const { entries } = thread;
+      const upTo = (last: number) => entries.filter((entry) => Number(entry.id) <= last);
+
+      const startOf = (near: ReadonlyArray<Entry>, above?: number) =>
+        near[partStart(near, above)]?.id ?? entries[0]?.id ?? "1";
+
+      const partFrom = (from: string, above: ReadonlyArray<Entry> = []) => ({
+        from,
+        older: entries.some((entry) => Number(entry.id) < Number(from)),
+        above,
+      });
+
+      if (part?.before !== undefined) {
+        const end = Number(part.before) - 1;
+
+        const page = partFrom(
+          part.from === undefined ? startOf(upTo(end), 40) : startOf(upTo(Number(part.from))),
+        );
+
+        return Stream.fromIterable<ThreadEvent>([
+          ThreadEvent.cases.Beat.make({ replay: "started", part: page }),
+          ...upTo(end)
+            .filter((entry) => Number(entry.id) >= Number(page.from))
+            .map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+          ThreadEvent.cases.Beat.make({ replay: "ended" }),
+        ]);
+      }
+
+      const readTo = readTos.get(`${callerId(headers)} ${threadId}`);
+
+      const shown =
+        part === undefined || thread.summary.kind === "reviewer"
+          ? null
+          : partFrom(
+              part.from ?? startOf(readTo === undefined ? entries : upTo(Number(readTo))),
+              entries.filter(Entry.guards.User).slice(0, 1),
+            );
+
       const beat: ThreadEvent = ThreadEvent.cases.Beat.make({});
 
       const events = Stream.fromPubSub(hub).pipe(
@@ -5476,9 +5518,20 @@ const mainHandlers = MainApi.toLayer({
           : events;
 
       const replay: Array<ThreadEvent> = [
-        ...(beats === true ? [ThreadEvent.cases.Beat.make({ replay: "started" })] : []),
+        ...(beats === true
+          ? [
+              ThreadEvent.cases.Beat.make({
+                replay: "started",
+                ...(shown !== null && {
+                  part: { ...shown, ...(readTo !== undefined && { readTo }) },
+                }),
+              }),
+            ]
+          : []),
         ThreadEvent.cases.Summary.make({ thread: thread.summary }),
-        ...thread.entries.map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
+        ...entries
+          .filter((entry) => shown === null || Number(entry.id) >= Number(shown.from))
+          .map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
         ...(beats === true ? [ThreadEvent.cases.Beat.make({ replay: "ended" })] : []),
       ];
 
@@ -5506,11 +5559,22 @@ const mainHandlers = MainApi.toLayer({
       return interrupt(threadId);
     }),
   // The dev server has no workspaces to start.
-  WarmThread: ({ read, threadId }) =>
+  WarmThread: ({ read, readTo, threadId }, { headers }) =>
     Effect.gen(function* () {
       const thread = threads.get(threadId);
 
-      if (thread === undefined || read === undefined) return;
+      if (readTo !== undefined) {
+        const key = `${callerId(headers)} ${threadId}`;
+
+        if (Number(readTo) > Number(readTos.get(key) ?? 0)) readTos.set(key, readTo);
+      }
+
+      if (
+        thread === undefined ||
+        read === undefined ||
+        asRead(thread.summary, read) === thread.summary
+      )
+        return;
 
       thread.summary = asRead(thread.summary, read);
       yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
