@@ -55,6 +55,8 @@ mod screen;
 mod secrets;
 mod select;
 mod share;
+pub use share::{Format as ExportFormat, save_export};
+pub use thread::row_ids;
 mod shortcuts;
 mod side_chat;
 pub(crate) mod sidebar;

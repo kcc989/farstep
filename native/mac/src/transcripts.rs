@@ -1,6 +1,6 @@
 //! The messages of the last chats and threads that were open on this Mac, one file each in
-//! the deployment's `transcripts` folder. One that opens shows them at once; then the server sends the
-//! whole thread again, and `app::apply` puts in what is new.
+//! the deployment's `transcripts` folder. One that opens shows them at once; then the server sends that
+//! part again, and `place::apply_replay` puts in what is new. Only the part that a chat opens with is kept.
 //!
 //! Like the lists of `cache.rs` they belong to one server and token, and go at sign-out.
 
@@ -11,8 +11,9 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::app::{DRAFT_ID, State, entry_id, thread_on_show};
+use crate::app::{DRAFT_ID, Data, State, entry_id, thread_on_show};
 use crate::generated::contract::Entry;
+use crate::place::Part;
 
 /// How many chats and threads are kept: those shown last.
 const MOST: usize = 200;
@@ -28,12 +29,25 @@ static DELETED: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 struct Kept {
     owner: String,
     entries: Vec<Entry>,
+    /// Which part of the thread it is. A file from before that has all of it.
+    #[serde(default)]
+    from: Option<String>,
+    #[serde(default)]
+    older: bool,
+    #[serde(default)]
+    above: Vec<Entry>,
+    #[serde(default)]
+    read_to: Option<String>,
 }
 
 #[derive(Serialize)]
 struct Keeps<'a> {
     owner: &'a str,
     entries: &'a [Entry],
+    from: Option<&'a str>,
+    older: bool,
+    above: &'a [Entry],
+    read_to: Option<&'a str>,
 }
 
 /// `<project>.<thread>.json`; `None` for an id that is no plain file name.
@@ -75,10 +89,13 @@ fn prune(dir: &Path, most: usize) {
     }
 }
 
-fn write(dir: &Path, owner: &str, project: &str, thread: &str, entries: &[Entry]) -> std::io::Result<()> {
+fn write(dir: &Path, owner: &str, project: &str, thread: &str, part: &Part, entries: &[Entry]) -> std::io::Result<()> {
     let Some(name) = file_name(project, thread) else { return Ok(()) };
     let path = dir.join(name);
-    let bytes = serde_json::to_vec(&Keeps { owner, entries: &to_keep(entries) }).map_err(std::io::Error::other)?;
+    let Part { from, older, above, read_to, .. } = part;
+    let (from, read_to) = (from.as_deref(), read_to.as_deref());
+    let keeps = Keeps { owner, entries: &to_keep(entries), from, older: *older, above: &to_keep(above), read_to };
+    let bytes = serde_json::to_vec(&keeps).map_err(std::io::Error::other)?;
     if bytes.len() > MAX_BYTES {
         // An older copy would lack what is on show now.
         let _ = std::fs::remove_file(path);
@@ -92,19 +109,24 @@ fn write(dir: &Path, owner: &str, project: &str, thread: &str, entries: &[Entry]
     Ok(())
 }
 
-fn read(dir: &Path, owner: &str, project: &str, thread: &str) -> Option<Vec<Entry>> {
+fn read(dir: &Path, owner: &str, project: &str, thread: &str) -> Option<(Part, Vec<Entry>)> {
     let bytes = std::fs::read(dir.join(file_name(project, thread)?)).ok()?;
     let kept: Kept = serde_json::from_slice(&bytes).ok()?;
-    (kept.owner == owner).then_some(kept.entries)
+    let Kept { from, older, above, read_to, .. } = kept;
+    (kept.owner == owner).then_some((Part { from, older, above, skip: 0, read_to }, kept.entries))
 }
 
 /// The kept messages of the chat or thread on show, or none.
-pub fn of_shown(s: &State) -> Vec<Entry> {
-    let shown = || {
-        let (dir, thread) = (crate::config::transcripts_dir()?, thread_on_show(s)?);
-        read(&dir, &crate::cache::owner_now(), s.route.project_id()?, &thread)
-    };
-    shown().unwrap_or_default()
+pub fn of_shown(s: &State) -> Option<(Part, Vec<Entry>)> {
+    let (dir, thread) = (crate::config::transcripts_dir()?, thread_on_show(s)?);
+    let (part, entries) = read(&dir, &crate::cache::owner_now(), s.route.project_id()?, &thread)?;
+    if part.from.is_some() {
+        return Some((part, entries));
+    }
+    // An older app kept all of the thread.
+    let mut all = Data::default();
+    all.set_part(part, entries);
+    Some(all.opening(0))
 }
 
 /// Keeps the messages on show, once the server has sent some of them.
@@ -118,7 +140,11 @@ pub fn keep(s: &State) {
         return;
     };
     let gone = DELETED.lock().is_ok_and(|deleted| deleted.as_ref().is_some_and(|ids| ids.contains(&thread)));
-    if !gone && let Err(e) = write(&dir, &crate::cache::owner_now(), project, &thread, &s.data.entries) {
+    if gone {
+        return;
+    }
+    let (part, entries) = s.data.opening(crate::place::read(s));
+    if let Err(e) = write(&dir, &crate::cache::owner_now(), project, &thread, &part, &entries) {
         eprintln!("Farstep: could not keep the messages: {e}");
     }
 }
@@ -158,6 +184,7 @@ mod tests {
     use crate::app::DRAFT_ID;
     use crate::generated::contract::Entry;
     use crate::generated::num::Num;
+    use crate::place::Part;
 
     #[test]
     fn keeps_stored_messages_for_their_owner() {
@@ -172,11 +199,13 @@ mod tests {
             reactions: None,
             shell: None,
         };
+        let part = Part { from: Some("1".into()), older: true, read_to: Some("2".into()), ..Part::default() };
         let output = "é".repeat(LONGEST);
         let result = Entry::ToolResult { id: "2".into(), at: Num(1.0), call_id: "c".into(), output, is_error: false };
-        write(&dir, "me", "p", "t", &[said("1"), result, said(&format!("{DRAFT_ID}3"))]).unwrap();
+        write(&dir, "me", "p", "t", &part, &[said("1"), result, said(&format!("{DRAFT_ID}3"))]).unwrap();
 
-        let kept = read(&dir, "me", "p", "t").unwrap();
+        let (part, kept) = read(&dir, "me", "p", "t").unwrap();
+        assert_eq!((part.from.as_deref(), part.older, part.read_to.as_deref()), (Some("1"), true, Some("2")));
         assert_eq!((kept.len(), &kept[0]), (2, &said("1")));
         assert!(matches!(&kept[1], Entry::ToolResult { output, .. } if output.len() == LONGEST));
         assert!(read(&dir, "someone else", "p", "t").is_none());

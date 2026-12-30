@@ -280,6 +280,7 @@ pub fn close(s: &mut State) {
     if let Some(mut other) = s.beside.take() {
         // Its loader and its stream stop at their next event.
         other.live.generation.fetch_add(1, Ordering::SeqCst);
+        crate::place::leave(&mut other);
         crate::transcripts::keep(&other);
         crate::drafts::put_away(s, &mut other);
     }

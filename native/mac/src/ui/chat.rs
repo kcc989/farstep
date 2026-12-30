@@ -11,8 +11,8 @@ use super::kept::{self, Seen};
 use super::look::{glyph, project_icon, project_link};
 use super::notice::Notice;
 use super::parts::{
-    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, sending_messages,
-    shared_files, tool_button, underlined, user_message, waiting_messages, working_dots,
+    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, older_line,
+    sending_messages, shared_files, tool_button, underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -28,12 +28,12 @@ use crate::generated::contract::{
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{is_chat, is_pinned, pin};
-use crate::page;
 use crate::replies::{self, Answering};
 use crate::reveal::{Shown, shown, steady_id, writing};
 use crate::sizes::{self, Part};
 use crate::theme::sans;
 use crate::web::steps_live;
+use crate::{page, place};
 
 /// A thread row under a message.
 struct Link<'a> {
@@ -197,6 +197,36 @@ fn items_of<'a>(shown: Shown<'a>, asks: &Asks<'a>) -> Vec<Item<'a>> {
         }
     }
     items
+}
+
+impl Item<'_> {
+    /// The entry it starts at, or nothing when it stands with the item before it.
+    fn id(&self) -> &str {
+        match self {
+            Item::User(at, ..) | Item::Agent(at, ..) | Item::FromThread { at, .. } => at.id,
+            Item::ToProject(id, ..) | Item::Notice(id, ..) | Item::Tab(id, ..) | Item::Artifact { id, .. } => id,
+            Item::Ask(entry) => steady_id(entry),
+            Item::Threads(_) | Item::Said(..) => "",
+        }
+    }
+}
+
+/// The cards that wait for the person, and all other items. A card over the part that is here, the
+/// first `skip` entries, has no other row.
+fn parted<'a>(all: Shown<'a>, skip: usize, asks: &Asks<'a>) -> (Vec<Item<'a>>, Vec<Item<'a>>) {
+    let waits = |item: &Item| matches!(item, Item::Ask(entry) if asks.waits(entry));
+    let over = items_of(all.part(0..skip), asks).into_iter().filter(waits);
+    let (here, items): (Vec<_>, Vec<_>) =
+        items_of(all.part(skip..all.entries.len()), asks).into_iter().partition(waits);
+    (over.chain(here).collect(), items)
+}
+
+/// The rows of the project chat, by the entry that each starts at (`place.rs`).
+pub fn row_ids(s: &State) -> Vec<String> {
+    let all = Shown::all(&s.data.entries);
+    let (waiting, mut items) = parted(all, s.data.part.skip, &Asks::of(all.entries));
+    items.extend(waiting);
+    items.iter().map(|item| item.id().to_owned()).collect()
 }
 
 pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
@@ -457,7 +487,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         row.on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     };
     let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(link_to.thread_id)), link_to.thread_id);
-    let shown = shown(&s.answer, &s.data.entries);
+    let all = shown(&s.answer, &s.data.entries);
+    let shown = all.part(s.data.part.skip..all.entries.len());
     let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries);
     let reacted = reactions::by_id(entries);
@@ -466,9 +497,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let last = entries.iter().rposition(is_out);
     // The answer that is being written is the last one there is.
     let live = live.is_some_and(|id| last.is_some_and(|index| steady_id(&entries[index]) == id));
-    let asks = Asks::of(entries);
-    let (waiting, mut items): (Vec<Item>, Vec<Item>) =
-        items_of(shown, &asks).into_iter().partition(|item| matches!(item, Item::Ask(entry) if asks.waits(entry)));
+    let asks = Asks::of(all.entries);
+    let (waiting, mut items) = parted(all, s.data.part.skip, &asks);
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
         _ if s.data.making.is_some() => crate::web::MAKING,
@@ -486,6 +516,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     // Until all of the chat is here, a question that has an answer looks open.
     items.extend(waiting.into_iter().filter(|_| s.settled));
     let look = kept::look(s, p);
+    // The rows as `place.rs` knows them.
+    let ids: Vec<String> = items.iter().map(|item| item.id().to_owned()).collect();
+    let ends = place::ends(&s.data, ids.iter().map(String::as_str));
     let transcript = items.into_iter().enumerate().map(|(index, item)| {
         let written = live && newest == Some(index);
         let state_of = |thread_id: &str| by_id(thread_id).map(|thread| (thread.title.as_str(), Seen(thread.state)));
@@ -572,6 +605,20 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
             None => build(),
         }
     });
+    let foot = if s
+        .data
+        .project
+        .as_ref()
+        .is_some_and(|project| project.buttons.as_ref().and_then(Option::as_ref).is_some_and(|all| !all.is_empty()))
+    {
+        216.0
+    } else {
+        170.0
+    };
+    let transcript = transcript.zip(&ids).zip(ends).map(|((row, id), end)| {
+        let row = col().w_full().child(row).child(place::end_mark(s, end, foot));
+        if id.is_empty() { row } else { row.key(s.at(&format!("row-{id}"))) }
+    });
 
     let project = s.data.project.as_ref().filter(|_| empty && !working);
     let start = project.map(|project| super::projects::start(s, p, project));
@@ -579,13 +626,13 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let buttons = project_buttons(s, p);
 
     // The transcript runs under the dock, pinned to its newest message.
-    let scroll = col()
+    let scroll = place::watched(s, col())
         .key(s.at("thread-scroll"))
         .w_full()
         .h_full()
         .pt(31.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(if buttons.is_some() { 216.0 } else { 170.0 })
+        .pb(foot)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(
@@ -593,6 +640,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
                 .w_full()
                 .gap(30.0)
                 .children(start)
+                .children(older_line(s, p))
                 .children(transcript)
                 .children((working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity)))
                 .children(loading_line(s, p))

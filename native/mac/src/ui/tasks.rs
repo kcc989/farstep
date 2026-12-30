@@ -75,7 +75,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
 /// `.jump-latest`: shown when the newest message is far below. Blue when more came since.
 fn jump(s: &State, p: &Palette) -> El {
     let transcript = s.at("thread-scroll");
-    let fresh = s.data.entries.len() > s.seen;
+    let fresh = crate::place::newest(&s.data.entries) > s.seen;
     let button = if fresh {
         row()
             .h(36.0)

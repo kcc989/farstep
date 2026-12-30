@@ -27,7 +27,7 @@ use crate::generated::contract::{
     ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, ListThreads,
     ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider, PullRequestCheck,
     ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
-    ThreadEventBeatReplay, ThreadSummary, WatchThread, WatchThreadPayload,
+    ThreadEventBeatPart, ThreadEventBeatReplay, ThreadSummary, WatchThread, WatchThreadPayload, WatchThreadPayloadPart,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -179,6 +179,8 @@ pub struct Data {
     pub merges: Option<crate::generated::contract::Merges>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: crate::entries::Entries,
+    /// Which part of it is here.
+    pub part: crate::place::Part,
     /// The title of the page that the agent writes now: the answer shows none of it.
     pub making: Option<String>,
     pub thread: Option<ThreadSummary>,
@@ -521,8 +523,9 @@ pub struct State {
     pub background_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
-    /// How much of the transcript there was when the reader went up.
-    pub seen: usize,
+    /// The newest entry when the reader went up.
+    pub seen: u64,
+    pub place: crate::place::Place,
     /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
     /// The Cloudflare cost on the Usage page.
@@ -669,7 +672,7 @@ impl State {
     /// Remembers how much there was to read when the reader left the newest message.
     pub fn set_far_up(&mut self, far: bool) {
         if far && !self.far_up {
-            self.seen = self.data.entries.len();
+            self.seen = crate::place::left_foot(self);
         }
         self.far_up = far;
     }
@@ -782,6 +785,7 @@ impl Default for State {
             tasks_open: false,
             background_open: false,
             far_up: false,
+            place: crate::place::Place::default(),
             seen: 0,
             integrations: crate::integrations::Forms::default(),
             cost: crate::cost::Panel::default(),
@@ -869,6 +873,10 @@ pub enum Update {
     Connected(String, Result<(), String>),
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
+    /// All that a connection sends at its start.
+    Replay(Option<ThreadEventBeatPart>, Vec<ThreadEvent>),
+    /// Older messages; `None`: they could not be read.
+    Older(Option<crate::place::Older>),
     /// The server sent all that the thread on show holds.
     Settled,
     /// The connection of the thread on show works, or not.
@@ -1129,6 +1137,7 @@ pub fn navigate(s: &mut State, route: Route) {
         save_preferences(s);
     }
     crate::beside::page_goes(s, &route);
+    crate::place::leave(s);
     crate::transcripts::keep(s);
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     crate::drafts::swap(s, &route);
@@ -1233,7 +1242,13 @@ pub fn navigate(s: &mut State, route: Route) {
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
-    s.data.entries = crate::transcripts::of_shown(s).into();
+    let kept = crate::transcripts::of_shown(s);
+    // The same chat again: the older messages that the reader loaded stay.
+    if opened || kept.is_none() {
+        let (part, entries) = kept.unwrap_or_default();
+        s.data.set_part(part, entries);
+        crate::place::reset(s);
+    }
     crate::first::show(s);
     crate::sending::settle(s);
     if crate::first::unmade(s) {
@@ -1268,12 +1283,13 @@ pub fn navigate(s: &mut State, route: Route) {
     };
     // Each connection that follows the messages takes the place of the one before.
     let connection = Arc::new(AtomicU64::new(0));
+    let from = Arc::new(std::sync::Mutex::new(s.data.part.from.clone()));
     let follow = {
         let send = send.clone();
         move |thread_id: String| {
             let current = current_screen.clone();
             let on_page = move || current.load(Ordering::SeqCst) == generation;
-            follow_alive(thread_id, connection.clone(), on_page, send.clone());
+            follow_alive(thread_id, from.clone(), connection.clone(), on_page, send.clone());
         }
     };
     follow_rows(&route, s.right, s.live.back.clone(), send.clone(), follow.clone());
@@ -1311,10 +1327,15 @@ const SILENT_AFTER: Duration = Duration::from_secs(25);
 /// before `Beat` says nothing while a thread is quiet.
 type Heard = std::sync::Mutex<Option<std::time::Instant>>;
 
+/// The entry that the part of the thread here starts at, once that is known: a connection that is
+/// made again asks for the same part.
+type From = Arc<std::sync::Mutex<Option<String>>>;
+
 /// Follows a thread, and connects again when the connection goes silent: a Mac that changes its
 /// network can hold a dead connection that never ends by itself.
 fn follow_alive(
     thread_id: String,
+    from: From,
     connection: Arc<AtomicU64>,
     on_page: impl Fn() -> bool + Clone + Send + 'static,
     send: impl Fn(Update) -> bool + Clone + Send + 'static,
@@ -1331,9 +1352,9 @@ fn follow_alive(
             let heard = Arc::new(Heard::new(Some(std::time::Instant::now())));
             {
                 let (client, thread_id, send) = (client.clone(), thread_id.clone(), send.clone());
-                let (on_show, heard) = (on_show.clone(), heard.clone());
+                let (on_show, heard, from) = (on_show.clone(), heard.clone(), from.clone());
                 crate::config::spawn(move || {
-                    follow_thread(&client, &thread_id, &on_show, &heard, |event| on_show() && send(event));
+                    follow_thread(&client, &thread_id, &from, &on_show, &heard, |event| on_show() && send(event));
                 });
             }
             let silent = || last(&heard).is_some_and(|at| at.elapsed() >= SILENT_AFTER);
@@ -1367,11 +1388,12 @@ pub enum Link {
     Refused,
 }
 
-/// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
-/// deploy restarts the server) is made again, and the server then sends the thread once more.
+/// Sends the part of the thread that the person reads, then its news, while it is on show. A connection that ends (a
+/// deploy restarts the server) is made again, and the server then sends that part once more.
 fn follow_thread(
     client: &Client,
     thread_id: &str,
+    from: &From,
     on_show: impl Fn() -> bool,
     heard: &Heard,
     send: impl Fn(Update) -> bool,
@@ -1380,9 +1402,13 @@ fn follow_thread(
     const LATEST: Duration = Duration::from_secs(10);
     let mut wait = SOONEST;
     while on_show() {
-        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true), part: None };
+        let start = from.lock().unwrap_or_else(|broken| broken.into_inner()).clone();
+        let part = Some(WatchThreadPayloadPart { from: start, before: None });
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true), part };
         *last(heard) = Some(std::time::Instant::now());
         let mut first = true;
+        // What came since the server said that it starts to send what it holds.
+        let mut replay = None;
         let ended = client.stream::<WatchThread>(&payload, |event| {
             wait = SOONEST;
             let first = std::mem::take(&mut first);
@@ -1400,10 +1426,33 @@ fn follow_thread(
                 }
                 _ => first,
             };
+            match &event {
+                ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Started), part } => {
+                    if let Some(part) = part {
+                        *from.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(part.from.clone());
+                    }
+                    replay = Some((part.clone(), Vec::new()));
+                }
+                ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Ended), .. } => {
+                    if let Some((part, events)) = replay.take()
+                        && !send(Update::Replay(part, events))
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
             if told && !send(Update::Settled) {
                 return false;
             }
-            if beat { on_show() } else { send(Update::Event(Box::new(event))) }
+            match replay.as_mut() {
+                _ if beat => on_show(),
+                Some((_, events)) => {
+                    events.push(event);
+                    on_show()
+                }
+                None => send(Update::Event(Box::new(event))),
+            }
         });
         // The server says no: to ask again gives the same.
         if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
@@ -2061,6 +2110,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
+    crate::place::note(s, tx);
     let read = note_read(s);
     crate::dock::show(s);
     read || sides || viewer || under || signed_in || version || backups
@@ -2312,6 +2362,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 // the project, the person may not see them any more.
                 if s.data.project.is_some() {
                     s.data.entries = before.entries;
+                    s.data.part = before.part;
                     s.data.making = before.making;
                     if s.read {
                         s.data.thread = before.thread.or(s.data.thread.take());
@@ -2341,6 +2392,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     crate::merging::refresh(s);
                 }
             }
+            Update::Replay(part, events) => {
+                s.read = true;
+                let again = s.settled;
+                crate::place::apply_replay(&mut s.data, part, events, again);
+                crate::review::open_asked(s);
+            }
+            Update::Older(page) => crate::place::take(s, tx, page),
             Update::Rows(projects, threads) => {
                 // The thread beside the page does not ask for the same lists.
                 if let Some(other) = s.beside.as_mut().filter(|other| other.right) {
@@ -2550,6 +2608,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::sending::settle(s);
     crate::layer::suggest(s);
     crate::slash::track(s);
+    crate::place::track(s, tx, changed);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
     if copied {
         s.copied = None;
@@ -2734,6 +2793,9 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             // A kept one may have its long texts cut.
             if let Some(known) = data.entries.iter_mut().find(|known| entry_id(known) == entry_id(&entry)) {
                 *known = entry;
+                return;
+            }
+            if crate::place::is_older(data, &entry) {
                 return;
             }
             if !matches!(entry, Entry::User { .. }) {

@@ -65,6 +65,13 @@ file is silent, the Claude Code Projects design applies.
   alarm makes it `due`: it is back in the lists, with a notification, until the person is done with it or
   writes in the thread. A thread that starts to wait for the person comes back early.
 
+- **Read place**: the server keeps the newest entry that each person read in each thread (`readTo` of
+  `WarmThread`), and a chat opens at the first entry after it. `WatchThread` with a `part` sends some 20
+  messages above that place and all below it. The first `Beat` says where the part starts, and has the
+  older entries that the page still needs, such as a question that waits (`neededAbove`). With `before`
+  it gives a page of older ones, which the apps ask for when the reader scrolls up. A chat that a person
+  never read opens at its end. The chat of a reviewer always comes whole, because its runs are made
+  from all of it. The apps have this in `Place.ts` and `Feeds.ts`, and in `place.rs`.
 - **Unread**: `unread` on the summary is the time of an answer that nobody read. The end of a worker's
   turn sets it, but not a turn that only answered in the project chat, or with an emoji. An app that
   shows the thread in the window in front takes it away (`read` of `WarmThread`), and so does a

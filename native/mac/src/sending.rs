@@ -95,6 +95,7 @@ pub fn start(
     // Their pictures are here already, and storage does not have them under these names.
     s.thumbs_asked.extend(message.files.iter().map(staged_key));
     s.sending.push(message.clone());
+    s.place.to_foot = true;
     s.now = now_ms();
     let route = s.route.clone();
     run_jobs(s, move |client, send| {

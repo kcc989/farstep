@@ -232,6 +232,12 @@ pub fn loading_line(s: &State, p: &Palette) -> Option<El> {
     })
 }
 
+/// Over the first message, while there are older ones on the server.
+pub fn older_line(s: &State, p: &Palette) -> Option<El> {
+    let text = || label("Loading older messages", sans(14.0, 24.0, 400.0), p.ink3.c());
+    s.data.part.older.then(|| row().key("older-line").w_full().h(24.0).justify_center().child(text()))
+}
+
 /// `.unread-dot`: gray is to read, blue is to do.
 pub fn dot(fill: Color) -> El {
     el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(fill)
@@ -578,7 +584,7 @@ fn answered_line(p: &Palette, reply: &ReplyTo) -> El {
         Some(id) => line
             .help("Go to this message")
             .key(format!("answered-{id}"))
-            .on_press(move |s: &mut State, tx: &mut Tx| replies::show(s, tx, &id)),
+            .on_press(move |s: &mut State, tx: &mut Tx| crate::place::show(s, tx, &id)),
     }
 }
 

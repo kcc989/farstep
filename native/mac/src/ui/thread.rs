@@ -14,8 +14,8 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     TEXT_BOX, activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link,
-    loading_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button,
-    user_message, waiting_messages,
+    loading_line, older_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link,
+    tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -25,7 +25,6 @@ use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_na
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
-use crate::changes;
 use crate::entries::Facts;
 use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
@@ -44,6 +43,7 @@ use crate::reviews::{ChatRun, RunAt};
 use crate::sizes;
 use crate::theme::sans;
 use crate::web::steps_live;
+use crate::{changes, place};
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
@@ -959,29 +959,56 @@ fn gap(above: Turn, below: Turn) -> f32 {
     }
 }
 
+/// The height under the transcript, where the message box stands.
+const FOOT: f32 = 190.0;
+
+type Blocks<'a> = Vec<(&'a str, Block<'a>)>;
+
+/// The cards that wait for the person, and all other blocks of `shown`. A card over the part that is
+/// here, in the first `skip` entries of `all`, has no other row.
+fn parted<'a>(all: Shown<'a>, shown: Shown<'a>, skip: usize, asks: &Asks<'a>) -> (Blocks<'a>, Blocks<'a>) {
+    let over = all.part(0..skip);
+    let open: std::collections::HashSet<&str> =
+        over.entries.iter().chain(shown.entries).filter(|entry| asks.waits(entry)).map(steady_id).collect();
+    let waits = |(id, _): &(&str, Block<'_>)| open.contains(id);
+    let (here, blocks): (Vec<_>, Vec<_>) = blocks_of(shown, asks).into_iter().partition(waits);
+    (blocks_of(over, asks).into_iter().filter(waits).chain(here).collect(), blocks)
+}
+
+/// The rows of the thread on show, by the entry that each starts at (`place.rs`).
+fn thread_row_ids(s: &State) -> Vec<String> {
+    let all = Shown::all(&s.data.entries);
+    let skip = s.data.part.skip;
+    let (waits, blocks) = parted(all, all.part(skip..all.entries.len()), skip, &Asks::of(all.entries));
+    blocks.into_iter().chain(waits).map(|(id, _)| id.to_owned()).collect()
+}
+
+/// The same for the chat on show, of a project too.
+pub fn row_ids(s: &State) -> Vec<String> {
+    let project = matches!(s.route, Route::Project(_)) && crate::app::conversation_on_show(s).is_none();
+    if project { super::chat::row_ids(s) } else { thread_row_ids(s) }
+}
+
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
 fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let right = s.right;
     let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
-    let shown = shown(&s.answer, &s.data.entries);
+    let all = shown(&s.answer, &s.data.entries);
     let runs = if read_only { runs_here(s) } else { Vec::new() };
     let (run, part) = crate::reviews::pick_run(&runs, s.data.entries.len(), s.run.as_ref());
     // The chat shows a run that ended, also while a newer one works.
     let past = run + 1 < runs.len();
     // The text that is written now can still be held back at the end.
-    let shown = shown.part(part);
+    let shown = all.part(part.start.max(s.data.part.skip)..part.end);
     let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
     let results = results_of(entries);
     let facts = step_facts(s, entries);
-    let asks = Asks::of(entries);
+    let asks = Asks::of(if read_only { entries } else { all.entries });
     let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
-    let open: std::collections::HashSet<&str> =
-        entries.iter().filter(|entry| asks.waits(entry)).map(steady_id).collect();
-    let (waits, mut blocks): (Vec<_>, Vec<_>) =
-        blocks_of(shown, &asks).into_iter().partition(|(id, _)| open.contains(id));
+    let (waits, mut blocks) = parted(all, shown, s.data.part.skip, &asks);
     let unsent = crate::first::unsent(s);
     let working = !past
         && (crate::first::waits(s)
@@ -1022,6 +1049,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         })
         .collect();
     let look = kept::look(s, p);
+    let ends = place::ends(&s.data, blocks.iter().map(|(id, _)| *id));
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         // Pictures come later, the answer in progress grows, and other blocks are few.
         let keeps = match &block {
@@ -1225,25 +1253,27 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             let rest = if index < ahead { Turn::Other } else { Turn::User };
             let kind = |index: usize| kinds.get(index).copied().unwrap_or(rest);
             let above = if index == 0 { 0.0 } else { gap(kind(index - 1), kind(index)) };
-            col().key(format!("row-{id}")).w_full().pt(above).child(row)
+            let end = ends.get(index).filter(|_| !read_only).map(|end| place::end_mark(s, *end, FOOT));
+            col().key(s.at(&format!("row-{id}"))).w_full().pt(above).child(row).children(end)
         });
     let column = col()
         .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
         .w_full()
         .max_w(tokens::READING_WIDTH)
+        .children(older_line(s, p).map(|line| line.mb(16.0)))
         .children(rows);
     // A thread that opens shows its newest text at once; what comes after that glides in.
     let column = if s.opening.is_done() { column.growth(GrowthSpec::default()) } else { column };
 
     // `.transcript`: at most the reading width, centred in a wide sheet.
-    let scroll = col()
+    let scroll = place::watched(s, col())
         .key(s.at(&if past { format!("thread-scroll-{}", runs[run].id) } else { "thread-scroll".into() }))
         .w_full()
         .h_full()
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(190.0)
+        .pb(FOOT)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);

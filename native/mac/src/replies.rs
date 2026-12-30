@@ -78,11 +78,6 @@ pub fn start(s: &mut State, tx: &mut Tx, answering: Answering) {
     tx.focus(s.at("composer"), false);
 }
 
-/// Goes to a message of the chat on show.
-pub fn show(s: &State, tx: &mut Tx, id: &str) {
-    tx.scroll_center_in(s.at("thread-scroll"), format!("msg-{id}"));
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
