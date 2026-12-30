@@ -24,7 +24,7 @@ Every person on your deployment can use the repositories that the token reaches.
 
 ## Add repositories to a project
 
-The hosts' repositories are in the same list as those of GitHub. To find another one, type its full name, such as `group/subgroup/app`, or paste its address. A project can have repositories on more than one host, but not two with the same name.
+In the web app, the hosts' repositories are in the same list as those of GitHub. The Mac app can only add repositories from github.com. To find another one, type its full name, such as `group/subgroup/app`, or paste its address. A project can have repositories on more than one host, but not two with the same name.
 
 ## What agents can do
 

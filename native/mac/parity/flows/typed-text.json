@@ -1,0 +1,14 @@
+[
+  { "t": 0.5, "type": "tap", "key": "project-settings" },
+  { "t": 2.0, "type": "tap", "key": "settings-Environment" },
+  { "t": 3.5, "type": "tap", "key": "env-vars" },
+  { "t": 3.7, "type": "type", "text": "TYPED=1 " },
+  { "t": 4.2, "type": "tap", "key": "settings-General" },
+  { "t": 5.7, "type": "tap", "key": "project-instructions" },
+  { "t": 5.9, "type": "type", "text": "Half a rule. " },
+  { "t": 6.4, "type": "key", "name": "Escape" },
+  { "t": 7.0, "type": "tap", "key": "project-settings" },
+  { "t": 8.5, "type": "tap", "key": "settings-Environment" },
+  { "t": 10.0, "type": "tap", "key": "settings-General" },
+  { "t": 11.5, "type": "mark", "name": "end" }
+]

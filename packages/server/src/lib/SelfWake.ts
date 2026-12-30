@@ -297,6 +297,23 @@ export const make = (deps: Deps) => {
       if (item.quiet !== true) yield* kv.remove(key);
   }).pipe(Effect.orDie);
 
+  /**
+   * After a restore nothing wakes the agent: its timers are gone, and a wait that stays would keep a
+   * new one from its timer. A wait for the deploy after a merge has none until a person merges.
+   * True: it waited for something.
+   */
+  const reset = Effect.gen(function* () {
+    const keys = [
+      ...(yield* live).map(([key]) => key),
+      ...(yield* kv.list(Reminder, "wake:")).map(([key]) => key),
+      ...(yield* kv.list(Schema.String, AWAITED)).map(([key]) => key),
+    ];
+
+    for (const key of keys) yield* kv.remove(key);
+
+    return keys.length > 0;
+  }).pipe(Effect.orDie);
+
   /** Wait for the result of a thread that this one starts. A string is why it cannot. */
   const awaitThread = (threadId: string) =>
     Effect.gen(function* () {
@@ -613,6 +630,7 @@ export const make = (deps: Deps) => {
     waitsFor,
     merged,
     unwatch,
+    reset,
     lookAtCi,
     awaitThread,
     awaitInstead,

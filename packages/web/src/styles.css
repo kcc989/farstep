@@ -3625,6 +3625,10 @@ textarea:focus,
   align-items: center;
 }
 
+.plug-part .st-none {
+  padding: 0;
+}
+
 .plug-part .segment {
   white-space: nowrap;
 }
@@ -13347,13 +13351,18 @@ button.ask-choice:hover {
   display: none;
 }
 
-/* An artifact in full screen: in place of its chat, and of another chat beside it. */
+/*
+ * An artifact in full screen: in place of its chat, and of another chat beside it. What it hides is
+ * named: with a `:not()` here, the browser styled the whole page again for each frame of an answer.
+ */
 .page-full > .thread-head,
 .page-full > .thread-tabs,
 .page-full .thread-main,
-.beside:has(.page-full) > :not(.thread),
-.sheet-split:has(.page-full)
-  > :not(.page-full, .expand-sidebar, .resizer-sidebar, :has(> .page-full)) {
+.beside:has(> .page-full) > .resizer-beside,
+.beside:has(> .page-full) > .beside-close,
+.sheet-split > .thread.page-full ~ .beside,
+.sheet-split:has(> .beside > .page-full) > .thread,
+.sheet-split:has(> .beside > .page-full) > .thread-loading {
   display: none;
 }
 
@@ -15397,13 +15406,25 @@ button.ask-choice:hover {
 }
 
 .update-changes summary {
+  display: flex;
   width: fit-content;
+  align-items: center;
   cursor: pointer;
+  gap: 8px;
+  list-style: none;
+}
+
+.update-changes summary::-webkit-details-marker {
+  display: none;
+}
+
+.update-changes[open] summary .icon {
+  transform: rotate(90deg);
 }
 
 .update-group {
   max-width: 64ch;
-  padding-left: 18px;
+  padding-left: 22px;
   margin-top: 14px;
 }
 

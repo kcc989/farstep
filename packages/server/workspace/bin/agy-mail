@@ -2,9 +2,11 @@
 // Messages for a running turn of the Antigravity CLI, which has no input for them: with its own
 // stream input, a message waits for the end of the turn. Its hooks can add one before each model call.
 // Usage: agy-mail --join <turn-id> <message-id> <prompt>
+//        agy-mail --held <turn-id>
 //        agy-mail                 (as the CLI's PreInvocation and Stop hook, with its JSON on stdin)
 // `--join` prints "taken" when the turn will read the message, or fails when the turn is over or has
 // no such hook: the caller keeps the message then. A message is given once, also when it is asked again.
+// `--held` prints the ids of the messages that the turn took and did not read, as a JSON list.
 //
 // The CLI lets a command run on in the background after 10 seconds at most. Then the agent
 // answers and rests until the command ends, and in that time no hook runs. So the Stop hook does not
@@ -77,6 +79,7 @@ const join = (turn, message, prompt) => {
   const file = `${DIR}/.mail-${name}`;
   fs.writeFileSync(file, prompt);
   try {
+    fs.writeFileSync(`${given}/${name}.id`, message);
     fs.renameSync(file, `${mail}/${String(Date.now()).padStart(15, "0")}-${name}`);
   } catch {
     fs.rmSync(file, { force: true });
@@ -85,12 +88,21 @@ const join = (turn, message, prompt) => {
   console.log("taken");
 };
 
+const nameIn = (file) => file.split("-").at(-1);
+
+const held = (turn) => {
+  const { mail, given } = placeOf(turn);
+  return list(mail)
+    .map((file) => read(`${given}/${nameIn(file)}.id`))
+    .filter((id) => id !== "");
+};
+
 /** The messages that wait, which the model gets now. */
 const take = ({ mail, given }) => {
   fs.mkdirSync(mail, { recursive: true });
   fs.mkdirSync(given, { recursive: true });
   return list(mail).map((file) => {
-    const to = `${given}/${file.split("-").at(-1)}`;
+    const to = `${given}/${nameIn(file)}`;
     fs.renameSync(`${mail}/${file}`, to);
     return { userMessage: read(to) };
   });
@@ -184,4 +196,5 @@ const hook = () => {
 
 const args = process.argv.slice(2);
 if (args[0] === "--join" && args.length === 4) join(args[1], args[2], args[3]);
+else if (args[0] === "--held" && args.length === 2) console.log(JSON.stringify(held(args[1])));
 else console.log(JSON.stringify(hook()));
