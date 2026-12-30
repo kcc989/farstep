@@ -442,7 +442,7 @@ const brokenRow = (h: H, projectId: string, record: MergeRecord, now: number) =>
             h.span.class("rail-thread-meta").children(ago(record.at, now)),
           ),
         h.span
-          .class("rail-thread-change")
+          .class("rail-thread-failed")
           .attr("title", record.problem ?? "")
           .children(`${record.repository} failed after this merged. The queue waits.`),
         h.div

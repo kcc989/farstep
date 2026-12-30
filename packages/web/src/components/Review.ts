@@ -625,9 +625,13 @@ export const ReviewPanel = Html.component({
                 : h.span
                     .class("review-sub")
                     .children(
-                      model.scope === "turn"
-                        ? `Since your last message · ${total.files}`
-                        : `${diff.head} → ${diff.base} · ${total.files}`,
+                      h.span
+                        .class("review-sub-text")
+                        .children(
+                          model.scope === "turn"
+                            ? `Since your last message · ${total.files}`
+                            : `${diff.head} → ${diff.base} · ${total.files}`,
+                        ),
                       counts(h, total.additions, total.deletions),
                     ),
             ),
@@ -806,7 +810,9 @@ export const ReviewPanel = Html.component({
                         .attr("type", "button")
                         .attr("title", AFTER_REVIEW_TITLE)
                         .on("click", Message.ClickedMerge({ now: false }))
-                        .children(`${merge.label} when verified`),
+                        .children(
+                          h.span.class("button-name").children(`${merge.label} when verified`),
+                        ),
                       MergeNow(h, {
                         props: { label: `${merge.label} now` },
                         onEmit: { Picked: () => Message.ClickedMerge({ now: true }) },

@@ -68,12 +68,12 @@ const isSqueezed = ({ rect, text = "", textCut, textStyle, truncate }: Drawn) =>
 
   if (truncate === true) return textCut === true && (text.length <= SHORT || width < 24);
 
-  return (
-    textStyle !== undefined &&
-    text.length > SHORT &&
-    width < 48 &&
-    height > textStyle.lineHeight * 3
-  );
+  if (textStyle === undefined) return false;
+
+  const lines = Math.round(height / textStyle.lineHeight);
+
+  // The second one is a short word that breaks.
+  return (text.length > SHORT && width < 48 && lines > 3) || (/^\S{2,12}$/.test(text) && lines > 1);
 };
 
 const isPainted = (item: Drawn) => !item.fill.endsWith("00") || item.borderColor !== undefined;
@@ -173,6 +173,16 @@ export const faultsOf = ({ elements }: Tree): ReadonlyArray<Fault> => {
 
       // Its content is wider and nothing left it: it scrolls sideways, such as code.
       if (box.clips === true && worst === null && inner.rect[2] > box.rect[2] + 1) break;
+
+      const below = box.role === "button" ? bottom(ink) - bottom(box.rect) : 0;
+
+      // More lines than a button of one line has place for.
+      if (below > ENOUGH && item.role === "text")
+        faults.push({
+          path: item.path,
+          by: below,
+          what: `“${item.text}” ${Math.round(below)} px below ${path}`,
+        });
 
       if (box.rect[2] > 0 && by > ENOUGH && by > (worst?.by ?? 0))
         worst = {

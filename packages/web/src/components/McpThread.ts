@@ -489,7 +489,11 @@ export const McpInputCard = Html.component({
                               .attr("target", "_blank")
                               .attr("rel", "noreferrer")
                               .on("click", InputMessage.OpenedUrl({ key: request.key }))
-                              .children(`Open ${new URL(request.url).host}`),
+                              .children(
+                                h.span
+                                  .class("button-name")
+                                  .children(`Open ${new URL(request.url).host}`),
+                              ),
                             model.opened.includes(request.key)
                               ? h.span
                                   .class("field-hint")

@@ -100,10 +100,29 @@ jobs:
       - name: Start the server and send a message (docs/local-server.md)
         run: bun scripts/local-server.ts check
 
+  # Each page with names that are too long: all text stays in its box (DESIGN.md, "Text in its box").
+  text-fit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - name: Measure the text of the web app
+        run: bun scripts/text-fit/web.ts
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: text-fit-web
+          path: test-results/text-fit-web/*.png
+          if-no-files-found: ignore
+
   # The environment holds the secrets, and GitHub gives them only to main (docs/self-host.md). A
   # secret of the repository itself goes to every branch, before anyone looks at its code.
   deploy:
-    needs: [check, test, server]
+    needs: [check, test, server, text-fit]
     # The upstream repo deploys only once FARSTEP_NAME is set, so a fresh copy never makes a second stack.
     if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && (github.repository_owner != 'kcc989' || vars.FARSTEP_NAME != '')
     runs-on: ubuntu-latest

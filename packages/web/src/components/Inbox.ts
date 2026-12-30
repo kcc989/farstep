@@ -102,7 +102,7 @@ const button = (h: H, label: string, message: Msg, says = "") =>
     .attr("type", "button")
     .attr("title", says === "" ? undefined : says)
     .on("click", message)
-    .children(label);
+    .children(h.span.class("button-name").children(label));
 
 const threadHref = (item: InboxItem, threadId: string) =>
   AppRoute.Thread.href({ params: { projectId: item.projectId, threadId } });
@@ -127,7 +127,7 @@ const openButton = (h: H, item: InboxItem, label: string, changes = false) =>
     .key(changes ? "changes" : "open")
     .class("button button-small")
     .attr("href", changes ? `${hrefOf(item)}${changesHashOf(item)}` : hrefOf(item))
-    .children(label);
+    .children(h.span.class("button-name").children(label));
 
 /** The answers to a call from a server that did not write them. */
 const PLAIN = { deny: { label: "Deny", says: "" }, once: { label: "Allow once", says: "" } };

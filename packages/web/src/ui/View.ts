@@ -138,7 +138,7 @@ export const statePill = <Msg>(h: Html.H<Msg>, state: ThreadState, label = state
       state === "WaitingOnYou"
         ? h.span.class("dot-signal")
         : icon(h, state === "ReadyForReview" ? "ready" : "clock", 12, 2.2),
-      label,
+      h.span.class("button-name").children(label),
     );
 
 export const field = <Msg>(

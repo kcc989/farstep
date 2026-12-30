@@ -50,6 +50,9 @@ export const startSample = async (port: number) => {
     stdio: ["ignore", "ignore", "inherit"],
   });
 
+  // Also after an error: the next run must not find an old server.
+  process.on("exit", () => server.kill());
+
   const address = `http://localhost:${port}`;
 
   await answers(address);

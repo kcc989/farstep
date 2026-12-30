@@ -1,13 +1,16 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unknown-returns, anti-slop/no-runtime-typeof -- it changes texts by the name of their field in any answer, and leaves all else as it is. */
 /**
  * Long words for dev-api.ts (`FARSTEP_DEV_LONG=1`): each name, title, branch, address and file name
  * that a person or an agent can choose gets longer on its way out, and short again on its way in.
- * So each screen shows what it does with a text that does not fit (scripts/text-fit.ts).
+ * So each screen shows what it does with a text that does not fit (scripts/text-fit).
  */
 
 /** For a text with spaces, which can go on over lines. */
 const WORDS = " and keep each word of a name that goes on for much too long";
+
 /** For a text with no space, which has no place to break. */
 const ONE_WORD = "-with-a-long-name-that-has-no-space-to-break";
+
 /** For a sentence: the longest thing that agents write in one. */
 const ADDRESS =
   " See https://dash.cloudflare.example/a7d3e9f1a5c2046b8d7e3f9a1b5c2d4e/workers/services/view/farstep-api-prod/production/observability/logs";
@@ -116,9 +119,9 @@ const short = (text: string) =>
   [WORDS, ONE_WORD, ADDRESS].reduce((left, added) => left.replaceAll(added, ""), text);
 
 /** The names of a question as the sample data has them. */
-export const shortRequest = async (request: Request) =>
-  new Request(short(request.url), {
-    method: request.method,
-    headers: request.headers,
-    ...(request.method === "POST" ? { body: short(await request.text()) } : {}),
-  });
+export const shortRequest = async (request: Request) => {
+  const { headers, method } = request;
+  const body = method === "POST" ? short(await request.text()) : null;
+
+  return new Request(short(request.url), { method, headers, body });
+};

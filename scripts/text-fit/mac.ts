@@ -14,11 +14,13 @@ const OUT = freshFolder("test-results/text-fit-mac");
 const PORT = 9280;
 
 const WIDE = "1280x820";
+
 /** Half of a small screen, where the panels go over the chat. */
 const NARROW = "860x700";
 
 /** A drawing takes a processor for half a second. */
 const DRAWS = navigator.hardwareConcurrency;
+
 /** A press mostly waits: the app runs in real time, so that answers of the server can come. */
 const PRESSES = DRAWS * 4;
 
@@ -43,8 +45,8 @@ const pressing = (key: string) => [
   { t: 0.7, type: "mark", name: "end" },
 ];
 
-/** The screen as a tree, or null when the app could not draw it. */
-const draw = async (shot: Shot, file: string): Promise<Tree | null> => {
+/** Writes the tree of a screen, and with `picture` how it looks too. Says if the app could do it. */
+const run = async (shot: Shot, file: string, picture: boolean) => {
   const path = `${OUT}/${file}`;
   const { press } = shot;
 
@@ -58,7 +60,7 @@ const draw = async (shot: Shot, file: string): Promise<Tree | null> => {
       "--scene", shot.scene,
       "--size", shot.size,
       "--scale", "1",
-      "--snap", `${path}.png`,
+      ...(picture ? ["--snap", `${path}.png`] : []),
       "--tree", `${path}.json`,
       ...(press === undefined ? [] : ["--script", `${path}.script.json`, "--realtime", "--at", "mark:end"]),
     ],
@@ -75,11 +77,20 @@ const draw = async (shot: Shot, file: string): Promise<Tree | null> => {
     },
   );
 
-  if ((await app.exited) !== 0) return null;
+  return (await app.exited) === 0;
+};
 
-  const tree: Tree = JSON.parse(readFileSync(`${path}.json`, "utf8"));
+/** The screen as a tree, or null when the app could not draw it. */
+const draw = async (shot: Shot, file: string): Promise<Tree | null> => {
+  if (!(await run(shot, file, false))) return null;
 
-  for (const fault of faultsOf(tree))
+  const tree: Tree = JSON.parse(readFileSync(`${OUT}/${file}.json`, "utf8"));
+  const faults = faultsOf(tree);
+
+  // A picture takes a quarter of the time of a drawing, so only a fault gets one.
+  if (faults.length > 0) await run(shot, file, true);
+
+  for (const fault of faults)
     seen.push({ on: `${nameOf(shot)} (${file}.png)`, same: kindOf(fault.path), what: fault.what });
 
   return tree;

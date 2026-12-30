@@ -25,6 +25,9 @@ body {
   font-size: var(--text-ui);
   line-height: var(--leading-ui);
   -webkit-font-smoothing: antialiased;
+  /* A name or an address with no space breaks at the edge of its place, and does not leave it. In a
+     row it also needs "min-width: 0". Not "anywhere", which breaks short words beside a long one. */
+  overflow-wrap: break-word;
   text-rendering: optimizelegibility;
 }
 
@@ -462,16 +465,24 @@ button.side-row {
   place-items: center;
 }
 
+.side-account-who {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+}
+
 .side-account-name {
   overflow: hidden;
   min-width: 0;
-  flex: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .side-account-meta {
+  flex: none;
   color: var(--side-ink-3);
+  white-space: pre;
   font-size: 13px;
 }
 
@@ -491,6 +502,7 @@ button.side-row {
 /* ---------- Buttons ---------- */
 
 .button {
+  max-width: 100%;
   display: inline-flex;
   height: 36px;
   flex: none;
@@ -509,6 +521,13 @@ button.side-row {
     background-color var(--duration) var(--easing),
     opacity var(--duration) var(--easing);
   white-space: nowrap;
+}
+
+/* The name of a button that a person or an agent chose, which can be too long. */
+.button-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .button:hover {
@@ -917,6 +936,7 @@ button.side-row {
 .pull-merge {
   display: flex;
   min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
@@ -1546,8 +1566,13 @@ button.side-row {
   background: var(--sunken);
 }
 
+/* The name of a tool of an MCP server can be long. */
 .step-verb {
+  overflow: hidden;
+  max-width: 60%;
   flex: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink-3);
 }
 
@@ -2003,7 +2028,7 @@ button.side-row {
 
 .working-line {
   display: flex;
-  height: 24px;
+  min-height: 24px;
   align-items: center;
   color: var(--ink-3);
   font-size: 14px;
@@ -2022,6 +2047,7 @@ button.side-row {
 }
 
 .banner-text {
+  min-width: 0;
   flex: 1;
 }
 
@@ -2203,7 +2229,10 @@ button.side-row {
 }
 
 .composer-input::placeholder {
+  overflow: hidden;
   color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The plus, the text, and the buttons, on one line until the text needs more. */
@@ -2225,6 +2254,7 @@ button.side-row {
   display: flex;
   max-width: var(--composer-width);
   min-height: 28px;
+  flex-wrap: wrap;
   align-items: center;
   margin: 6px auto 0;
   padding: 0 8px;
@@ -2305,6 +2335,14 @@ button.side-row {
   text-decoration: none;
 }
 
+.usage-line > :first-child {
+  min-width: 0;
+}
+
+.usage-line > :last-child {
+  flex: none;
+}
+
 .usage-inspect {
   align-items: center;
   padding: 0;
@@ -2359,6 +2397,10 @@ a.usage-line:hover {
 }
 
 .composer-button {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 30px;
   padding: 0 12px;
   border: 0;
@@ -3119,6 +3161,11 @@ button.model-picker {
   white-space: nowrap;
 }
 
+.rail-thread-failed {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
 .rail-thread-step {
   overflow: hidden;
   min-width: 0;
@@ -3673,6 +3720,7 @@ textarea:focus,
 }
 
 .save-notice {
+  min-width: 0;
   color: var(--ink-3);
   font-size: var(--text-meta);
 }
@@ -3769,6 +3817,8 @@ textarea:focus,
 /* While a review runs: the merge that waits for it, and a small menu with the one that does not. */
 .merge-split {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   flex: none;
   border-radius: var(--radius-button);
   background: var(--raised);
@@ -3797,6 +3847,8 @@ textarea:focus,
 }
 
 .merge-split > .button {
+  min-width: 0;
+  flex: 0 1 auto;
   padding-right: 10px;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -3804,6 +3856,7 @@ textarea:focus,
 
 .merge-now {
   display: inline-flex;
+  flex: none;
   border-radius: inherit;
 }
 
@@ -3945,13 +3998,15 @@ textarea:focus,
 
 .cred-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
 
+/* In a narrow place the buttons get a line of their own. */
 .cred-name {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 130px;
 }
 
 .cred-title {
@@ -4039,6 +4094,13 @@ textarea:focus,
   background: var(--sunken);
   box-shadow: inset 0 0 0 1px var(--line);
   gap: 12px;
+}
+
+.cred-code-row .button {
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  white-space: normal;
 }
 
 .cred-code {
@@ -4853,8 +4915,22 @@ textarea:focus,
 }
 
 .mem-change-meta {
+  display: flex;
   color: var(--ink-3);
   font-size: var(--text-meta);
+}
+
+/* The name gives way, and the time stays. */
+.mem-change-who {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-change-when {
+  flex: none;
+  white-space: pre;
 }
 
 .mem-pane {
@@ -6414,6 +6490,7 @@ a.workflow-agent:hover .issue-row-title {
 
 .ctx-dropzone {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 72px;
   padding: 10px;
   border: 1px dashed var(--ink-3);
@@ -6908,6 +6985,11 @@ a.workflow-agent:hover .issue-row-title {
   box-shadow: inset 0 0 0 1px var(--line);
   color: var(--ink-2);
   place-items: center;
+}
+
+.thread-title-block > .pill {
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 .artifact-card-text {
@@ -7805,6 +7887,10 @@ a.workflow-agent:hover .issue-row-title {
   color: var(--ink-3);
   gap: 12px;
   text-align: center;
+}
+
+.browser-empty > p {
+  max-width: 100%;
 }
 
 @media (width <= 900px) {
@@ -10940,8 +11026,13 @@ summary.inspect-row:hover .inspect-name {
   color: var(--ink-3);
   font-size: var(--text-meta);
   gap: 8px;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.review-sub-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .review-counts {
@@ -11162,6 +11253,19 @@ button.review-row:focus-visible .review-add-mark {
   gap: 8px;
 }
 
+/* In a narrow panel the buttons get a line of their own. */
+.review-foot-row {
+  flex-wrap: wrap;
+}
+
+.review-foot-row > .review-hint {
+  flex: 1 1 140px;
+}
+
+.review-foot-row > .spacer {
+  display: none;
+}
+
 .review-input,
 .review-note-input {
   width: 100%;
@@ -11175,6 +11279,7 @@ button.review-row:focus-visible .review-add-mark {
 }
 
 .review-hint {
+  min-width: 0;
   color: var(--ink-3);
   font-size: var(--text-meta);
 }
@@ -12139,6 +12244,10 @@ button.ask-head {
   color: var(--danger);
 }
 
+.ask-stopped > span {
+  min-width: 0;
+}
+
 .ask-stopped-by {
   color: var(--danger);
   font-weight: 500;
@@ -12790,6 +12899,7 @@ button.ask-choice:hover {
 
 .pr-chip {
   display: flex;
+  max-width: 100%;
   height: 36px;
   flex: none;
   align-items: center;
@@ -12886,6 +12996,17 @@ button.ask-choice:hover {
 
 .pr-chip:hover {
   background: color-mix(in srgb, var(--ink) 5%, var(--raised));
+}
+
+.pr-chip > span {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-chip svg {
+  flex: none;
 }
 
 .pr-chip svg,
@@ -13680,6 +13801,7 @@ button.ask-choice:hover {
 
 .inbox-actions {
   display: flex;
+  max-width: 60%;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
@@ -13706,6 +13828,7 @@ button.ask-choice:hover {
 
 .inbox-wide .inbox-actions {
   width: 100%;
+  max-width: none;
   padding-left: 32px;
 }
 
@@ -13750,6 +13873,7 @@ button.ask-choice:hover {
 
   .inbox-actions {
     width: 100%;
+    max-width: none;
     padding-left: 32px;
   }
 
@@ -14349,6 +14473,8 @@ button.ask-choice:hover {
 }
 
 .working-time {
+  flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -15092,6 +15218,7 @@ button.ask-choice:hover {
 
 .review-found-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
 }

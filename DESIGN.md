@@ -364,6 +364,19 @@ An error is a sunken box with a small red icon: what failed, what to do, and the
 A field, a list or a card shows only when its data is loaded. Until then its place says "Loading". An
 empty field, "none yet" or a question that has an answer already is wrong, also for a moment.
 
+### Text in its box
+
+Text never leaves its box, is never cut with no "…", and never lies on other text, whatever a person or an agent calls a thing.
+
+- A sentence goes on in the next line, in the middle of a word when that word alone is too long. The web app does so everywhere (`overflow-wrap` on `body`); in a row, the text also needs `min-width: 0`. In the Mac app, write `.wraps()`.
+- A name on one line ends with "…". It needs `min-width: 0` in a row (`.shrink().truncate()` in the Mac app).
+- A short word never breaks: "Claude" beside a long name stays whole.
+- Of two texts on one line, the long one gives way. A time, a count and a state stay whole: `flex: none`.
+- A button is never wider than its place, and its words end with "…".
+- A table, code and a row of tabs can scroll sideways.
+
+CI measures this on the drawn screens of both apps, with names that are far too long, in a wide and in a narrow window, and after a press on each kind of button: `bun scripts/text-fit/mac.ts` (after `cargo build` in `native/mac`) and `bun scripts/text-fit/web.ts`. Each fault gets a line and a picture. A new screen gets its scene (`SCENES` in the Mac app) or its address (`addresses` in `web.ts`), else nobody measures it. A new field of the sample data that holds a name goes in `scripts/dev-long.ts`.
+
 ### Motion
 
 - 150ms for a hover, a press and a menu, 200ms for a window, 300ms for a sheet on a phone. Only opacity and transform move.
@@ -378,10 +391,10 @@ empty field, "none yet" or a question that has an answer already is wrong, also 
 - **Parts:** a menu, select, popover or dialog of the browser or the system (`stack-check.ts`).
 - **Motion:** in the web app, a slide, a fade in, a new size or a loop on something that is not in the list `moves`, and motion over 300ms. In the Mac app, each call of Rune that adds motion, and an app that does not call `beside::arrive`.
 - **Color:** a color that is not a token, a token that this file does not name, and a colored line on one side.
-- **Text and shape:** a serif, a weight over 600, a size or a corner that is no token, and a sparkle or a wrench icon.
+- **Text and shape:** a serif, a weight over 600, a size or a corner that is no token, and a sparkle or a wrench icon. In the Mac app, text that wraps in a way that can leave its box.
 - **Words:** an artifact that is called a page, and a count of "repairs" or "rounds".
 
-When it fails, change the design, not the rule. An exception goes in the list in that file with its reason, and only when the owner asked for it or when it is a drawing. The check does not see what depends on the running app: two back arrows, a field that is empty before its data is there, or text that leaves its box. Look at a picture for those.
+When it fails, change the design, not the rule. An exception goes in the list in that file with its reason, and only when the owner asked for it or when it is a drawing. The check does not see what depends on the running app: two back arrows, or a field that is empty before its data is there. Look at a picture for those. Text that leaves its box has a check of its own ("Text in its box").
 
 When the owner corrects a part of the design for the second time, add a rule there if the source can show the fault.
 

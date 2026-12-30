@@ -427,7 +427,7 @@ export const ChecksPage = Html.component({
                 .attr("title", `${whenOf(action)} Press to run it now on the default branch.`)
                 .disabled(h.isRunning(StartPipeline))
                 .on("click", Message.ClickedRun({ action: action.name }))
-                .children(`Run ${action.name}`),
+                .children(h.span.class("button-name").children(`Run ${action.name}`)),
             ),
           ),
         ),

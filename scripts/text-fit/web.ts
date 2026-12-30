@@ -14,7 +14,7 @@ const OUT = freshFolder("test-results/text-fit-web");
 const SITE = `${process.cwd()}/${OUT}/site`;
 const PORT = 9290;
 const WEB_PORT = 9291;
-const PAGES = navigator.hardwareConcurrency * 2;
+const PAGES = navigator.hardwareConcurrency;
 
 /** The widths where the layout differs. The first one is where buttons are pressed. */
 const SIZES = [
@@ -88,10 +88,15 @@ const web = Bun.spawn(["bunx", "vite", "preview", "--outDir", SITE, "--port", St
   stdio: ["ignore", "ignore", "inherit"],
 });
 
+process.on("exit", () => web.kill());
+
 const chrome = process.env["FARSTEP_CHROME"] ?? "";
 
 const browser = await chromium.launch(
-  chrome === "" ? { channel: "chrome" } : { executablePath: chrome, args: ["--no-sandbox"] },
+  // No machine of ours has a graphics card, and to act like one costs most of the time.
+  chrome === ""
+    ? { channel: "chrome", args: ["--disable-gpu"] }
+    : { executablePath: chrome, args: ["--no-sandbox", "--disable-gpu"] },
 );
 
 const seen: Array<Seen> = [];
@@ -132,80 +137,121 @@ const measure = async (page: Page, on: string) => {
       })),
     );
   }
-
-  await page.setViewportSize(SIZES[0] ?? { width: 1280, height: 820 });
 };
 
-const context = await browser.newContext({ reducedMotion: "reduce", colorScheme: "dark" });
+const FIRST_SIZE = SIZES[0] ?? { width: 1280, height: 820 };
 
-await context.addInitScript((token) => localStorage.setItem("farstep.token", token), TOKEN);
+/** The windows that wait for a page. */
+const free: Array<Page> = [];
 
+const newWindow = async () => {
+  const page = await browser.newPage({ reducedMotion: "reduce", colorScheme: "dark" });
+
+  // A page starts with nothing that the one before it kept.
+  await page.addInitScript((token) => {
+    localStorage.clear();
+
+    sessionStorage.clear();
+
+    localStorage.setItem("farstep.token", token);
+  }, TOKEN);
+
+  return page;
+};
+
+/** Each page has a window of its own: a tab behind another one draws nothing, and keeps no press. */
 const open = async (address: string) => {
-  const page = await context.newPage();
+  const page = free.pop() ?? (await newWindow());
 
-  await page.setViewportSize(SIZES[0] ?? { width: 1280, height: 820 });
-  await page.goto(`http://localhost:${WEB_PORT}${address}`);
+  await page.setViewportSize(FIRST_SIZE);
+
+  const go = () => page.goto(`http://localhost:${WEB_PORT}${address}`);
+
+  // The press before this one, such as a sign out, can still load a page, which stops this one.
+  await go().catch(go);
   await rest(page);
 
   return page;
 };
 
-/** The buttons in view, each kind once in all the run: the classes and the words of the app. */
-const pressed = new Set<string>();
-const presses: Array<{ readonly address: string; readonly index: number; readonly kind: string }> =
-  [];
+const buttons =
+  "button:enabled:visible, [role=button]:visible, [role=tab]:enabled:visible, summary:visible";
 
-const buttons = "button:visible, [role=button]:visible, [role=tab]:visible, summary:visible";
-
-await each(addresses, PAGES, async (address) => {
-  const page = await open(address);
-
-  const kinds = await page.locator(buttons).evaluateAll((found) =>
+/** What each button of a page is: its classes and its words. Nothing for one that is covered. */
+const kindsOf = (page: Page) =>
+  page.locator(buttons).evaluateAll((found) =>
     found.map((button) => {
+      const { height, left, top, width } = button.getBoundingClientRect();
+      const over = document.elementFromPoint(left + width / 2, top + height / 2);
+
+      if (over === null || !(button.contains(over) || over.contains(button))) return "";
+
       const words = button.getAttribute("aria-label") ?? button.textContent;
 
       return `${button.className} ${words.replaceAll(/ and keep each word.*|-with-a-long-name\S*|\d+/g, "").slice(0, 24)}`;
     }),
   );
 
-  for (const [index, kind] of kinds.entries()) {
-    if (pressed.has(kind)) continue;
+/** Each kind of button once in all the run. */
+const pressed = new Set<string>();
+const presses: Array<{ readonly address: string; readonly kind: string }> = [];
+
+await each(addresses, PAGES, async (address) => {
+  const page = await open(address);
+
+  for (const kind of await kindsOf(page)) {
+    if (kind === "" || pressed.has(kind)) continue;
 
     pressed.add(kind);
-    presses.push({ address, index, kind });
+    presses.push({ address, kind });
   }
 
   await measure(page, address);
-  await page.close();
+  free.push(page);
 });
 
 console.log(`${addresses.length} pages, ${presses.length} presses.`);
 
 let missed = 0;
 
-await each(presses, PAGES, async ({ address, index, kind }) => {
+await each(presses, PAGES, async ({ address, kind }) => {
   const page = await open(address);
+  const index = (await kindsOf(page)).indexOf(kind);
 
-  const isPressed = await page
-    .locator(buttons)
-    .nth(index)
-    .click({ timeout: 2000 })
-    .then(
-      () => true,
-      () => false,
-    );
+  const isPressed =
+    index !== -1 &&
+    (await page
+      .locator(buttons)
+      .nth(index)
+      // It is on top (`kindsOf`), and nothing moves: no need to wait for that.
+      .click({ force: true, timeout: 2000 })
+      .then(
+        () => true,
+        () => false,
+      ));
 
-  if (isPressed) {
-    await rest(page);
-    await measure(page, `${address}, after a press on “${kind.trim()}”`);
-  } else missed += 1;
+  // A press can also load the page again, or go to another site.
+  const isMeasured =
+    isPressed &&
+    (await rest(page)
+      .then(() => measure(page, `${address}, after a press on “${kind.trim()}”`))
+      .then(
+        () => true,
+        () => false,
+      ));
 
-  await page.close();
+  if (!isMeasured) missed += 1;
+
+  // What a press opened stays in front of the next page.
+  for (const other of page.context().pages()) if (other !== page) await other.close();
+
+  free.push(page);
 });
 
 await browser.close();
 
 web.kill();
+
 sample.stop();
 
 console.log(`${missed} presses missed.`);

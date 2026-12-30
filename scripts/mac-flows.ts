@@ -5,13 +5,14 @@
  *   bun scripts/mac-flows.ts [name]
  *
  * A flow fails when it wants to press something that is not there or is covered, and when the
- * window at the end does not hold the words that the flow is about.
+ * window at the end does not hold the words that the flow is about, or has text that leaves its box.
  *
  * Keep them few: a merge waits for them, and a new layout breaks them. Add one when a fault would
  * lose what a person wrote, answer or merge the wrong thing, or stop a main task. Not for a way
  * from one screen to another.
  */
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { faultsOf, type Tree } from "./text-fit/tree.ts";
 
 const APP = "native/mac/target/debug/farstep-mac";
 const OUT = "test-results/mac";
@@ -197,9 +198,15 @@ const play = async (
 
     if (code !== 0) return why.join(" ") || `The app ended with ${code}.`;
 
-    return readFileSync(`${OUT}/${name}.json`, "utf8").includes(shows)
-      ? ""
-      : `The window does not show "${shows}".`;
+    const drawn = readFileSync(`${OUT}/${name}.json`, "utf8");
+
+    if (!drawn.includes(shows)) return `The window does not show "${shows}".`;
+
+    const tree: Tree = JSON.parse(drawn);
+
+    return faultsOf(tree)
+      .map(({ what }) => what)
+      .join(" ");
   } catch (error) {
     return String(error);
   } finally {
