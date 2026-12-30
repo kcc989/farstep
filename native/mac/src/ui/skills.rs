@@ -129,7 +129,8 @@ fn non_empty(text: &str) -> &str {
 
 /// `.setting`: a section title with an optional action, then its list or empty line.
 fn section(p: &Palette, title: &str, action: Option<El>, body: Vec<El>) -> El {
-    let mut head = row().w_full().items_end().justify_between().child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()));
+    let mut head =
+        row().w_full().items_center().justify_between().child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()));
     if let Some(action) = action {
         head = head.child(action);
     }
@@ -403,7 +404,7 @@ pub fn view(s: &State, p: &Palette, general: bool, part: Part) -> Vec<El> {
     let new_skill = (s.skills_editor != SkillsEditor::Skill).then(|| {
         let upload = button(p, if s.skills_uploading { "Uploading…" } else { "Upload .zip" }, false, 36.0)
             .key("upload-skill-zip");
-        row().pt(4.0).gap(8.0).child(if s.skills_uploading { upload } else { upload.on_press(pick_skill_zip) }).child(
+        row().gap(8.0).child(if s.skills_uploading { upload } else { upload.on_press(pick_skill_zip) }).child(
             button(p, "New skill", true, 36.0).key("new-skill").on_press(|s: &mut State| {
                 close_skills_editor(s);
                 s.skills_editor = SkillsEditor::Skill;

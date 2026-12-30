@@ -226,7 +226,7 @@ fn code(p: &Palette, form: &Form, now: f64) -> El {
         p,
         &icons::BOOK,
         "On GitHub",
-        "Work on repositories you already have there.",
+        "Work on repositories you have there. To add one from GitLab, use the web app.",
         picking || !form.repos.is_empty(),
     );
     let github = github.on_press(
