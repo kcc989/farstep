@@ -17,6 +17,7 @@ import { Command, Component, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ReadSettings, SaveSettings, type SettingsResult } from "../client/Customize.ts";
 import { UploadFiles } from "../client/Files.ts";
+import { forgetForm, keepForm, readForm } from "../client/Forms.ts";
 import { UploadSkillZip } from "../client/SkillZip.ts";
 import {
   DeleteFile,
@@ -46,7 +47,12 @@ const Message = UiSchema.TaggedEnum({
   ToggledSkills: { on: Schema.Boolean },
   SavedSwitch: { ok: Schema.Boolean },
   ToggledSkill: { name: Schema.String, on: Schema.Boolean },
-  Finished: { ok: Schema.Boolean, error: Schema.NullOr(Schema.String) },
+  /** `form`: the form whose text is saved now. */
+  Finished: {
+    ok: Schema.Boolean,
+    error: Schema.NullOr(Schema.String),
+    form: Schema.optional(Schema.String),
+  },
 });
 
 type Msg = typeof Message.Type;
@@ -75,7 +81,16 @@ const Editor = Schema.Literals(["none", "skill", "plugin", "settings"]);
 
 const SKILL_NAME = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
-const done = (result: SettingsResult) => Message.Finished({ ok: result.ok, error: result.error });
+type Editor = typeof Editor.Type;
+
+/** Where the text of a form stays while it is not saved. */
+const formOf = (projectId: string, editor: Editor) => `skills.${projectId}.${editor}`;
+
+const typedIn = (projectId: string, editor: Editor) =>
+  readForm(formOf(projectId, editor), Draft) ?? emptyDraft;
+
+const done = ({ ok, error }: Pick<SettingsResult, "ok" | "error">, form?: string) =>
+  Message.Finished({ ok, error, form });
 
 /** The folder that holds a skill, or the file itself for agents and commands. */
 const deletePath = (item: Customization) =>
@@ -349,8 +364,18 @@ export const SkillsPage = Html.component({
   .make({
     init: () => ({ editor: "none" as const, draft: emptyDraft, notice: null, confirm: null }),
     update: {
-      ClickedNewSkill: ($) => $.evolve({ editor: "skill", draft: emptyDraft, notice: null }),
-      ClickedAddPlugin: ($) => $.evolve({ editor: "plugin", draft: emptyDraft, notice: null }),
+      ClickedNewSkill: ($) =>
+        $.evolve({
+          editor: "skill",
+          draft: typedIn($.props.projectId, "skill"),
+          notice: null,
+        }),
+      ClickedAddPlugin: ($) =>
+        $.evolve({
+          editor: "plugin",
+          draft: typedIn($.props.projectId, "plugin"),
+          notice: null,
+        }),
       ClickedEditSettings: ($) =>
         $.evolve({ notice: null }).run(
           ReadSettings.make({ projectId: $.props.projectId }).pipe(
@@ -359,11 +384,25 @@ export const SkillsPage = Html.component({
         ),
       GotSettings: ($, { ok, text, error }) =>
         ok
-          ? $.evolve({ editor: "settings", draft: { ...emptyDraft, settings: text } })
+          ? $.evolve({
+              editor: "settings",
+              draft: readForm(formOf($.props.projectId, "settings"), Draft) ?? {
+                ...emptyDraft,
+                settings: text,
+              },
+            })
           : $.evolve({ notice: error }),
-      ClosedForm: ($) => $.evolve({ editor: "none", notice: null }),
-      ChangedField: ($, { field, value }) =>
-        $.evolve({ draft: (draft) => ({ ...draft, [field]: value }) }),
+      ClosedForm: ($) =>
+        $.evolve({ editor: "none", notice: null }).run(
+          forgetForm(formOf($.props.projectId, $.model.editor)),
+        ),
+      ChangedField: ($, { field, value }) => {
+        const draft = { ...$.model.draft, [field]: value };
+
+        return $.evolve({ draft }).run(
+          keepForm(formOf($.props.projectId, $.model.editor), Draft, draft),
+        );
+      },
       SubmittedSkill: ($) => {
         const { name, description, body } = $.model.draft;
 
@@ -382,7 +421,12 @@ export const SkillsPage = Html.component({
             content,
           }).pipe(
             Command.match({
-              onSuccess: () => Message.Finished({ ok: true, error: null }),
+              onSuccess: () =>
+                Message.Finished({
+                  ok: true,
+                  error: null,
+                  form: formOf($.props.projectId, "skill"),
+                }),
               onFailure: (error) =>
                 Message.Finished({
                   ok: false,
@@ -408,7 +452,7 @@ export const SkillsPage = Html.component({
             folder: `.claude/skills/${name}`,
             files,
             pin: false,
-          }).pipe(Command.map((result) => Message.Finished(result))),
+          }).pipe(Command.map((result) => done(result, formOf($.props.projectId, "skill")))),
         );
       },
       ChoseSkillZip: ($, { files }) => {
@@ -433,7 +477,7 @@ export const SkillsPage = Html.component({
             projectId: $.props.projectId,
             text: null,
             plugin: { id, source: $.model.draft.source.trim(), remove: false },
-          }).pipe(Command.map(done)),
+          }).pipe(Command.map((result) => done(result, formOf($.props.projectId, "plugin")))),
         );
       },
       ClickedRemovePlugin: ($, { id }) =>
@@ -442,7 +486,7 @@ export const SkillsPage = Html.component({
             projectId: $.props.projectId,
             text: null,
             plugin: { id, source: "", remove: true },
-          }).pipe(Command.map(done)),
+          }).pipe(Command.map((result) => done(result))),
         ),
       SubmittedSettings: ($) =>
         $.evolve({ notice: null }).run(
@@ -450,7 +494,7 @@ export const SkillsPage = Html.component({
             projectId: $.props.projectId,
             text: $.model.draft.settings,
             plugin: null,
-          }).pipe(Command.map(done)),
+          }).pipe(Command.map((result) => done(result, formOf($.props.projectId, "settings")))),
         ),
       ClickedDelete: ($, { path }) =>
         $.model.confirm !== path
@@ -476,10 +520,13 @@ export const SkillsPage = Html.component({
           }),
         ),
       SavedSwitch: ($, { ok }) => $.evolve({ notice: ok ? null : "Could not save. Try again." }),
-      Finished: ($, { ok, error }) =>
-        ok
-          ? $.evolve({ editor: "none", draft: emptyDraft, notice: null })
-          : $.evolve({ notice: error }),
+      Finished: ($, { ok, error, form }) => {
+        if (!ok) return $.evolve({ notice: error });
+
+        const next = $.evolve({ editor: "none", draft: emptyDraft, notice: null });
+
+        return form === undefined ? next : next.run(forgetForm(form));
+      },
     },
     view: (h, model) => {
       if (AsyncResult.isInitial(h.queries.custom) || AsyncResult.isInitial(h.queries.controls))

@@ -76,7 +76,16 @@ pub struct Form {
 }
 
 impl Form {
-    fn new(picked: Option<String>) -> Self {
+    /// Whether there is something in it to keep.
+    pub fn is_touched(&self) -> bool {
+        !self.name.text.trim().is_empty()
+            || !self.goal.text.trim().is_empty()
+            || self.code.is_some()
+            || !self.repos.is_empty()
+            || !self.files.is_empty()
+    }
+
+    pub fn new(picked: Option<String>) -> Self {
         Self {
             id: crate::first::new_id(),
             name: TextEdit::default(),
@@ -132,10 +141,17 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     tx.focus("new-project-name", false);
 }
 
+/// Cancel: what is typed goes away. The other ways to close the dialog keep it.
+pub fn discard(s: &mut State) {
+    s.layer = None;
+    s.forms.project = None;
+}
+
 pub fn fresh(s: &mut State) {
     // Its project opens as the page, so the page's side holds it.
     crate::beside::to_page(s);
-    s.layer = Some(Layer::NewProject(Box::new(Form::new(s.new_chat_model.clone()))));
+    let form = s.forms.project.clone().unwrap_or_else(|| Box::new(Form::new(s.new_chat_model.clone())));
+    s.layer = Some(Layer::NewProject(Box::new(Form { picker: None, over: false, ..*form })));
     // Not every page has the models.
     run_jobs(s, |client, send| {
         let credentials = client.call::<ListCredentials>(&());
@@ -287,10 +303,16 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
 
 /// The project is there, or it is not.
 pub fn made(s: &mut State, id: &str, result: Result<Box<Made>, String>) {
-    let open = form(s).filter(|form| form.id == id);
+    let shows = form(s).is_some_and(|form| form.id == id);
+    let kept = s.forms.project.as_ref().is_some_and(|form| form.id == id);
     match result {
         Ok(made) => {
-            let shows = open.is_some();
+            if shows {
+                s.layer = None;
+            }
+            if kept {
+                s.forms.project = None;
+            }
             let route = Route::Project(id.to_owned());
             if let Some(text) = made.unsent {
                 crate::drafts::keep(s, &route, text, Vec::new(), None);
@@ -303,7 +325,12 @@ pub fn made(s: &mut State, id: &str, result: Result<Box<Made>, String>) {
             }
         }
         Err(reason) => {
-            if let Some(form) = open {
+            let closed = s.forms.project.as_mut().filter(|_| kept);
+            if let Some(form) = closed {
+                form.creating = false;
+                form.error = Some(reason.clone());
+            }
+            if let Some(form) = form(s).filter(|_| shows) {
                 form.creating = false;
                 form.error = Some(reason);
             }

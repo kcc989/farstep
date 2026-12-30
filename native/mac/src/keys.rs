@@ -22,6 +22,7 @@ pub fn new_chat(s: &mut State, tx: &mut Tx) {
 
 /// Closes what is on top, else stops the agent.
 fn escape(s: &mut State, tx: &mut Tx) -> bool {
+    crate::forms::follow(s);
     if crate::repos::picker(s).is_some() {
         crate::repos::close(s);
         tx.blur();

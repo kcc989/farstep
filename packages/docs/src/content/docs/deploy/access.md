@@ -17,9 +17,11 @@ To turn it off, set `FARSTEP_ACCESS=off` and deploy.
 
 ## Sign in once
 
-People pass Access first and then sign in to Farstep. To use one login for both, open **Settings > Account** and turn on **Continue with Cloudflare**. After that, the sign-in page has a button with that name on every phone and laptop where you pass Access.
+People pass Access first and then sign in to Farstep. On a new phone or laptop, press **Continue with Cloudflare** on the sign-in page. You need no other device and no token.
 
-It is for you only: each person turns it on for themselves. Anyone who can use your Cloudflare login can then sign in to Farstep as you.
+Farstep learns which Cloudflare login is yours when you use it on a device that is signed in, such as the Mac app or a browser. This works by itself when you are the only person on your Farstep, or when your Cloudflare login has the same email address as your Farstep account. Otherwise, turn on **Continue with Cloudflare** in **Settings > Account**. A device that uses a service token cannot do this.
+
+Anyone who can use your Cloudflare login can sign in to Farstep as you. To stop that, turn it off in **Settings > Account**. It stays off until you turn it on again.
 
 ## Apps and the command line
 

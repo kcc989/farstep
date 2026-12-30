@@ -22,6 +22,8 @@
 // The turn's files are the same as `turn` writes (turn-<id>.jsonl, .err, .exit, .pid), so
 // `read-turn` and `stop-turn` work unchanged. `stop-turn` ends the process; the next turn
 // starts a new one, which resumes the conversation by its id.
+// turn-<id>.held lists the ids of the joined messages that the CLI has not read. `read-turn` passes
+// them on when the turn ends before the CLI read them.
 //
 // A process is reused only for the same command, directory, credential and MCP config.
 //
@@ -118,8 +120,14 @@ const askThread = async (id, session, text) => {
 const serve = (first, command) => {
   let turn = null;
   let log = null;
-  // Joined messages that the CLI has not started on.
-  const held = new Set();
+  // Joined messages that the CLI has not started on: our id for the CLI, and the caller's.
+  const held = new Map();
+  const writeHeld = () => {
+    const path = turnFile(turn, "held");
+    if (held.size === 0) return fs.rmSync(path, { force: true });
+    fs.writeFileSync(`${path}.new`, JSON.stringify([...held.values()]));
+    fs.renameSync(`${path}.new`, path);
+  };
   let late = null;
   // The turn's own message, until the CLI starts on it. `queued`: the CLI said that it has it.
   let own = null;
@@ -313,7 +321,7 @@ const serve = (first, command) => {
         ? parse(line)
         : null;
     if (parsed?.type === "command_lifecycle") {
-      if (parsed.state !== "queued") held.delete(parsed.command_uuid);
+      if (parsed.state !== "queued" && held.delete(parsed.command_uuid)) writeHeld();
       if (parsed.command_uuid === own?.id) own = parsed.state === "queued" ? { ...own, queued: true } : null;
       return;
     }
@@ -398,7 +406,8 @@ const serve = (first, command) => {
     if (typeof ask?.join === "string") {
       if (turn !== ask.join || !claim(ask.id, "taken")) return void claim(ask.id, "no");
       fs.writeFileSync(takenFile(ask.message), "");
-      held.add(ask.id);
+      held.set(ask.id, ask.request);
+      writeHeld();
       say(ask.prompt, ask.id);
       if (typeof ask.patience === "number") setTimeout(() => makeRoom(ask.id), ask.patience);
       return;
@@ -451,7 +460,7 @@ const join = (turn, message, prompt, patience) => {
 
   const id = crypto.randomUUID();
   const out = fs.openSync(FIFO, "r+");
-  const ask = { join: turn, id, message: name, prompt };
+  const ask = { join: turn, id, message: name, request: message, prompt };
   if (patience !== undefined) ask.patience = Number(patience);
   fs.writeSync(out, `${JSON.stringify(ask)}\n`);
   fs.closeSync(out);
@@ -497,7 +506,7 @@ const main = () => {
   }
 
   fs.mkdirSync(DIR, { recursive: true });
-  for (const kind of ["exit", "pid"]) fs.rmSync(turnFile(id, kind), { force: true });
+  for (const kind of ["exit", "pid", "held"]) fs.rmSync(turnFile(id, kind), { force: true });
   for (const kind of ["jsonl", "err"]) fs.writeFileSync(turnFile(id, kind), "");
 
   const key = crypto

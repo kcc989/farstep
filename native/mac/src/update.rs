@@ -704,9 +704,9 @@ pub fn calm() -> bool {
 }
 
 /// Whether a restart would lose nothing: a chat on show, with nothing open over it and nothing
-/// under way that a new process could not pick up. Typed text is kept (`drafts.rs`).
+/// under way that a new process could not pick up. Typed text is kept (`drafts.rs`, `forms.rs`).
 fn at_rest(s: &State) -> bool {
-    s.beside.as_deref().is_none_or(side_at_rest) && side_at_rest(s) && !crate::thread_window::any()
+    s.beside.as_deref().is_none_or(side_at_rest) && side_at_rest(s) && !s.forms.hold() && !crate::thread_window::any()
 }
 
 /// `at_rest`, for the page or for the thread beside it.

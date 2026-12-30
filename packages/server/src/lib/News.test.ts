@@ -1,5 +1,5 @@
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { ThreadSummary, WorkerReport } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -62,6 +62,11 @@ const project = () => {
   const stored = new Map<string, unknown>();
   const threads = new Map<string, ThreadSummary>();
   const turns: Array<string> = [];
+  /** The reports in the chat: their words, then their files. */
+  const shown: Array<ReadonlyArray<string>> = [];
+
+  /** After how long each next look was planned. */
+  const planned: Array<number> = [];
 
   const pending: After = { state: "pending", text: "" };
 
@@ -72,6 +77,8 @@ const project = () => {
     queued: false,
     held: "",
     found: "",
+    /** Happens while a look reads the reviews. */
+    onRead: () => {},
   };
 
   const kv: Deps["kv"] = {
@@ -95,13 +102,20 @@ const project = () => {
     thread: (id) => Effect.sync(() => threads.get(id) ?? null),
     threads: Effect.sync(() => [...threads.values()]),
     checks: () => Effect.sync(() => world.checks),
-    reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
+    reviews: () =>
+      Effect.sync(() => {
+        world.onRead();
+
+        return { running: world.reviewing, problem: null };
+      }),
     foundInMerged: () => Effect.sync(() => (world.found === "" ? null : world.found)),
     merging: () =>
       Effect.sync(() => ({ queued: world.queued, held: world.held === "" ? null : world.held })),
     authorOf: () => Effect.sync(() => undefined),
+    show: (_id, report, files) =>
+      Effect.sync(() => void shown.push([report.summary, ...files.map(({ name }) => name)])),
     wake: (_requestId, text) => Effect.sync(() => void turns.push(text)),
-    later: () => Effect.void,
+    later: (after) => Effect.sync(() => void planned.push(after)),
   });
 
   const change = async (next: ThreadSummary) => {
@@ -125,8 +139,94 @@ const project = () => {
   const ended = (id: string, source: "person" | "route", outcome: "completed" | "stopped") =>
     run(news.runEnded({ threadId: ThreadId.make(id), source, outcome }));
 
-  return { news, turns, world, change, turn, look, ended };
+  return { news, turns, shown, planned, world, change, turn, look, ended };
 };
+
+const says = (thread: ThreadSummary, summary: string): ThreadSummary =>
+  thread.report === null ? thread : { ...thread, report: { ...thread.report, summary } };
+
+it("shows one report for one piece of work, also when it merges by itself", async () => {
+  const { news, shown, world, turn, look, ended } = project();
+  const merged = (id: string) => run(news.merged(ThreadId.make(id), `notes@${id}`));
+
+  // Its checks run, and a repair gives another report.
+  await turn(finished("thr_a"));
+  await look();
+  await turn(says(finished("thr_a", "b2"), "The export works, and its test too."));
+  await look();
+  expect(shown).toEqual([]);
+
+  world.checks = { state: "success", text: "" };
+  await look();
+  expect(shown).toEqual([["The export works, and its test too."]]);
+
+  // A conflict on the way to the merge.
+  world.queued = true;
+  await turn(says(finished("thr_a", "c3"), "The conflict is gone."));
+  await merged("thr_a");
+  await look();
+  expect(shown).toHaveLength(1);
+
+  // The owner allowed the merge ahead of time, so the merge is the first news of it.
+  await turn(finished("thr_b"));
+  await look();
+  expect(shown).toHaveLength(1);
+  await merged("thr_b");
+  await look();
+  expect(shown.slice(1)).toEqual([["The export works."]]);
+
+  // The owner reads the answer in the thread.
+  await turn(reported("thr_c", "It is blue now."));
+  await ended("thr_c", "person", "completed");
+  await look();
+  expect(shown).toHaveLength(2);
+});
+
+const picture = (name: string) => ({
+  path: `attachments/${name}`,
+  name,
+  contentType: "image/png",
+  size: 1,
+});
+
+const withReport = (thread: ThreadSummary, more: Partial<WorkerReport>): ThreadSummary =>
+  thread.report === null ? thread : { ...thread, report: { ...thread.report, ...more } };
+
+it("shows the answer to a wish from the project chat, also when the work did not change", async () => {
+  const { shown, turns, world, turn, look, ended } = project();
+
+  world.checks = { state: "success", text: "" };
+  await turn(finished("thr_a"));
+  await look();
+
+  // The same commit and other words.
+  await turn(
+    withReport(finished("thr_a"), { summary: "So it looks.", files: [picture("phone.png")] }),
+  );
+  await ended("thr_a", "route", "completed");
+  await look();
+  expect(shown.slice(1)).toEqual([["So it looks.", "phone.png"]]);
+  expect(turns).toHaveLength(1);
+
+  // Only a reply: the summary stays as it was.
+  await turn(reported("thr_b", "The button is green."));
+  await look();
+
+  const answered = withReport(reported("thr_b", "The button is green."), {
+    reply: "Here it is.",
+    files: [picture("button.png")],
+  });
+
+  await turn(answered);
+  await ended("thr_b", "route", "completed");
+  await look();
+  expect(shown.slice(3)).toEqual([["Here it is.", "button.png"]]);
+
+  // Farstep starts the next turn, and nothing is new.
+  await turn(answered);
+  await look();
+  expect(shown).toHaveLength(4);
+});
 
 it("tells of a finished change when its checks and reviews ended, once", async () => {
   const { turns, world, turn, look } = project();
@@ -154,6 +254,58 @@ it("tells of a finished change when its checks and reviews ended, once", async (
   await turn(finished("thr_a", "b2"));
   await look();
   expect(turns).toHaveLength(2);
+});
+
+const checked = (state: "pending" | "success"): ThreadSummary => {
+  const thread = finished("thr_a");
+
+  return thread.change === undefined
+    ? thread
+    : {
+        ...thread,
+        changes: [
+          {
+            ...thread.change,
+            url: "https://github.com/me/notes/pull/1",
+            checks: { sha: "a1", state, at: 1 },
+          },
+        ],
+      };
+};
+
+it("looks again soon when checks or a review end, and each minute for what it missed", async () => {
+  const { change, look, news, planned, turn, world } = project();
+  const id = ThreadId.make("thr_a");
+  const next = () => planned.at(-1);
+
+  // Nothing waits for them.
+  await run(news.settled(id));
+  expect(planned).toEqual([]);
+
+  await turn(checked("pending"));
+  await look();
+  expect(next()).toBe(MINUTE);
+
+  await run(news.settled(id));
+  expect(next()).toBe(10_000);
+
+  // The thread read them at the Git host of its pull request.
+  await look();
+  expect(next()).toBe(MINUTE);
+  await change(checked("success"));
+  expect(next()).toBe(10_000);
+
+  // One that ends while a look runs keeps its time.
+  world.onRead = () => {
+    world.onRead = () => {};
+
+    void run(news.settled(id));
+  };
+
+  await look();
+  expect(next()).toBe(10_000);
+  await look();
+  expect(next()).toBe(MINUTE);
 });
 
 it("tells of a merge by hand too, and of each merge once", async () => {
