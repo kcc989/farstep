@@ -23,7 +23,7 @@ Rules:
 
 /** The one icon that the model's answer names, also when it explains itself; else null. */
 export const iconIn = (raw: string): ProjectIcon | null => {
-  const words = raw.toLowerCase().match(/[a-z]+/g) ?? [];
+  const words: ReadonlyArray<string> = raw.toLowerCase().match(/[a-z]+/g) ?? [];
   const [icon, ...others] = ProjectIcon.literals.filter((name) => words.includes(name));
 
   return icon === undefined || others.length > 0 ? null : icon;
