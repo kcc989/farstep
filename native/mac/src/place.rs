@@ -5,6 +5,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use rune::{El, IntersectionEntry, IntersectionSpec, ScrollPos, ScrollSource, Tx, el};
@@ -82,6 +83,8 @@ pub struct Place {
     show: Option<String>,
     /// What to save to a file when all messages are here.
     pub export: Option<crate::ui::ExportFormat>,
+    /// The oldest entry that is here. A connection that is made again asks for all from it on.
+    pub from: Arc<Mutex<Option<String>>>,
 }
 
 fn seq(id: &str) -> Option<u64> {
@@ -89,7 +92,7 @@ fn seq(id: &str) -> Option<u64> {
 }
 
 /// The number of an entry. A message that the server does not have yet has none.
-fn seq_of(entry: &Entry) -> Option<u64> {
+pub fn seq_of(entry: &Entry) -> Option<u64> {
     seq(steady_id(entry))
 }
 
@@ -164,27 +167,18 @@ impl Data {
 /// Puts in all that a connection sends at its start, as one step: the chat does not run past while it
 /// loads. `again`: the reader is in this chat already, and must not be moved.
 pub fn apply_replay(data: &mut Data, part: Option<ThreadEventBeatPart>, events: Vec<ThreadEvent>, again: bool) {
-    let starts = part.as_ref().and_then(|part| seq(&part.from));
-    let had = data.part.from.as_deref().and_then(seq);
-    // The reader went up past the start of what came: that stays.
-    let longer = starts.is_some_and(|starts| had.is_some_and(|had| had < starts));
-    let kept: Vec<Entry> = if longer {
-        data.part_entries().iter().filter(|entry| is_stored(entry) && seq_of(entry) < starts).cloned().collect()
-    } else {
-        Vec::new()
-    };
     let rest: Vec<Entry> = data.part_entries().iter().filter(|entry| !is_stored(entry)).cloned().collect();
     let read_to = data.part.read_to.take();
     let told = part.as_ref().and_then(|part| part.read_to.clone());
     let read_to =
         if again || seq(told.as_deref().unwrap_or("0")) <= read_to.as_deref().and_then(seq) { read_to } else { told };
     let (from, older) = match &part {
-        Some(_) if longer => (data.part.from.clone(), data.part.older),
         Some(part) => (Some(part.from.clone()), part.older),
         None => (None, false),
     };
     let above = part.map(|part| part.above).unwrap_or_default();
-    data.set_part(Part { from, older, above, skip: 0, read_to }, kept);
+    // What is not in it can be gone: a person took back a message while the connection was cut.
+    data.set_part(Part { from, older, above, skip: 0, read_to }, Vec::new());
 
     let (mut came, mut texts) = (Vec::new(), Vec::new());
     for event in events {
@@ -283,6 +277,11 @@ pub fn watched(s: &State, scroll: El) -> El {
             }
         })
         .on_near_top(AHEAD, move |s: &mut State, near| s.side(right).place.near = near)
+}
+
+/// The part on show has another start now.
+pub fn starts_at(s: &mut State) {
+    *s.place.from.lock().unwrap_or_else(|broken| broken.into_inner()) = s.data.part.from.clone();
 }
 
 /// Another chat opens.
@@ -411,6 +410,7 @@ pub fn take(s: &mut State, tx: &mut Tx, page: Option<Older>) {
         // Rows that come in above must not grow in: that moves the text.
         s.opening = crate::reveal::Opening::default();
         s.place.changed = true;
+        starts_at(s);
         if let Some(row) = row {
             tx.keep_on_screen(row);
         }
@@ -487,7 +487,7 @@ pub fn note(s: &mut State, tx: &mut Tx) {
 #[cfg(test)]
 mod tests {
     use super::{Older, apply_older, apply_replay, ends};
-    use crate::app::{Data, entry_id};
+    use crate::app::{Data, apply, entry_id};
     use crate::generated::contract::{Entry, ThreadEvent, ThreadEventBeatPart};
 
     fn said(id: u64) -> Entry {
@@ -525,8 +525,13 @@ mod tests {
         assert_eq!((ids(&data.entries)[..3].to_vec(), data.part_entries().len()), (vec!["1", "30", "31"], 41));
 
         // The connection is made again: the older messages and the place stay, and the new ones come.
-        apply_replay(&mut data, part(50, 70, vec![said(1)]), events(50..=72), true);
+        apply_replay(&mut data, part(30, 70, vec![said(1)]), events(30..=72), true);
         assert_eq!((data.part_entries().len(), data.part.read_to.as_deref()), (43, Some("60")));
+
+        // A message was taken back that is above the part: all here came after it.
+        let mut later = data.clone();
+        apply(&mut later, ThreadEvent::Rewound { from: "20".into() });
+        assert!(later.part_entries().is_empty());
 
         // What is kept starts a few messages above the place, and has all below it.
         let (kept, entries) = data.opening(65);

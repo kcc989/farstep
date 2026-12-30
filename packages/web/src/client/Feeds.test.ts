@@ -113,10 +113,15 @@ test("a chat opens with a part, takes older messages above it, and keeps them wh
   // 6 was taken back while the connection was lost, and 7 is new.
   const again = arrive(longer, {
     ...replay,
-    part: { ...part, readTo: "7" },
-    events: [stored("5", "Five"), stored("7", "Seven")],
+    part: { ...part, from: "3", older: false, readTo: "7" },
+    events: ["3", "4", "5", "7"].map((id) => stored(id, `Text ${id}`)),
   });
 
   expect(ids(again)).toEqual(["3", "4", "5", "7"]);
   expect(again.live.view).toMatchObject({ from: "3", older: false, readTo: "5" });
+
+  // A message was taken back that is above the part: all here came after it.
+  const rewound = ThreadEvent.cases.Rewound.make({ from: "2" });
+
+  expect(ids(arrive(opened, rewound))).toEqual([]);
 });

@@ -1283,7 +1283,8 @@ pub fn navigate(s: &mut State, route: Route) {
     };
     // Each connection that follows the messages takes the place of the one before.
     let connection = Arc::new(AtomicU64::new(0));
-    let from = Arc::new(std::sync::Mutex::new(s.data.part.from.clone()));
+    crate::place::starts_at(s);
+    let from = s.place.from.clone();
     let follow = {
         let send = send.clone();
         move |thread_id: String| {
@@ -1428,9 +1429,6 @@ fn follow_thread(
             };
             match &event {
                 ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Started), part } => {
-                    if let Some(part) = part {
-                        *from.lock().unwrap_or_else(|broken| broken.into_inner()) = Some(part.from.clone());
-                    }
                     replay = Some((part.clone(), Vec::new()));
                 }
                 ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Ended), .. } => {
@@ -2396,6 +2394,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.read = true;
                 let again = s.settled;
                 crate::place::apply_replay(&mut s.data, part, events, again);
+                crate::place::starts_at(s);
                 crate::review::open_asked(s);
             }
             Update::Older(page) => crate::place::take(s, tx, page),
@@ -2812,7 +2811,12 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
         }
         // A rewind drops its entry and every later one.
         ThreadEvent::Rewound { from } => {
-            if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
+            // The message itself can be above the part that is here.
+            let start = from.parse::<u64>().ok();
+            let later =
+                |known: &Entry| entry_id(known) == from || start.is_some() && crate::place::seq_of(known) >= start;
+            data.part.above.retain(|known| !later(known));
+            if let Some(index) = data.entries.iter().position(later) {
                 data.entries.truncate(index);
             }
         }

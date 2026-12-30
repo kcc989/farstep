@@ -5473,7 +5473,7 @@ const mainHandlers = MainApi.toLayer({
       const thread = yield* threadOf(threadId);
       const { entries } = thread;
       // Some samples have words for ids, and such a thread has no parts.
-      const numbered = entries.every(({ id }) => Number(id) > 0);
+      const numbered = entries.every((entry) => Number(entry.id) > 0);
       const upTo = (last: number) => entries.filter((entry) => Number(entry.id) <= last);
 
       const startOf = (near: ReadonlyArray<Entry>, above?: number) =>

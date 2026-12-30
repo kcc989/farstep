@@ -157,14 +157,14 @@ const applyReplay = (live: LiveView, { events, part }: Replay): LiveView => {
   const { view } = live;
   const known = new Map(view.entries.map((entry) => [entry.id, entry]));
   const came = new Map<string, Entry>();
-  const longer = part !== null && isAbove(view.from ?? part.from, part.from);
 
   let next: LiveView = {
     view: {
       ...view,
-      entries: longer ? view.entries.filter(({ id }) => isAbove(id, part.from)) : [],
-      from: longer ? view.from : (part?.from ?? null),
-      older: longer ? view.older : (part?.older ?? false),
+      // What is not in it can be gone: a person took back a message while the connection was cut.
+      entries: [],
+      from: part?.from ?? null,
+      older: part?.older ?? false,
       above: part?.above ?? [],
       // A connection that is made again must not move the reader.
       readTo: view.settled ? view.readTo : newer(view.readTo, part?.readTo ?? null),
@@ -470,9 +470,17 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
     },
     Delta: ({ making }) => (view.making === making ? view : { ...view, making }),
     Rewound: ({ from }) => {
-      const index = view.entries.findIndex((entry) => entry.id === from);
+      // The message itself can be above the part that is here.
+      const isLater = ({ id }: Entry) => id === from || Number(id) >= Number(from);
+      const index = view.entries.findIndex(isLater);
 
-      return index === -1 ? view : { ...view, entries: view.entries.slice(0, index) };
+      return index === -1
+        ? view
+        : {
+            ...view,
+            entries: view.entries.slice(0, index),
+            above: view.above.filter((entry) => !isLater(entry)),
+          };
     },
   });
 
@@ -696,9 +704,7 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
                   if (!Predicate.isTagged(event, "Replay")) return;
 
                   // A server that knows no parts sent all.
-                  if (event.part === null) oldest = { from: null, older: false };
-                  else if (!isAbove(oldest.from ?? event.part.from, event.part.from))
-                    oldest = event.part;
+                  oldest = event.part ?? { from: null, older: false };
                 }),
               ),
             );
