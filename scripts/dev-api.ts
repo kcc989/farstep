@@ -20,6 +20,7 @@ import {
   patchOf,
   titled,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import { lostSignIn } from "../packages/server/src/lib/McpConnections.ts";
 import { waitTitle } from "../packages/server/src/lib/Places.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import * as Sent from "../packages/server/src/lib/SentComments.ts";
@@ -3799,7 +3800,7 @@ let connections: ReadonlyArray<McpConnection> = [
     status: "expired",
     auth: "oauth",
     tools: ["search", "fetch", "create_page", "update_page"],
-    error: "rejected the token (401)",
+    error: lostSignIn({ auth: "oauth" }),
     checkedAt: now - 90 * MINUTE,
   },
   {

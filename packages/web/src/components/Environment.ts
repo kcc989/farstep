@@ -15,6 +15,15 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import {
+  Change,
+  forgetForm,
+  heldForm,
+  holdForm,
+  keepForm,
+  readForm,
+  stillHolds,
+} from "../client/Forms.ts";
 import { isLoading } from "../client/Loading.ts";
 import { GetProject, ListEnvironments, SaveEnvironment, UpdateProject } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
@@ -82,6 +91,8 @@ const Draft = Schema.Struct({
   hostProblem: Schema.NullOr(Schema.String),
   github: Schema.Boolean,
   secrets: Schema.Array(NetworkSecret),
+  /** The secrets as they were saved when this draft began. */
+  saved: Schema.Array(NetworkSecret),
   /** New values by key (`headersOf`). Keys left out keep their stored value. */
   values: Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String })),
   /** null: no editor open; "": a new secret; otherwise the name of the one being changed. */
@@ -96,7 +107,7 @@ const Draft = Schema.Struct({
 
 type Draft = typeof Draft.Type;
 
-const draftOf = (environment: Environment | null): Draft => ({
+const newDraft = (environment: Environment | null): Draft => ({
   back: [],
   envVars: null,
   network: null,
@@ -104,6 +115,7 @@ const draftOf = (environment: Environment | null): Draft => ({
   hostProblem: null,
   github: environment?.secrets.some(isGithub) ?? false,
   secrets: environment?.secrets.filter((secret) => !isGithub(secret)) ?? [],
+  saved: environment?.secrets ?? [],
   values: [],
   editing: null,
   secret: newSecret,
@@ -111,6 +123,64 @@ const draftOf = (environment: Environment | null): Draft => ({
   problem: null,
   notice: null,
 });
+
+/** What stays in the browser when the window closes. No secret is in it. */
+const Kept = Schema.Struct({
+  envVars: Schema.NullOr(Schema.String),
+  network: Schema.optional(Change(Network)),
+  host: Schema.String,
+});
+
+/** The secrets, with the values that are typed and not saved: only for as long as the page. */
+const Held = Schema.Struct({
+  github: Schema.Boolean,
+  secrets: Draft.fields.secrets,
+  saved: Draft.fields.saved,
+  values: Draft.fields.values,
+  editing: Draft.fields.editing,
+  secret: SecretDraft,
+  token: Schema.String,
+});
+
+const formOf = (projectId: string) => `environment.${projectId}`;
+
+/** What is saved, with what the person typed and did not save on top. */
+const draftOf = (projectId: string, environment: Environment | null): Draft => {
+  const fresh = newDraft(environment);
+  const kept = readForm(formOf(projectId), Kept);
+  const held = heldForm(formOf(projectId), Held);
+  const same = held !== null && Equal.equals(held.saved, fresh.saved);
+
+  return {
+    ...fresh,
+    ...(kept === null
+      ? undefined
+      : {
+          envVars: kept.envVars,
+          network: stillHolds(kept.network, networkOf(environment)) ?? null,
+          host: kept.host,
+        }),
+    // An agent can add a secret too: a list from before that would take it out again.
+    ...(same
+      ? held
+      : held?.editing === ""
+        ? { editing: held.editing, secret: held.secret }
+        : undefined),
+  };
+};
+
+/** Whether Save has something to do. */
+const isChanged = (draft: Draft, environment: Environment | null) =>
+  draft.back.length > 0 ||
+  draft.values.length > 0 ||
+  draft.host.trim() !== "" ||
+  (draft.envVars !== null && draft.envVars !== (environment?.envVars ?? "")) ||
+  (draft.network !== null && !Equal.equals(draft.network, networkOf(environment))) ||
+  draft.github !== draft.saved.some(isGithub) ||
+  !Equal.equals(
+    draft.secrets,
+    draft.saved.filter((secret) => !isGithub(secret)),
+  );
 
 const Message = UiSchema.TaggedEnum({
   ClickedBack: { part: Setup },
@@ -393,6 +463,43 @@ const withValue = (values: Draft["values"], name: string, value: string) => [
   { name, value },
 ];
 
+type Props = { readonly project: Project; readonly environment: Environment | null };
+
+/** Keeps what is typed and not saved, in case the window closes. */
+const keepText = ({ envVars, host, network }: Draft, { project, environment }: Props) => {
+  const from = networkOf(environment);
+  const typed = envVars === (environment?.envVars ?? "") ? null : envVars;
+  const to = Equal.equals(network, from) ? null : network;
+
+  return typed === null && to === null && host === ""
+    ? forgetForm(formOf(project.id))
+    : keepForm(formOf(project.id), Kept, {
+        envVars: typed,
+        host,
+        network: to === null ? undefined : { from, to },
+      });
+};
+
+const holdSecrets = (draft: Draft, { project }: Props) => {
+  const { github, secrets, saved, values, editing, secret, token } = draft;
+
+  return holdForm(formOf(project.id), { github, secrets, saved, values, editing, secret, token });
+};
+
+type Editor = Component.Step<Draft, Msg, never> & { readonly props: Props };
+
+const editText = ($: Editor, change: Partial<Draft>) => {
+  const draft = { ...$.model, ...change, notice: null };
+
+  return $.set(draft).run(keepText(draft, $.props));
+};
+
+const editSecrets = ($: Editor, change: Partial<Draft>) => {
+  const draft = { ...$.model, ...change };
+
+  return $.set(draft).run(holdSecrets(draft, $.props));
+};
+
 const EnvironmentEditor = Html.component({
   name: "EnvironmentEditor",
   props: Schema.Struct({ project: Project, environment: Schema.NullOr(Environment) }),
@@ -400,25 +507,25 @@ const EnvironmentEditor = Html.component({
   message: Message,
 })
   .make({
-    init: ($) => draftOf($.props.environment),
+    init: ($) => draftOf($.props.project.id, $.props.environment),
     update: {
       ClickedBack: ($, { part }) => $.evolve({ back: (back) => [...back, part] }),
-      ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value, notice: null }),
-      ChangedNetwork: ($, { network }) => $.evolve({ network }),
-      ChangedHost: ($, { value }) => $.evolve({ host: value, hostProblem: null }),
+      ChangedEnvVars: ($, { value }) => editText($, { envVars: value }),
+      ChangedNetwork: ($, { network }) => editText($, { network }),
+      ChangedHost: ($, { value }) => editText($, { host: value, hostProblem: null }),
       SubmittedHost: ($) => {
         const { network, problem } = networkWithHost($.model, $.props.environment);
 
         return problem === null
-          ? $.evolve({ network, host: "", hostProblem: null })
+          ? editText($, { network, host: "", hostProblem: null })
           : $.evolve({ hostProblem: problem });
       },
       ClickedAddSecret: ($) =>
-        $.evolve({ editing: "", secret: newSecret, token: "", problem: null }),
+        editSecrets($, { editing: "", secret: newSecret, token: "", problem: null }),
       ClickedEditSecret: ($, { name }) => {
         const saved = $.model.secrets.find((secret) => secret.name === name);
 
-        return $.evolve({
+        return editSecrets($, {
           editing: name,
           secret: saved === undefined ? newSecret : secretDraft(saved),
           token: "",
@@ -428,14 +535,14 @@ const EnvironmentEditor = Html.component({
       ClickedRemoveSecret: ($, { name }) => {
         const gone = $.model.secrets.filter((secret) => secret.name === name).flatMap(headersOf);
 
-        return $.evolve({
-          editing: (editing) => (editing === name ? null : editing),
-          secrets: (secrets) => secrets.filter((secret) => secret.name !== name),
-          values: (values) => values.filter((item) => !gone.some(({ key }) => key === item.name)),
+        return editSecrets($, {
+          editing: $.model.editing === name ? null : $.model.editing,
+          secrets: $.model.secrets.filter((secret) => secret.name !== name),
+          values: $.model.values.filter((item) => !gone.some(({ key }) => key === item.name)),
         });
       },
-      ChangedSecret: ($, { draft }) => $.evolve({ secret: draft, problem: null }),
-      ChangedToken: ($, { value }) => $.evolve({ token: value, problem: null }),
+      ChangedSecret: ($, { draft }) => editSecrets($, { secret: draft, problem: null }),
+      ChangedToken: ($, { value }) => editSecrets($, { token: value, problem: null }),
       SubmittedSecret: ($) => {
         const { editing, secret, token } = $.model;
         const closed = { editing: null, secret: newSecret, token: "", problem: null, notice: null };
@@ -446,19 +553,19 @@ const EnvironmentEditor = Html.component({
           const problem = valueProblem(token);
 
           return problem === null
-            ? $.evolve({
+            ? editSecrets($, {
                 ...closed,
                 github: true,
                 values: withValue($.model.values, GITHUB, token.trim()),
               })
-            : $.evolve({ problem });
+            : editSecrets($, { problem });
         }
 
         // Its value is stored, or it waits for Save in `values`.
         const before = $.model.secrets.find((item) => item.name === editing) ?? null;
         const made = secretOf(secret, before);
 
-        if ("problem" in made) return $.evolve({ problem: made.problem });
+        if ("problem" in made) return editSecrets($, { problem: made.problem });
 
         const { name } = made.secret;
 
@@ -466,23 +573,32 @@ const EnvironmentEditor = Html.component({
           editing === "" &&
           ($.model.secrets.some((item) => item.name === name) || isGithub(made.secret))
         )
-          return $.evolve({ problem: `${name} is there already. Edit it, or give another name.` });
+          return editSecrets($, {
+            problem: `${name} is there already. Edit it, or give another name.`,
+          });
 
-        return $.evolve({
+        return editSecrets($, {
           ...closed,
-          secrets: (secrets) =>
+          secrets:
             before === null
-              ? [...secrets, made.secret]
-              : secrets.map((item) => (item.name === name ? made.secret : item)),
-          values: (values) =>
-            Object.entries(made.values).reduce(
-              (all, [key, value]) => withValue(all, key, value),
-              values,
-            ),
+              ? [...$.model.secrets, made.secret]
+              : $.model.secrets.map((item) => (item.name === name ? made.secret : item)),
+          values: Object.entries(made.values).reduce(
+            (all, [key, value]) => withValue(all, key, value),
+            $.model.values,
+          ),
         });
       },
-      ClosedSecret: ($) => $.evolve({ editing: null, secret: newSecret, token: "", problem: null }),
-      ClickedDiscard: ($) => $.set(draftOf($.props.environment)),
+      ClosedSecret: ($) =>
+        editSecrets($, { editing: null, secret: newSecret, token: "", problem: null }),
+      ClickedDiscard: ($) => {
+        const draft = newDraft($.props.environment);
+
+        return $.set(draft).run(
+          forgetForm(formOf($.props.project.id)),
+          holdSecrets(draft, $.props),
+        );
+      },
       ClickedSave: ($) => {
         const values: Record<string, string> = {};
 
@@ -536,13 +652,20 @@ const EnvironmentEditor = Html.component({
         if (environment === null) return $.evolve({ notice: "Could not save" });
 
         // What was typed while the save ran stays.
-        const next = $.evolve({
+        const { envVars, network } = $.model;
+
+        const draft: Draft = {
+          ...$.model,
           notice: "Saved",
           values: [],
+          saved: environment.secrets,
           back: [],
-          envVars: (value) => (value === environment.envVars ? null : value),
-          network: (value) => (Equal.equals(value, networkOf(environment)) ? null : value),
-        });
+          envVars: envVars === environment.envVars ? null : envVars,
+          network: Equal.equals(network, networkOf(environment)) ? null : network,
+        };
+
+        const props = { project: $.props.project, environment };
+        const next = $.set(draft).run(keepText(draft, props), holdSecrets(draft, props));
 
         if ($.props.project.environmentId === environment.id) return next;
 
@@ -572,6 +695,7 @@ const EnvironmentEditor = Html.component({
       const problems = parseEnv(envVars).errors;
 
       const saving = h.isRunning(SaveEnvironment) || h.isRunning(UpdateProject);
+      const idle = saving || !isChanged(model, h.props.environment);
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -587,10 +711,14 @@ const EnvironmentEditor = Html.component({
             ),
           h.div.class("button-row").children(
             model.notice === null ? null : h.span.class("save-notice").children(model.notice),
-            h.button.class("button").on("click", Message.ClickedDiscard()).children("Discard"),
+            h.button
+              .class("button")
+              .disabled(idle)
+              .on("click", Message.ClickedDiscard())
+              .children("Discard"),
             h.button
               .class("button button-primary")
-              .disabled(saving)
+              .disabled(idle)
               .on("click", Message.ClickedSave())
               .children(saving ? "Saving" : "Save"),
           ),

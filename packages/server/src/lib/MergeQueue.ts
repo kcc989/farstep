@@ -1864,6 +1864,12 @@ export const make = (deps: Deps) => {
         yield* deps.later(0);
       }),
 
+    /** After a restore: the checks after an old merge are not followed, so they start no repair. */
+    reset: Effect.gen(function* () {
+      for (const record of yield* records)
+        if (record.after === "pending") yield* saveRecord({ ...record, after: "unknown" });
+    }),
+
     /** Start what can start, and look at what the last merges did. */
     advance: Effect.gen(function* () {
       for (const record of yield* records) if (record.after === "pending") yield* watch(record);

@@ -38,6 +38,7 @@ correct the docs and `not` together.
 | The whole answer stays in the chat, once                             | yes    | yes     | yes            | yes        |
 | A command shows while it runs, and then its output                   | yes    | yes     | yes            | yes        |
 | A message reaches the agent while a long command runs                | yes    | yes     | yes            | yes        |
+| A killed agent gives back only the messages that it did not read     | yes    | -       | not played     | -          |
 | Stop also ends a command that went on in the background for it       | yes    | yes     | yes            | yes        |
 | Stop ends an answer, and the model stops too                         | yes    | yes     | yes            | yes        |
 | Stop ends the command that runs                                      | yes    | yes     | yes            | yes        |
@@ -54,7 +55,7 @@ correct the docs and `not` together.
 
 ## Limits
 
-- `-`: the check is for Farstep's own agent alone (`only` in `checks.ts`), because its subagents are ours.
+- `-`: the check is not for this agent (`only` in `checks.ts`): the subagents are Farstep's own, and only a CLI has a process that can be killed.
 - The turn of Claude Code ends with its answer while the command goes on, so "Stop also ends a command
   that went on" has nothing to stop there. The check then ends early and says yes.
 - ChatGPT answers here over HTTP. Its WebSocket is not played.

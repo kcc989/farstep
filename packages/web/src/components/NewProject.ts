@@ -11,7 +11,8 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { SetUpProject } from "../client/NewProject.ts";
+import { heldForm, holdForm, keepForm, readForm } from "../client/Forms.ts";
+import { DiscardNewProject, NEW_PROJECT, SetUpProject } from "../client/NewProject.ts";
 import { newProjectId } from "../client/PendingChat.ts";
 import {
   GetMe,
@@ -29,6 +30,7 @@ import { ModelMenu } from "./ModelMenu.ts";
 import { choiceOf, newChatOptions, readNewChatModel } from "./Pages.ts";
 import { accessChoices, noTeamKey, personRow } from "./ProjectPeople.ts";
 import { RepoPicker } from "./Repositories.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -49,6 +51,8 @@ const Message = UiSchema.TaggedEnum({
   /** choice is the model as "credentialId|model", or "" when there is none. */
   Submitted: { choice: Schema.String },
   Finished: { error: Schema.NullOr(Schema.String) },
+  /** Escape, the close button and a press beside the dialog: what is typed stays. */
+  Closed: {},
   ClickedCancel: {},
   Navigated: {},
 });
@@ -142,31 +146,84 @@ const fileRow = (h: H, file: File) =>
         .children(icon(h, "close", 13)),
     );
 
+const Model = Schema.Struct({
+  /** Made here, so a second try goes on with the same project. */
+  id: ProjectId,
+  name: Schema.String,
+  /** The person typed a name: a picked repository does not replace it. */
+  named: Schema.Boolean,
+  goal: Schema.String,
+  /** New code stored in Farstep goes with the project. */
+  code: Schema.Boolean,
+  /** The name typed for that code; null while it follows the project's name. */
+  codeName: Schema.NullOr(Schema.String),
+  repos: Schema.Array(Repository),
+  files: Schema.Array(Schema.instanceOf(File)),
+  /** Who else can use it; null for only this person. */
+  access: Schema.NullOr(ProjectSharing.fields.access),
+  people: Schema.Array(Schema.String),
+  picking: Schema.Boolean,
+  dragging: Schema.Boolean,
+  /** The picked model as "credentialId|model"; null until a pick or a saved one. */
+  picked: Schema.NullOr(Schema.String),
+  error: Schema.NullOr(Schema.String),
+});
+
+type Model = typeof Model.Type;
+
+/** What stays when the dialog closes. Files stay only for as long as the page. */
+const Kept = Schema.Struct({
+  id: Model.fields.id,
+  name: Model.fields.name,
+  named: Model.fields.named,
+  goal: Model.fields.goal,
+  code: Model.fields.code,
+  codeName: Model.fields.codeName,
+  repos: Model.fields.repos,
+  access: Model.fields.access,
+  people: Model.fields.people,
+});
+
+const newModel = (): Model => ({
+  id: newProjectId(),
+  name: "",
+  named: false,
+  goal: "",
+  code: false,
+  codeName: null,
+  repos: [],
+  files: [],
+  access: null,
+  people: [],
+  picking: false,
+  dragging: false,
+  picked: readNewChatModel(),
+  error: null,
+});
+
+const savedModel = (): Model => {
+  const fresh = newModel();
+  const kept = readForm(NEW_PROJECT, Kept);
+
+  return {
+    ...fresh,
+    ...kept,
+    files: heldForm(NEW_PROJECT, Model.fields.files) ?? [],
+    picked: kept === null || kept.access === null ? fresh.picked : null,
+  };
+};
+
+/** Changes the form, and keeps it in case the dialog closes. */
+const edit = ($: Component.Step<Model, Msg, typeof Events.Type, never>, change: Partial<Model>) => {
+  const model = { ...$.model, ...change };
+
+  return $.set(model).run(keepForm(NEW_PROJECT, Kept, model), holdForm(NEW_PROJECT, model.files));
+};
+
 /** New project: a dialog over the page the person was on. It ends in the project's chat. */
 export const NewProjectDialog = Html.component({
   name: "NewProjectDialog",
-  model: Schema.Struct({
-    /** Made here, so a second try goes on with the same project. */
-    id: ProjectId,
-    name: Schema.String,
-    /** The person typed a name: a picked repository does not replace it. */
-    named: Schema.Boolean,
-    goal: Schema.String,
-    /** New code stored in Farstep goes with the project. */
-    code: Schema.Boolean,
-    /** The name typed for that code; null while it follows the project's name. */
-    codeName: Schema.NullOr(Schema.String),
-    repos: Schema.Array(Repository),
-    files: Schema.Array(Schema.instanceOf(File)),
-    /** Who else can use it; null for only this person. */
-    access: Schema.NullOr(ProjectSharing.fields.access),
-    people: Schema.Array(Schema.String),
-    picking: Schema.Boolean,
-    dragging: Schema.Boolean,
-    /** The picked model as "credentialId|model"; null until a pick or a saved one. */
-    picked: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String),
-  }),
+  model: Model,
   message: Message,
   events: Events,
   queries: {
@@ -178,56 +235,42 @@ export const NewProjectDialog = Html.component({
   },
 })
   .make({
-    init: () => ({
-      id: newProjectId(),
-      name: "",
-      named: false,
-      goal: "",
-      code: false,
-      codeName: null,
-      repos: [],
-      files: [],
-      access: null,
-      people: [],
-      picking: false,
-      dragging: false,
-      picked: readNewChatModel(),
-      error: null,
-    }),
+    init: savedModel,
     update: {
       ChangedName: ($, { value }) =>
-        $.evolve({ name: value, named: value.trim() !== "", error: null }),
-      ChangedGoal: ($, { value }) => $.evolve({ goal: value }),
+        edit($, { name: value, named: value.trim() !== "", error: null }),
+      ChangedGoal: ($, { value }) => edit($, { goal: value }),
       ToggledPicker: ($) => $.evolve({ picking: (open) => !open }),
-      ToggledCode: ($) => $.evolve({ code: (on) => !on, codeName: null, error: null }),
-      ChangedCodeName: ($, { value }) => $.evolve({ codeName: value, error: null }),
+      ToggledCode: ($) => edit($, { code: !$.model.code, codeName: null, error: null }),
+      ChangedCodeName: ($, { value }) => edit($, { codeName: value, error: null }),
       PickedRepo: ($, { repository }) =>
-        $.evolve({
-          repos: (repos) => [...repos.filter((item) => item.slug !== repository.slug), repository],
+        edit($, {
+          repos: [...$.model.repos.filter((item) => item.slug !== repository.slug), repository],
           picking: false,
           name: $.model.named ? $.model.name : (repository.slug.split("/").at(-1) ?? ""),
           named: true,
           error: null,
         }),
       RemovedRepo: ($, { slug }) =>
-        $.evolve({ repos: (repos) => repos.filter((item) => item.slug !== slug) }),
+        edit($, { repos: $.model.repos.filter((item) => item.slug !== slug) }),
       AddedFiles: ($, { files }) =>
-        $.evolve({
+        edit($, {
           dragging: false,
-          files: (current) => [
-            ...current.filter((item) => files.every((file) => file.name !== item.name)),
+          files: [
+            ...$.model.files.filter((item) => files.every((file) => file.name !== item.name)),
             ...files,
           ],
         }),
       RemovedFile: ($, { name }) =>
-        $.evolve({ files: (files) => files.filter((file) => file.name !== name) }),
+        edit($, { files: $.model.files.filter((file) => file.name !== name) }),
       // The keys to choose a model from change with it.
       PickedAccess: ($, { access }) =>
-        $.evolve({ access, error: null, picked: access === null ? readNewChatModel() : null }),
+        edit($, { access, error: null, picked: access === null ? readNewChatModel() : null }),
       ToggledPerson: ($, { id }) =>
-        $.evolve({
-          people: (people) =>
-            people.includes(id) ? people.filter((item) => item !== id) : [...people, id],
+        edit($, {
+          people: $.model.people.includes(id)
+            ? $.model.people.filter((item) => item !== id)
+            : [...$.model.people, id],
           error: null,
         }),
       DraggedOver: ($, { over }) => $.evolve({ dragging: over }),
@@ -275,7 +318,9 @@ export const NewProjectDialog = Html.component({
               ),
             )
           : $.evolve({ error }),
-      ClickedCancel: ($) => $.emit(Events.Closed()),
+      Closed: ($) => $.emit(Events.Closed()),
+      ClickedCancel: ($) =>
+        $.run(DiscardNewProject.make({}).pipe(Command.map(() => Message.Closed()))),
       Navigated: ($) => $.model,
     },
     view: (h, model) => {
@@ -309,9 +354,10 @@ export const NewProjectDialog = Html.component({
           .class("sheet-scrim")
           .attr("type", "button")
           .attr("aria-label", "Close")
-          .on("click", Message.ClickedCancel()),
+          .on("click", Message.Closed()),
         h.form
           .class("auth-sheet np-sheet")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-labelledby", "np-title")
@@ -331,7 +377,7 @@ export const NewProjectDialog = Html.component({
                 .class("icon-button")
                 .attr("type", "button")
                 .attr("aria-label", "Close")
-                .on("click", Message.ClickedCancel())
+                .on("click", Message.Closed())
                 .children(icon(h, "close", 17)),
             ),
             h.div.class("np-body").children(

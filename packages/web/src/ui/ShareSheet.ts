@@ -2,6 +2,7 @@ import type { ThreadShare } from "@farstep/contract/Thread";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { ago } from "./View.ts";
+import { LayerFocus } from "../components/LayerFocus.ts";
 
 const shareUrl = (share: ThreadShare) => `${globalThis.location.origin}/s/${share.token}`;
 
@@ -32,6 +33,7 @@ export const shareSheet = <Msg>(
     h.button.class("sheet-scrim").attr("aria-label", "Close").on("click", on.close),
     h.div
       .class("auth-sheet share-sheet")
+      .onMount(LayerFocus())
       .attr("role", "dialog")
       .attr("aria-modal", "true")
       .attr("aria-labelledby", "share-sheet-title")

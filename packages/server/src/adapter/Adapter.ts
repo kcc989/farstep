@@ -83,6 +83,8 @@ export const AgentEvent = Schema.TaggedUnion({
   TurnEnded: {
     stopReason: Schema.Literals(["end", "interrupted", "error"]),
     error: Schema.NullOr(Schema.String),
+    /** The messages that `join` gave the turn, by request id, and that the agent never read. */
+    unread: Schema.optionalKey(Schema.Array(Schema.String)),
   },
 });
 
