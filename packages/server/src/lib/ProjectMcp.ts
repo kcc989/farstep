@@ -1,6 +1,7 @@
 import { Effort } from "@farstep/contract/Controls";
 import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
 import {
+  ATTEMPT_LIMIT,
   changesOf,
   isWait,
   THREAD_TITLE_LIMIT,
@@ -10,6 +11,7 @@ import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Attempts from "./Attempts.ts";
 import * as AgentEdits from "./AgentEdits.ts";
 import { wordsOf } from "./Feedback.ts";
 import * as ChangeTools from "./ChangeTools.ts";
@@ -87,6 +89,12 @@ const FOR_PROJECT_CHAT = new Map([
             description:
               "How hard the model thinks: what the owner calls effort, reasoning or thinking level. xhigh is extra high. Omit it for the project's effort.",
           },
+          attempts: {
+            type: "integer",
+            minimum: 2,
+            maximum: ATTEMPT_LIMIT,
+            description: `Only when the owner asks for several tries at this one task, such as "try it 3 times and keep the best": so many threads do the same task, and the owner keeps one. It costs as many times as much, so it is never your idea. At most ${ATTEMPT_LIMIT}.`,
+          },
           last: LAST,
         },
         required: ["title"],
@@ -124,6 +132,8 @@ const REMEMBER_TOOL = "remember";
 const HISTORY_TOOL = "search_history";
 
 const STOP_TOOL = "stop_thread";
+
+const KEEP_TOOL = Attempts.KEEP_TOOL;
 
 const MESSAGE_TOOL = "message_project";
 
@@ -223,6 +233,18 @@ const CHAT_ONLY_TOOLS = [
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
+  },
+  {
+    name: KEEP_TOOL,
+    description:
+      "Keep one of several attempts at a task, when the owner named it or asked you to choose. The other attempts stop, are resolved, and their open changes are closed without a merge. It merges nothing. Before the owner chose, no attempt merges by itself.",
+    inputSchema: {
+      type: "object",
+      properties: { threadId: { type: "string", description: "The id of the attempt to keep." } },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: false },
   },
   {
     name: STOP_TOOL,
@@ -372,6 +394,8 @@ export interface Deps {
     threadId: string,
     action: ThreadAction,
   ) => Effect.Effect<ReadonlyArray<string>, never, RuntimeContext>;
+  /** Keep one of several attempts at a task. A string is why not. */
+  readonly keepAttempt: (threadId: string) => Effect.Effect<string | null, never, RuntimeContext>;
   readonly rename: (threadId: string, title: string) => Effect.Effect<void, never, RuntimeContext>;
   /** What was written in a thread before entry `before`, the newest part of it. */
   readonly conversation: (
@@ -682,6 +706,7 @@ const Args = Schema.Struct({
   body: Schema.optional(Schema.String),
   state: Schema.optional(Schema.Literals(["open", "closed", "all"])),
   wait: Schema.optional(Schema.Boolean),
+  attempts: Schema.optional(Schema.Int),
 });
 
 type Args = typeof Args.Type;
@@ -764,19 +789,32 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     if (task.length > TASK_LIMIT) return fail(`Keep the task under ${TASK_LIMIT} characters.`);
 
+    const attempts = fromChat ? args.attempts : undefined;
+    // One attempt is a thread like any other.
+    const several = attempts !== undefined && attempts !== 1;
+    const problem = several ? Attempts.countProblem(attempts) : null;
+
+    if (problem !== null) return fail(problem);
+
     const wanted: Wanted = fromChat
-      ? { model: named(args.model), effort: args.effort }
+      ? {
+          model: named(args.model),
+          effort: args.effort,
+          ...(several ? { attempts } : undefined),
+        }
       : { wait: args.wait === true };
 
     const started = yield* deps.start(title, task, wanted);
 
-    const next = fromChat
-      ? ROW_SHOWS_START
-      : wanted.wait !== true
-        ? "It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn."
-        : started.ok && started.noWait !== undefined
-          ? `Its result does not come back to you: ${started.noWait}`
-          : "Its result comes to you as your next message. Do what does not depend on it, then end your turn with no report. Do not poll it.";
+    const next = several
+      ? `${ROW_SHOWS_START} When all of them ended, you get news to compare them. When the owner names the one to keep before that, call \`${KEEP_TOOL}\`.`
+      : fromChat
+        ? ROW_SHOWS_START
+        : wanted.wait !== true
+          ? "It works on its own and reports to the project chat. Read its state with thread_read; do not wait for it in this turn."
+          : started.ok && started.noWait !== undefined
+            ? `Its result does not come back to you: ${started.noWait}`
+            : "Its result comes to you as your next message. Do what does not depend on it, then end your turn with no report. Do not poll it.";
 
     return started.ok
       ? ok(
@@ -1184,6 +1222,14 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
       return yield* updateThread(deps, { threadId: args.threadId, action: "stop" });
 
     if (call.name === UPDATE_TOOL) return yield* updateThread(deps, args);
+
+    if (call.name === KEEP_TOOL) {
+      const refused = yield* deps.keepAttempt(args.threadId ?? "");
+
+      return refused === null
+        ? ok("Kept. Farstep stops the other attempts and closes their changes.")
+        : fail(refused);
+    }
 
     if (call.name === "message_thread") {
       const fromChat = caller.kind === "orchestrator";

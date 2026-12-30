@@ -493,6 +493,8 @@ pub struct State {
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
     pub pulls: bool,
+    /// The tab with the attempts at its task, in the same place.
+    pub attempts: crate::attempts::Tab,
     /// The session inspector, also in place of the chat.
     pub inspector: crate::inspector::Panel,
     /// The run that a reviewer's chat shows; `None`: the newest.
@@ -754,6 +756,7 @@ impl Default for State {
             trail: crate::trail::Trail::default(),
             details: None,
             pulls: false,
+            attempts: crate::attempts::Tab::default(),
             inspector: crate::inspector::Panel::default(),
             run: None,
             widths: crate::config::read().widths.unwrap_or_default(),
@@ -906,6 +909,8 @@ pub enum Update {
     Explain(crate::explain::News),
     /// What the tab with the thread's changes read.
     Pulls(crate::pulls::News),
+    /// What a job on several attempts at a task brought back.
+    Attempts(crate::attempts::News),
     /// What the session inspector read.
     Inspected(crate::inspector::News),
     /// What a job of the review pane brought back.
@@ -1127,6 +1132,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.background_open = false;
         s.details = None;
         s.pulls = false;
+        s.attempts = crate::attempts::Tab::default();
         s.inspector = crate::inspector::Panel::default();
         s.run = None;
         s.far_up = false;
@@ -2253,6 +2259,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Pulls(news) => crate::pulls::take(s, news),
+            Update::Attempts(news) => crate::attempts::take(s, news),
             Update::Inspected(news) => crate::inspector::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
@@ -3142,7 +3149,7 @@ pub fn fork(s: &mut State, up_to: Option<String>) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        let Ok(forked) = client().call::<ForkThread>(&ForkThreadPayload { thread_id, up_to }) else {
+        let Ok(forked) = client().call::<ForkThread>(&ForkThreadPayload { thread_id, up_to, attempts: None }) else {
             eprintln!("Farstep: the Api refused the fork");
             return;
         };
@@ -3655,7 +3662,10 @@ pub fn resolve_thread(s: &mut State, resolved: bool) {
         crate::reviews::change_subject(s, |thread| thread.state = state);
     }
     report(s, "Could not change the thread. Try again.", move |client| {
-        client.call::<ResolveThread>(&ResolveThreadPayload { thread_id, resolved }).map_err(|_| ()).map(|()| None)
+        client
+            .call::<ResolveThread>(&ResolveThreadPayload { thread_id, resolved, keep: None })
+            .map_err(|_| ())
+            .map(|()| None)
     });
 }
 

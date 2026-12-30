@@ -14,6 +14,8 @@ export interface Wanted {
   readonly effort?: Effort | undefined;
   /** The worker that starts it goes on from its result. */
   readonly wait?: boolean | undefined;
+  /** So many threads do the same task, and the owner keeps one. */
+  readonly attempts?: number | undefined;
 }
 
 /** What the thread gets. Null follows the project. */

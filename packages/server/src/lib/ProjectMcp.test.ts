@@ -283,6 +283,7 @@ const setup = (
   };
 
   const deps: Deps = {
+    keepAttempt: () => Effect.succeed(null),
     remember: ({ text, scope = "project" }) =>
       Effect.sync(() => {
         acts.push(`remember ${scope} ${text}`);

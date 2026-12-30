@@ -1003,6 +1003,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
         { discard: true },
       );
 
+    /** End what the pipelines still do for a thread's changes. Its copies stay. */
+    const endStoredPreviews = (thread: ThreadSummary) =>
+      Effect.forEach(
+        changesOf(thread).filter(({ url }) => url === null),
+        ({ repository }) =>
+          projects
+            .getByName(thread.projectId)
+            .codeStore(repository)
+            .pipe(Effect.flatMap((store) => pipelines.getByName(store).cancelFork(thread.id))),
+        { discard: true },
+      ).pipe(Effect.catchCause((cause) => Effect.logWarning("code: previews not ended", cause)));
+
     /** The files of a stored repository, for a project chat that reads code without a workspace. */
     const readCode = (
       source: string,
@@ -3148,6 +3160,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.as([]),
               );
             },
+            keepAttempt: (id) => project.keepAttempt(ThreadId.make(id)),
             workflows: {
               list: project.workflows(),
               find: (runId) => project.findWorkflow(runId),
@@ -4086,7 +4099,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
           CommitChecks: () => Effect.void,
           ActionChecks: () => Effect.void,
           ChangeNumber: () => Effect.void,
-          Changed: (value) => project.threadChanged(value.summary, value.round),
+          Changed: ({ round, summary }) =>
+            project.threadChanged(summary, round).pipe(
+              // An attempt that was not kept needs no preview. A Git host says so when its pull
+              // request closes, and a repository stored in Farstep has nobody else to say it.
+              Effect.tap(() =>
+                summary.attempt?.kept === false && summary.state === "Resolved"
+                  ? endStoredPreviews(summary)
+                  : Effect.void,
+              ),
+            ),
           MergeEnded: (value) =>
             project.mergeEnded(
               value.threadId,
@@ -6216,8 +6238,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(
+              Effect.tap(({ stub, summary }) =>
+                payload.keep === true && !payload.resolved
+                  ? Effect.gen(function* () {
+                      const project = projects.getByName(summary.projectId);
+                      const problem = yield* project.keepAttempt(summary.id);
+
+                      if (problem !== null) return yield* new Invalid({ message: problem });
+
+                      yield* acted({ id: `thread:${summary.id}`, how: "You kept this attempt." });
+                      yield* dealtWith(stub);
+                    })
+                  : Effect.void,
+              ),
               Effect.tap(({ stub }) => (payload.resolved ? dealtWith(stub) : Effect.void)),
-              Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
+              Effect.flatMap(({ stub }) =>
+                payload.resolved
+                  ? stub.resolve()
+                  : payload.keep === true
+                    ? Effect.void
+                    : stub.reopen(),
+              ),
               Effect.tap(() =>
                 payload.resolved
                   ? acted({ id: `thread:${payload.threadId}`, how: "You resolved the thread." })
@@ -7164,6 +7205,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A review can't be forked." });
 
               const source = projects.getByName(summary.projectId);
+
+              if (payload.attempts !== undefined) {
+                const problem = yield* source.startAttempts(
+                  summary.id,
+                  payload.attempts,
+                  yield* teamAuthor,
+                );
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+
+                return { projectId: summary.projectId, threadId: summary.id };
+              }
 
               if (summary.kind === "worker") {
                 const fork = yield* source.fork(summary.id, upTo);

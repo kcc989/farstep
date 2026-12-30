@@ -39,6 +39,7 @@ pub fn toggle(s: &mut State) {
     crate::review::close(s);
     crate::page::close(s);
     s.pulls = false;
+    s.attempts.on = false;
     s.inspector.open = open;
 }
 

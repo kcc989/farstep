@@ -10,6 +10,7 @@ import {
   changesOf,
   type ChangeDiff,
   changeKey,
+  rivalsOf,
   sameRepo,
   type ThreadChange,
   type ThreadSummary,
@@ -839,6 +840,14 @@ const stopMerge = (deps: Deps, target: Target) =>
 /** What stands against a merge now, or what a question about it needs to say. */
 const mergeable = (deps: Deps, target: Target) =>
   Effect.gen(function* () {
+    // The owner's words for the task can ask to merge the best one, and an agent is not its judge.
+    if (
+      target.thread !== undefined &&
+      target.thread.id === deps.caller &&
+      rivalsOf(target.thread, yield* deps.threads).length > 0
+    )
+      return "You are one of several attempts at this task. The owner compares them and keeps one first, so report your work as done and end your turn.";
+
     const pull = target.host !== null ? yield* target.host.pull(target.slug, target.number) : null;
 
     const isOpen = target.host !== null ? pull?.state === "open" : target.change.state === "open";

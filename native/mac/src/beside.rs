@@ -47,6 +47,7 @@ struct View {
     page: Option<String>,
     review: bool,
     pulls: bool,
+    attempts: bool,
     inspector: bool,
     browser: bool,
     side_chat: bool,
@@ -68,6 +69,7 @@ impl Spot {
             page: s.page.open.clone(),
             review: s.review.is_some(),
             pulls: s.pulls,
+            attempts: s.attempts.on,
             inspector: s.inspector.open,
             browser: s.browser.is_some(),
             side_chat: s.side_chat.is_some(),
@@ -244,6 +246,7 @@ pub fn step_to_run(s: &mut State, right: bool, project_id: String, thread_id: St
         crate::review::close(s);
         crate::page::close(s);
         s.pulls = false;
+        s.attempts.on = false;
         s.inspector.open = false;
         s.run = Some(run);
     });
@@ -256,6 +259,12 @@ pub fn open_changes(s: &mut State, project_id: String, thread_id: String) {
         s.changes_of = Some((thread_id, Place::default()));
         crate::review::open_asked(s);
     });
+}
+
+/// `open`, with the attempts at the thread's task in place of its chat.
+pub fn open_attempts(s: &mut State, project_id: String, thread_id: String) {
+    open(s, project_id, thread_id);
+    on_side(s, true, crate::ui::show_attempts);
 }
 
 /// Closes the right side; what is typed there stays with its thread.

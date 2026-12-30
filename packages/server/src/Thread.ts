@@ -42,6 +42,7 @@ import {
 } from "@farstep/contract/Project";
 import {
   Attachment,
+  Attempt,
   attachmentPath,
   type BackgroundTask,
   BEAT_EVERY_MS,
@@ -214,6 +215,7 @@ import * as MergeWords from "./lib/MergeWords.ts";
 import * as Meter from "./lib/Meter.ts";
 import { levelsOf } from "./lib/ModelEfforts.ts";
 import { MERGES_SECTION } from "./lib/ProjectRules.ts";
+import * as Attempts from "./lib/Attempts.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import * as Conversation from "./lib/Conversation.ts";
 import * as Routing from "./lib/Routing.ts";
@@ -602,6 +604,7 @@ export const ThreadInit = Schema.Struct({
   projectId: ProjectId,
   kind: ThreadKind,
   title: Schema.String,
+  attempt: Schema.optionalKey(Attempt),
 });
 
 export type ThreadInit = typeof ThreadInit.Type;
@@ -3085,6 +3088,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ].join("\n")
                 : "",
           },
+          { key: "attempts", text: Attempts.guide(current.summary.attempt) },
           { key: "github", workspace: true, text: githubPrompt(controls) },
           {
             key: "code-host",
@@ -8180,6 +8184,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           .schedule("land", { after, payload: null, progress: Date.now() })
           .pipe(Effect.orDie);
 
+      const resolveNow = Effect.gen(function* () {
+        const running = active ?? live?.session;
+
+        live = null;
+
+        // Resolved from the start: news that comes while the run closes starts no turn.
+        yield* dropTurn(() => [], setState("Resolved"));
+        yield* Effect.all([closeRun(true), running?.stop ?? Effect.void], {
+          concurrency: 2,
+          discard: true,
+        });
+        // The queue must hear that this change does not merge now.
+        yield* queued.lookNow;
+        yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
+        yield* dropBox;
+      }).pipe(whileStopping);
+
       return {
         init: (args: ThreadInit) =>
           Effect.gen(function* () {
@@ -8201,6 +8222,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               model: null,
               report: null,
               updatedAt: Date.now(),
+              ...(args.attempt === undefined ? undefined : { attempt: args.attempt }),
             };
 
             yield* saveMeta({
@@ -9384,23 +9406,96 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return true;
           }).pipe(Semaphore.withPermit(offering)),
 
-        resolve: () =>
+        resolve: () => resolveNow,
+
+        /** The first message and what people asked after it, for another thread that does the same. */
+        task: () =>
           Effect.gen(function* () {
-            const running = active ?? live?.session;
+            const { seq } = yield* meta;
+            const first = (yield* entriesAfter(0, 20)).find(Entry.guards.User);
 
-            live = null;
+            if (first === undefined) return null;
 
-            // Resolved from the start: news that comes while the run closes starts no turn.
-            yield* dropTurn(() => [], setState("Resolved"));
-            yield* Effect.all([closeRun(true), running?.stop ?? Effect.void], {
-              concurrency: 2,
-              discard: true,
-            });
-            // The queue must hear that this change does not merge now.
-            yield* queued.lookNow;
-            yield* autoFixJob.cancel("watch").pipe(Effect.ignore);
-            yield* dropBox;
-          }).pipe(whileStopping),
+            const from = Math.max(0, seq - READ_PAGE * READ_PAGES);
+
+            return {
+              first: {
+                text: first.text,
+                attachments: first.attachments ?? [],
+                relayed: first.relayed,
+                forwarded: first.forwarded,
+                replyTo: first.replyTo,
+              },
+              later: ReviewAgents.laterRequests(yield* entriesBetween(from, seq), first.id),
+            };
+          }),
+
+        /** This thread is now one of several attempts at its task, or the one that was kept. */
+        setAttempt: (attempt: Attempt, title: string, notice: string) =>
+          Effect.gen(function* () {
+            const { summary } = yield* meta;
+
+            if (JSON.stringify(summary.attempt) === JSON.stringify(attempt)) return;
+
+            yield* setSummary({ attempt, title });
+            yield* noted(notice);
+          }),
+
+        /**
+         * The owner kept another attempt at the task: stop, and close the open changes. The branches
+         * stay. A string is why one is still open. `last`: nobody tries again, so the chat says it.
+         */
+        setAside: (last: boolean) =>
+          Effect.gen(function* () {
+            const before = (yield* meta).summary;
+
+            if (before.attempt !== undefined && before.attempt.kept !== false)
+              yield* setSummary({ attempt: { ...before.attempt, kept: false } });
+
+            if (before.state !== "Resolved") yield* resolveNow;
+
+            const problems: Array<string> = [];
+
+            for (const change of changesOf((yield* meta).summary)) {
+              if (change.state !== "open") continue;
+
+              const pull = pullAt(hostsFor("system", yield* meta), change.url);
+
+              let merged = false;
+
+              const problem =
+                pull === null
+                  ? change.url === null
+                    ? null
+                    : `${change.url} is not on a Git host of this project.`
+                  : yield* Effect.gen(function* () {
+                      const found = yield* pull.host.pull(pull.slug, pull.number);
+
+                      if (found.state === "open" || found.state === "draft")
+                        yield* pull.host.close(pull.slug, pull.number);
+
+                      merged = found.state === "merged";
+
+                      return null;
+                    }).pipe(Effect.catch((error) => Effect.succeed(error.message)));
+
+              if (problem !== null) problems.push(problem);
+              // It merged on its Git host at the same moment, and nothing here can close it.
+              else if (merged) yield* noted(`${change.url} merged before it could be closed.`);
+              else {
+                yield* editChange(change.repository, { state: "closed" });
+                yield* closeOwnCards(change, "closed");
+              }
+            }
+
+            if (before.attempt?.kept !== false)
+              yield* noted("Another attempt at this task was kept, so this one stopped.");
+
+            if (problems.length > 0 && last)
+              yield* noted(`A change of this attempt is still open: ${problems.join(" ")}`);
+
+            return problems.length === 0 ? null : problems.join(" ");
+          }),
 
         /** `forMerge`: finished work is ready again, because the merge queue takes only that. */
         reopen: (forMerge = false) =>

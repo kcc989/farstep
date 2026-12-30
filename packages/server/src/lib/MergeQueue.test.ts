@@ -172,8 +172,8 @@ const project = () => {
   });
 
   /** The thread's turn ends with this commit. */
-  const finish = async (id: string, head: string) => {
-    const thread = threadOf(id, head);
+  const finish = async (id: string, head: string, more: Partial<ThreadSummary> = {}) => {
+    const thread = { ...threadOf(id, head), ...more };
 
     threads.set(id, thread);
     await run(queue.threadChanged(thread));
@@ -215,6 +215,10 @@ const project = () => {
   return {
     queue,
     finish,
+    /** The thread is different now, and the queue did not hear of it. */
+    change: async (id: string, more: Partial<ThreadSummary>) => {
+      threads.set(id, { ...(threads.get(id) ?? threadOf(id, "h")), ...more });
+    },
     stop,
     end,
     state,
@@ -991,4 +995,30 @@ it("merges in the newest order, and no two changes wait for each other", async (
   await run(flow.queue.advance);
 
   expect(flow.tickets.slice(3).map((item) => item.thread)).toEqual(["d"]);
+});
+
+const attempt = (number: number, kept?: boolean) => ({
+  attempt: { group: "g", number, ...(kept === undefined ? undefined : { kept }) },
+});
+
+it("merges none of several attempts by a rule before a person keeps one", async () => {
+  const flow = project();
+
+  await run(flow.queue.saveRule(null, AUTO));
+  await flow.change("b", { ...attempt(2), state: "Working" });
+  await flow.finish("a", "h1", attempt(1));
+  await flow.finish("b", "h2", attempt(2));
+  expect(flow.tickets).toHaveLength(0);
+
+  // The second one started while the first was on its way.
+  await flow.finish("c", "h3");
+  await flow.change("c", { attempt: { group: "h", number: 1 } });
+  await flow.change("d", { attempt: { group: "h", number: 2 }, state: "Working" });
+  expect(await flow.may(true)).toContain("one of several attempts");
+
+  await flow.change("a", { ...attempt(1, false), state: "Resolved" });
+  await flow.change("b", attempt(2, true));
+  await run(flow.queue.look(ThreadId.make("b")));
+  await run(flow.queue.advance);
+  expect(flow.tickets.map((item) => item.thread)).toEqual(["c", "b"]);
 });

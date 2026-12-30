@@ -7,7 +7,7 @@ use super::look::project_icon;
 use super::parts::{button, icon, icon_button, label, segmented, unread_dot};
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
-use crate::beside::{self, go, on_side, open_changes};
+use crate::beside::{self, go, on_side, open_attempts, open_changes};
 use crate::generated::contract::{
     AgentEditAction, AnswerBrokenMergePayloadAnswer, EntryApprovalDoneDecision, InboxChangeTone, InboxGroup, InboxItem,
     InboxKind, InboxPast, InboxUnread, Project, ThreadAsk, ThreadAskKind,
@@ -125,6 +125,10 @@ fn actions(p: &Palette, item: &InboxItem) -> Vec<El> {
             let merge = ready.then(|| act(p, item, ("merge", words, false), |s, _, item| inbox::merge(s, item)));
             let see = item.opens.as_deref().unwrap_or("See the changes");
             let see = act(p, item, ("open", see, false), move |s, tx, item| match &item.thread_id {
+                // Several threads are attempts at one task.
+                Some(thread_id) if item.threads.0 > 1.0 => {
+                    open_attempts(s, item.project_id.clone(), thread_id.clone());
+                }
                 Some(thread_id) => open_changes(s, item.project_id.clone(), thread_id.clone()),
                 None => open(s, tx, item),
             });
@@ -372,6 +376,9 @@ fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
         .child(text(&past.how, p.ink.c()));
     let of = item.clone();
     let press = move |s: &mut State, tx: &mut Tx| match &of.thread_id {
+        Some(thread_id) if of.kind == InboxKind::Change && of.threads.0 > 1.0 => {
+            open_attempts(s, of.project_id.clone(), thread_id.clone());
+        }
         Some(thread_id) if of.kind == InboxKind::Change => {
             open_changes(s, of.project_id.clone(), thread_id.clone());
         }
