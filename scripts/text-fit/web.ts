@@ -10,7 +10,7 @@
  * GitHub's machines have Chrome. Elsewhere, name one in FARSTEP_CHROME.
  */
 import { readFileSync } from "node:fs";
-import { chromium, type Page } from "playwright-core";
+import { chromium, type Page, type Route } from "playwright-core";
 import { faultsInPage } from "./page.ts";
 import { answers, each, freshFolder, report, type Seen, startSample, TOKEN } from "./sample.ts";
 
@@ -170,6 +170,14 @@ const rest = async (page: Page) => {
 };
 
 const measure = async (page: Page, on: string) => {
+  const hasFont = await page.evaluate(async () => {
+    const faces = await document.fonts.ready;
+
+    return [...faces].some(({ status }) => status === "loaded");
+  });
+
+  if (!hasFont) throw new Error(`${on} has no font of its own, so its text has another width.`);
+
   for (const size of SIZES) {
     await page.setViewportSize(size);
     await page.waitForTimeout(80);
@@ -202,8 +210,39 @@ const FIRST_SIZE = SIZES[0] ?? { width: 1280, height: 820 };
 /** The windows that wait for a page. */
 const free: Array<Page> = [];
 
+interface Kept {
+  readonly body: Buffer;
+  readonly headers: Record<string, string>;
+}
+
+/** The font comes from Google. Each file is read once: with another font, all text has another width. */
+const fonts = new Map<string, Promise<Kept>>();
+
+const readFont = async (route: Route, tries = 4): Promise<Kept> => {
+  const answer = await route.fetch({ timeout: 10_000 }).catch(() => null);
+
+  if (answer?.ok() === true) return { body: await answer.body(), headers: answer.headers() };
+
+  if (tries === 1) throw new Error(`The font did not load: ${route.request().url()}`);
+
+  await Bun.sleep(1000);
+
+  return readFont(route, tries - 1);
+};
+
+const giveFont = async (route: Route) => {
+  const url = route.request().url();
+  const font = fonts.get(url) ?? readFont(route);
+
+  fonts.set(url, font);
+
+  await route.fulfill(await font);
+};
+
 const newWindow = async () => {
   const page = await browser.newPage({ reducedMotion: "reduce", colorScheme: "dark" });
+
+  await page.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, giveFont);
 
   // A page starts with nothing that the one before it kept.
   await page.addInitScript((token) => {
