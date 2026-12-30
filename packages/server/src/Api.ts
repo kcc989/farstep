@@ -261,6 +261,7 @@ import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
+import * as Documents from "./lib/Documents.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import * as Aside from "./lib/Aside.ts";
@@ -1106,7 +1107,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         if (target.fork !== null && target.write && !own)
           return denied("only the thread itself changes its copy of a repository");
 
-        const project = yield* projects.getByName(props.projectId).get();
+        const project = yield* projects.getByName(props.projectId).forNetwork();
 
         const listed = project.repositories.find(
           (repo) => repositoryHost(repo) === "farstep" && repo.slug === target.name,
@@ -1365,11 +1366,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
 
     /** Whether a host is a preview of one of the project's changes. */
-    const isOwnPreview = (projectId: string, host: string) =>
+    const isOwnPreview = (
+      projectId: string,
+      repositories: ReadonlyArray<Repository>,
+      host: string,
+    ) =>
       Effect.gen(function* () {
         if (!PreviewGate.isPreviewHost(host)) return false;
-
-        const { repositories } = yield* projects.getByName(projectId).get();
 
         const hosts = yield* Effect.forEach(
           repositories,
@@ -1388,11 +1391,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       );
 
     /** Whether an address is of a Worker that the project deployed to production. */
-    const isOwnSite = (projectId: string, url: URL) =>
+    const isOwnSite = (projectId: string, repositories: ReadonlyArray<Repository>, url: URL) =>
       Effect.gen(function* () {
         if (url.protocol !== "https:" || url.port !== "") return false;
-
-        const { repositories } = yield* projects.getByName(projectId).get();
 
         const live = yield* Effect.forEach(
           repositories.filter((repo) => serverOf(repo) === null || isOnGitHub(repo)),
@@ -1935,16 +1936,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** The project's environment (null when it has none) and its first repository's owner. */
     const environmentOf = (projectId: string) =>
       Effect.gen(function* () {
-        const project = yield* projects.getByName(projectId).get();
+        const { deploys, environmentId, repositories } = yield* projects
+          .getByName(projectId)
+          .forNetwork();
 
         const environment =
-          project.environmentId === null ? null : yield* owner().environment(project.environmentId);
+          environmentId === null ? null : yield* owner().environment(environmentId);
 
-        return {
-          environment,
-          deploys: project.deploys === true,
-          repositories: project.repositories,
-        };
+        return { environment, deploys, repositories };
       });
 
     /** The newest fresh manifest of an environment's setup cache, with the bytes of its parts. */
@@ -2207,7 +2206,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           (policy.network === "limited" &&
             props.threadId !== null &&
             props.projectId !== null &&
-            (yield* isOwnPreview(props.projectId, url.hostname)));
+            (yield* isOwnPreview(props.projectId, place?.repositories ?? [], url.hostname)));
 
         const opened =
           linearHost ||
@@ -2224,7 +2223,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
           props.projectId !== null &&
           props.ci === undefined &&
           props.reviewer !== true &&
-          (yield* isOwnSite(props.projectId, url));
+          (yield* isOwnSite(props.projectId, place?.repositories ?? [], url));
 
         const allowed = opened || (ownSite && isRead(request.method));
 
@@ -5647,14 +5646,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return people().settings(base, emailFrom());
     };
 
+    /** The projects on the caller's own list and on the organization's, which can have some that they may not open. */
+    const listedProjects = Effect.suspend(() =>
+      Effect.all([owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()], {
+        concurrency: 2,
+      }),
+    );
+
     /** The caller's own projects, and the shared ones that they may open. */
     const openProjects = Effect.gen(function* () {
       const who = yield* currentCaller;
-
-      const [list, team] = yield* Effect.all(
-        [owner().projects(), owners.getByName(Spaces.TEAM_SPACE).projects()],
-        { concurrency: 2 },
-      );
+      const [list, team] = yield* listedProjects;
 
       const [mine, theirs] = yield* Effect.all(
         [list, team].map((items) =>
@@ -5664,10 +5666,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
       );
 
       return {
-        // One that was shared a moment ago can still be on its sharer's list.
-        own: (mine ?? []).filter((project) => project.sharing === undefined),
-        shared: (theirs ?? []).filter(
-          ({ sharing }) => sharing !== undefined && mayOpen(sharing, who.userId),
+        own: (mine ?? []).filter(({ sharing }) => Spaces.isListed(sharing, who.userId, "own")),
+        shared: (theirs ?? []).filter(({ sharing }) =>
+          Spaces.isListed(sharing, who.userId, "team"),
         ),
       };
     });
@@ -5681,20 +5682,29 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     /** What needs the caller now, of every project that they may open. */
     const inboxNow = Effect.gen(function* () {
-      const { own, shared } = yield* openProjects;
+      const who = yield* currentCaller;
+      const [mine, team] = yield* listedProjects;
       const general = Spaces.generalScope(yield* Spaces.space);
 
-      const [put, did, edits, found] = yield* Effect.all(
+      const [put, did, edits, parts] = yield* Effect.all(
         [
           owner().inboxLater(),
           owner().inboxDeeds(),
           projects.getByName(general).agentEdits(),
           Effect.forEach(
-            [...own, ...shared],
-            (project) =>
+            [
+              ...mine.map(({ id }) => ({ id, list: "own" as const })),
+              ...team.map(({ id }) => ({ id, list: "team" as const })),
+            ],
+            ({ id, list }) =>
               Effect.gen(function* () {
-                const stub = projects.getByName(project.id);
-                const { working, ...part } = yield* stub.inbox();
+                const stub = projects.getByName(id);
+                // The project itself says if the caller may open it, so it is asked only once.
+                const answer = yield* stub.inboxFor(who.userId, list);
+
+                if (answer === null) return null;
+
+                const { working, ...part } = answer;
 
                 // The list does not wait for the Git hosts: the next one has the news.
                 if (
@@ -5717,9 +5727,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
                 const source: Inbox.Source = {
                   ...part,
-                  projectId: project.id,
-                  name: project.name,
-                  checks: commits.length === 0 ? [] : yield* checksOf(project.id, commits),
+                  projectId: id,
+                  checks: commits.length === 0 ? [] : yield* checksOf(id, commits),
                 };
 
                 return { source, working };
@@ -5729,6 +5738,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         ],
         { concurrency: 4 },
       );
+
+      const found = parts.filter((part) => part !== null);
 
       yield* exec.waitUntil(
         Effect.forEach(
@@ -7620,7 +7631,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* deliver(yield* threadOf(document.threadId), {
                 text: commentsMessage({ ...document, markdown }, waiting),
                 comments: sentFromDocument(document, waiting),
-                requestId: payload.requestId,
+                requestId: Documents.sendId(document.id, waiting),
                 attachments: [],
                 source: "person",
                 forAgent: true,

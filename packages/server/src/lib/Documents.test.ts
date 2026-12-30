@@ -12,7 +12,14 @@ import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
 import * as ArtifactStore from "./ArtifactStore.ts";
 import { refusal } from "./Artifacts.ts";
-import { agentReply, changeComments, type Changed, commentsText, markSent } from "./Documents.ts";
+import {
+  agentReply,
+  changeComments,
+  type Changed,
+  commentsText,
+  markSent,
+  sendId,
+} from "./Documents.ts";
 
 const at = (id: string) => ({ id, at: 1, author: undefined });
 
@@ -62,6 +69,24 @@ it("tells the agent which one of the same passages a comment is on", () => {
   expect(placesTold(0, twice)).toEqual(["occurrence 1", "occurrence 1"]);
   expect(placesTold(1, twice)).toEqual(["occurrence 2", "occurrence 2"]);
   expect(placesTold(0, "Ship it on Monday, or on Tuesday.")).toEqual([null, null]);
+});
+
+it("takes a second try once, and never drops what was added in between", () => {
+  const first = person([], add("Why?"), "a");
+
+  expect(person(first, add("Why?"), "b")).toEqual(first);
+  // After the agent has it, the same words are a new comment.
+  expect(person(markSent(first, first), add("Why?"), "b")).toHaveLength(2);
+
+  const answer: CommentChange = { op: "reply", id: "a", text: "And when?" };
+  const more = person(first, answer);
+
+  expect(person(more, answer)).toEqual(more);
+
+  const ids = [first, more, person(first, add("How?"), "b")].map((all) => sendId("doc", all));
+
+  expect(new Set(ids).size).toBe(3);
+  expect(sendId("doc", first)).toBe(ids[0]);
 });
 
 it("lets the agent close only what the person sent, and the person open it again", () => {

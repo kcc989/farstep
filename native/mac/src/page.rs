@@ -24,7 +24,7 @@ use crate::generated::contract::{
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
     CommentChangeV3Op as ArtifactDataRequestV2Op, DeleteArtifact, DeleteArtifactPayload, DocumentComment, Entry,
     GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab,
-    SetArtifactTab, SetArtifactTabPayload,
+    SendMessage, SendMessagePayload, SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
 use crate::rpc::Client;
@@ -699,7 +699,11 @@ pub fn ask_for_fix(s: &mut State) {
     let (sender, waker, epoch) = (frame.sender.clone(), frame.waker.clone(), frame.epoch);
     frame.asked = Asked::Sent;
     crate::config::spawn(move || {
-        let sent = crate::app::send_as_person(&client(), thread_id, text);
+        let sent = crate::once::once(&(&thread_id, &text), |request_id| {
+            let message = crate::app::message(thread_id.clone(), text.clone(), None);
+            client().call::<SendMessage>(&SendMessagePayload { request_id, ..message })
+        });
+        let sent = sent.is_ok();
         tell(&sender, waker.as_ref(), News::Asked(epoch, sent));
     });
 }

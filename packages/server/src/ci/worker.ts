@@ -1205,14 +1205,19 @@ const react = async (
   return { calls: answer ?? [], problem };
 };
 
-const ENDED = new Set<InstanceStatus["status"]>(["complete", "errored", "terminated", "unknown"]);
+const ENDED = new Set<InstanceStatus["status"]>(["complete", "errored", "terminated"]);
 
+/** Fails when Cloudflare cannot say: a short fault is no proof that the Workflow is gone. */
 const alive = async (env: Env, instance: string) => {
-  const status = await env.CI_WORKFLOW.get(instance)
-    .then((found) => found.status())
-    .catch(() => null);
+  try {
+    const { status } = await (await env.CI_WORKFLOW.get(instance)).status();
 
-  return status !== null && !ENDED.has(status.status);
+    return !ENDED.has(status);
+  } catch (cause) {
+    if (messageOf(cause).includes("instance.not_found")) return false;
+
+    throw cause;
+  }
 };
 
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(Checks.RunRequest));

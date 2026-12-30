@@ -72,6 +72,14 @@ impl<T: PartialEq + Clone> Change<T> {
     }
 }
 
+/// The changes from `from` to `to`, on top of the list as it is now: what others added or took away
+/// stays so.
+pub fn on_top_of(from: &[Repository], to: &[Repository], now: Vec<Repository>) -> Vec<Repository> {
+    let has = |list: &[Repository], repo: &Repository| list.iter().any(|item| item.slug == repo.slug);
+    let added: Vec<_> = to.iter().filter(|repo| !has(from, repo) && !has(&now, repo)).cloned().collect();
+    now.into_iter().filter(|repo| has(to, repo) || !has(from, repo)).chain(added).collect()
+}
+
 /// The edits of General. A field that is not here shows what the project has.
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -394,6 +402,22 @@ mod tests {
             r#"{{"id":"env","name":"E","image":"","setupScript":"","allowedHosts":[],"envVars":"","secrets":[{secrets}]}}"#
         );
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    #[test]
+    fn a_save_of_the_repositories_keeps_what_others_changed() {
+        let list = |slugs: &[&str]| -> Vec<Repository> {
+            let of = |slug: &&str| Repository {
+                slug: (*slug).to_owned(),
+                default_branch: "main".into(),
+                host: None,
+                server: None,
+            };
+            slugs.iter().map(of).collect()
+        };
+        // The person took a away and added c, while somebody took b away and added d.
+        let saved = on_top_of(&list(&["a", "b"]), &list(&["b", "c"]), list(&["a", "d"]));
+        assert_eq!(saved, list(&["d", "c"]));
     }
 
     #[test]
