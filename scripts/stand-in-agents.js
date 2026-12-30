@@ -63,26 +63,6 @@ const wantedIn = (said) => {
 
 /** The call for "ASK-KEY" and the others, once for each message: first the search, when the tool is not loaded yet. */
 const askingFor = ({ messages, tools = [] }) => {
-  {
-    const at = messages.findLastIndex((m) => m.role === "user");
-    const words = JSON.stringify(messages[at] ?? "").split("</recent-turns>").at(-1);
-    const done = messages.slice(at + 1).filter((m) => m.role === "tool").length;
-    const name = (end) => tools.map((t) => t.function?.name).find((n) => n?.endsWith(end));
-    const use = (end, input) => ({ name: name(end), arguments: JSON.stringify(input) });
-    if (words.includes("DO-WORK")) {
-      if (name("work_report") === undefined)
-        return done === 0 && name("start_thread") ? use("start_thread", { title: "Make two designs" }) : null;
-      const second = words.includes("SECOND");
-      const steps = second
-        ? [["work_report", { outcome: "done", summary: "It is blue now." }]]
-        : [
-            ["share_files", { paths: ["pics/a.png", "pics/b.png", "pics/c.csv"] }],
-            ["work_report", { outcome: "blocked", summary: "Pick a design.", picture: "/tmp/none.png" }],
-            ["work_report", { outcome: "blocked", summary: "Pick a design.", picture: "/tmp/b.png" }],
-          ];
-      return steps[done] ? use(...steps[done]) : null;
-    }
-  }
   const from = messages.findLastIndex((message) => message.role === "user");
 
   // The project chat reads its earlier turns ahead of the new message.

@@ -4119,17 +4119,15 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
-            yield* threads
-              .getByName(project.orchestratorId)
-              .note(
-                Entry.cases.Report.make({
-                  id: "",
-                  at: 0,
-                  threadId,
-                  report,
-                  attachments: [...attachments],
-                }),
-              );
+            yield* threads.getByName(project.orchestratorId).note(
+              Entry.cases.Report.make({
+                id: "",
+                at: 0,
+                threadId,
+                report,
+                attachments: [...attachments],
+              }),
+            );
           }),
         wake: (requestId, text, author) =>
           Effect.gen(function* () {
