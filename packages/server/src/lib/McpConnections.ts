@@ -129,6 +129,22 @@ export interface Trouble {
   readonly body: string;
 }
 
+/** What the person reads when the server no longer takes what the connection signs in with. */
+export const lostSignIn = (connection: Pick<McpConnection, "auth" | "app">) =>
+  connection.app === true
+    ? "The server no longer accepts these credentials. Replace them to use its tools again."
+    : connection.auth === "oauth"
+      ? "Your sign-in no longer works. Sign in again to use its tools."
+      : "The server no longer accepts this token. Replace it to use its tools again.";
+
+/** What was stored for that before, such as "rejected the token (401)". */
+const OLD_LOST_SIGN_IN = /^rejected the token \(\d+\)$/;
+
+const inPlainWords = (connection: McpConnection): McpConnection =>
+  OLD_LOST_SIGN_IN.test(connection.error ?? "")
+    ? { ...connection, error: lostSignIn(connection) }
+    : connection;
+
 export const make = (host: Host) =>
   Effect.gen(function* () {
     const { kv } = host;
@@ -190,9 +206,10 @@ export const make = (host: Host) =>
         ),
       );
 
-    const list = kv
-      .get(Connections, LIST)
-      .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<McpConnection> => [])));
+    const list = kv.get(Connections, LIST).pipe(
+      Effect.map(Option.getOrElse((): ReadonlyArray<McpConnection> => [])),
+      Effect.map((all) => all.map(inPlainWords)),
+    );
 
     const save = (next: ReadonlyArray<McpConnection>) =>
       kv.put(Connections, LIST, next).pipe(Effect.as(next));
@@ -356,14 +373,18 @@ export const make = (host: Host) =>
      * The server rejected `token`: pause the connection. What to tell, or null when it was paused
      * already, or when the person signed in again after that request.
      */
-    const markExpired = (asked: McpConnection, token: string | null, reason: string) =>
+    const markExpired = (asked: McpConnection, token: string | null) =>
       Effect.gen(function* () {
         const isOld = (yield* storedToken(asked)) !== token;
         const connection = (yield* list).find((item) => item.id === asked.id);
 
         if (isOld || connection?.url !== asked.url || connection.status === "expired") return null;
 
-        yield* update(connection.id, { status: "expired", error: reason, checkedAt: Date.now() });
+        yield* update(connection.id, {
+          status: "expired",
+          error: lostSignIn(connection),
+          checkedAt: Date.now(),
+        });
 
         const trouble: Trouble = {
           title: `${connection.name} needs sign-in`,
@@ -436,7 +457,7 @@ export const make = (host: Host) =>
             });
           }
 
-          yield* markExpired(connection, token, `rejected the token (${probed.success.status})`);
+          yield* markExpired(connection, token);
 
           return yield* list;
         }
@@ -707,9 +728,7 @@ export const make = (host: Host) =>
         Effect.gen(function* () {
           const connection = (yield* list).find((item) => item.id === id);
 
-          return connection?.url === url
-            ? yield* markExpired(connection, token, "rejected the token (401)")
-            : null;
+          return connection?.url === url ? yield* markExpired(connection, token) : null;
         }),
     };
   });

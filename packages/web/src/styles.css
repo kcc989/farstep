@@ -3625,6 +3625,10 @@ textarea:focus,
   align-items: center;
 }
 
+.plug-part .st-none {
+  padding: 0;
+}
+
 .plug-part .segment {
   white-space: nowrap;
 }
@@ -15402,13 +15406,25 @@ button.ask-choice:hover {
 }
 
 .update-changes summary {
+  display: flex;
   width: fit-content;
+  align-items: center;
   cursor: pointer;
+  gap: 8px;
+  list-style: none;
+}
+
+.update-changes summary::-webkit-details-marker {
+  display: none;
+}
+
+.update-changes[open] summary .icon {
+  transform: rotate(90deg);
 }
 
 .update-group {
   max-width: 64ch;
-  padding-left: 18px;
+  padding-left: 22px;
   margin-top: 14px;
 }
 
