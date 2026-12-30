@@ -549,6 +549,24 @@ export const make = <R>(host: Host<R>) => {
       }
     });
 
+  /**
+   * After a restore, which leaves no timers: listen again, from now on. `elsewhere`: the Farstep that
+   * made the backup still uses these subscriptions, so they are forgotten here and not ended.
+   */
+  const restored = (elsewhere: boolean) =>
+    Effect.gen(function* () {
+      for (const { id } of yield* all) {
+        if (elsewhere) {
+          yield* kv.remove(key(id));
+          continue;
+        }
+
+        yield* change(id, { cursor: null });
+        // Not at once: a server can check the address, which is closed until the restore ends.
+        yield* host.schedule(id, DEFAULT_POLL_MS);
+      }
+    });
+
   /** Take over the subscriptions from before, with their timers and addresses. */
   const adopt = Effect.gen(function* () {
     const known = new Set((yield* all).map(({ source }) => mcpKey(source)));
@@ -575,5 +593,5 @@ export const make = <R>(host: Host<R>) => {
     return before.map((row) => row.subscription);
   });
 
-  return { list, listen, keep, problems, tick, webhook, adopt };
+  return { list, listen, keep, problems, tick, webhook, restored, adopt };
 };

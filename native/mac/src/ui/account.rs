@@ -11,7 +11,7 @@ use super::flat::{
 use super::parts::{icon, label, mark, quiet_button};
 use crate::account::{
     Form, disconnect_agent, make_token, no_email, remove_passkey, revoke_device, save_agent_projects, save_profile,
-    toggle,
+    set_access_login, toggle,
 };
 use crate::app::{State, ago, save_access, save_token};
 use crate::config::{self, Deployment};
@@ -371,6 +371,21 @@ fn passkeys(s: &State, p: &Palette) -> El {
     section(p, "Passkeys", None, [list, buttons([add])])
 }
 
+/// Sign in with the login of Cloudflare Access (`AccessLogin.ts`). Not there without Access.
+fn access_login(s: &State, p: &Palette) -> Option<El> {
+    let login = s.data.access_login.as_ref()?;
+    let on = login.linked.is_some();
+    let email = login.linked.as_ref().or(login.current.as_ref())?;
+    let sub = if on {
+        format!("On for {email}. Anyone who can use this Cloudflare login can sign in as you.")
+    } else {
+        format!("Sign in on any phone or laptop with your Cloudflare Access login, {email}.")
+    };
+    let button = soft_button(p, if on { "Turn off" } else { "Turn on" }).key("access-login");
+    let button = press_if(!s.account.busy, button, move |s: &mut State| set_access_login(s, !on));
+    Some(section(p, "Cloudflare", None, [rows(p, [line(p, None, "Continue with Cloudflare", &sub, [button])])]))
+}
+
 fn part(p: &Palette, title: &str, sub: &str, children: impl IntoIterator<Item = El>) -> El {
     col()
         .w_full()
@@ -452,7 +467,11 @@ pub fn view(s: &State, p: &Palette) -> El {
     let failed = s.account.notice.as_ref().map(|notice| bad(p, notice));
     // An older deployment has no address for agents.
     let agents = s.data.agent_address.as_ref().map(|address| outside_agents(s, p, address));
-    let lists = known.then(|| [Some(devices(s, p)), agents, Some(passkeys(s, p))]).into_iter().flatten().flatten();
+    let lists = known
+        .then(|| [Some(devices(s, p)), agents, Some(passkeys(s, p)), access_login(s, p)])
+        .into_iter()
+        .flatten()
+        .flatten();
     page(
         "account-page",
         [profile(s, p)]

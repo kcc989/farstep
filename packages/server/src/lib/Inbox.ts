@@ -3,7 +3,7 @@ import { isPreviewDeploying, isStillChecked, openChangeOf } from "@farstep/contr
 import { type CheckSummary, WAITS_FOR_APPROVAL } from "@farstep/contract/Checks";
 import type { ProjectId } from "@farstep/contract/Ids";
 import type { InboxChange, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
-import { InboxItem, isForReview, isUnread, LATER_MS } from "@farstep/contract/Inbox";
+import { InboxDeed, InboxItem, isForReview, isUnread, LATER_MS } from "@farstep/contract/Inbox";
 import { isBroken, type Merges } from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import {
@@ -553,6 +553,20 @@ export const follow = (
 /** A dismissal of one of these ends with the item: the next one has the same id and version. */
 export const endsDismissal = ({ kind }: InboxItem) => kind === "stopped" || kind === "signin";
 
+/** An answer or a yes of the person. `about` is the question or the change, which counts once. */
+export const Deed = Schema.Struct({ ...InboxDeed.fields, about: Schema.String });
+
+export type Deed = typeof Deed.Type;
+
+/** Longer than the longest day, in every time zone. */
+export const KEEP_DEEDS_MS = 26 * 60 * 60_000;
+
+/** The changes that a yes to a merge of this thread is about. */
+export const approvedOf = (thread: ThreadSummary) =>
+  changesOf(thread).flatMap(({ branch, repository, state, url }) =>
+    state === "open" ? [url ?? `${repository} ${branch}`] : [],
+  );
+
 type Decision = "once" | "always" | "deny";
 
 /** What the person did, for the item with this id. */
@@ -567,15 +581,30 @@ export interface Act {
   readonly decision?: Decision;
   /** Their own words, which show for a question of an agent, not for a form of a server. */
   readonly answer?: string;
+  /** The person answered `askId` themselves: nothing else closed it before them. */
+  readonly answered?: boolean;
+  /** The changes that they said yes to. */
+  readonly approved?: ReadonlyArray<string>;
 }
+
+/** What counts of an act. */
+export const deedsOf = (
+  { answered = false, approved = [], askId }: Act,
+  at: number,
+): ReadonlyArray<Deed> => [
+  ...(answered && askId !== undefined ? [{ kind: "answered" as const, about: askId, at }] : []),
+  ...approved.map((about) => ({ kind: "approved" as const, about, at })),
+];
 
 export const approvalAct = (
   threadId: string,
   askId: string,
   decision: Decision,
   lost: string | null = null,
+  answered = true,
 ): Act => ({
   lost,
+  answered,
   id: `thread:${threadId}`,
   askId,
   decision,
@@ -601,10 +630,14 @@ export const inputAct = (
   const given = Object.values(answers);
   const answer = answers["answer"]?.content?.["answer"];
 
+  const accepted = given.some(({ action }) => action === "accept");
+
   const act = {
     id: `thread:${threadId}`,
     askId,
-    how: given.some(({ action }) => action === "accept") ? "You answered it." : "You declined it.",
+    how: accepted ? "You answered it." : "You declined it.",
+    // Words that are not kept can also be for a card that was closed before they came.
+    answered: accepted && isKept,
   };
 
   return answer === undefined || !isKept ? act : { ...act, answer: String(answer) };

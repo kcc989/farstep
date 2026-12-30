@@ -344,6 +344,28 @@ describe("events of MCP servers", () => {
     expect([...stored.keys()].some((key) => key.startsWith("mcpevent:"))).toBe(false);
   });
 
+  it("listens again after a restore, from then on, and elsewhere leaves the server alone", async () => {
+    const { add, events, issues, seen, started, stored, tick, timers } = setUp();
+
+    await add(listenTo("issue.created", { team: "web" }));
+    timers.clear();
+    issues.push({ title: "Before the restore", team: "web" });
+
+    await run(events.restored(false));
+    await tick();
+    expect(started).toEqual([]);
+
+    issues.push({ title: "After it", team: "web" });
+    await tick();
+    expect(started).toHaveLength(1);
+
+    const calls = seen.length;
+
+    await run(events.restored(true));
+    expect([...stored.keys()].some((key) => key.startsWith("mcpevent:"))).toBe(false);
+    expect(seen).toHaveLength(calls);
+  });
+
   it("refuses a webhook when the project may not use the server any more", async () => {
     const { add, chat, started, answers, settled, settle, access } = setUp({ webhook: true });
 

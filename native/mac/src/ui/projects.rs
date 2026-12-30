@@ -416,7 +416,7 @@ fn starters(project: &Project) -> Vec<(&'static Icon, &'static str, String)> {
 
 /// The first screen of a project's chat: a greeting, and a few ways to begin (`projectStart`).
 pub fn start(s: &State, p: &Palette, project: &Project) -> El {
-    let person = s.data.person.as_deref().and_then(|name| name.split_whitespace().next());
+    let person = s.data.person.as_deref().and_then(super::home::first_name);
     let hi = person.map_or_else(|| "Hi".to_owned(), |name| format!("Hi {name}"));
     let text = format!("{hi}, {} is ready. Say what to work on, or begin with one of these.", project.name);
     let way = |glyph, text: &str| {

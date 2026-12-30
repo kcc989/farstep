@@ -141,6 +141,7 @@ pub fn load(client: &Client, data: &mut Data) {
     data.devices.sort_by(|a, b| b.current.cmp(&a.current).then(b.last_used_at.0.total_cmp(&a.last_used_at.0)));
     data.agent_address = client.call::<GetMe>(&()).ok().and_then(|me| me.agent_address);
     data.passkeys = client.call::<ListPasskeys>(&()).unwrap_or_default();
+    data.access_login = client.access_login("GET").ok();
 }
 
 pub fn load_team(client: &Client, data: &mut Data) {
@@ -215,6 +216,13 @@ pub fn disconnect_agent(s: &mut State, device_id: String) {
 pub fn remove_passkey(s: &mut State, passkey_id: String) {
     change(s, "Could not remove the passkey.", move |client| {
         client.call::<DeletePasskey>(&DeletePasskeyPayload { passkey_id }).map(|_| Done::Saved)
+    });
+}
+
+/// Turns the sign-in with the Cloudflare Access login on or off.
+pub fn set_access_login(s: &mut State, on: bool) {
+    change(s, "Could not save. Try again.", move |client| {
+        client.access_login(if on { "POST" } else { "DELETE" }).map(|_| Done::Saved)
     });
 }
 

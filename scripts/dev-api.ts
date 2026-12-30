@@ -1447,8 +1447,8 @@ addThread(
         testsPassed: 48,
         testsFailed: 0,
         failureCause: null,
+        morePictures: 4,
       },
-      attachments: [SHARED_SHOT],
     }),
     Entry.cases.User.make({
       id: "e7",
@@ -4018,8 +4018,13 @@ let inboxSeen: ReadonlyArray<Inbox.Seen> = [];
 
 let inboxEnded: ReadonlyArray<Inbox.Ended> = [];
 
+const inboxDeeds = new Map<string, Inbox.Deed>();
+
 /** What the Owner DO does. */
 const acted = (act: Inbox.Act) => {
+  for (const deed of Inbox.deedsOf(act, Date.now()))
+    inboxDeeds.set(`${deed.kind}:${deed.about}`, deed);
+
   const open = inboxSeen.find((one) => one.item.id === act.id && Inbox.howOf(one.item, act));
   const last = Inbox.justEnded(inboxEnded, act, Date.now());
 
@@ -5415,6 +5420,7 @@ const mainHandlers = MainApi.toLayer({
         unread: Inbox.unreadOf(sources, items),
         working: busy.flatMap((source) => source.threads.filter(Inbox.isWorking)).length,
         workingProjects: busy.length,
+        did: [...inboxDeeds.values()].map(({ at, kind }) => ({ at, kind })),
       };
     }),
   ReadAllThreads: (_, { headers }) =>
@@ -5660,7 +5666,14 @@ const mainHandlers = MainApi.toLayer({
 
       if (on && threadId === MERGE_CARD.threadId) yield* answerMergeCard("once");
 
-      if (on) acted({ id: `thread:${threadId}`, how: "You chose to merge it." });
+      const approved = threads.get(threadId)?.summary;
+
+      if (on)
+        acted({
+          id: `thread:${threadId}`,
+          how: "You chose to merge it.",
+          approved: approved === undefined ? [] : Inbox.approvedOf(approved),
+        });
 
       return next;
     }),

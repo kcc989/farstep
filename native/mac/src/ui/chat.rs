@@ -520,7 +520,10 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: f32) -> El {
                 .child(message_prose(s, &text, p))
                 .children(shared_files(s, p, &attachments));
             if let Some(report) = report {
-                body = body.child(report_meta(p, &report));
+                let pictures = more_pictures(&report)
+                    .map(|text| underlined(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()))
+                    .map(|link| opens(link, &thread_id).key(s.at(&format!("pictures-{}", at.id))));
+                body = body.child(report_meta(p, &report).children(pictures));
             }
             message(
                 s,
@@ -739,6 +742,19 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
     let words = open
         .then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().selectable(true).w_full());
     col().w_full().gap(4.0).child(head).children(words)
+}
+
+/// `morePicturesLabel`: the link from a report to the pictures that stay in the thread.
+fn more_pictures(report: &WorkerReport) -> Option<String> {
+    let count = report.more_pictures.map_or(0.0, |count| count.0);
+    let shown = report
+        .files
+        .iter()
+        .flatten()
+        .any(|file| file.content_type.starts_with("image/") || file.content_type.starts_with("video/"));
+    let more = if shown { "more " } else { "" };
+    let noun = if count == 1.0 { "picture" } else { "pictures" };
+    (count > 0.0).then(|| format!("{count} {more}{noun}"))
 }
 
 /// `.from-thread-meta`: the pull request link and the test count under a report.

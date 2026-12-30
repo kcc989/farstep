@@ -116,6 +116,12 @@ pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>, answ
     save(s);
 }
 
+/// Adds words to the message box on show, after what was typed there.
+pub fn add(s: &mut State, words: &str) {
+    let typed = s.draft.text.trim_end();
+    s.set_draft(if typed.is_empty() { words.to_owned() } else { format!("{typed}\n\n{words}") });
+}
+
 /// Whether the chat has text or files that wait to be sent.
 pub fn waits(s: &State, route: &Route) -> bool {
     let shared = |key: &str| SHARED.with_borrow(|shared| shared.get(key).map(|text| !text.trim().is_empty()));
