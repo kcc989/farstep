@@ -76,7 +76,7 @@ it("signs in only the person who linked this Cloudflare Access login", async () 
 
   const good = await ours.token({});
 
-  // Access alone is not enough before the person turns it on.
+  // Access alone is not enough before it is linked.
   expect(await signIn(good)).toBeNull();
 
   const login = await AccessSignIn.verify(good);
@@ -104,4 +104,52 @@ it("signs in only the person who linked this Cloudflare Access login", async () 
 
   AccessSignIn.unlink(sql, added.userId);
   expect(await signIn(good)).toBeNull();
+});
+
+const login = (subject: string, email: string): AccessSignIn.AccessLogin => ({
+  issuer: "https://ours.cloudflareaccess.com",
+  audience: ["farstep"],
+  subject,
+  email,
+});
+
+it("links a login by itself only when it is surely the person's", () => {
+  const sql = memorySql();
+
+  Auth.migrate(sql);
+
+  const add = (email: string) => {
+    const added = Auth.addMember(sql, { name: "", email, role: "admin" });
+
+    if (!added.ok) throw new Error(added.reason);
+
+    return added.userId;
+  };
+
+  const casey = login("casey", "Casey@example.com");
+  const owner = add("");
+
+  AccessSignIn.adopt(sql, owner, casey);
+  expect(AccessSignIn.personOf(sql, casey)).toBe(owner);
+
+  // Off stays off.
+  AccessSignIn.unlink(sql, owner);
+  AccessSignIn.adopt(sql, owner, casey);
+  expect(AccessSignIn.personOf(sql, casey)).toBeNull();
+
+  // With more people, only a login with the person's own address, and never one that is taken.
+  const ana = add("ana@example.com");
+
+  AccessSignIn.adopt(sql, ana, casey);
+  expect(AccessSignIn.personOf(sql, casey)).toBeNull();
+
+  const hers = login("ana", "ana@example.com");
+
+  AccessSignIn.link(sql, owner, hers);
+  AccessSignIn.adopt(sql, ana, hers);
+  expect(AccessSignIn.personOf(sql, hers)).toBe(owner);
+
+  AccessSignIn.unlink(sql, owner);
+  AccessSignIn.adopt(sql, ana, hers);
+  expect(AccessSignIn.personOf(sql, hers)).toBe(ana);
 });

@@ -254,6 +254,11 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
         linkAccess: (userId: string, login: AccessSignIn.AccessLogin) =>
           Effect.sync(() => AccessSignIn.link(sql, userId, login)),
 
+        accessOpen: (userId: string) => Effect.sync(() => AccessSignIn.isOpen(sql, userId)),
+
+        adoptAccess: (userId: string, login: AccessSignIn.AccessLogin) =>
+          Effect.sync(() => AccessSignIn.adopt(sql, userId, login)),
+
         unlinkAccess: (userId: string) => Effect.sync(() => AccessSignIn.unlink(sql, userId)),
 
         /* ---------- people (the Api checks roles) ---------- */

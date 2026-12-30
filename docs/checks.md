@@ -141,6 +141,8 @@ because the queue can look at a merged commit that is not the change's own.
 
 - A check belongs to the change, not to the commit, until the code sets it again. Else a new commit would
   take away what an action on `change.opened` found.
+- The event of a commit can come before the thread knows that commit. The result then waits, and counts
+  when the thread has it (`takeEarly`). A result of an older commit never counts for the newest one.
 - An action on `change.opened` or `change.updated` that did not run for the change yet is a pending check.
   `checksOn` starts it when no event did, for a change that was open before the action came.
 - The end of an action goes to the thread as the end of a pipeline (`Lifecycle.ofAction`), so auto-fix
@@ -167,6 +169,17 @@ again until the project took it. `lib/Lifecycle.ts` decides what happens then:
 | Failed actions after a merge                        | The project chat's agent gets a turn from an automation that every project has ([automations.md](automations.md)): it tells the owner, and starts a thread when the fix is clear. |
 | A deploy that worked                                | The project chat shows a line with the live address. No turn runs.                                                                                                                |
 | Cancelled, or started by hand on the default branch | Nobody, except the line for a deploy.                                                                                                                                             |
+
+**The count of three.** Several sources tell of one commit: a pipeline, an action on an event, the Git host.
+One that passed does not end the count, because another can fail on the same commit. The count starts again
+at the first failure after a commit on which something passed and nothing failed (`afterChecks` in
+`lib/AutoFix.ts`).
+
+**A run by hand and the merge queue.** Checks that a person starts on the default branch do not change how a
+merge went. A deploy by hand that runs one action of a list repairs a merge only when that same action
+failed after it: it does not run the tests that failed. With no list of actions, a deploy by hand runs the
+tests too, so it repairs all that failed here (`mainEnded` in `lib/MergeQueue.ts`). A pipeline can have several deploy steps, and one
+that failed is a failed deploy (`deployed` in `lib/Checks.ts`).
 
 **Auto-fix** on the thread's change card turns the first one off. It is on for every thread. For a
 pull request on a Git host, the thread reads the host's own checks and comments every two minutes.

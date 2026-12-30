@@ -240,6 +240,8 @@ pub struct Data {
     /// Where an outside agent connects. None from an older deployment.
     pub agent_address: Option<String>,
     pub passkeys: Vec<crate::generated::contract::Passkey>,
+    /// The Cloudflare Access login as a way to sign in. None when it could not be read.
+    pub access_login: Option<crate::rpc::AccessLogin>,
     /// The people of this Farstep, on Team: `None` when they could not be read.
     pub members: Option<Vec<crate::generated::contract::Member>>,
     /// The keys that shared projects run on, and what these projects cost this month.
@@ -289,6 +291,8 @@ pub struct State {
     pub data: Data,
     /// Milliseconds since the epoch, for "3m ago" text.
     pub now: f64,
+    /// When the screen on show opened: Home's greeting stays the same while it is open.
+    pub opened_at: f64,
     pub live: Live,
     /// The answer that is being written, and how much of it shows.
     pub answer: Option<crate::reveal::Answer>,
@@ -686,6 +690,7 @@ impl Default for State {
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
+            opened_at: now_ms(),
             live: Live::default(),
             answer: None,
             opening: crate::reveal::Opening::default(),
@@ -1177,6 +1182,7 @@ pub fn navigate(s: &mut State, route: Route) {
     s.link = Link::Up;
     if opened {
         s.link_since = now_ms();
+        s.opened_at = now_ms();
     }
     // The same screen again has the answers already.
     s.settled = s.settled && !opened;
@@ -2006,7 +2012,9 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
-    note_read(s) || sides || viewer || under || signed_in || version || backups
+    let read = note_read(s);
+    crate::dock::show(s);
+    read || sides || viewer || under || signed_in || version || backups
 }
 
 /// `App::on_focus`. The next `poll` marks what is on show as read.
