@@ -7,6 +7,11 @@ import { SUBMIT_TOOL } from "./ReviewAgents.ts";
 
 const LAST: ReadonlyArray<string> = [REPORT_TOOL, QUIET_TOOL, SUBMIT_TOOL, PROOF_TOOL];
 
+/** Pi's names of the tools that always end the turn. */
+export const LAST_TOOLS: ReadonlySet<string> = new Set(
+  LAST.map((tool) => toolName(PROJECT_SERVER, tool)),
+);
+
 /**
  * Whether a call that worked ends the agent's turn: the model would only be asked once more,
  * with its whole context, to say nothing. The report, a reviewer's result and `stay_quiet` are

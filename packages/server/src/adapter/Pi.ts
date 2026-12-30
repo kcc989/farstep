@@ -82,7 +82,7 @@ import type * as CodeFiles from "../lib/CodeFiles.ts";
 import * as CodeMode from "../lib/CodeMode.ts";
 import * as ContextBudget from "../lib/ContextBudget.ts";
 import { A_PAGE, writesArtifact } from "../lib/Artifacts.ts";
-import { endsTurn, lastCallsIn } from "../lib/EndTurn.ts";
+import { endsTurn, lastCallsIn, LAST_TOOLS } from "../lib/EndTurn.ts";
 import { FETCH_TOOL } from "../lib/ProjectMcp.ts";
 import * as FolderMcp from "../lib/FolderMcp.ts";
 import * as ToolSearch from "../lib/ToolSearch.ts";
@@ -100,18 +100,11 @@ import {
 } from "./Adapter.ts";
 import * as PiCommands from "./PiCommands.ts";
 import { copyAt } from "./PiCopy.ts";
+import * as PiSubagents from "./PiSubagents.ts";
 
 export type PiConversationId = Conversation["id"];
 
 export type PiEntryId = EntryRecord["id"];
-
-/** One custom subagent, as the Project DO lists it. */
-export interface SubagentInfo {
-  readonly name: string;
-  readonly description: string;
-  /** The file in project storage, such as `.claude/agents/reviewer.md`. */
-  readonly path: string;
-}
 
 /** What the Thread DO gives a Mode A adapter. */
 export interface PiHost {
@@ -140,6 +133,16 @@ export interface PiHost {
     readonly put: (
       turnId: string,
       entryId: EntryRecord["id"] | null,
+    ) => Effect.Effect<void, never, RuntimeContext>;
+  };
+  /** The same for the subagents of a turn: how far the thread has read each one. */
+  readonly followed: {
+    readonly get: (
+      turnId: string,
+    ) => Effect.Effect<ReadonlyArray<PiSubagents.Followed>, never, RuntimeContext>;
+    readonly put: (
+      turnId: string,
+      followed: ReadonlyArray<PiSubagents.Followed>,
     ) => Effect.Effect<void, never, RuntimeContext>;
   };
   /** The answer that a person stopped last, until the next message told the model of it. */
@@ -181,7 +184,7 @@ export interface PiHost {
   /** Hook events of the project's `.claude/settings.json`, such as PreToolUse. */
   readonly hooks: ReadonlyArray<string>;
   /** Subagents of `.claude/agents`; the files are in the container's `/root/.claude/agents`. */
-  readonly agents: ReadonlyArray<SubagentInfo>;
+  readonly agents: ReadonlyArray<PiSubagents.SubagentInfo>;
   /** The project's MCP servers, reached through the gateway (no tokens here). */
   readonly mcp: {
     readonly servers: ReadonlyArray<string>;
@@ -584,6 +587,8 @@ const CLAUDE_TOOL_NAMES = new Map([
   ["read", "Read"],
   ["write", "Write"],
   ["edit", "Edit"],
+  ["grep", "Grep"],
+  ["glob", "Glob"],
   ["web_search", "WebSearch"],
   ["web_fetch", "WebFetch"],
   ["task", "Task"],
@@ -1255,17 +1260,72 @@ const agentFile = async (host: PiHost, path: string) => {
   return bytes === null ? null : new TextDecoder().decode(bytes);
 };
 
+/** What a subagent is told, which tools it gets (null: all) and on which model it runs. */
+interface SubagentSetup {
+  readonly instructions: string;
+  readonly list: ReadonlySet<string> | null;
+  readonly model: string;
+}
+
+/** The setup of a subagent, or why there is none. A project's file comes first. */
+const subagentSetup = async (
+  host: PiHost,
+  builtIn: ReadonlyArray<PiSubagents.BuiltIn>,
+  asked: string,
+): Promise<{ readonly setup: SubagentSetup } | { readonly setup: null; readonly why: string }> => {
+  const named = ({ name }: { readonly name: string }) => name.toLowerCase() === asked.toLowerCase();
+  const own = host.agents.find(({ name }) => name === asked) ?? host.agents.find(named);
+
+  if (own === undefined) {
+    const found = builtIn.find(named);
+
+    if (found !== undefined)
+      return { setup: { instructions: found.instructions, list: found.tools, model: "" } };
+
+    const names = [...host.agents, ...builtIn].map(({ name }) => name).join(", ");
+
+    return { setup: null, why: `No subagent named ${asked}. Use one of: ${names}.` };
+  }
+
+  const file = await agentFile(host, own.path);
+
+  if (file === null)
+    return { setup: null, why: `The file of subagent ${own.name} could not be read.` };
+
+  const fields = frontmatter(file);
+
+  return {
+    setup: {
+      instructions: file.replace(FRONTMATTER, "").trim(),
+      list: toolList(fields["tools"]),
+      model: fields["model"] ?? "",
+    },
+  };
+};
+
+/** Where the tools of a subagent come from. */
+interface ToolSource {
+  readonly extension: Extension;
+  readonly mcp: boolean;
+  /** The main agent does not have it: only for a subagent whose list names one of its tools. */
+  readonly listed?: boolean;
+}
+
+const toolsOf = ({ extension }: ToolSource) => extension.tools ?? [];
+
 /**
- * Custom subagents from `.claude/agents`, as Claude Code's Task tool runs them: each
- * call starts a child conversation with the agent file as its instructions and only the
- * tools its `tools:` field names (all when it names none), and returns the final answer.
- * A model id with a slash in `model:` picks another model of the same provider.
+ * Subagents, as Claude Code's Task tool runs them: the built-in ones and those of the project's
+ * `.claude/agents`. Each call starts a child conversation with the agent's text as its instructions
+ * and only the tools its `tools:` field names (all when it names none), and returns the final
+ * answer. A model id with a slash in `model:` picks another model of the same provider.
  */
 const subagentExtension = (
   host: PiHost,
   providerId: string,
-  tools: ReadonlyArray<{ readonly extension: Extension; readonly mcp: boolean }>,
+  builtIn: ReadonlyArray<PiSubagents.BuiltIn>,
+  sources: ReadonlyArray<ToolSource>,
   keepOut: ReadonlyArray<Extension>,
+  following: PiSubagents.Subagents,
 ): Extension => {
   const extension: Extension = defineExtension({
     name: "farstep.subagents",
@@ -1273,9 +1333,10 @@ const subagentExtension = (
       defineTool({
         name: "task",
         description: [
-          "Run a subagent on a self-contained task and get its final answer. It does not see this conversation, so give it everything it needs in the prompt.",
+          "Run a subagent on a self-contained task and get its final answer. It works in a context of its own, so a long search or a side task leaves only the answer in yours. It does not see this conversation: give it everything it needs in the prompt, such as paths and what to give back.",
+          "Start several in one step when their tasks do not depend on each other, but never two that change the same files. Do not use one for what a few calls of your own can do, and do not do its work again yourself. The owner does not see its answer.",
           "Subagents:",
-          ...host.agents.map((agent) => `- ${agent.name}: ${agent.description}`),
+          ...[...host.agents, ...builtIn].map((agent) => `- ${agent.name}: ${agent.description}`),
         ].join("\n"),
         parameters: obj({ subagent_type: str(), description: str(), prompt: str() }),
         callers: ["model"],
@@ -1283,25 +1344,28 @@ const subagentExtension = (
         replay: "safe",
         execute: async (args, api, context) =>
           guarded(host, api, context, "task", JSON.stringify(args), async () => {
-            const agent = host.agents.find((item) => item.name === args.subagent_type);
+            const found = await subagentSetup(host, builtIn, args.subagent_type);
 
-            if (agent === undefined)
-              return text(
-                `No subagent named ${args.subagent_type}. Use one of: ${host.agents.map((item) => item.name).join(", ")}.`,
-              );
+            if (found.setup === null) return failedWhen(true, text(found.why));
 
-            const file = await agentFile(host, agent.path);
+            const { instructions, list, model } = found.setup;
 
-            if (file === null) return text(`The file of subagent ${agent.name} could not be read.`);
+            const allowed = (source: ToolSource, tool: { readonly name: string }) =>
+              // These end the turn of the thread, which is not for a subagent to do.
+              !(source.mcp && LAST_TOOLS.has(tool.name)) &&
+              (list === null || allows(list, claudeToolName(tool.name, source.mcp)));
 
-            const fields = frontmatter(file);
-            const list = toolList(fields["tools"]);
-            const model = fields["model"] ?? "";
+            const has = (source: ToolSource) =>
+              toolsOf(source).some((tool) => allowed(source, tool));
 
-            const removed = tools.flatMap(({ extension: source, mcp }) =>
-              (source.tools ?? []).filter(
-                (tool) => list !== null && !allows(list, claudeToolName(tool.name, mcp)),
-              ),
+            const extra = sources.filter(
+              (source) => source.listed === true && list !== null && has(source),
+            );
+
+            const given = [...sources.filter(({ listed }) => listed !== true), ...extra];
+
+            const removed = given.flatMap((source) =>
+              toolsOf(source).filter((tool) => !allowed(source, tool)),
             );
 
             const child = await api.commit(async (tx) => {
@@ -1315,15 +1379,23 @@ const subagentExtension = (
               });
 
               // A named tool is there from the start, also one the main agent has to search for.
-              const named = tools.flatMap(({ extension: source }) =>
-                (source.tools ?? []).filter(
-                  (tool) => list !== null && tool.deferred === true && !removed.includes(tool),
+              const named = given.flatMap((source) =>
+                toolsOf(source).filter(
+                  (tool) => list !== null && tool.deferred === true && allowed(source, tool),
                 ),
               );
 
               const change: AgentChange = {
-                instructions: `You are the subagent "${agent.name}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${WORK_RULES}\n\n${file.replace(FRONTMATTER, "").trim()}`,
-                extensions: { remove: [extension, ...keepOut] },
+                instructions: `You are the subagent "${args.subagent_type}", started by another agent for one task. Work on it alone, then end with a final answer that reports what you found or did; only that answer goes back.\n\n${WORK_RULES}\n\n${instructions}`,
+                extensions: {
+                  add: extra.map((source) => source.extension),
+                  remove: [
+                    extension,
+                    ...keepOut,
+                    // One with no tool left would still describe them in the prompt.
+                    ...given.flatMap((source) => (has(source) ? [] : [source.extension])),
+                  ],
+                },
                 tools: { remove: removed },
                 modelTools: { add: named },
               };
@@ -1342,21 +1414,33 @@ const subagentExtension = (
 
             const handle = await api.conversation(child, context);
 
-            if (handle === undefined) return text("The subagent could not start.");
+            if (handle === undefined)
+              return failedWhen(true, text("The subagent could not start."));
 
-            const submission = await handle.submit(
-              { type: "input", content: args.prompt, requestId: `task:${api.taskId}` },
-              context,
-            );
+            following.started(child, api.callId);
 
-            const settled = await submission.wait(context);
+            try {
+              const submission = await handle.submit(
+                { type: "input", content: args.prompt, requestId: `task:${api.taskId}` },
+                context,
+              );
 
-            if (settled.type !== "input" || settled.status !== "done")
-              return text(`The subagent ended without an answer (${settled.status}).`);
+              const settled = await submission.wait(context);
 
-            const answer = await api.commit((tx) => tx.entry(settled.answer), context);
+              if (settled.type !== "input" || settled.status !== "done")
+                return failedWhen(
+                  true,
+                  text(
+                    `The subagent ended without an answer. ${settled.status === "unanswered" ? unansweredMessage(settled.reason, settled.reason === "no_model" ? model || undefined : settled.detail) : ""}`.trim(),
+                  ),
+                );
 
-            return text(answerOf(answer) || "The subagent gave no answer.");
+              const answer = await api.commit((tx) => tx.entry(settled.answer), context);
+
+              return text(answerOf(answer) || "The subagent gave no answer.");
+            } finally {
+              following.ended(child);
+            }
           }),
       }),
     ],
@@ -1528,21 +1612,39 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       const hookState: HookState = { stops: 0 };
       const hooks = stopHooks(host, hookState);
 
-      const subagents =
-        worker && host.agents.length > 0
-          ? subagentExtension(
-              host,
-              providerId,
-              [
-                ...(context.folder === true ? [] : [{ extension: workspace, mcp: false }]),
-                { extension: mcp, mcp: true },
-                { extension: web, mcp: false },
-                ...(search === null ? [] : [{ extension: search, mcp: false }]),
-                ...(code === null ? [] : [{ extension: code, mcp: false }]),
-              ],
-              [hooks, commands.extension],
-            )
-          : null;
+      /** Known when the harness is open, further down. */
+      let withChildren: Harness | undefined;
+
+      const following = PiSubagents.make({
+        entries: async (id, after, limit) => {
+          const child = await withChildren?.conversation(id, ctx);
+          const page = await child?.entries(entryQuery(after), limit, undefined, ctx);
+
+          return page?.items ?? [];
+        },
+        eventsOf: (entry) => modelEventsOf(entry, null),
+      });
+
+      const lookup = worker && context.folder !== true ? searchTools(host) : null;
+
+      const subagents = worker
+        ? subagentExtension(
+            host,
+            providerId,
+            PiSubagents.builtInBeside(host.agents, offered(context.controls, "read")),
+            [
+              ...(context.folder === true ? [] : [{ extension: workspace, mcp: false }]),
+              { extension: mcp, mcp: true },
+              { extension: web, mcp: false },
+              ...(search === null ? [] : [{ extension: search, mcp: false }]),
+              ...(code === null ? [] : [{ extension: code, mcp: false }]),
+              ...(lookup === null ? [] : [{ extension: lookup, mcp: false, listed: true }]),
+            ],
+            // The task list is the one of the thread.
+            [hooks, commands.extension, planTools],
+            following,
+          )
+        : null;
 
       const extensions = [
         // Before the Stop hooks: the work is not over while a command runs.
@@ -1562,6 +1664,9 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       for (const extension of extensions) registry.install(extension);
 
+      // Only subagents have it, so it is not in the list of the main conversation.
+      if (lookup !== null) registry.install(lookup);
+
       const harness = yield* Effect.tryPromise({
         try: async () =>
           Harness.open(
@@ -1572,6 +1677,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
         catch: (cause) =>
           new AdapterError({ message: `harness open: ${String(cause)}`, retryable: true }),
       });
+
+      withChildren = harness;
 
       const agent = {
         model: { provider: providerId, modelId: context.model },
@@ -1646,14 +1753,18 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
       const newEntries = Effect.tryPromise({
         try: async () => {
+          const open = following.open();
           const page = await conversation.entries(entryQuery(lastEntryId), 200, undefined, ctx);
 
           const fresh = page.items.filter((item) => item.id !== lastEntryId);
           const last = fresh.at(-1);
 
+          // Before the entries count as read: a read that fails must lose none of them.
+          const steps = await following.read(open);
+
           if (last !== undefined) lastEntryId = last.id;
 
-          return fresh;
+          return { entries: fresh, steps };
         },
         catch: (cause) =>
           new AdapterError({ message: `entries: ${String(cause)}`, retryable: true }),
@@ -2035,13 +2146,21 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
       ).pipe(
         Stream.takeUntil(([, done]) => Option.isSome(done)),
         // Kept before the entries go on: a reader that starts again takes none twice.
-        Stream.tap(([entries]) =>
-          entries.length === 0 || activeTurn === "" || lastEntryId === undefined
-            ? Effect.void
-            : host.cursor.put(activeTurn, lastEntryId),
+        Stream.tap(([{ entries, steps }]) =>
+          Effect.gen(function* () {
+            if (activeTurn === "") return;
+
+            if (entries.length > 0 && lastEntryId !== undefined)
+              yield* host.cursor.put(activeTurn, lastEntryId);
+
+            if (steps.length > 0) yield* host.followed.put(activeTurn, following.kept());
+          }),
         ),
-        Stream.flatMap(([entries, done]) => {
-          const written = entries.flatMap((entry) => eventsOf(entry, window));
+        Stream.flatMap(([{ entries, steps }, done]) => {
+          const written = PiSubagents.inOrder([
+            ...entries.map((entry) => ({ id: entry.id, events: eventsOf(entry, window) })),
+            ...steps,
+          ]);
 
           const events = [
             ...written,
@@ -2126,6 +2245,7 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
             activeTurn = input.requestId;
             lastText = "";
+            following.begin([]);
 
             yield* host.cursor.put(input.requestId, lastEntryId ?? null);
             yield* Effect.promise(commands.forget);
@@ -2142,6 +2262,8 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
               const kept = yield* host.cursor.get(input.requestId);
 
               if (kept !== undefined) lastEntryId = kept ?? undefined;
+
+              following.begin(yield* host.followed.get(input.requestId));
 
               activeTurn = input.requestId;
             }

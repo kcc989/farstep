@@ -52,6 +52,8 @@ These are Markdown files in the project's storage. Add them in the **Context** t
 - `.claude/commands/<name>.md` for a slash command
 - `.claude/agents/<name>.md` for a subagent
 
+Threads that work on code have subagents from the start, so you need no file for them. On ChatGPT, OpenRouter and Anthropic API these are `Explore`, which searches and changes nothing, and `general-purpose`, which has all tools of the thread. A file with the same name takes the place of a built-in one. Subagents use the model of the thread and count as its usage.
+
 ## Hooks
 
 Press **Edit settings.json** and write hooks in Claude Code's format. This one refuses a push to `main`:
