@@ -1,3 +1,4 @@
+import type { Pipeline, PipelineStep } from "@farstep/contract/Checks";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import {
   DEFAULT_MERGE_RULE,
@@ -297,6 +298,88 @@ const project = () => {
 };
 
 const merged = MergeResult.cases.Merged.make({ commit: "c1" });
+
+const stepOf = (
+  name: string,
+  kind: PipelineStep["kind"],
+  state: PipelineStep["state"],
+): PipelineStep => ({
+  name,
+  kind,
+  state,
+  command: "x",
+  startedAt: 1,
+  endedAt: 2,
+  exitCode: null,
+});
+
+/** The pipeline of the merge, whose tests failed. */
+const pipelineOf = (over: Partial<Pipeline>): Pipeline => ({
+  id: "p1",
+  repository: "notes",
+  sha: "c1",
+  branch: "main",
+  trigger: "merge",
+  state: "failure",
+  steps: [stepOf("checks / test", "check", "failure")],
+  note: null,
+  createdAt: 1,
+  startedAt: 1,
+  endedAt: 2,
+  ...over,
+});
+
+const after = async (
+  first: Partial<Pipeline>,
+  ...later: ReadonlyArray<Partial<Pipeline>>
+): Promise<string | undefined> => {
+  const flow = project();
+
+  await flow.finish("a", "h1");
+  await flow.press("a");
+  await run(flow.queue.advance);
+  await flow.end(merged);
+
+  for (const over of [first, ...later]) {
+    flow.pass(1000);
+    await run(flow.queue.mainEnded(pipelineOf({ createdAt: flow.now(), ...over }), "it failed"));
+  }
+
+  return (await flow.state()).records[0]?.after;
+};
+
+const byHand = (action: string, steps: ReadonlyArray<PipelineStep>) =>
+  ({ trigger: "manual", state: "success", action, steps }) as const;
+
+it("takes a run by hand as the repair of a failed merge only when it deploys what failed", async () => {
+  const lint = [stepOf("lint / lint", "check", "success")];
+  const ship = [stepOf("api / ship", "deploy", "success")];
+
+  const failedShip = [
+    stepOf("checks / test", "check", "success"),
+    stepOf("api / ship", "deploy", "failure"),
+  ];
+
+  // The deploy failed: checks and another deploy do not repair it, and its own deploy does.
+  expect(await after({ steps: failedShip }, byHand("lint", lint))).toBe("failed");
+  expect(
+    await after({ steps: failedShip }, byHand("web", [stepOf("web / ship", "deploy", "success")])),
+  ).toBe("failed");
+  expect(await after({ steps: failedShip }, byHand("api", ship))).toBe("passed");
+
+  // The tests failed: a deploy by hand did not run them, and the whole pipeline does.
+  expect(await after({}, byHand("api", ship))).toBe("failed");
+  expect(await after({}, { state: "success", steps: ship })).toBe("passed");
+
+  // Checks by hand that fail do not break a merge, and a deploy by hand does not pass it.
+  expect(
+    await after({
+      ...byHand("lint", [stepOf("lint / lint", "check", "failure")]),
+      state: "failure",
+    }),
+  ).toBe("pending");
+  expect(await after(byHand("api", ship))).toBe("pending");
+});
 
 it("names the files that words must cover, and wants a card for a commit that a person took out", async () => {
   const flow = project();
@@ -920,7 +1003,7 @@ it("says that a merge is on its way, and keeps what allowed it", async () => {
   ]);
 
   // So its revert starts by itself.
-  await run(flow.queue.mainEnded("notes", "c1", false, "test failed", flow.now()));
+  await run(flow.queue.mainEnded(pipelineOf({ createdAt: flow.now() }), "test failed"));
   expect(flow.started).toHaveLength(1);
 });
 
