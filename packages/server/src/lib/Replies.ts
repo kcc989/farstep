@@ -1,3 +1,4 @@
+import type { AsideTurn } from "@farstep/contract/Api";
 import { Entry, type ReplyTo } from "@farstep/contract/Thread";
 import { abbreviated } from "./Abbreviate.ts";
 import * as Reactions from "./Reactions.ts";
@@ -10,6 +11,9 @@ import { quoted } from "./Speaker.ts";
 
 /** Of the answered message, in characters. */
 const TEXT_LIMIT = 2_000;
+
+/** Of an answer from a side chat: the agent has it nowhere else. */
+const ASIDE_LIMIT = 12_000;
 
 /** Of it in a conversation that is told again, where the message itself is often there too. */
 const TOLD_LIMIT = 300;
@@ -37,6 +41,16 @@ export const of = (entry: Entry): ReplyTo | null => {
       };
 };
 
+/**
+ * What a message keeps of the side chat that it passes on. It counts as an agent's words: the
+ * person read it, but did not write it, so it says yes to nothing for them.
+ */
+export const ofAside = ({ answer, question }: AsideTurn): ReplyTo => ({
+  from: "agent",
+  aside: true,
+  text: abbreviated(`${answer.trim()}\n\n(The question was: ${question.trim()})`, ASIDE_LIMIT),
+});
+
 /** The field of a message that has one. */
 export const kept = (replyTo: ReplyTo | null | undefined) =>
   replyTo === null || replyTo === undefined ? {} : { replyTo };
@@ -60,20 +74,22 @@ export const copied = (entry: Entry, ids: ReadonlyMap<string, string>): Entry =>
   return { ...entry, replyTo: id === undefined ? rest : { ...rest, id } };
 };
 
-const whose = ({ from, threadId }: ReplyTo, elsewhere: boolean) =>
-  from === "thread"
-    ? `a message from thread ${threadId ?? "of this project"}`
-    : from === "person"
-      ? "a person's own message"
-      : elsewhere
-        ? "a message of the project chat's agent"
-        : "your message";
+const whose = ({ aside, from, threadId }: ReplyTo, elsewhere: boolean) =>
+  aside === true
+    ? "an answer that another agent gave the person in a side chat, after a look at this conversation and the code"
+    : from === "thread"
+      ? `a message from thread ${threadId ?? "of this project"}`
+      : from === "person"
+        ? "a person's own message"
+        : elsewhere
+          ? "a message of the project chat's agent"
+          : "your message";
 
 /** A person's words with what they answer, for the agent. A command stays alone: a CLI reads it so. */
 export const withReply = (words: string, replyTo: ReplyTo | undefined, elsewhere = false) =>
   replyTo === undefined || words.startsWith("/")
     ? words
-    : `${words}\n\n<in-reply-to>\nThe message above answers ${whose(replyTo, elsewhere)}:\n> ${quoted(replyTo.text)}\n</in-reply-to>`;
+    : `${words}\n\n<in-reply-to>\nThe message above ${replyTo.aside === true ? "passes on" : "answers"} ${whose(replyTo, elsewhere)}:\n> ${quoted(replyTo.text)}\n</in-reply-to>`;
 
 /** The same for a conversation that is told again. Empty with no reply. */
 export const told = (replyTo: ReplyTo | undefined, elsewhere: boolean) =>

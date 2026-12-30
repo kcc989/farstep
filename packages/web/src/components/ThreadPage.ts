@@ -177,6 +177,7 @@ import { ChangePreview } from "./Preview.ts";
 import { ChangeDetails } from "./ChangeDetails.ts";
 import { ReviewerBar, ReviewFindings, runRows } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
+import { SideChat } from "./SideChat.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
 import type { ApiClient } from "../client/ApiClient.ts";
@@ -215,7 +216,6 @@ import {
   ListFiles,
   ListMcpCatalog,
   ListRepoFiles,
-  AskAside,
   SuggestNext,
   ListCredentials,
   ListTeamCredentials,
@@ -267,7 +267,7 @@ import {
 import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
 import { pictureLinks } from "./Picture.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
-import { type IconName, icon, spinner, workingDots } from "../ui/Icons.ts";
+import { type IconName, icon, spinner } from "../ui/Icons.ts";
 import {
   ago,
   duration,
@@ -347,10 +347,6 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   OpenedThread: { threadId: Schema.String },
   /** The person deleted a thread in the Threads panel. */
   DeletedOther: { threadId: Schema.String },
-  ToggledAside: {},
-  ChangedAside: { question: Schema.String },
-  SubmittedAside: {},
-  AnsweredAside: { answer: Schema.NullOr(Schema.String) },
   /** Show more or less of the agent's work. */
   CycledDetail: {},
   /** The reader comes near the oldest row on the page, or needs them all to search. */
@@ -393,6 +389,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   OpenedPulls: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
+  ToggledSide: {},
+  ClosedSide: {},
   PickedRailTab: { tab: RailTab },
   /** Give a page its tab back, or take it away (null). */
   ChangedPageTab: {
@@ -1581,6 +1579,7 @@ const header = (
   edit: ThreadEdit,
   beside: boolean,
   browser: boolean,
+  side: boolean,
   /** The thread's tabs, when they stand in this bar. */
   tabs: Content | null,
   /** The state is from the server, and not an old one that this browser kept. */
@@ -1695,7 +1694,7 @@ const header = (
       : null,
     own ? (beside ? null : shareButton(h)) : worker ? threadTools(h, false) : null,
     own
-      ? threadMenu(h, summary, edit, { beside, browser })
+      ? threadMenu(h, summary, edit, { beside, browser, side })
       : worker
         ? null
         : h.a
@@ -1724,8 +1723,15 @@ interface TabsOf {
   readonly shown: string;
   readonly reviews: ReadonlyArray<Review>;
   /** What stands beside the chat, or in its place (`pulls`); null: the chat is alone. */
-  readonly pane: "pulls" | "changes" | "browser" | "page" | null;
+  readonly pane: "pulls" | "changes" | "browser" | "side" | "page" | null;
 }
+
+/** The tab of a pane that is open now, and has no other way back. */
+const PANE_TABS = {
+  page: { name: "Artifact", title: "The open artifact", icon: "report" },
+  browser: { name: "Browser", title: "The agent's browser", icon: "globe" },
+  side: { name: "Side chat", title: "Ask about this thread, beside its chat", icon: "chat" },
+} as const;
 
 /** How a review stands: it found a problem, also when it still works, it works, or it is good. */
 const reviewGlyph = (h: H, review: Review) => {
@@ -1843,13 +1849,12 @@ const threadTabs = (h: H, { pane, project, reviews, shown, thread }: TabsOf) => 
             ),
           },
         ]),
-    ...(pane === "page" || pane === "browser"
+    ...(pane === "page" || pane === "browser" || pane === "side"
       ? [
           {
             key: pane,
-            name: pane === "page" ? "Artifact" : "Browser",
-            title: pane === "page" ? "The open artifact" : "The agent's browser",
-            glyph: icon(h, pane === "page" ? "report" : "globe", 15),
+            ...PANE_TABS[pane],
+            glyph: icon(h, PANE_TABS[pane].icon, 15),
             on: true,
             element: h.span,
           },
@@ -1900,7 +1905,7 @@ const threadMenu = (
   h: H,
   summary: ThreadSummary,
   edit: ThreadEdit,
-  shown: { readonly beside: boolean; readonly browser: boolean },
+  shown: { readonly beside: boolean; readonly browser: boolean; readonly side: boolean },
 ) => {
   const starred = summary.starred === true;
   const resolved = summary.state === "Resolved";
@@ -1963,6 +1968,16 @@ const threadMenu = (
                     .children(
                       icon(h, "globe", 15),
                       shown.browser ? "Close browser" : "Open browser",
+                    ),
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "Ask about this thread and its code, beside its chat")
+                    .on("click", ThreadPageMessage.ToggledSide())
+                    .children(
+                      icon(h, "chat", 15),
+                      shown.side ? "Close side chat" : "Open side chat",
                     ),
                   h.button
                     .class("msg-menu-item")
@@ -2075,8 +2090,17 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
   );
 };
 
-/** Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
+/** Side chat, Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
 const threadTools = (h: H, forkable: boolean) => [
+  forkable
+    ? h.button
+        .class("icon-button")
+        .attr("type", "button")
+        .attr("aria-label", "Side chat")
+        .attr("title", "Side chat: ask about this chat, and add nothing to it")
+        .on("click", ThreadPageMessage.ToggledSide())
+        .children(icon(h, "chat", 17))
+    : null,
   // Threads with a workspace (the forkable ones) have a browser.
   forkable
     ? h.button
@@ -2431,54 +2455,6 @@ const turnTools = (
 
   return null;
 };
-
-const Aside = Schema.Struct({
-  question: Schema.String,
-  answer: Schema.NullOr(Schema.String),
-  busy: Schema.Boolean,
-  error: Schema.NullOr(Schema.String),
-});
-
-/** A side question: it reads the chat, and nothing of it goes in the chat. */
-const asideSheet = (h: H, aside: typeof Aside.Type) =>
-  h.div.class("sheet-layer").children(
-    h.button
-      .class("sheet-scrim")
-      .attr("aria-label", "Close")
-      .on("click", ThreadPageMessage.ToggledAside()),
-    h.form
-      .class("auth-sheet aside-sheet")
-      .attr("role", "dialog")
-      .attr("aria-modal", "true")
-      .attr("aria-labelledby", "aside-title")
-      .on("submit", ThreadPageMessage.SubmittedAside(), { preventDefault: true })
-      .children(
-        h.span.class("sheet-grip").attr("aria-hidden", "true"),
-        h.h2.class("auth-sheet-title").attr("id", "aside-title").children("Side question"),
-        h.p
-          .class("auth-sheet-text")
-          .children("The answer comes from this chat. Nothing is added to it."),
-        h.input
-          .class("input")
-          .onMount(FocusField())
-          .attr("aria-label", "Side question")
-          .attr("placeholder", "Why did it change that file?")
-          .attr("maxlength", "2000")
-          .value(aside.question)
-          .on("input", ({ value }) => ThreadPageMessage.ChangedAside({ question: value })),
-        aside.busy
-          ? h.p
-              .class("aside-busy muted")
-              .children(workingDots(h), h.span.class("shimmer").children("Reading"))
-          : null,
-        aside.error === null
-          ? null
-          : h.p.class("danger small").attr("role", "alert").children(aside.error),
-        aside.answer === null
-          ? null
-          : h.div.class("aside-answer").children(prose(h, "aside", aside.answer)),
-      ),
-  );
 
 /** An owner message while it is edited, in its own place. */
 const editBox = (h: H, text: string, files: boolean | null) =>
@@ -5138,6 +5114,8 @@ export const ThreadPageNoDeps = Html.component({
     run: Schema.NullOr(Schema.Union([Schema.String, Schema.Number])),
     /** The workspace browser is open beside the chat (an open artifact goes first). */
     browser: Schema.Boolean,
+    /** The side chat is open beside the chat. */
+    side: Schema.Boolean,
     /** The thread's pull requests have the place of the chat, while nothing above is open. */
     pulls: Schema.Boolean,
     /** The share dialog is open. */
@@ -5156,7 +5134,6 @@ export const ThreadPageNoDeps = Html.component({
     /** The thread menu asks to confirm a delete. */
     confirmDelete: Schema.Boolean,
     /** A side question over the chat, with its answer; it is not part of the thread. */
-    aside: Schema.NullOr(Aside),
     detail: Detail,
     /** How many more steps of older rows are on the page (client/Older.ts). */
     older: Schema.Number,
@@ -5338,6 +5315,7 @@ export const ThreadPageNoDeps = Html.component({
     // A link to one message opens the run that has it.
     run: runIn(hashOf(props)) ?? (/^#m-(.+)$/.exec(hashOf(props))?.[1] || null),
     browser: false,
+    side: false,
     pulls: false,
     share: false,
     change: false,
@@ -5347,7 +5325,6 @@ export const ThreadPageNoDeps = Html.component({
     prompt: null,
     renaming: null,
     confirmDelete: false,
-    aside: null,
     detail: detail(),
     // A link to one message needs it on the page.
     older: hashOf(props).startsWith("#m-") ? Infinity : 0,
@@ -5490,6 +5467,7 @@ export const ThreadPageNoDeps = Html.component({
         artifact: null,
         review: false,
         browser: false,
+        side: false,
       }).emit(ThreadPageEvents.Panel()),
     ChangedPageTab: ($, { artifactId, tab }) =>
       $.run(
@@ -5531,7 +5509,14 @@ export const ThreadPageNoDeps = Html.component({
     },
     // What stands in the panel's place gives way to it.
     SetDetails: ($, { open }) =>
-      $.evolve({ details: open, artifact: null, review: false, browser: false, menu: null }),
+      $.evolve({
+        details: open,
+        artifact: null,
+        review: false,
+        browser: false,
+        side: false,
+        menu: null,
+      }),
     ToggledPanelFull: ($) => $.evolve({ panelFull: (full) => !full }),
     ClickedPin: ($, { pinned }) =>
       $.evolve({ menu: null }).run(
@@ -5731,41 +5716,6 @@ export const ThreadPageNoDeps = Html.component({
         slashClosed: false,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
     NearedOldest: ($, { all }) => $.evolve({ older: all ? Infinity : $.model.older + 1 }),
-    ToggledAside: ($) =>
-      $.evolve({
-        aside:
-          $.model.aside === null ? { question: "", answer: null, busy: false, error: null } : null,
-      }),
-    ChangedAside: ($, { question }) =>
-      $.model.aside === null ? $.model : $.evolve({ aside: { ...$.model.aside, question } }),
-    SubmittedAside: ($) => {
-      const { aside } = $.model;
-
-      if (aside === null || aside.busy || aside.question.trim() === "") return $.model;
-
-      return $.evolve({ aside: { ...aside, answer: null, busy: true, error: null } }).run(
-        AskAside.make({ threadId: $.props.threadId, question: aside.question.trim() }).pipe(
-          Command.match({
-            onSuccess: ({ answer }) => ThreadPageMessage.AnsweredAside({ answer }),
-            onFailure: () => ThreadPageMessage.AnsweredAside({ answer: null }),
-          }),
-        ),
-      );
-    },
-    AnsweredAside: ($, { answer }) =>
-      $.model.aside === null
-        ? $.model
-        : $.evolve({
-            aside: {
-              ...$.model.aside,
-              answer,
-              busy: false,
-              error:
-                answer === null
-                  ? "No answer. Side questions need a ChatGPT sign-in, an OpenRouter key or an Anthropic key."
-                  : null,
-            },
-          }),
     CycledDetail: ($) => {
       const next = nextDetail($.model.detail);
 
@@ -5988,18 +5938,50 @@ export const ThreadPageNoDeps = Html.component({
         reviewChange: change,
         artifact: null,
         browser: false,
+        side: false,
       }),
     PickedReviewer: ($, { threadId }) =>
       threadId === $.props.threadId ? $.model : $.run(showThread($.props.projectId, threadId)),
     PickedRun: ($, { run }) =>
-      $.evolve({ run, older: 0, pulls: false, review: false, artifact: null, browser: false }),
+      $.evolve({
+        run,
+        older: 0,
+        pulls: false,
+        review: false,
+        artifact: null,
+        browser: false,
+        side: false,
+      }),
     ClosedReview: ($) => $.evolve({ review: false }),
-    ClosedPanes: ($) => $.evolve({ review: false, artifact: null, browser: false, pulls: false }),
+    ClosedPanes: ($) =>
+      $.evolve({ review: false, artifact: null, browser: false, side: false, pulls: false }),
     OpenedPulls: ($) =>
-      $.evolve({ review: false, artifact: null, browser: false, pulls: true, menu: null }),
+      $.evolve({
+        review: false,
+        artifact: null,
+        browser: false,
+        side: false,
+        pulls: true,
+        menu: null,
+      }),
     ToggledBrowser: ($) =>
-      $.evolve({ browser: !$.model.browser, artifact: null, review: false, menu: null }),
+      $.evolve({
+        browser: !$.model.browser,
+        side: false,
+        artifact: null,
+        review: false,
+        menu: null,
+      }),
     ClosedBrowser: ($) => $.evolve({ browser: false }),
+    ToggledSide: ($) =>
+      $.evolve({
+        side: !$.model.side,
+        browser: false,
+        artifact: null,
+        review: false,
+        menu: null,
+      }),
+    ClosedSide: ($) => $.evolve({ side: false }),
     SignedIn: ($) =>
       $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
@@ -6032,14 +6014,20 @@ export const ThreadPageNoDeps = Html.component({
     Subscription.make("keep-answering", model.answering?.id ?? "", () =>
       Stream.fromEffectDrain(keepAnswering(props.threadId, model.answering)),
     ),
-    props.beside !== true &&
-      HtmlSubscription.shortcuts(
-        [
-          { key: ";", mod: true, whileTyping: true, message: ThreadPageMessage.ToggledAside() },
-          { key: "'", mod: true, whileTyping: true, message: ThreadPageMessage.CycledDetail() },
-        ],
-        { preventDefault: true },
-      ),
+    HtmlSubscription.shortcuts(
+      [
+        // With a thread beside a project's chat, the side chat is about that thread.
+        ...((props.split ?? null) === null
+          ? [{ key: ";", mod: true, whileTyping: true, message: ThreadPageMessage.ToggledSide() }]
+          : []),
+        ...(props.beside === true
+          ? []
+          : [
+              { key: "'", mod: true, whileTyping: true, message: ThreadPageMessage.CycledDetail() },
+            ]),
+      ],
+      { preventDefault: true },
+    ),
   ],
   view: (h, model) => {
     const project = AsyncResult.getOrElse(h.queries.project, () => null);
@@ -6085,7 +6073,8 @@ export const ThreadPageNoDeps = Html.component({
     const place: CardPlace = { reviewer: original === null ? null : h.props.threadId };
     const beside = h.props.beside === true;
 
-    const pulls = model.pulls && model.artifact === null && !model.review && !model.browser;
+    const pulls =
+      model.pulls && model.artifact === null && !model.review && !model.browser && !model.side;
 
     const tabs = (thread: ThreadSummary) =>
       threadTabs(h, {
@@ -6100,9 +6089,11 @@ export const ThreadPageNoDeps = Html.component({
               ? "changes"
               : model.browser
                 ? "browser"
-                : pulls
-                  ? "pulls"
-                  : null,
+                : model.side
+                  ? "side"
+                  : pulls
+                    ? "pulls"
+                    : null,
       });
 
     return AsyncResult.match(h.queries.feed, {
@@ -6129,6 +6120,7 @@ export const ThreadPageNoDeps = Html.component({
                     details: false,
                   },
                   beside,
+                  false,
                   false,
                   beside ? tabs(original) : null,
                   !isLoading(h.queries.threads),
@@ -6312,11 +6304,15 @@ export const ThreadPageNoDeps = Html.component({
         const screen = project?.screens?.find(({ id }) => `screen:${id}` === railTab);
 
         const split = h.props.split ?? null;
-        const panelShown = orchestrator && model.artifact === null && model.railTab !== null;
+
+        const panelShown =
+          orchestrator && model.artifact === null && !model.side && model.railTab !== null;
 
         // Another panel in its place hides the thread's own, whatever the person chose before.
         const details =
-          model.artifact !== null || model.review || model.browser ? false : model.details;
+          model.artifact !== null || model.review || model.browser || model.side
+            ? false
+            : model.details;
 
         const section = readOnly
           ? h.section
@@ -6325,12 +6321,7 @@ export const ThreadPageNoDeps = Html.component({
             );
 
         // Under a sheet the message box takes no files.
-        const takesFiles =
-          !readOnly &&
-          model.aside === null &&
-          !model.share &&
-          !model.change &&
-          model.signIn === null;
+        const takesFiles = !readOnly && !model.share && !model.change && model.signIn === null;
 
         // A file dropped anywhere on the thread, also on its bar, goes to the message box, and the
         // thread says so (`dropHint`).
@@ -6392,6 +6383,7 @@ export const ThreadPageNoDeps = Html.component({
                   },
                   beside,
                   model.browser,
+                  model.side,
                   beside && !conversation && !orchestrator ? tabs(original ?? summary) : null,
                   stateKnown,
                 ),
@@ -6401,7 +6393,7 @@ export const ThreadPageNoDeps = Html.component({
             h.div
               .class(
                 "thread-body",
-                (model.artifact !== null || model.review || model.browser) &&
+                (model.artifact !== null || model.review || model.browser || model.side) &&
                   "thread-body-artifact",
                 model.review && "thread-body-review",
               )
@@ -6909,30 +6901,36 @@ export const ThreadPageNoDeps = Html.component({
                           props: { threadId: original?.id ?? h.props.threadId },
                           onEmit: { Closed: () => ThreadPageMessage.ClosedBrowser() },
                         })
-                      : summary === null || conversation
-                        ? null
-                        : orchestrator
-                          ? railTab === null
-                            ? null
-                            : page !== undefined
-                              ? pageRail(h, h.props.projectId, page, model.railPicked)
-                              : screen !== undefined
-                                ? screenRail(h, h.props.projectId, screen, model.railPicked)
-                                : railTab === "context"
-                                  ? contextRail(h, h.props.projectId, model.railPicked, now)
-                                  : railTab === "issues"
-                                    ? issuesRail(h, h.props.projectId, model.railPicked, now)
-                                    : threadsRail(h, h.props.projectId, model.railPicked, now)
-                          : workerRail(
-                              h,
-                              original ?? summary,
-                              project,
-                              credentials,
-                              now,
-                              choosing,
-                              stateKnown,
-                              original === null ? starterOf(value.entries, threads) : undefined,
-                            ),
+                      : model.side
+                        ? SideChat(h, {
+                            key: `side-${h.props.threadId}`,
+                            props: { threadId: h.props.threadId, sends: !readOnly },
+                            onEmit: { Closed: () => ThreadPageMessage.ClosedSide() },
+                          })
+                        : summary === null || conversation
+                          ? null
+                          : orchestrator
+                            ? railTab === null
+                              ? null
+                              : page !== undefined
+                                ? pageRail(h, h.props.projectId, page, model.railPicked)
+                                : screen !== undefined
+                                  ? screenRail(h, h.props.projectId, screen, model.railPicked)
+                                  : railTab === "context"
+                                    ? contextRail(h, h.props.projectId, model.railPicked, now)
+                                    : railTab === "issues"
+                                      ? issuesRail(h, h.props.projectId, model.railPicked, now)
+                                      : threadsRail(h, h.props.projectId, model.railPicked, now)
+                            : workerRail(
+                                h,
+                                original ?? summary,
+                                project,
+                                credentials,
+                                now,
+                                choosing,
+                                stateKnown,
+                                original === null ? starterOf(value.entries, threads) : undefined,
+                              ),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
             model.menu === null
@@ -6943,7 +6941,6 @@ export const ThreadPageNoDeps = Html.component({
                   .attr("aria-label", "Close menu")
                   .attr("tabindex", "-1")
                   .on("click", ThreadPageMessage.ClosedMenu()),
-            model.aside === null ? null : asideSheet(h, model.aside),
             model.share
               ? shareSheet(
                   h,
@@ -7065,7 +7062,6 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetControls.layer,
     SetControls.layer,
     ListRepoFiles.layer,
-    AskAside.layer,
     SuggestNext.layer,
     ListFiles.layer,
     ListCustomizations.layer,

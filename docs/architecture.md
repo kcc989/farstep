@@ -302,6 +302,28 @@ for this (`lib/CodeFiles.ts`):
 
 A project chat on a Mode B model runs its CLI in the container and reads the checkout there.
 
+### Side chat
+
+A person can ask about a thread while its agent works (`AskAside`, `aside` in `Thread.ts`). Another
+agent answers. It shares the workspace with the agent of the thread, so it only reads:
+
+- Its tools are `read`, `grep`, `glob`, `changes` and `web_search` (`lib/AsideTools.ts`). `changes` is the
+  diff of the thread with what is not committed, and takes no lock of git. A tool that the controls deny,
+  or ask about, is left out, because nobody sees a question here. The project's own `PreToolUse` hooks can
+  still refuse a call. Its other hooks do not run: a hook that runs tests would write files.
+- With a Claude subscription, a separate `claude -p` in the workspace answers, with only `Read`, `Grep`,
+  `Glob` and `WebSearch`, and keeps no session (`claudeScript` in `lib/Aside.ts`). Every other sign-in is
+  asked from the DO (`lookAndAnswer` in `adapter/Pi.ts`), first with the thread's own model, else with a
+  small one. So Antigravity alone, or Claude in a chat with no files, cannot answer.
+- One question has at most 4 minutes, 24 steps and 300,000 characters of what the tools give. Its cost is
+  in the usage of the thread.
+- A project chat reads its code with no container, as above. Other threads start their workspace when it
+  is asleep.
+- The server keeps nothing. The client keeps the turns and sends them along as `earlier`: the web app until
+  the browser tab closes, the Mac app until it quits.
+- **Send to main chat** sends a message with `aside`. The question and the answer become its `replyTo`, from
+  an agent, so no words in them can agree to a merge.
+
 ## Durability
 
 - `events` in the SQLite of each `Thread` DO has every message, reply, tool result and report, whole

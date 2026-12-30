@@ -1463,12 +1463,6 @@ export class CancelUpdate extends UiRpc.CommandService<CancelUpdate>()("farstep/
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
 
-export class AskAside extends UiRpc.CommandService<AskAside>()("farstep/AskAside", {
-  group: Api,
-  client: ApiClient,
-  tag: "AskAside",
-}) {}
-
 export class SuggestNext extends UiRpc.QueryService<SuggestNext>()("farstep/SuggestNext", {
   group: Api,
   client: ApiClient,

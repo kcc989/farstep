@@ -4,6 +4,7 @@ import { BACKGROUND_CONTEXT, type Context as CallContext } from "@earendil-works
 import type {
   Context,
   ImageContent,
+  JsonObject,
   Message,
   OAuthCredential,
   TextContent,
@@ -741,13 +742,11 @@ const searchTools = (host: PiHost) =>
         replay: "safe",
         execute: async (args, api, context) =>
           guarded(host, api, context, "read", JSON.stringify(args), async () => {
-            const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
-
             const { here, shell } = await lookIn(
               host,
               args.path,
               (code) => code.grep(args.pattern, args.path, args.glob),
-              `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
+              WorkspaceTools.grepScript(args.pattern, args.path, args.glob),
             );
 
             if (here !== null) return failedWhen(here.failed, text(here.text));
@@ -1528,6 +1527,138 @@ export const completeOnce = (
       },
       catch: (cause) =>
         new AdapterError({ message: `completion: ${String(cause)}`, retryable: false }),
+    });
+  });
+
+/** A tool of `lookAndAnswer`. It only reads. */
+export interface LookTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: object;
+  readonly run: (args: JsonObject) => Effect.Effect<CodeFiles.Said, never, RuntimeContext>;
+}
+
+export interface Look {
+  readonly system: string;
+  readonly user: string;
+  readonly tools: ReadonlyArray<LookTool>;
+  readonly seconds: number;
+  /** Each call that gave something. */
+  readonly onCall: (name: string, args: JsonObject) => void;
+  /** The use of each model call, also when no answer comes. */
+  readonly onUsage: (
+    usage: Omit<Extract<AgentEvent, { _tag: "Usage" }>, "_tag">,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** After this many steps, or this much text from its tools, the model has to answer. */
+const LOOK = { steps: 24, characters: 300_000 } as const;
+
+/**
+ * One answer from a model that looks around first, with no thread of its own: the side chat.
+ * Nothing is stored, so a restart loses the answer and the person asks again.
+ */
+export const lookAndAnswer = (
+  provider: PiProvider,
+  modelId: string,
+  grant: PiHost["grant"],
+  look: Look,
+) =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.context<RuntimeContext>();
+
+    const runPromise = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) =>
+      Effect.runPromiseWith(runtime)(effect);
+
+    return yield* Effect.tryPromise({
+      try: async (left) => {
+        const models = modelsFor(provider, { grant, runPromise });
+        const model = models.getModel(piProviderId[provider], modelId);
+
+        if (model === undefined) throw new Error(`unknown model ${modelId}`);
+
+        const signal = AbortSignal.any([left, AbortSignal.timeout(look.seconds * 1000)]);
+        const level = thinkingOf(model, null);
+
+        const options =
+          level === null || level === "off" ? { signal } : { signal, reasoning: level };
+
+        const messages: Array<Message> = [{ role: "user", content: look.user, timestamp: 0 }];
+
+        let read = 0;
+
+        for (let step = 1; ; step++) {
+          const last = step >= LOOK.steps || read >= LOOK.characters;
+
+          const said = await models.completeSimple(
+            model,
+            {
+              systemPrompt: look.system,
+              messages,
+              tools: look.tools.map(({ description, name, parameters }) => ({
+                name,
+                description,
+                parameters,
+              })),
+            },
+            last && look.tools.length > 0 ? { ...options, toolChoice: "none" } : options,
+          );
+
+          await runPromise(
+            look.onUsage({
+              inputTokens: said.usage.input,
+              outputTokens: said.usage.output,
+              cacheReadTokens: said.usage.cacheRead,
+              cacheWriteTokens: said.usage.cacheWrite,
+              costUsd: said.usage.cost.total,
+            }),
+          );
+
+          if (said.stopReason === "error" || said.stopReason === "aborted")
+            throw new Error(said.errorMessage ?? said.stopReason);
+
+          const calls = said.content.filter((part) => part.type === "toolCall");
+
+          if (calls.length === 0 || last)
+            return said.content
+              .map((part) => (part.type === "text" ? part.text : ""))
+              .join("")
+              .trim();
+
+          messages.push(said);
+
+          const results = await Promise.all(
+            calls.map(async (call) => {
+              const tool = look.tools.find(({ name }) => name === call.name);
+
+              const result =
+                tool === undefined
+                  ? { failed: true, text: `There is no tool ${call.name}.` }
+                  : await runPromise(tool.run(call.arguments));
+
+              if (!result.failed) look.onCall(call.name, call.arguments);
+
+              return { call, result };
+            }),
+          );
+
+          signal.throwIfAborted();
+
+          for (const { call, result } of results) {
+            read += result.text.length;
+            messages.push({
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: [{ type: "text", text: result.text }],
+              isError: result.failed,
+              timestamp: 0,
+            });
+          }
+        }
+      },
+      catch: (cause) =>
+        new AdapterError({ message: `side chat: ${String(cause)}`, retryable: false }),
     });
   });
 

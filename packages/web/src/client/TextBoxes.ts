@@ -1,6 +1,6 @@
 /** The boxes that look like one text field but have their field inside a margin. */
 const BOXES =
-  ".composer, .composer-row, .turn-edit, .review-compose, .doc-composer, .search-field, .repo-search, .st-search, .ask-own";
+  ".composer, .composer-row, .turn-edit, .review-compose, .doc-composer, .side-chat-foot, .search-field, .repo-search, .st-search, .ask-own";
 
 const FIELDS = "textarea, input:not([type=file], [type=checkbox])";
 

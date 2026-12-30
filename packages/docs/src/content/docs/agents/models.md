@@ -20,7 +20,8 @@ All of them can chat, work on code, use [skills](/agents/skills/) and search the
 - **Chats start faster** on ChatGPT, OpenRouter and Anthropic API, because a plain chat does not need a container. Claude and Antigravity start one.
 - **[Plugins](/agents/skills/#plugins)** work on Claude only.
 - **[Agent controls](/agents/controls/)** apply to every provider. The effort setting does not: Antigravity's CLI has no setting for it that Farstep uses.
-- **Chat titles, side questions and suggested messages** use ChatGPT, OpenRouter or Anthropic API. With only Claude or Antigravity, a chat keeps its first line as its title.
+- **Chat titles and suggested messages** use ChatGPT, OpenRouter or Anthropic API. With only Claude or Antigravity, a chat keeps its first line as its title.
+- **The [side chat](/use/chats/#ask-on-the-side)** works with every provider but Antigravity. With Claude it needs a thread or chat that has files.
 - **Voice input** uses OpenRouter.
 
 ## When more than one sign-in runs a model
