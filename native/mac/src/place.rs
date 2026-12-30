@@ -25,7 +25,7 @@ const LONG_TURN: usize = 3;
 /// Where the first new message stands when a chat opens, in points from the top.
 const FROM_TOP: f32 = 160.0;
 /// How far above the visible part older messages are asked for, so that a reader does not wait.
-pub const AHEAD: f32 = 1600.0;
+const AHEAD: f32 = 1600.0;
 /// How often the server hears how far the person read.
 const TELL_EVERY: Duration = Duration::from_secs(2);
 /// How long after a failure older messages are asked for again.
@@ -62,6 +62,8 @@ pub struct Older {
 pub struct Place {
     /// It stands where it opens, with all that the server sent.
     opened: bool,
+    /// It stands at its place among the messages that this Mac kept. Before that nothing counts as seen.
+    placed: bool,
     /// They scrolled, so it does not go to its place any more.
     moved: Rc<Cell<bool>>,
     /// It opened above messages that are new.
@@ -71,10 +73,9 @@ pub struct Place {
     read: u64,
     told: u64,
     told_at: Option<Instant>,
-    /// They are near the oldest message that is here.
-    near: bool,
-    /// The messages changed, and `near` is about how they were.
-    changed: bool,
+    /// How far below the oldest message that is here they are. `None`: the messages changed, and
+    /// the next frame says it.
+    down: Rc<Cell<Option<f32>>>,
     loading: bool,
     failed_at: Option<f64>,
     /// They sent a message: they want to see it, and the answer.
@@ -254,29 +255,29 @@ pub fn end_mark(s: &State, upto: u64, dock: f32) -> El {
     let mut spec = IntersectionSpec::default();
     spec.root = Some(s.at("thread-scroll"));
     spec.root_margin = [0.0, 0.0, -dock, 0.0];
-    el().key(format!("end-{upto}")).w_full().h(0.0).on_intersection(
-        spec,
-        move |s: &mut State, seen: IntersectionEntry, tx: &mut Tx| {
-            tx.live_only();
-            if seen.is_intersecting {
-                let place = &mut s.side(right).place;
-                place.shown = place.shown.max(upto);
-                tx.wake_after(Duration::ZERO);
-            }
-        },
-    )
+    let key = if s.place.placed { format!("end-{upto}") } else { format!("early-end-{upto}") };
+    el().key(key).w_full().h(0.0).on_intersection(spec, move |s: &mut State, seen: IntersectionEntry, tx: &mut Tx| {
+        tx.live_only();
+        let place = &mut s.side(right).place;
+        if seen.is_intersecting && place.placed {
+            place.shown = place.shown.max(upto);
+            tx.wake_after(Duration::ZERO);
+        }
+    })
 }
 
 /// What the scroll box of a chat tells: that the reader moves it, and that they come near its top.
 pub fn watched(s: &State, scroll: El) -> El {
-    let (right, moved) = (s.right, s.place.moved.clone());
+    let (moved, down) = (s.place.moved.clone(), s.place.down.clone());
     scroll
         .on_scroll_offset(move |at: ScrollPos| {
+            down.set(Some(at.offset[1]));
             if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
                 moved.set(true);
             }
         })
-        .on_near_top(AHEAD, move |s: &mut State, near| s.side(right).place.near = near)
+        // `track` looks at `down` after this.
+        .on_near_top(AHEAD, |_: &mut State, _| {})
 }
 
 /// The part on show has another start now.
@@ -286,7 +287,7 @@ pub fn starts_at(s: &mut State) {
 
 /// Another chat opens.
 pub fn reset(s: &mut State) {
-    s.place = Place { near: s.place.near, changed: true, ..Place::default() };
+    s.place = Place::default();
 }
 
 /// The reader went up from the newest message, or came back. Which entries are not new to them.
@@ -409,8 +410,9 @@ pub fn take(s: &mut State, tx: &mut Tx, page: Option<Older>) {
     if apply_older(&mut s.data, page) {
         // Rows that come in above must not grow in: that moves the text.
         s.opening = crate::reveal::Opening::default();
-        s.place.changed = true;
+        s.place.down.set(None);
         starts_at(s);
+        tx.wake_after(Duration::ZERO);
         if let Some(row) = row {
             tx.keep_on_screen(row);
         }
@@ -426,12 +428,14 @@ pub fn track(s: &mut State, tx: &mut Tx, changed: bool) {
         s.place.moved.set(true);
         tx.scroll_to_bottom_instant(s.at("thread-scroll"));
     }
-    if !s.place.opened && !s.data.entries.is_empty() && (changed || s.settled) {
+    if !s.place.opened && !s.data.entries.is_empty() && (changed || s.settled || !s.place.placed) {
         if !s.place.moved.get() {
             open(s, tx);
         }
         s.place.opened = s.settled;
-        s.place.changed = true;
+        s.place.placed = true;
+        s.place.down.set(None);
+        tx.wake_after(Duration::ZERO);
     }
     if !s.place.opened {
         return;
@@ -448,13 +452,9 @@ pub fn track(s: &mut State, tx: &mut Tx, changed: bool) {
             crate::ui::save_export(s, tx, format);
         }
     }
-    // The scroll box says at the next frame where the reader is now.
-    if std::mem::take(&mut s.place.changed) {
-        tx.wake_after(Duration::ZERO);
-        return;
-    }
     let waits = s.place.failed_at.map_or(0.0, |at| at + AGAIN_MS - now_ms());
-    let wanted = s.place.near || s.place.show.is_some() || s.place.export.is_some();
+    let near = s.place.down.get().is_some_and(|down| down < AHEAD);
+    let wanted = near || s.place.show.is_some() || s.place.export.is_some();
     if wanted && s.data.part.older && !s.place.loading {
         if waits > 0.0 {
             tx.wake_after(Duration::from_millis(waits as u64 + 10));
