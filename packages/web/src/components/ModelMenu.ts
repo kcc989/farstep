@@ -15,6 +15,7 @@ import { Command, Renderer, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { icon } from "../ui/Icons.ts";
 import { modelName } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /** One model the menu offers: value is "credentialId|model". */
 export const ModelOption = Schema.Struct({
@@ -109,8 +110,6 @@ const Events = UiSchema.TaggedEnum({
   Picked: { value: Schema.String },
   PickedEffort: { effort: Effort },
 });
-
-const Panel = Html.ref("ModelMenuPanel", "div");
 
 const Trigger = Html.ref("ModelMenuTrigger", "button");
 
@@ -247,9 +246,7 @@ export const ModelMenu = Html.component({
             ),
           ),
     Measured: ($, { space }) =>
-      $.evolve({ open: true, side: null, place: placeOf(space, $.props.button !== undefined) }).run(
-        HtmlCommand.focus(Panel, () => Message.Focused(), { preventScroll: true }),
-      ),
+      $.evolve({ open: true, side: null, place: placeOf(space, $.props.button !== undefined) }),
     Closed: ($) => $.evolve({ open: false, side: null }),
     // Inside the menu the list can open below the fold, so bring it into view.
     ToggledSide: ($, { side }) =>
@@ -266,8 +263,6 @@ export const ModelMenu = Html.component({
     PickedEffort: ($, { effort }) =>
       $.evolve({ open: false, side: null }).emit(Events.PickedEffort({ effort })),
     PressedKey: ($, { key }) => {
-      if (key === "Escape") return $.evolve({ open: false, side: null });
-
       const rows = $.props.options.slice(0, FRONT_MODELS);
       const picked = /^[1-9]$/.test(key) ? rows[Number(key) - 1]?.value : undefined;
 
@@ -338,6 +333,7 @@ export const ModelMenu = Html.component({
           h.button
             .class("model-menu-row")
             .attr("type", "button")
+            .attr("role", "menuitem")
             .attr("aria-haspopup", "menu")
             .attr("aria-expanded", model.side === "effort" ? "true" : "false")
             .on("click", Message.ToggledSide({ side: "effort" }))
@@ -400,7 +396,6 @@ export const ModelMenu = Html.component({
         : null,
       model.open
         ? h.div
-            .ref(Panel)
             .class(
               "model-menu-panel",
               model.place?.side === "below" && "below",
@@ -412,11 +407,11 @@ export const ModelMenu = Html.component({
                 ? ""
                 : `--menu-room: ${model.place.room}px; --submenu-room: ${model.place.sideRoom}px; --menu-shift: ${model.place.shift}px`,
             )
+            .onMount(LayerFocus())
             .attr("role", "menu")
             .attr("aria-label", props.ariaLabel)
-            .attr("tabindex", "-1")
             .on("keydown", ({ key }) =>
-              key === "Escape" || /^[1-9]$/.test(key) ? Message.PressedKey({ key }) : undefined,
+              /^[1-9]$/.test(key) ? Message.PressedKey({ key }) : undefined,
             )
             .children(
               h.div
@@ -437,6 +432,7 @@ export const ModelMenu = Html.component({
                       h.button
                         .class("model-menu-row")
                         .attr("type", "button")
+                        .attr("role", "menuitem")
                         .attr("aria-haspopup", "menu")
                         .attr("aria-expanded", model.side === "more" ? "true" : "false")
                         .on("click", Message.ToggledSide({ side: "more" }))

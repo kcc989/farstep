@@ -25,8 +25,10 @@ pub fn open(s: &State, project_id: String, thread_id: String) {
         let title = s.data.threads.iter().find(|thread| thread.id == thread_id).map(|thread| thread.title.clone());
         let (appearance, all_steps, suggests) = (s.appearance, s.all_steps, s.suggests);
         let route = Route::Thread(project_id, thread_id.clone());
+        let deployment = crate::config::read().here.id;
         let state = move || State {
             alone: Some(route),
+            deployment,
             sidebar_hidden: true,
             appearance,
             all_steps,
@@ -42,6 +44,7 @@ pub fn open(s: &State, project_id: String, thread_id: String) {
             spec.title = title.into();
         }
         let app = crate::with_look(spec).init(state).on_quit(|s: &mut State, _| {
+            crate::sending::leave(s, s.deployment.clone());
             drafts::share(s);
             drafts::save_shared();
             transcripts::keep_all(s);
