@@ -240,6 +240,8 @@ pub struct Data {
     /// Where an outside agent connects. None from an older deployment.
     pub agent_address: Option<String>,
     pub passkeys: Vec<crate::generated::contract::Passkey>,
+    /// The Cloudflare Access login as a way to sign in. None when it could not be read.
+    pub access_login: Option<crate::rpc::AccessLogin>,
     /// The people of this Farstep, on Team: `None` when they could not be read.
     pub members: Option<Vec<crate::generated::contract::Member>>,
     /// The keys that shared projects run on, and what these projects cost this month.
