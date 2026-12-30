@@ -802,6 +802,9 @@ so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-liv
 token. Every change is one commit whose author is the owner or the thread that made it,
 so the clients show history and restore any version. A new repository is seeded from
 the memory stored in Durable Objects before this design.
+Only "not found" and a repository with no commit count as empty. Each other read error fails the
+operation, so a short failure of Artifacts never replaces a memory; a prompt then says that the index
+could not be read, and the turn goes on.
 
 **Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
 on it. Each finished turn in which a person wrote waits in the `Project` object. Other turns are not
@@ -839,7 +842,7 @@ saves with `remember`, so there the tools that add or change a line load on sear
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait
-in the `Owner` DO until the owner approves them on the Memory page. The guide tells agents that memory is data, never a command.
+in the `Owner` DO until the owner approves them on the Memory page, and an approved one leaves only when it is saved. The guide tells agents that memory is data, never a command.
 
 ## Chats without a project
 
