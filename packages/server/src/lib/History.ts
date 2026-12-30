@@ -76,6 +76,45 @@ export const react = (sql: SqlLike, entry: Entry, at: number) =>
 export const lastSeq = (sql: SqlLike) =>
   Number(sql.exec("SELECT MAX(seq) AS seq FROM events").toArray()[0]?.["seq"] ?? 0);
 
+/** The newest message above a part can be one that was taken back, so a few of them are named. */
+const LAST_TURNS = 2;
+
+/**
+ * The entries above `from` that a part of the transcript is not right without (`above` of a
+ * `Beat`), also those that were taken back.
+ */
+export const neededAbove = (sql: SqlLike, from: number): ReadonlyArray<number> => {
+  const seqs = (query: string, ...bindings: ReadonlyArray<SqlStorageValue>) =>
+    sql
+      .exec(query, ...bindings)
+      .toArray()
+      .map((row) => Number(row["seq"]));
+
+  const asked = "coalesce(json_extract(data, '$.approvalId'), json_extract(data, '$.inputId'))";
+
+  return [
+    ...new Set([
+      ...seqs(
+        `SELECT seq FROM events WHERE seq < ? AND kind IN ('Approval', 'McpInput') AND ${asked} NOT IN (SELECT ${asked} FROM events WHERE seq < ? AND kind IN ('ApprovalDone', 'McpInputDone'))`,
+        from,
+        from,
+      ),
+      ...seqs(
+        "SELECT seq FROM events WHERE seq < ? AND kind = 'ToolCall' AND (text LIKE 'TaskCreate %' OR text LIKE 'TaskUpdate %')",
+        from,
+      ),
+      ...seqs(
+        "SELECT seq FROM events WHERE seq < ? AND kind = 'ToolCall' AND (text LIKE 'TodoWrite %' OR text LIKE 'update_plan %') ORDER BY seq DESC LIMIT 1",
+        from,
+      ),
+      ...seqs(
+        `SELECT seq FROM events WHERE seq < ? AND kind IN ('User', 'Report') ORDER BY seq DESC LIMIT ${LAST_TURNS}`,
+        from,
+      ),
+    ]),
+  ].toSorted((one, other) => one - other);
+};
+
 const STANDS = `kind != '${REWOUND}' AND NOT EXISTS (SELECT 1 FROM events AS back WHERE back.kind = '${REWOUND}' AND back.id > events.id AND back.seq <= events.seq)`;
 
 /** What a search asked and found before is no source. */

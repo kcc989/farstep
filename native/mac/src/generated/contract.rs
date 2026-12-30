@@ -882,6 +882,24 @@ pub struct Attempt {
     pub kept: Option<bool>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ThreadStatusGroup {
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "working")]
+    Working,
+    #[serde(rename = "idle")]
+    Idle,
+    #[serde(rename = "resolved")]
+    Resolved,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadStatus {
+    pub group: ThreadStatusGroup,
+    pub text: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
@@ -944,6 +962,8 @@ pub struct ThreadSummary {
     pub folder: Option<ThreadFolder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<Attempt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ThreadStatus>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<bool>,
 }
@@ -1123,11 +1143,21 @@ pub struct InboxHistory {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WatchThreadPayloadPart {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WatchThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub beats: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<WatchThreadPayloadPart>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1472,6 +1502,15 @@ pub enum ThreadEventBeatReplay {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadEventBeatPart {
+    pub from: String,
+    pub older: bool,
+    #[serde(rename = "readTo", default, skip_serializing_if = "Option::is_none")]
+    pub read_to: Option<String>,
+    pub above: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum ThreadEvent {
     #[serde(rename = "Appended")]
@@ -1493,6 +1532,8 @@ pub enum ThreadEvent {
     Beat {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         replay: Option<ThreadEventBeatReplay>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        part: Option<ThreadEventBeatPart>,
     },
 }
 
@@ -1541,6 +1582,8 @@ pub struct WarmThreadPayload {
     pub thread_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub read: Option<Num>,
+    #[serde(rename = "readTo", default, skip_serializing_if = "Option::is_none")]
+    pub read_to: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

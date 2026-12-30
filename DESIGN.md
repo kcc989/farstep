@@ -334,7 +334,7 @@ The owner's message is a bubble at the right in the project's color, as Markdown
 
 ### Chips and pills
 
-A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono) holds a value that a person can remove.
+A pill (24px, sunken, hairline) names a state beside a title. The state of a thread has the same words and the same group in the pill, the Threads tab, the project chat and the search (`threadStatus`). A chip (30px, mono) holds a value that a person can remove.
 
 ### Cards
 

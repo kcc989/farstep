@@ -254,10 +254,10 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     if let Some(thread_id) = thread
         && s.read
     {
-        let ids = crate::ui::apps_on_show(s);
+        let ids = &s.data.entries.facts().apps;
         s.apps.retain(|id, _| ids.contains(id));
         for id in ids {
-            s.apps.entry(id).or_insert_with_key(|id| {
+            s.apps.entry(id.clone()).or_insert_with_key(|id| {
                 let frame = Frame::new(thread_id.clone(), id.clone(), Some(waker.clone()));
                 frame.load();
                 frame
@@ -303,7 +303,7 @@ pub fn ask_now(s: &mut State, text: &str) {
 /// Reads the Apps on show before it returns, for headless scenes.
 pub fn load_now(s: &mut State) {
     let Some(thread_id) = crate::app::thread_on_show(s) else { return };
-    for id in crate::ui::apps_on_show(s) {
+    for id in s.data.entries.facts().apps.clone() {
         let mut frame = Frame::new(thread_id.clone(), id.clone(), None);
         let payload = GetMcpAppPayload { thread_id: thread_id.clone(), app_id: id.clone() };
         frame.view = Some(crate::app::client().call::<GetMcpApp>(&payload).ok().map(Box::new));

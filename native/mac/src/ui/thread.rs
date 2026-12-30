@@ -2,18 +2,21 @@
 //! composer, and the rail with the thread's facts.
 
 use super::parts::Words as _;
-use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+use std::hash::Hash;
 
-use super::ask;
+use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row, text_input};
+
+use super::ask::{self, Asks};
 use super::cards;
 use super::composer::composer;
+use super::kept::{self, Seen, hash_of};
 use super::look::{project_icon, project_link};
 use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     TEXT_BOX, activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link,
-    loading_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button,
-    user_message, waiting_messages,
+    loading_line, older_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link,
+    tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -23,24 +26,25 @@ use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_na
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
-use crate::changes;
+use crate::entries::Facts;
 use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
-    ThreadNow, ThreadNowKind, ThreadState, ThreadSummary,
+    ThreadState, ThreadStatus, ThreadStatusGroup, ThreadSummary,
 };
 use crate::generated::contract::{Forwarded, ProjectRef, ReplyTo, SentComments};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
 use crate::menu::WARN;
-use crate::reveal::{shown, steady_id, writing};
+use crate::reveal::{Shown, shown, steady_id, writing};
 use crate::review::Place;
 use crate::reviews::{ChatRun, RunAt};
 use crate::sizes;
 use crate::theme::sans;
 use crate::web::steps_live;
+use crate::{changes, place};
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
@@ -98,7 +102,8 @@ enum Block<'a> {
 }
 
 /// Each block with the id of the entry that starts it, which keys it in the view.
-fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
+fn blocks_of<'a>(shown: Shown<'a>, asks: &Asks<'a>) -> Vec<(&'a str, Block<'a>)> {
+    let entries = shown.entries;
     let mut blocks: Vec<(&str, Block<'_>)> = Vec::new();
     let answered: std::collections::HashMap<&str, EntryMcpInputDoneAction> = entries
         .iter()
@@ -135,12 +140,12 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         }
         match entry {
             entry if ask::asks(entry) => {
-                if ask::answered(entries, entry).is_none() {
+                if asks.answered(entry).is_none() {
                     blocks.push((id, Block::Ask(entry)));
                 }
             }
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
-                blocks.extend(ask::answer(entries, entry).map(|answer| match answer {
+                blocks.extend(asks.answer(entry).map(|answer| match answer {
                     ask::Answer::Card(card) => (steady_id(card), Block::Ask(card)),
                     ask::Answer::Words(of, text) => (id, Block::Said(of, text)),
                 }))
@@ -157,7 +162,8 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 ),
             )),
             Entry::Assistant { text, attachments, .. } => {
-                blocks.push((id, Block::Agent(text, attachments.as_deref().unwrap_or(&[]))))
+                let text = shown.text(entry, text);
+                blocks.extend(text.map(|text| (id, Block::Agent(text, attachments.as_deref().unwrap_or(&[])))))
             }
             Entry::Thinking { .. } | Entry::ToolCall { .. } => {
                 let call = match entry {
@@ -219,36 +225,44 @@ fn results_of(entries: &[Entry]) -> Results<'_> {
         .collect()
 }
 
-fn facts_of<'a>(s: &State, entries: &'a [Entry]) -> steps::Facts<'a> {
+fn step_facts<'a>(s: &State, entries: &'a [Entry]) -> steps::Facts<'a> {
     let background = s.data.thread.as_ref().and_then(|thread| thread.background.as_deref());
     steps::Facts::new(entries, results_of(entries), background)
 }
 
-/// The cards of the transcript on show: the id of each one's block, the card as the agent's
-/// tool read it, when, and the input of that call.
-pub fn cards_on_show(s: &State) -> Vec<(String, Card, f64, String)> {
-    if !matches!(s.route, Route::Thread(..) | Route::Project(_)) {
-        return Vec::new();
+/// The cards of the transcript on show (`Facts::cards`).
+pub fn cards_on_show(s: &State) -> &[(String, Card, f64, String)] {
+    match s.route {
+        Route::Thread(..) | Route::Project(_) => &s.data.entries.facts().cards,
+        _ => &[],
     }
-    blocks_of(&s.data.entries)
-        .into_iter()
+}
+
+/// What each poll asks of a transcript (`entries.rs`).
+pub fn facts_of(entries: &[Entry]) -> Facts {
+    let mut facts = Facts::default();
+    let results = results_of(entries);
+    for entry in entries {
+        match entry {
+            Entry::McpApp { app_id, .. } => facts.apps.push(app_id.clone()),
+            Entry::Artifact { id, .. } => facts.artifact = Some(id.clone()),
+            Entry::ToolCall { call_id, name, .. } if name == "mcp__artifacts__comment_reply" => {
+                facts.answers += usize::from(results.contains_key(call_id.as_str()));
+            }
+            Entry::Notice { edit: Some(edit), .. } => {
+                facts.edits.insert(edit.project_id.clone(), edit.edit_id.clone());
+            }
+            _ => {}
+        }
+    }
+    let blocks = blocks_of(Shown::all(entries), &Asks::of(entries));
+    facts.cards = (blocks.into_iter())
         .filter_map(|(id, block)| match block {
             Block::Card { card, at, input } => Some((id.to_owned(), *card, at, input.to_owned())),
             _ => None,
         })
-        .collect()
-}
-
-/// The MCP Apps of the transcript on show, by app id.
-pub fn apps_on_show(s: &State) -> Vec<String> {
-    s.data
-        .entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::McpApp { app_id, .. } => Some(app_id.clone()),
-            _ => None,
-        })
-        .collect()
+        .collect();
+    facts
 }
 
 /// `McpAppFrame`: the App's page under a line that says whose it is.
@@ -313,8 +327,8 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
 
 /// The hosts whose favicons the transcript shows now.
 pub fn favicon_hosts(s: &State) -> Vec<String> {
-    let facts = facts_of(s, &s.data.entries);
-    blocks_of(&s.data.entries)
+    let facts = step_facts(s, &s.data.entries);
+    blocks_of(Shown::all(&s.data.entries), &Asks::of(&s.data.entries))
         .iter()
         .filter_map(|(id, block)| match block {
             Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &facts)),
@@ -325,21 +339,12 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .collect()
 }
 
-/// The state in words (`labelOf`). A thread that runs no turn says what it waits for.
-fn said_state(thread: &ThreadSummary) -> &str {
-    let waits = |now: &&ThreadNow| !matches!(now.kind, ThreadNowKind::Task | ThreadNowKind::Command);
-    thread.now.as_ref().filter(waits).map_or(state_label(thread.state), |now| now.title.as_str())
-}
-
-pub fn state_label(state: ThreadState) -> &'static str {
-    match state {
-        ThreadState::WaitingOnYou => "Waiting on you",
-        ThreadState::ReadyForReview => "Ready for review",
-        ThreadState::Working => "Working",
-        ThreadState::Landing => "Landing",
-        ThreadState::Idle => "Idle",
-        ThreadState::Resolved => "Resolved",
-    }
+/// Where the thread on show stands. `None`: not known yet. The Merge button beside it has the same facts.
+pub fn own_status(s: &State, thread: &ThreadSummary) -> Option<ThreadStatus> {
+    let read = s.data.loaded || !s.data.reviews.is_empty() || !changes::has_open(thread);
+    let queue = s.data.merges.as_ref().map(|merges| merges.queue.as_slice()).unwrap_or_default();
+    (read && crate::app::state_known(s, thread))
+        .then(|| changes::thread_status(thread, &s.data.change_checks, &s.data.reviews, queue, s.now))
 }
 
 /// If the thread's own panel is on show, in a thread `room` wide. It stands beside the chat where
@@ -533,24 +538,27 @@ fn header(
     tabs: Option<El>,
 ) -> El {
     let project_id = &thread.project_id;
-    let glyph = match thread.state {
-        ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
-        ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
-        _ => icon(&icons::CLOCK_W22, 12.0, p.ink2.c()),
+    let pill = |status: ThreadStatus| {
+        let waits = status.group == ThreadStatusGroup::Waiting;
+        let ink = if waits { p.signal.c() } else { p.ink2.c() };
+        let glyph = if waits {
+            el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(ink)
+        } else {
+            icon(&icons::CLOCK_W22, 12.0, ink)
+        };
+        row()
+            .h(24.0)
+            .px(9.0)
+            .gap(6.0)
+            .items_center()
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.sunken.c())
+            .border(1.0, p.line.c())
+            .child(glyph)
+            .max_w(room * 0.25)
+            .child(label(status.text.clone(), sans(tokens::TYPE_META, 18.75, 500.0), ink).truncate())
+            .help(status.text)
     };
-    let pill_ink = if thread.state == ThreadState::WaitingOnYou { p.signal.c() } else { p.ink2.c() };
-    let pill = row()
-        .h(24.0)
-        .px(9.0)
-        .gap(6.0)
-        .items_center()
-        .radius(tokens::RADIUS_PILL)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .child(glyph)
-        .max_w(room * 0.25)
-        .child(label(said_state(thread), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink).truncate())
-        .help(said_state(thread));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
     let look = s.data.project.as_ref().filter(|project| !is_chat(project));
@@ -627,8 +635,10 @@ fn header(
         })
         // Beside another chat the width goes to the title.
         .children(
-            (!right && !(tight && reviewer.is_some()) && crate::app::state_known(s, thread))
-                .then(|| row().pl(10.0).child(pill)),
+            (!right && !(tight && reviewer.is_some()))
+                .then(|| own_status(s, thread))
+                .flatten()
+                .map(|status| row().pl(10.0).child(pill(status))),
         )
         .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
@@ -962,26 +972,56 @@ fn gap(above: Turn, below: Turn) -> f32 {
     }
 }
 
+/// The height under the transcript, where the message box stands.
+const FOOT: f32 = 190.0;
+
+type Blocks<'a> = Vec<(&'a str, Block<'a>)>;
+
+/// The cards that wait for the person, and all other blocks of `shown`. A card over the part that is
+/// here, in the first `skip` entries of `all`, has no other row.
+fn parted<'a>(all: Shown<'a>, shown: Shown<'a>, skip: usize, asks: &Asks<'a>) -> (Blocks<'a>, Blocks<'a>) {
+    let over = all.part(0..skip);
+    let open: std::collections::HashSet<&str> =
+        over.entries.iter().chain(shown.entries).filter(|entry| asks.waits(entry)).map(steady_id).collect();
+    let waits = |(id, _): &(&str, Block<'_>)| open.contains(id);
+    let (here, blocks): (Vec<_>, Vec<_>) = blocks_of(shown, asks).into_iter().partition(waits);
+    (blocks_of(over, asks).into_iter().filter(waits).chain(here).collect(), blocks)
+}
+
+/// The rows of the thread on show, by the entry that each starts at (`place.rs`).
+fn thread_row_ids(s: &State) -> Vec<String> {
+    let all = Shown::all(&s.data.entries);
+    let skip = s.data.part.skip;
+    let (waits, blocks) = parted(all, all.part(skip..all.entries.len()), skip, &Asks::of(all.entries));
+    blocks.into_iter().chain(waits).map(|(id, _)| id.to_owned()).collect()
+}
+
+/// The same for the chat on show, of a project too.
+pub fn row_ids(s: &State) -> Vec<String> {
+    let project = matches!(s.route, Route::Project(_)) && crate::app::conversation_on_show(s).is_none();
+    if project { super::chat::row_ids(s) } else { thread_row_ids(s) }
+}
+
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
 fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let right = s.right;
     let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
-    let entries = shown(&s.answer, &s.data.entries);
+    let all = shown(&s.answer, &s.data.entries);
     let runs = if read_only { runs_here(s) } else { Vec::new() };
     let (run, part) = crate::reviews::pick_run(&runs, s.data.entries.len(), s.run.as_ref());
     // The chat shows a run that ended, also while a newer one works.
     let past = run + 1 < runs.len();
     // The text that is written now can still be held back at the end.
-    let entries = &entries[part.start.min(entries.len())..part.end.min(entries.len())];
+    let shown = all.part(part.start.max(s.data.part.skip)..part.end);
+    let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
     let results = results_of(entries);
-    let facts = facts_of(s, entries);
+    let facts = step_facts(s, entries);
+    let asks = Asks::of(if read_only { entries } else { all.entries });
     let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
-    let open: std::collections::HashSet<&str> =
-        entries.iter().filter(|entry| ask::waits(entries, entry)).map(steady_id).collect();
-    let (waits, mut blocks): (Vec<_>, Vec<_>) = blocks_of(entries).into_iter().partition(|(id, _)| open.contains(id));
+    let (waits, mut blocks) = parted(all, shown, s.data.part.skip, &asks);
     let unsent = crate::first::unsent(s);
     let working = !past
         && (crate::first::waits(s)
@@ -1014,15 +1054,48 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             // Text between two steps of one turn: its tools float, so they take no room in the turn.
             Block::Agent(..) => match blocks.get(index + 1) {
                 Some((_, Block::User(..) | Block::Said(..))) => Turn::Answer,
-                Some((_, Block::Ask(card))) if ask::answered(entries, card).is_some() => Turn::Answer,
+                Some((_, Block::Ask(card))) if asks.answered(card).is_some() => Turn::Answer,
                 _ if last_reply == Some(index) && !working => Turn::Answer,
                 _ => Turn::Text,
             },
             _ => Turn::Other,
         })
         .collect();
+    let look = kept::look(s, p);
+    let ends = place::ends(&s.data, blocks.iter().map(|(id, _)| *id));
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
-        let view = match block {
+        // Pictures come later, the answer in progress grows, and other blocks are few.
+        let keeps = match &block {
+            Block::User(_, files, ..) => files.is_empty() && s.editing.as_ref().is_none_or(|(edited, _)| edited != id),
+            Block::Agent(_, files) => files.is_empty() && live != Some(id),
+            Block::Steps(_) | Block::Message { .. } => true,
+            _ => false,
+        };
+        let newest = last_reply == Some(index) && !working;
+        let version = keeps.then(|| {
+            hash_of(|mut state| {
+                (look, read_only, id, at_of(id).to_bits(), Seen(reactions_of(id))).hash(&mut state);
+                match &block {
+                    Block::User(text, _, forwarded, relayed, reply_to, comments) => {
+                        let origin = origin_of(*relayed, text).and_then(|origin| origin.thread);
+                        let opens = [s.step_open(&format!("brief-{id}")), s.step_open(&format!("forwarded-{id}"))];
+                        (1, text, relayed, origin.map(|(id, _)| title_now(s, id)), opens, unsent).hash(&mut state);
+                        (Seen(forwarded), Seen(reply_to), Seen(comments)).hash(&mut state);
+                    }
+                    Block::Agent(text, _) => (2, text, newest, kinds[index] == Turn::Text).hash(&mut state),
+                    Block::Steps(calls) => {
+                        3.hash(&mut state);
+                        steps::version(s, id, calls, &facts, state);
+                    }
+                    Block::Message { incoming, thread_id, title, text, project } => {
+                        let title = title_of(thread_id).unwrap_or(title);
+                        (4, incoming, thread_id, title, text, Seen(project)).hash(&mut state);
+                    }
+                    _ => {}
+                }
+            })
+        });
+        let build = || match block {
             // Before reviewers were read only, a person could write to one: that is a message like any other.
             Block::User(text, _, _, Some(_), ..) if read_only => brief_card(s, p, id, text),
             Block::User(text, _, _, relayed, ..) if let Some(origin) = origin_of(relayed, text) => {
@@ -1077,7 +1150,6 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 }
             }
             Block::Agent(text, attachments) => {
-                let newest = last_reply == Some(index) && !working;
                 let again = (newest && !read_only)
                     .then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
                 let branch = tool_button(p, &icons::FORK, "Fork from here").key(format!("fork-{id}")).on_press({
@@ -1159,10 +1231,15 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == last && at_rest),
-            Block::Ask(entry) => ask::view(s, p, entries, entry),
+            Block::Ask(entry) => ask::view(s, p, &asks, entry),
             Block::Said(of, text) => ask::said_view(s, p, of, text),
         };
-        (id.to_owned(), view.key(id.to_owned()))
+        let key = s.at(id);
+        let view = match version {
+            Some(version) => memo(key, version, build),
+            None => build().key(key),
+        };
+        (id.to_owned(), view)
     });
 
     let activity = (working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity));
@@ -1189,25 +1266,27 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             let rest = if index < ahead { Turn::Other } else { Turn::User };
             let kind = |index: usize| kinds.get(index).copied().unwrap_or(rest);
             let above = if index == 0 { 0.0 } else { gap(kind(index - 1), kind(index)) };
-            col().key(format!("row-{id}")).w_full().pt(above).child(row)
+            let end = ends.get(index).filter(|_| !read_only).map(|end| place::end_mark(s, *end, FOOT));
+            col().key(s.at(&format!("row-{id}"))).w_full().pt(above).child(row).children(end)
         });
     let column = col()
         .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
         .w_full()
         .max_w(tokens::READING_WIDTH)
+        .children(older_line(s, p).map(|line| line.mb(16.0)))
         .children(rows);
     // A thread that opens shows its newest text at once; what comes after that glides in.
     let column = if s.opening.is_done() { column.growth(GrowthSpec::default()) } else { column };
 
     // `.transcript`: at most the reading width, centred in a wide sheet.
-    let scroll = col()
+    let scroll = place::watched(s, col())
         .key(s.at(&if past { format!("thread-scroll-{}", runs[run].id) } else { "thread-scroll".into() }))
         .w_full()
         .h_full()
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(190.0)
+        .pb(FOOT)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);

@@ -53,6 +53,8 @@ import {
   DEPLOY_ACTION,
   PREVIEW_ONLY,
 } from "@farstep/contract/Checks";
+import { storedCommits, threadStatus } from "@farstep/contract/ChangeStatus";
+import { hasOpenChange } from "@farstep/contract/Issue";
 import { credentialProblem, LINEAR_SERVER, type LinearStatus } from "@farstep/contract/Linear";
 import { MCP_SANDBOX_HTML, MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import type { ThreadFolder } from "@farstep/contract/Folder";
@@ -150,7 +152,7 @@ import * as Alchemy from "alchemy";
 import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
-import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
+import { grantProblem, MergeAllowed, mergeRuleProblem, withMerged } from "@farstep/contract/Merge";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Equal from "effect/Equal";
@@ -6194,11 +6196,37 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
               const lists = yield* Effect.forEach(
                 [...own, ...shared].filter(({ kind }) => kind !== "conversation"),
-                (project) => projects.getByName(project.id).threads(),
+                (project) =>
+                  Effect.gen(function* () {
+                    const stub = projects.getByName(project.id);
+                    const all = (yield* stub.threads()).filter(({ kind }) => kind === "worker");
+
+                    const ready = all.filter(
+                      (thread) => thread.state === "ReadyForReview" && hasOpenChange(thread),
+                    );
+
+                    const commits = ready.flatMap(storedCommits);
+
+                    const [{ queue, records }, reviews, checks] = yield* Effect.all(
+                      [
+                        stub.merges(),
+                        ready.length === 0 ? Effect.succeed([]) : stub.reviews(null),
+                        commits.length === 0 ? Effect.succeed([]) : checksOf(project.id, commits),
+                      ],
+                      { concurrency: 3 },
+                    );
+
+                    const now = Date.now();
+
+                    return withMerged(all, records).map((thread) => ({
+                      ...thread,
+                      status: threadStatus(thread, checks, reviews, queue, now),
+                    }));
+                  }),
                 { concurrency: 8 },
               );
 
-              return lists.flat().filter((thread) => thread.kind === "worker");
+              return lists.flat();
             }).pipe(asApiError),
 
           GetInbox: () => inboxNow.pipe(asApiError),
@@ -6232,12 +6260,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           WatchThread: (payload) =>
             Stream.unwrap(
-              threadOf(payload.threadId).pipe(
-                Effect.tap(({ stub }) =>
-                  exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore)),
-                ),
-                Effect.map(({ stub }) => stub.watch(0, payload.beats === true)),
-              ),
+              Effect.gen(function* () {
+                const { stub } = yield* threadOf(payload.threadId);
+
+                if (payload.part?.before !== undefined)
+                  return stub.older(payload.part.before, payload.part.from ?? null);
+
+                yield* exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore));
+
+                return stub.watch(
+                  payload.beats === true,
+                  payload.part === undefined
+                    ? null
+                    : {
+                        from: payload.part.from ?? null,
+                        reader: (yield* currentCaller).userId,
+                      },
+                );
+              }),
             ),
 
           SendMessage: (payload) =>
@@ -6305,6 +6345,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           WarmThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (payload.readTo !== undefined)
+                yield* stub.readTo((yield* currentCaller).userId, payload.readTo);
 
               if (payload.read !== undefined) return yield* stub.markRead(payload.read);
 

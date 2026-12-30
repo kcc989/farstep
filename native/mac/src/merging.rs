@@ -54,9 +54,12 @@ fn show(s: &mut State, project_id: &str, now: Merges) {
     }
 }
 
-/// Marks what merged since the threads were read. Returns whether there was such a change.
+/// Marks what merged since the threads were read, in the list and in the thread on show. Returns
+/// whether the list had such a change.
 pub fn mark(data: &mut Data) -> bool {
-    data.merges.as_ref().is_some_and(|merges| crate::changes::mark_merged(&mut data.threads, &merges.records))
+    let Some(merges) = &data.merges else { return false };
+    crate::changes::mark_merged(data.thread.as_mut_slice(), &merges.records);
+    crate::changes::mark_merged(&mut data.threads, &merges.records)
 }
 
 /// Puts a new list of threads on show.

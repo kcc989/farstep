@@ -17,6 +17,26 @@ const user = (id: number, text: string) =>
 const result = (id: number, output: string) =>
   Entry.cases.ToolResult.make({ id: String(id), at: 0, callId: "c", output, isError: false });
 
+const asked = (id: number) =>
+  Entry.cases.Approval.make({
+    id: String(id),
+    at: 0,
+    approvalId: `a${id}`,
+    tool: "Bash",
+    input: "ls",
+  });
+
+const done = (id: number, of: number) =>
+  Entry.cases.ApprovalDone.make({
+    id: String(id),
+    at: 0,
+    approvalId: `a${of}`,
+    decision: "once",
+  });
+
+const call = (id: number, name: string) =>
+  Entry.cases.ToolCall.make({ id: String(id), at: 0, callId: `c${id}`, name, input: "{}" });
+
 const END = 1_000;
 
 describe("the events of a thread", () => {
@@ -52,5 +72,24 @@ describe("the events of a thread", () => {
     expect(History.search(sql, "postgres", END)).toContain("Event 1");
     expect(History.search(sql, "redis", END)).toContain("Event 3");
     expect(sql.exec("SELECT id FROM events").toArray()).toHaveLength(4);
+  });
+
+  it("names the open questions, the tasks and the last message above a part", () => {
+    const sql = open();
+
+    for (const entry of [
+      user(1, "Start"),
+      asked(2),
+      done(3, 2),
+      asked(4),
+      call(5, "TaskCreate"),
+      call(6, "Bash"),
+      asked(7),
+      user(8, "Go on"),
+      done(9, 7),
+    ])
+      History.append(sql, entry);
+
+    expect(History.neededAbove(sql, 8)).toEqual([1, 4, 5, 7]);
   });
 });

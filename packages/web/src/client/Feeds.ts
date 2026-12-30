@@ -21,6 +21,7 @@ import * as Stream from "effect/Stream";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
 import { isPushed, syncPush } from "./Push.ts";
+import { wantedOlder } from "./Older.ts";
 import { notifies } from "./Reading.ts";
 import * as Reveal from "./Reveal.ts";
 import * as Session from "./Session.ts";
@@ -37,6 +38,14 @@ export const ThreadView = Schema.Struct({
    * still on its way, so nothing that waits for the person shows.
    */
   settled: Schema.Boolean,
+  /** The oldest entry that is here. Null: all of the thread is. */
+  from: Schema.NullOr(Schema.String),
+  /** There are entries above `from`, which come when the reader wants them (Older.ts). */
+  older: Schema.Boolean,
+  /** Entries above `from` that the rest is not right without (`above` of a `Beat`). */
+  above: Schema.Array(Entry),
+  /** The newest entry that the person had read when the chat opened. */
+  readTo: Schema.NullOr(Schema.String),
   /** The title of the page the agent writes now. */
   making: Schema.optional(Schema.String),
   /** Why no news comes: the connection is lost and tried again, or the server has no such thread. */
@@ -45,12 +54,51 @@ export const ThreadView = Schema.Struct({
 
 export type ThreadView = typeof ThreadView.Type;
 
-const empty: ThreadView = { summary: null, entries: [], live: null, settled: false };
+const empty: ThreadView = {
+  summary: null,
+  entries: [],
+  live: null,
+  settled: false,
+  from: null,
+  older: false,
+  above: [],
+  readTo: null,
+};
+
+/** What is known of the thread: also the entries that have no row. */
+export const knownEntries = ({ above, entries, from }: ThreadView): ReadonlyArray<Entry> =>
+  from === null ? entries : [...above.filter(({ id }) => Number(id) < Number(from)), ...entries];
 
 /** Comes in place of an event when a connection ends. The next event says that a new one works. */
 const Fault = Schema.TaggedStruct("Fault", { fault: Schema.Literals(["lost", "missing"]) });
 
 type Fault = typeof Fault.Type;
+
+/** All that a connection sends at its start, as one event: a chat must not run past while it loads. */
+const Replay = Schema.TaggedStruct("Replay", {
+  part: Schema.NullOr(Schema.Struct(ThreadEvent.cases.Beat.fields.part.schema.fields)),
+  events: Schema.Array(ThreadEvent),
+});
+
+type Replay = typeof Replay.Type;
+
+/** Entries above the ones that are here. */
+const OlderPage = Schema.TaggedStruct("OlderPage", {
+  /** The `from` of the view that they belong above. */
+  before: Schema.String,
+  from: Schema.String,
+  older: Schema.Boolean,
+  entries: Schema.Array(Entry),
+});
+
+type OlderPage = typeof OlderPage.Type;
+
+type FeedEvent = ThreadEvent | Fault | Replay | OlderPage;
+
+const isAbove = (id: string, from: string | null) => from !== null && Number(id) < Number(from);
+
+const newer = (one: string | null, other: string | null) =>
+  one === null || (other !== null && Number(other) > Number(one)) ? other : one;
 
 /** The answer that is being written now, kept apart from the stored entries. */
 interface LiveDraft {
@@ -101,6 +149,67 @@ export const applyLive = (live: LiveView, event: ThreadEvent): LiveView => {
   });
 };
 
+/**
+ * Put in what a connection sent at its start. It is all from `part.from` on, so what is here from
+ * there on and did not come is gone. Older entries that the reader asked for stay.
+ */
+const applyReplay = (live: LiveView, { events, part }: Replay): LiveView => {
+  const { view } = live;
+  const known = new Map(view.entries.map((entry) => [entry.id, entry]));
+  const came = new Map<string, Entry>();
+
+  let next: LiveView = {
+    view: {
+      ...view,
+      // What is not in it can be gone: a person took back a message while the connection was cut.
+      entries: [],
+      from: part?.from ?? null,
+      older: part?.older ?? false,
+      above: part?.above ?? [],
+      // A connection that is made again must not move the reader.
+      readTo: view.settled ? view.readTo : newer(view.readTo, part?.readTo ?? null),
+      making: undefined,
+      settled: true,
+    },
+    draft: live.draft,
+  };
+
+  for (const event of events)
+    if (ThreadEvent.guards.Appended(event)) {
+      const before = known.get(event.entry.id);
+
+      // The same entry is the same object, so its row is not drawn again.
+      came.set(
+        event.entry.id,
+        before !== undefined && Equal.equals(before, event.entry) ? before : event.entry,
+      );
+    }
+
+  const last = [...came.keys()].at(-1);
+
+  if (next.draft !== null && last !== undefined && Number(last) >= Number(next.draft.entryId))
+    next = { ...next, draft: null };
+
+  // Summary and Rewound come ahead of the entries, and the answer in progress after them.
+  for (const event of events)
+    if (ThreadEvent.guards.Summary(event) || ThreadEvent.guards.Rewound(event))
+      next = { view: applyEvent(next.view, event), draft: next.draft };
+
+  next = { ...next, view: { ...next.view, entries: [...next.view.entries, ...came.values()] } };
+
+  return events.filter(ThreadEvent.guards.Delta).reduce(applyLive, next);
+};
+
+const applyOlder = (view: ThreadView, page: OlderPage): ThreadView =>
+  view.from === page.before
+    ? {
+        ...view,
+        entries: [...page.entries, ...view.entries],
+        from: page.from,
+        older: page.older,
+      }
+    : view;
+
 /** All that has arrived: the stored entries, then the partial answer as one more entry. */
 const arrivedEntries = ({ view, draft }: LiveView): ReadonlyArray<Entry> =>
   draft === null || draft.text === ""
@@ -147,7 +256,7 @@ export const isBehind = (paced: Paced) => {
 };
 
 /** Fold one event in. New text waits its turn; an answer that was under way before shows at once. */
-export const arrive = (paced: Paced, event: ThreadEvent | Fault): Paced => {
+export const arrive = (paced: Paced, event: FeedEvent): Paced => {
   const { view } = paced.live;
 
   if (Predicate.isTagged(event, "Fault"))
@@ -159,7 +268,12 @@ export const arrive = (paced: Paced, event: ThreadEvent | Fault): Paced => {
       event,
     );
 
-  const live = applyLive(paced.live, event);
+  const live = Predicate.isTagged(event, "Replay")
+    ? applyReplay(paced.live, event)
+    : Predicate.isTagged(event, "OlderPage")
+      ? { ...paced.live, view: applyOlder(view, event) }
+      : applyLive(paced.live, event);
+
   const draft = live.draft;
   const next: Paced = { live, answer: paced.answer };
 
@@ -238,6 +352,10 @@ const sameView = (one: ThreadView, other: ThreadView) =>
   one.summary === other.summary &&
   one.making === other.making &&
   one.settled === other.settled &&
+  one.from === other.from &&
+  one.older === other.older &&
+  one.above === other.above &&
+  one.readTo === other.readTo &&
   one.fault === other.fault &&
   one.live?.entryId === other.live?.entryId &&
   one.live?.quiet === other.live?.quiet &&
@@ -276,7 +394,7 @@ const nextFrame = Effect.raceFirst(
  * before the first event; `stored` hears each view of the stored entries, without a partial answer.
  */
 export const pacedViews = <E, R>(
-  events: Stream.Stream<ThreadEvent | Fault, E, R>,
+  events: Stream.Stream<FeedEvent, E, R>,
   start: ThreadView = empty,
   stored: (view: ThreadView) => void = () => {},
 ) =>
@@ -336,6 +454,9 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
     Beat: ({ replay }) =>
       replay === "started" || view.settled ? view : { ...view, settled: true },
     Appended: ({ entry }) => {
+      // Its reactions changed, and it is not here.
+      if (isAbove(entry.id, view.from)) return view;
+
       if (view.making !== undefined && !Entry.guards.User(entry))
         return applyEvent({ ...view, making: undefined }, event);
 
@@ -349,9 +470,17 @@ export const applyEvent = (view: ThreadView, event: ThreadEvent): ThreadView =>
     },
     Delta: ({ making }) => (view.making === making ? view : { ...view, making }),
     Rewound: ({ from }) => {
-      const index = view.entries.findIndex((entry) => entry.id === from);
+      // The message itself can be above the part that is here.
+      const isLater = ({ id }: Entry) => id === from || Number(id) >= Number(from);
+      const index = view.entries.findIndex(isLater);
 
-      return index === -1 ? view : { ...view, entries: view.entries.slice(0, index) };
+      return index === -1
+        ? view
+        : {
+            ...view,
+            entries: view.entries.slice(0, index),
+            above: view.above.filter((entry) => !isLater(entry)),
+          };
     },
   });
 
@@ -407,14 +536,44 @@ export const whileAlive = <E, R>(events: Stream.Stream<ThreadEvent, E, R>) =>
     }),
   );
 
+/** The start of a connection as one event. A server that sends no beats has none. */
+export const wholeReplays = <E, R>(events: Stream.Stream<ThreadEvent | Fault, E, R>) =>
+  events.pipe(
+    Stream.mapAccum(
+      (): Omit<Replay, "_tag"> | null => null,
+      (
+        replay,
+        event,
+      ): readonly [Omit<Replay, "_tag"> | null, ReadonlyArray<ThreadEvent | Fault | Replay>] => {
+        // The connection was cut: the next one sends all of it again.
+        if (Predicate.isTagged(event, "Fault")) return [null, [event]];
+
+        if (ThreadEvent.guards.Beat(event)) {
+          if (event.replay === "started") return [{ part: event.part ?? null, events: [] }, []];
+
+          return [null, replay === null ? [event] : [Replay.make(replay)]];
+        }
+
+        return replay === null
+          ? [null, [event]]
+          : [{ ...replay, events: [...replay.events, event] }, []];
+      },
+    ),
+  );
+
+/** How long a lost connection waits before each new try. */
+const RETRIES = Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]);
+
+const PAGE_TIMEOUT = "30 seconds";
+
 /** How often new messages of the thread on show are kept. */
 const KEEP_EVERY = "2 seconds";
 
 /**
- * The live transcript of one thread. The server replays the transcript and
- * then streams new entries; a dropped connection reconnects with backoff and
- * keeps showing the last view. A thread that was open before shows its kept
- * messages first.
+ * The live transcript of one thread. The server sends the part from a few messages above the place
+ * that the person read to, and then streams new entries. Older ones come when they are asked for
+ * (Older.ts). A dropped connection reconnects with backoff and keeps showing the last view. A
+ * thread that was open before shows its kept messages first.
  */
 export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/ThreadFeed", {
   args: { threadId: ThreadId },
@@ -430,6 +589,14 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
             const owner = Session.owner();
             const kept = owner === null ? Option.none() : yield* Transcripts.read(owner, threadId);
             let news: ThreadView | null = null;
+
+            const start: ThreadView = Option.match(kept, {
+              onNone: () => empty,
+              onSome: (transcript) => ({ ...empty, ...transcript }),
+            });
+
+            /** The oldest entry that is here, and whether there are older ones. */
+            let oldest = { from: start.from ?? start.entries[0]?.id ?? null, older: start.older };
 
             const keep = Effect.suspend(() => {
               const view = news;
@@ -453,7 +620,66 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
             if (Option.isSome(kept) && kept.value.entries.length > 0)
               yield* client.WarmThread({ threadId }).pipe(Effect.ignore, Effect.forkScoped);
 
-            const events = UiRpc.wrapStream(client.WatchThread({ threadId, beats: true })).pipe(
+            const page = (before: string, to: string | null) =>
+              UiRpc.wrapStream(
+                client.WatchThread({
+                  threadId,
+                  beats: true,
+                  part: { before, ...(to !== null && { from: to }) },
+                }),
+              ).pipe(
+                Stream.runCollect,
+                Effect.timeout(PAGE_TIMEOUT),
+                Effect.flatMap((sent): Effect.Effect<OlderPage, string> => {
+                  const all = Array.from(sent);
+                  const part = all.find(ThreadEvent.guards.Beat)?.part;
+
+                  return part === undefined
+                    ? Effect.fail("The server sent no page.")
+                    : Effect.succeed(
+                        OlderPage.make({
+                          before,
+                          from: part.from,
+                          older: part.older,
+                          entries: all
+                            .filter(ThreadEvent.guards.Appended)
+                            .map(({ entry }) => entry),
+                        }),
+                      );
+                }),
+                Effect.retry(RETRIES),
+                Effect.orDie,
+              );
+
+            const wanted = yield* wantedOlder(threadId);
+
+            // One at a time: each starts where the one before it ended.
+            const pages = Stream.fromQueue(wanted).pipe(
+              Stream.mapEffect((to) =>
+                Effect.gen(function* () {
+                  const { from, older } = oldest;
+
+                  if (from === null || !older || (to !== null && !isAbove(to, from))) return [];
+
+                  const found = yield* page(from, to);
+
+                  oldest = { from: found.from, older: found.older };
+
+                  return [found];
+                }),
+              ),
+              Stream.flattenIterable,
+            );
+
+            const live = Stream.suspend(() =>
+              UiRpc.wrapStream(
+                client.WatchThread({
+                  threadId,
+                  beats: true,
+                  part: oldest.from === null ? {} : { from: oldest.from },
+                }),
+              ),
+            ).pipe(
               whileAlive,
               Stream.tapError((error) =>
                 Predicate.isTagged(error, "NotFound") && owner !== null
@@ -470,24 +696,22 @@ export class ThreadFeed extends Query.StreamService<ThreadFeed>()("farstep/Threa
                   Stream.fail(error),
                 ),
               ),
-              Stream.retry(
-                Schedule.min([Schedule.exponential("500 millis"), Schedule.spaced("10 seconds")]),
-              ),
+              Stream.retry(RETRIES),
               Stream.orDie,
+              wholeReplays,
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  if (!Predicate.isTagged(event, "Replay")) return;
+
+                  // A server that knows no parts sent all.
+                  oldest = event.part ?? { from: null, older: false };
+                }),
+              ),
             );
 
             return pacedViews(
-              events,
-              Option.match(kept, {
-                onNone: () => empty,
-                onSome: (transcript) => ({
-                  ...transcript,
-                  live: null,
-                  settled: false,
-                  making: undefined,
-                  fault: undefined,
-                }),
-              }),
+              Stream.merge(live, pages, { haltStrategy: "left" }),
+              start,
               (view) => {
                 news = view;
               },
