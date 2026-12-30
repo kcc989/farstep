@@ -212,6 +212,17 @@ Usage limits: when a plan is used up, the turn ends with an error card that says
 resets (`lib/UsageLimit.ts`). The time comes from the error or from the plan's own reading. The
 thread keeps the failed turn and runs it again one minute after the reset, unless something else ran
 in between, `goOn` in the agent controls is off, or it did so 20 times with no turn that ended well.
+
+The owner can set an order of sign-ins that take over (`ModelSettings.fallbacks`, `lib/Fallback.ts`).
+Then the failed turn runs again at once on the first one that works, with the conversation carried to
+it, and a line in the chat says so. The thread keeps its own choice of model (`override`, or the project's) and
+runs on `standIn` as long as that is used up (`limits`). Each turn starts with a look at both
+(`settleSignIn`), so the thread comes back with its first turn after the reset. With no known reset it asks
+its own sign-in again after an hour. A sign-in that is not in the order never gets work: a key costs
+money. The order keeps the same model if the sign-in has it, else it takes the first of the owner's
+list. When all are used up, or the one that stands in needs a new sign-in, the thread waits for the first reset.
+Picking a model for the thread forgets the limits. `goOn` off turns this off too. Each thread finds a limit by itself, with one failed request.
+
 When the model or its plan failed (`otherModel` of the fault), the card has **Continue with another
 model**: it sets the thread's model (`SetThreadModel`) and then runs the failed turn (`ResumeThread`).
 

@@ -161,6 +161,7 @@ fn with_list(settings: &ModelSettings, list: &[Listed]) -> ModelSettings {
         favorites: Some(Some(entries)),
         claude_chats: settings.claude_chats,
         defaults: settings.defaults.clone(),
+        fallbacks: settings.fallbacks.clone(),
     }
 }
 
@@ -177,8 +178,14 @@ pub struct Offer {
 
 /// What the pickers offer: each model of the list that a working credential runs (`offersOf`).
 pub fn offers(settings: Option<&ModelSettings>, credentials: &[Credential]) -> Vec<Offer> {
-    let empty =
-        ModelSettings { added: Vec::new(), hidden: Vec::new(), favorites: None, claude_chats: None, defaults: None };
+    let empty = ModelSettings {
+        added: Vec::new(),
+        hidden: Vec::new(),
+        favorites: None,
+        claude_chats: None,
+        defaults: None,
+        fallbacks: None,
+    };
     let working: Vec<&Credential> =
         credentials.iter().filter(|credential| credential.status != CredentialStatus::Failed).collect();
     list_of(settings.unwrap_or(&empty))
@@ -273,6 +280,20 @@ pub fn add(s: &mut State, item: &Listed) {
 pub fn pick_claude_chats(s: &mut State, chats: ClaudeChats) {
     let Some(settings) = s.data.model_settings.clone() else { return };
     save(s, ModelSettings { claude_chats: Some(Some(chats)), ..settings });
+}
+
+/// The sign-ins that take over when a plan is used up, in the owner's order.
+pub fn fallbacks(s: &State) -> Vec<&Credential> {
+    let saved = s.data.model_settings.iter().flat_map(|settings| settings.fallbacks.iter().flatten().flatten());
+    saved.filter_map(|id| s.data.credentials.iter().find(|item| item.id == *id)).collect()
+}
+
+/// Changes that order.
+pub fn change_fallbacks(s: &mut State, edit: impl FnOnce(&mut Vec<String>)) {
+    let mut ids: Vec<String> = fallbacks(s).into_iter().map(|item| item.id.clone()).collect();
+    let Some(settings) = s.data.model_settings.clone() else { return };
+    edit(&mut ids);
+    save(s, ModelSettings { fallbacks: Some(Some(ids)), ..settings });
 }
 
 /// Shows the change at once and saves it.
@@ -433,6 +454,7 @@ mod tests {
             hidden: vec![entry(Provider::AnthropicKey, "claude-haiku-5-5")],
             favorites: Some(Some(vec![entry(Provider::OpenrouterKey, "z-ai/glm-5")])),
             claude_chats: None,
+            fallbacks: None,
             defaults: Some(Some(vec![
                 entry(Provider::ClaudeSubscription, "claude-opus-5-5"),
                 entry(Provider::ClaudeSubscription, "claude-sonnet-5-5"),

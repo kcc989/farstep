@@ -442,6 +442,9 @@ const forward = (
   );
 
 /** With these, some hosts take a request for one with another method than the guard judged. */
+/** Most sign-ins that can take over at a usage limit. */
+const FALLBACK_LIMIT = 50;
+
 const METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-override"];
 
 /** Where MCP authorization servers redirect after an OAuth sign-in. */
@@ -7483,6 +7486,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
             if (entries.some((entry) => entry.model.trim() === "" || entry.model.length > 200))
               return Effect.fail(new Invalid({ message: "Model ids are 1 to 200 characters." }));
+
+            if ((settings.fallbacks ?? []).length > FALLBACK_LIMIT)
+              return Effect.fail(
+                new Invalid({ message: `Keep the order under ${FALLBACK_LIMIT} sign-ins.` }),
+              );
 
             return owner().saveModelSettings(settings);
           },

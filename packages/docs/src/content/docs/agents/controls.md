@@ -42,6 +42,8 @@ These actions need your yes, whatever the rules below say. Clear words of yours 
 
 When the limit of your plan stops an agent, the thread shows when the limit resets. The agent then goes on by itself. To go on sooner, press **Continue with another model** and pick one. The work goes on at once with that model.
 
+To go on with no wait, choose the sign-ins that take over: open **Settings > Models** and look for **At a usage limit**. See [At a usage limit](/agents/models/#at-a-usage-limit).
+
 Turn off **Go on after a usage limit** if you want to start the work again yourself. It is in the tools button of a chat, for that chat.
 
 ## Farstep's own tools
