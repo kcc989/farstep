@@ -270,6 +270,9 @@ All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root
 after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
 must hold at the end.
 
+The rows of a chat are kept until something that they draw changes (`ui/kept.rs`). After a change of a
+row, play the flows with `RUNE_VERIFY_MEMO=panic`: a row that shows something old ends its flow.
+
 ## Pixel parity
 
 Each screen mirrors one web component and its CSS, with sizes from the web app's
