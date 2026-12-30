@@ -472,7 +472,7 @@ pub struct State {
     /// Since when the thread on show loads, or has no connection.
     pub link_since: f64,
     /// A copy of the thread on show is on its way (`go_on_in_copy`).
-    pub copying: bool,
+    pub copying_chat: bool,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -759,7 +759,7 @@ impl Default for State {
             settings_text: rune::TextEdit::default(),
             skills_notice: None,
             confirm_delete: None,
-            copying: false,
+            copying_chat: false,
             copied: None,
             editing: None,
             edit_keeps_files: false,
@@ -1181,7 +1181,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.voice = Voice::Idle;
         close_skills_editor(s);
         s.chat_name = None;
-        s.copying = false;
+        s.copying_chat = false;
         s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
@@ -2318,7 +2318,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.data.model_settings = settings.or(s.data.model_settings.take());
             }
             Update::Copied(route, unsent) => {
-                s.copying = false;
+                s.copying_chat = false;
                 if let Some(text) = unsent {
                     crate::drafts::keep(s, &route, text, Vec::new(), None);
                 }
@@ -2468,7 +2468,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => {
-                s.copying = false;
+                s.copying_chat = false;
                 put_back(s, reason, text, files, None);
             }
             Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
@@ -3251,10 +3251,10 @@ fn copy_of(entries: &[Entry]) -> (Option<String>, Option<Said>) {
 
 /// Goes on in a copy of the thread on show, for a turn that can only fail here.
 pub fn go_on_in_copy(s: &mut State) {
-    let Some(thread_id) = thread_on_show(s).filter(|_| !s.copying) else { return };
+    let Some(thread_id) = thread_on_show(s).filter(|_| !s.copying_chat) else { return };
     let (up_to, again) = copy_of(&s.data.entries);
     let here = s.route.project_id().map(str::to_owned);
-    s.copying = true;
+    s.copying_chat = true;
     report(s, "Could not make the copy. Check the connection.", move |client| {
         let payload = ForkThreadPayload { thread_id, up_to, attempts: None };
         let copy = client.call::<ForkThread>(&payload).map_err(|_| ())?;

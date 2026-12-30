@@ -75,8 +75,8 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
     let again = if !last {
         None
     } else if copies(fault) {
-        let copy = button(p, if s.copying { "Making a copy" } else { "Go on in a copy" }, false, 32.0);
-        Some(waits_while(s.copying, copy).key(format!("copy-{id}")).on_press(go_on_in_copy))
+        let copy = button(p, if s.copying_chat { "Making a copy" } else { "Go on in a copy" }, false, 32.0);
+        Some(waits_while(s.copying_chat, copy).key(format!("copy-{id}")).on_press(go_on_in_copy))
     } else {
         fault.retry.then(|| super::failed::again_button(p, format!("again-{id}"), try_again))
     };
