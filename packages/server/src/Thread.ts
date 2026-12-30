@@ -241,6 +241,7 @@ import * as PullNews from "./lib/PullNews.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
 import { isSearchTool } from "@farstep/contract/Web";
+import { WORKFLOW_DIR } from "@farstep/contract/Workflow";
 import { ProjectFiles } from "./Storage.ts";
 import { Workspace } from "./Workspace.ts";
 
@@ -379,6 +380,8 @@ export const TurnContext = Schema.Struct({
   space: Schema.optionalKey(Schema.String),
   /** Only for a reviewer: the commit that its workspace shows. */
   review: Schema.optionalKey(ReviewAgents.Target),
+  /** Only for an agent of a workflow that reads: it has a shell and the web, and changes nothing. */
+  step: Schema.optionalKey(Schema.Boolean),
   /** Only for the verifier: what the project's ready workspace is made from, as for a worker. */
   ready: Schema.optionalKey(
     Schema.Struct({
@@ -590,8 +593,11 @@ const namesOf = (threadId: string, change: ThreadChange) => {
 const refsOf = (summary: ThreadSummary) =>
   changesOf(summary).flatMap((change) => namesOf(summary.id, change));
 
-/** The verifier: the reviewer that has a shell and runs the change. */
-const runsChange = (current: Meta) => ReviewAgents.hasShell(current.context?.review);
+const isStep = (current: Meta) => current.context?.step === true;
+
+/** The verifier, which has a shell and runs the change. An agent of a workflow has the same. */
+const runsChange = (current: Meta) =>
+  isStep(current) || ReviewAgents.hasShell(current.context?.review);
 
 export const ThreadInit = Schema.Struct({
   id: ThreadId,
@@ -652,6 +658,7 @@ const WAIT_TITLE = {
   checks: "Waiting for the checks",
   deploy: "Waiting for the deploy",
   thread: "Waiting for another thread",
+  workflow: "Waiting for a workflow",
 };
 
 const MAX_FAILURES = 5;
@@ -2240,20 +2247,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /** Settings, then project, then this chat. */
-      const controlsOf = (current: Meta): EffectiveControls => ({
-        ...resolveControls(
-          ...(current.context?.controls ?? []),
-          current.controls ?? null,
-          // Last, so that no setting of the project or the chat gives a reviewer more.
+      const controlsOf = (current: Meta): EffectiveControls => {
+        const layers = [...(current.context?.controls ?? []), current.controls ?? null];
+        const settings = resolveControls(...layers);
+
+        // Last, so that no setting of the project or the chat gives a reviewer more.
+        const own =
           current.summary.kind !== "reviewer"
             ? null
-            : runsChange(current)
-              ? ReviewAgents.VERIFY_CONTROLS
-              : ReviewAgents.REVIEW_CONTROLS,
-        ),
-        // The model chooses itself how hard it thinks when it hands out work.
-        ...(isProjectChat(current) ? { effort: null } : undefined),
-      });
+            : isStep(current)
+              ? ReviewAgents.stepControls(settings)
+              : runsChange(current)
+                ? ReviewAgents.VERIFY_CONTROLS
+                : ReviewAgents.REVIEW_CONTROLS;
+
+        return {
+          ...(own === null ? settings : resolveControls(...layers, own)),
+          // The model chooses itself how hard it thinks when it hands out work.
+          ...(isProjectChat(current) ? { effort: null } : undefined),
+        };
+      };
 
       /** The calls of the folder tools that wait for the person's Mac. */
       const folderCalls = FolderMcp.makeCalls();
@@ -2577,8 +2590,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         const current = yield* meta;
         const turn = current.turn?.requestId ?? null;
 
-        // A reviewer looks at one exact commit: `showReviewed`.
-        if (current.context?.review !== undefined) return;
+        // A reviewer looks at one exact commit: `showReviewed`. The files of a workflow's agent
+        // stay as they are too.
+        if (current.context?.review !== undefined || isStep(current)) return;
 
         // The project chat answers from the code as it is now. It has no work of its own there.
         if (current.summary.kind === "orchestrator" && turn !== null && turn !== followed) {
@@ -3654,7 +3668,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             resetsAt !== null &&
             current.turn !== null &&
             // A review that ends without a result is started again by its own rules.
-            current.summary.kind !== "reviewer" &&
+            (current.summary.kind !== "reviewer" || isStep(current)) &&
             controlsOf(current).goOn &&
             times <= UsageLimit.GO_ON_LIMIT;
 
@@ -6850,12 +6864,20 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ...(item.usualMs !== null && { usualMs: item.usualMs }),
           });
 
-        if ((yield* selfWake.awaited).length === 0) return yield* setNow(null);
+        const awaited = yield* selfWake.awaited;
+
+        if (awaited.length === 0) return yield* setNow(null);
 
         yield* setNow(
           now.now?.kind === "thread"
             ? now.now
-            : { kind: "thread", title: WAIT_TITLE.thread, startedAt: Date.now() },
+            : {
+                kind: "thread",
+                title: awaited.every((id) => id.startsWith("wfr_"))
+                  ? WAIT_TITLE.workflow
+                  : WAIT_TITLE.thread,
+                startedAt: Date.now(),
+              },
         );
       });
 
@@ -10213,6 +10235,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               .slice(-MAX_ATTACHMENTS);
           }),
 
+        /** What an agent of a workflow did so far (Workflows.ts). */
+        stepState: () =>
+          Effect.gen(function* () {
+            const { failedTurn, queue, seq, summary, turn } = yield* meta;
+            const stuck = summary.state === "WaitingOnYou";
+
+            // The same turn goes on when the usage limit resets.
+            const waits =
+              failedTurn !== undefined && !stuck && Option.isSome(yield* kv.get(GoOn, GO_ON));
+
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+            const notice = recent.findLast((entry) => Entry.guards.Notice(entry));
+
+            return {
+              rest: stuck || (turn === null && queue.length === 0 && !waits),
+              text: Report.lastWordsIn(recent),
+              problem: stuck
+                ? (summary.waitingReason ?? "It waits for the owner.")
+                : failedTurn === undefined
+                  ? null
+                  : notice !== undefined && Entry.guards.Notice(notice)
+                    ? notice.text
+                    : "Its turn ended with an error.",
+            };
+          }),
+
         /** What the agent said last since the newest message to it, or null. */
         saidLately: () =>
           Effect.gen(function* () {
@@ -10971,7 +11019,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             .pipe(Effect.catch(() => Effect.succeed(null))),
 
         /**
-         * The agent files and the CI file on a repository's default branch. The project asks, not an agent, so the
+         * The agent files, the workflows and the CI file on a repository's default branch. The project asks, not an agent, so the
          * chat's controls do not count. Null: they cannot be read now.
          */
         agentFiles: (repo: Repository, known: ReadonlyArray<AgentFiles.AgentText>) =>
@@ -10987,7 +11035,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               );
             }
 
-            return yield* AgentFiles.readFrom(hostOf("system", repo), repo.slug, "HEAD", known);
+            return yield* AgentFiles.readFrom(hostOf("system", repo), repo.slug, "HEAD", known, [
+              WORKFLOW_DIR,
+            ]);
           }).pipe(
             Effect.timeout("20 seconds"),
             Effect.catchCause((cause) =>

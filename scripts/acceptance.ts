@@ -32,6 +32,7 @@
  * agent, so it checks the canary, the egress proxy, cold start and restart
  * before any sign-in.
  */
+import { WorkflowStart } from "@farstep/contract/Workflow";
 import type { ArtifactId } from "@farstep/contract/Artifact";
 import { Api } from "@farstep/contract/Api";
 import { AuthStep, pickerModels, type Credential } from "@farstep/contract/Credential";
@@ -64,6 +65,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
@@ -1643,6 +1645,64 @@ const program = Effect.gen(function* () {
       if (provider === "openrouter-key") yield* offerOnly(provider);
 
       console.log(`key: stored for ${provider}`);
+
+      return;
+    }
+
+    case "workflow": {
+      // The project chat starts a workflow, and a person saves it and runs it again. Needs the
+      // stand-in model.
+      const project = yield* newProject(`Workflow ${new Date().toISOString().slice(0, 16)}`);
+
+      const untilOver = (runId: string) =>
+        client.ListWorkflows({ projectId: project.id }).pipe(
+          Effect.map(({ runs }) => runs.find((run) => run.id === runId || runId === "")),
+          Effect.repeat({
+            until: (run) => run !== undefined && run.state !== "running",
+            schedule: Schedule.spaced("1 second"),
+          }),
+          Effect.timeout("1 minute"),
+        );
+
+      yield* client.SendMessage({
+        threadId: project.orchestratorId,
+        text: "START-WORKFLOW",
+        requestId: crypto.randomUUID(),
+      });
+
+      const first = yield* untilOver("");
+
+      if (first?.state !== "done" || first.result !== "ANSWER-one3 ANSWER-two3 GIVEN")
+        return yield* Effect.fail(new Error(`workflow: it ended with ${JSON.stringify(first)}`));
+
+      yield* client.SaveWorkflow({ projectId: project.id, runId: first.id });
+
+      const second = yield* client.RunWorkflow({
+        projectId: project.id,
+        start: WorkflowStart.cases.Saved.make({ name: first.name, args: "AGAIN" }),
+      });
+
+      const ended = yield* untilOver(second.id);
+
+      if (ended?.result !== "ANSWER-one3 ANSWER-two3 AGAIN")
+        return yield* Effect.fail(new Error(`workflow: the second run ended ${ended?.result}`));
+
+      // The chat gets each result as a message of its own.
+      const told = yield* transcript(project.orchestratorId).pipe(
+        Effect.map((entries) =>
+          entries.filter(
+            (entry) => Entry.guards.Notice(entry) && entry.text.startsWith("The workflow "),
+          ),
+        ),
+        Effect.repeat({
+          until: (notices) => notices.length === 2,
+          schedule: Schedule.spaced("1 second"),
+        }),
+        Effect.timeout("30 seconds"),
+      );
+
+      yield* client.DeleteProject({ projectId: project.id });
+      console.log(`workflow: ${told.length} runs ended, and the project chat has their results`);
 
       return;
     }
@@ -4043,7 +4103,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, resolved, fallback, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, resolved, fallback, workflow, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

@@ -186,7 +186,11 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import type { WorkflowStart } from "@farstep/contract/Workflow";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
+import * as CodeMode from "./lib/CodeMode.ts";
+import * as WorkflowProgram from "./lib/WorkflowProgram.ts";
+import * as Workflows from "./lib/Workflows.ts";
 import Thread, { type TurnContext } from "./Thread.ts";
 
 /** Moves the reviews of one thread's change on; set once the reviews exist. */
@@ -210,6 +214,15 @@ const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   target,
 });
 
+/** The run of a workflow that a look is for. */
+interface WorkflowJob {
+  readonly runId: string;
+}
+
+interface WorkflowRunner {
+  run: (runId: string) => Effect.Effect<void, never, RuntimeContext>;
+}
+
 /** Moves the tests of the review agents on; set once they exist. */
 interface TestRunner {
   run: (test: string) => Effect.Effect<void, never, RuntimeContext>;
@@ -221,6 +234,9 @@ interface ReviewRunner {
 
 /** The worker that waits for a thread, and what it heard of it last (lib/HandBack.ts). */
 const Awaited = Schema.Struct({ by: ThreadId, told: Schema.NullOr(Schema.String) });
+
+/** Workflows that one chat's agent starts in an hour. */
+const WORKFLOW_START_LIMIT = 10;
 
 const awaitedKey = (threadId: string) => `awaited:${threadId}`;
 
@@ -530,6 +546,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
     const owners = yield* Owner;
     const credentials = yield* Credential;
     const ci = yield* CiClient.make;
+    const programSandbox = yield* CodeMode.makeSandbox;
 
     /** The actions on events of a CI file. Null: the Ci Worker cannot be asked now. */
     const actionsOf = (source: string) =>
@@ -2790,6 +2807,168 @@ This project is shared, so it has no general memory: use only the project scope,
         },
       });
 
+      /* ---------- workflows ---------- */
+
+      // The callback is made before the runs that it moves, so it reads them here.
+      const workflowRunner: WorkflowRunner = { run: () => Effect.void };
+
+      const workflowTick = yield* Alchemy.makeCallback(
+        "workflows",
+        Effect.fn(function* (payload: WorkflowJob) {
+          yield* workflowRunner.run(payload.runId);
+        }),
+      );
+
+      /** An agent of a workflow that only reads: a worker's code and setup, and nothing of the owner's. */
+      const stepContext = ({
+        by,
+        effort,
+        model,
+      }: Pick<Workflows.Step, "by" | "effort" | "model">) =>
+        Effect.gen(function* () {
+          const project = yield* info;
+          const own = yield* contextFor("worker", by === null ? undefined : yield* authorOf(by));
+          const chosen = yield* setupOf({ model, effort });
+          const named = chosen.ok ? chosen.setup.model : null;
+
+          const context: TurnContext = {
+            sections: [
+              { key: "role", text: Workflows.STEP_ROLE },
+              ...own.sections.filter(({ key }) => key === "team"),
+              {
+                key: "project",
+                text: `# Project: ${project.name}${project.instructions === "" ? "" : `\nThe owner's instructions for this project:\n${project.instructions}`}`,
+              },
+            ],
+            model: named === null ? own.model : yield* runsOn(named, "code"),
+            repositories: own.repositories,
+            setupScript: own.setupScript,
+            mcp: [PROJECT_SERVER],
+            environmentId: own.environmentId ?? null,
+            envVars: own.envVars ?? [],
+            size: own.size ?? DEFAULT_SIZE,
+            space: spaceName,
+            cacheInputs: own.cacheInputs ?? "",
+            controls: yield* controlLayers("worker"),
+            step: true,
+          };
+
+          // The project's ready workspace starts sooner. A reader takes only one repository from it.
+          return own.repositories.length === 1
+            ? {
+                ...context,
+                ready: {
+                  repositories: own.repositories,
+                  script: own.setupScript,
+                  inputs: own.cacheInputs ?? "",
+                },
+              }
+            : context;
+        });
+
+      const workflows = Workflows.make({
+        kv,
+        now: () => Date.now(),
+        newRunId: () => newId(Workflows.RUN_PREFIX),
+        newThreadId: () => ThreadId.make(newId("thr")),
+        play: (runId, program) =>
+          Effect.promise(() => WorkflowProgram.play(programSandbox(runId), program)),
+        files: agentFiles.workflows,
+        refresh: agentFiles.refresh,
+        modelProblem: (model, effort) =>
+          setupOf({ model, effort }).pipe(
+            Effect.map((chosen) => (chosen.ok ? null : chosen.reason)),
+          ),
+        read: (step) =>
+          Effect.gen(function* () {
+            const { effort, prompt, requestId, threadId, title } = step;
+            const project = yield* info;
+            const thread = threads.getByName(threadId);
+
+            yield* thread.init({ id: threadId, projectId: project.id, kind: "reviewer", title });
+
+            if (effort !== undefined) yield* thread.setControls({ effort });
+
+            yield* thread.send(
+              prompt,
+              requestId,
+              yield* stepContext(step),
+              undefined,
+              [],
+              step.by === null ? undefined : yield* authorOf(step.by),
+              "thread",
+            );
+          }),
+        remind: (step) =>
+          Effect.gen(function* () {
+            // On the model that it has, whatever the program named.
+            yield* threads
+              .getByName(step.threadId)
+              .ask(step.requestId, step.prompt, "It ended with no result, and was asked for it.");
+          }),
+        stepState: (id) => threads.getByName(id).stepState(),
+        change: (step) =>
+          Effect.gen(function* () {
+            const chosen = yield* setupOf({ model: step.model, effort: step.effort });
+
+            const summary = yield* startWorker(
+              step.title,
+              step.prompt,
+              step.requestId,
+              "thread",
+              [],
+              step.by === null ? undefined : yield* authorOf(step.by),
+              undefined,
+              chosen.ok ? chosen.setup : undefined,
+              step.chain,
+            );
+
+            return summary.id;
+          }),
+        thread: (id) => kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrNull)),
+        stop: (id) => threads.getByName(id).stop(null).pipe(Effect.asVoid),
+        erase: (id) => Effect.andThen(kv.remove(`reviewer:${id}`), threads.getByName(id).erase()),
+        watch: (by, runId) =>
+          Effect.gen(function* () {
+            // The project chat hears of each run.
+            return by === (yield* info).orchestratorId
+              ? null
+              : yield* threads.getByName(by).awaitThread(runId);
+          }),
+        tell: (run, requestId, text, chain) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const line = Workflows.endLine(run);
+
+            if (run.by !== null && run.by !== project.orchestratorId) {
+              yield* threads
+                .getByName(run.by)
+                .handedBack(
+                  run.id,
+                  `${HandBack.HAND_BACK}${requestId}`,
+                  text,
+                  Entry.cases.Notice.make({ id: "", at: 0, text: line }),
+                  true,
+                  yield* contextFor("worker", yield* authorOf(run.by)),
+                );
+
+              return;
+            }
+
+            yield* automations.setChain(requestId, chain);
+            yield* threads
+              .getByName(project.orchestratorId)
+              .wake("thread", requestId, text, line, yield* contextFor("orchestrator"));
+          }),
+        ended: (run, chain) => emit(Events.workflowFinished(run), chain),
+        later: (key, runId, after) =>
+          workflowTick
+            .schedule(key, { after, payload: { runId }, progress: Date.now() })
+            .pipe(Effect.orDie),
+      });
+
+      workflowRunner.run = workflows.advance;
+
       const feedback: Feedback.Feedback = Feedback.make({
         kv,
         now: () => Date.now(),
@@ -4727,7 +4906,10 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* news.threadGone(threadId);
             yield* places.leave(threadId);
 
-            if (gone !== undefined) yield* handBack({ ...gone, state: "Resolved" });
+            if (gone !== undefined) {
+              yield* handBack({ ...gone, state: "Resolved" });
+              yield* workflows.threadChanged({ ...gone, state: "Resolved" });
+            }
 
             yield* kv.remove(awaitedKey(threadId));
             yield* kv.remove(githubWaits(threadId));
@@ -4744,10 +4926,14 @@ This project is shared, so it has no general memory: use only the project scope,
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary, round?: number | null) =>
           Effect.gen(function* () {
-            if (next.kind === "reviewer")
-              return (yield* reviewTests.readerChanged(next))
-                ? undefined
-                : yield* reviews.reviewerChanged(next, round);
+            if (next.kind === "reviewer") {
+              if (yield* reviewTests.readerChanged(next)) return;
+
+              yield* reviews.reviewerChanged(next, round);
+              yield* workflows.threadChanged(next);
+
+              return;
+            }
 
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
@@ -4763,8 +4949,10 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* replyToGithub(previous, next);
             yield* deliverReport(previous, next);
 
-            // The thread that waited goes on from a result that needs nobody else.
-            if (!(yield* handBack(next)) || next.state !== "Idle")
+            const isWorkflows = yield* workflows.threadChanged(next);
+
+            // The thread or the workflow that waited goes on from a result that needs nobody else.
+            if (!((yield* handBack(next)) || isWorkflows) || next.state !== "Idle")
               yield* news.threadChanged(previous, next);
 
             yield* reviews.authorChanged(previous, next);
@@ -5051,6 +5239,7 @@ This project is shared, so it has no general memory: use only the project scope,
               .pipe(
                 Effect.andThen(reviewTests.drop(threadId)),
                 Effect.andThen(explanations.drop(threadId)),
+                Effect.andThen(threadId === null ? workflows.drop : Effect.void),
               );
           }),
 
@@ -5383,6 +5572,64 @@ This project is shared, so it has no general memory: use only the project scope,
               ...(noWait === null ? undefined : { noWait }),
             };
           }),
+
+        workflows: () => workflows.list,
+
+        findWorkflow: (runId: string) => workflows.find(runId),
+
+        workflowResult: (runId: string, id: number) => workflows.resultOf(runId, id),
+
+        saveWorkflow: (runId: string) => workflows.save(runId),
+
+        deleteWorkflow: (name: string) => workflows.remove(name),
+
+        stopWorkflow: (runId: string, who: string) => workflows.stop(runId, who),
+
+        /** A person starts a saved workflow, or an earlier run again. */
+        startWorkflow: (start: WorkflowStart) =>
+          Effect.gen(function* () {
+            return (yield* info).kind === "conversation"
+              ? refused("this chat belongs to no project")
+              : yield* workflows.again(start, null, []);
+          }),
+
+        /** An agent starts one, or a program that it wrote. */
+        agentWorkflow: (
+          from: string,
+          asked: WorkflowStart | { readonly script: string; readonly args: string },
+        ) =>
+          Effect.gen(function* () {
+            const caller = yield* starterOf(from);
+
+            if (!caller.ok) return caller;
+
+            const { sender } = caller;
+            const now = Date.now();
+            const key = `workflow-starts:${sender.id}`;
+            const recent = yield* lastHour(key, now);
+
+            // So that agents that start each other stop.
+            if (recent.length >= WORKFLOW_START_LIMIT)
+              return refused(
+                `this chat started ${WORKFLOW_START_LIMIT} workflows in the last hour, which is the limit`,
+              );
+
+            const chain = yield* chainNow(sender.id);
+
+            const begun = yield* "script" in asked
+              ? workflows.run(asked.script, asked.args, sender.id, chain)
+              : workflows.again(asked, sender.id, chain);
+
+            if (begun.ok) yield* kv.put(RelayLog, key, { at: [...recent, now] });
+
+            return begun;
+          }),
+
+        /** What an agent of a workflow must give; null: the thread is none. */
+        workflowStep: (threadId: string) => workflows.wantedOf(threadId),
+
+        submitWorkflowResult: (threadId: string, value: Schema.MutableJson) =>
+          workflows.submit(threadId, value),
 
         /** The person starts a thread that works in a folder on their Mac, from the project chat. */
         startInFolder: (

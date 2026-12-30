@@ -306,6 +306,7 @@ pub fn show(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = true;
     s.issues.open = false;
+    s.workflows.open = false;
     crate::page::close(s);
     load_pages(s);
     let Some(id) = project(s) else { return };
@@ -331,6 +332,7 @@ pub fn show_threads(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = false;
     s.issues.open = false;
+    s.workflows.open = false;
     crate::page::close(s);
 }
 

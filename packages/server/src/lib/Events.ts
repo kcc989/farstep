@@ -1,4 +1,5 @@
 import { type EventDraft, OUTSIDE } from "@farstep/contract/Automation";
+import type { WorkflowRun } from "@farstep/contract/Workflow";
 import type { Issue } from "@farstep/contract/Issue";
 import { openProblems, type Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, type ThreadChange, type ThreadSummary } from "@farstep/contract/Thread";
@@ -18,6 +19,18 @@ import { failureText, isPreviewFailure, nameOf } from "./Lifecycle.ts";
 export const TEXT_LIMIT = 6000;
 
 const cut = (text: string) => text.trim().slice(0, TEXT_LIMIT);
+
+/* ---------- workflows ---------- */
+
+export const workflowFinished = (run: WorkflowRun): EventDraft => ({
+  name: "workflow.finished",
+  key: run.id,
+  threadId: run.by,
+  url: null,
+  title: `The workflow ${run.name} ended`,
+  text: cut(run.result),
+  facts: { title: run.name, outcome: run.state, from: "team" },
+});
 
 /* ---------- threads and their changes ---------- */
 

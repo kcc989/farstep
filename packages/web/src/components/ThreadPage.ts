@@ -1,3 +1,4 @@
+import type { WorkflowList } from "@farstep/contract/Workflow";
 import type { AgentEditRef } from "@farstep/contract/AgentEdit";
 import type { PullRequestCheck } from "@farstep/contract/Api";
 import {
@@ -174,6 +175,7 @@ import { type Passage, Sought } from "../client/Passage.ts";
 import { AutoNoticeCard } from "./AutoNotice.ts";
 import { PrinciplesOffer } from "./Principles.ts";
 import { IssuesPanel } from "./Issues.ts";
+import { WorkflowsPanel, workflowsOf } from "./Workflows.ts";
 import { AgentEditCard } from "./AgentEdits.ts";
 import { ReviewPanel } from "./Review.ts";
 import { Dropdown } from "./Dropdown.ts";
@@ -229,6 +231,7 @@ import {
   ListPullRequestChecks,
   ListReviews,
   ListThreads,
+  ListWorkflows,
   ResolveThread,
   ResumeThread,
   RewindThread,
@@ -302,6 +305,8 @@ type OwnTab = typeof OwnTab.Type;
 /** What the side panel shows: one of its own tabs, a page that has a tab, or a screen of an extension. */
 const RailTab = Schema.Union([
   OwnTab,
+  /** Only in a project that has one. */
+  Schema.Literal("workflows"),
   Schema.TemplateLiteral(["page:", Schema.String]),
   Schema.TemplateLiteral(["screen:", Schema.String]),
 ]);
@@ -3829,6 +3834,13 @@ const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
       }),
     );
 
+/** The project chat's Workflows panel. */
+const workflowsRail = (h: H, projectId: string, picked: boolean, now: number) =>
+  h.aside
+    .class("rail rail-context", picked && "rail-picked")
+    .attr("aria-label", "Workflows")
+    .children(WorkflowsPanel(h, { key: `workflows-${projectId}`, props: { projectId, now } }));
+
 /** A page an agent made, in the side panel. */
 const pageRail = (h: H, projectId: string, tab: ProjectTab, picked: boolean) =>
   h.aside
@@ -3873,8 +3885,11 @@ interface AddedTab {
   readonly glyph: IconName;
 }
 
-/** The pages of agents that have a tab, then the screens of extensions. */
-const addedTabs = (project: Project | null): ReadonlyArray<AddedTab> => [
+/** The workflows, if there are any, the pages of agents that have a tab, then the screens of extensions. */
+const addedTabs = (project: Project | null, workflows: WorkflowList): ReadonlyArray<AddedTab> => [
+  ...(workflows.runs.length + workflows.saved.length === 0
+    ? []
+    : [{ item: "workflows" as const, name: "Workflows", glyph: "numberList" as const }]),
   ...(project?.tabs ?? []).map((page) => ({
     item: `page:${page.artifactId}` as const,
     name: page.name,
@@ -5339,6 +5354,14 @@ export const ThreadPageNoDeps = Html.component({
           ? { projectId: ProjectId.make(props.projectId), threadId: null }
           : undefined,
     },
+    // For the Workflows tab, which only a project with a workflow has.
+    workflows: {
+      query: ListWorkflows,
+      args: ({ props, queries }) =>
+        viewOf(queries.feed)?.summary?.kind === "orchestrator"
+          ? { projectId: ProjectId.make(props.projectId) }
+          : undefined,
+    },
     // For the greeting of a project chat, and to tell the person's own messages from others'.
     me: { query: GetMe, args: () => ({}) },
     changeDiff: {
@@ -6473,7 +6496,7 @@ export const ThreadPageNoDeps = Html.component({
 
         const active = Math.min(model.slashIndex, Math.max(0, rows.length - 1));
 
-        const pages = addedTabs(project);
+        const pages = addedTabs(project, workflowsOf(h.queries.workflows));
         const railTab = tabOnShow(model.railTab, pages);
         const page = pageOf(railTab, project?.tabs ?? []);
 
@@ -7118,7 +7141,9 @@ export const ThreadPageNoDeps = Html.component({
                                     ? contextRail(h, h.props.projectId, model.railPicked, now)
                                     : railTab === "issues"
                                       ? issuesRail(h, h.props.projectId, model.railPicked, now)
-                                      : threadsRail(h, h.props.projectId, model.railPicked, now)
+                                      : railTab === "workflows"
+                                        ? workflowsRail(h, h.props.projectId, model.railPicked, now)
+                                        : threadsRail(h, h.props.projectId, model.railPicked, now)
                             : workerRail(
                                 h,
                                 original ?? summary,
@@ -7245,6 +7270,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     RewindThread.layer,
     GetProject.layer,
     ListThreads.layer,
+    ListWorkflows.layer,
     ListReviews.layer,
     ListCredentials.layer,
     ListTeamCredentials.layer,

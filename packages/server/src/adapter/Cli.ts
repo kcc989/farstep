@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type { EffectiveControls } from "@farstep/contract/Controls";
+import { decide, type EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
 import { ORCHESTRATOR_CAP } from "../lib/ContextBudget.ts";
 import * as AgyHook from "../lib/AgyHook.ts";
@@ -934,12 +934,12 @@ interface CommandInput {
  * servers and CLAUDE.md must not load, and the CLI has no tool that writes or runs.
  * The verifier has a shell, because it runs the change.
  */
-const reviewerFlags = (runs: boolean) => [
+const reviewerFlags = (runs: boolean, web: boolean) => [
   "--setting-sources",
   "user",
   "--strict-mcp-config",
   "--tools",
-  runs ? "Bash,Read,Grep,Glob" : "Read,Grep,Glob",
+  [...(runs ? ["Bash"] : []), "Read", "Grep", "Glob", ...(web ? ["WebSearch"] : [])].join(","),
 ];
 
 interface CliSpec {
@@ -1020,7 +1020,9 @@ const claudeFlags = ({
   kind,
   runs,
 }: Omit<CommandInput, "prompt" | "sessionId" | "at">) => [
-  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", HOOKS]),
+  ...(kind === "reviewer"
+    ? reviewerFlags(runs, decide(controls, "web_search") !== "deny")
+    : ["--settings", HOOKS]),
   "--output-format",
   "stream-json",
   "--verbose",

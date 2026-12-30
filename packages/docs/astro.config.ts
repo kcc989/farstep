@@ -65,6 +65,7 @@ export default defineConfig({
             "use/issues",
             "use/feedback",
             "use/goals",
+            "use/workflows",
             "use/context",
             "use/memory",
             "use/artifacts",
