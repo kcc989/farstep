@@ -52,12 +52,15 @@ const waitingKey = (key: string, origin: string) => `${key}@${origin}`;
 export const loadServedUrl = Effect.gen(function* () {
   if (import.meta.env.VITE_API_URL !== undefined) return;
 
-  const response = yield* Effect.tryPromise(() => fetch("/config.json"));
-  const body = yield* Effect.tryPromise(() => response.json());
-  const config = yield* Schema.decodeUnknownEffect(ServedConfig)(body);
+  // The answer is the same as long as the page is open. One that failed is asked for again.
+  if (served === "") {
+    const response = yield* Effect.tryPromise(() => fetch("/config.json"));
+    const body = yield* Effect.tryPromise(() => response.json());
+    const config = yield* Schema.decodeUnknownEffect(ServedConfig)(body);
 
-  served = new URL(config.apiUrl, globalThis.location.origin).href;
-  direct = trimSlash(config.sandboxUrl ?? "");
+    served = new URL(config.apiUrl, globalThis.location.origin).href;
+    direct = trimSlash(config.sandboxUrl ?? "");
+  }
 
   const saved = globalThis.localStorage.getItem(API_KEY);
 

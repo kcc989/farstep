@@ -13347,13 +13347,18 @@ button.ask-choice:hover {
   display: none;
 }
 
-/* An artifact in full screen: in place of its chat, and of another chat beside it. */
+/*
+ * An artifact in full screen: in place of its chat, and of another chat beside it. What it hides is
+ * named: with a `:not()` here, the browser styled the whole page again for each frame of an answer.
+ */
 .page-full > .thread-head,
 .page-full > .thread-tabs,
 .page-full .thread-main,
-.beside:has(.page-full) > :not(.thread),
-.sheet-split:has(.page-full)
-  > :not(.page-full, .expand-sidebar, .resizer-sidebar, :has(> .page-full)) {
+.beside:has(> .page-full) > .resizer-beside,
+.beside:has(> .page-full) > .beside-close,
+.sheet-split > .thread.page-full ~ .beside,
+.sheet-split:has(> .beside > .page-full) > .thread,
+.sheet-split:has(> .beside > .page-full) > .thread-loading {
   display: none;
 }
 
