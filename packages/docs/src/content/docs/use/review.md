@@ -85,6 +85,22 @@ A control that you cannot reach or press is a finding of high severity.
 - If a file has a mistake, changes do not merge by themselves until you correct it. **Project settings > General** shows the mistake.
 - **Project settings > General** lists each file, with a button to turn its agent off. A repository can have 8.
 
+### Test an agent on past bugs
+
+You can measure how many of your project's own past bugs a review agent finds, and let Farstep suggest better rules for it. Ask in the project chat, such as "test the code review on our past bugs and improve it". The agent can be off.
+
+1. A thread looks in your git history for changes that caused a bug that was fixed later, and for changes with no known bug. It saves them as the test set. This uses your model like any other thread.
+2. You get a card before a test starts. It shows the number of reviews, the cost that Farstep expects, and a limit from $1 to $100. Nothing runs without your yes.
+3. The review agent reads each old change as it was, up to 3 times. The step line in the thread shows how many reviews ended and what they cost until now. Press **Stop** to end the test.
+4. The thread tells you which bugs the agent found, which it missed, and how much it says about changes with no known bug.
+5. The thread can write new rules and test them on the same changes. This is a new card, with its own cost. If the new rules find more, you get a card with the rules, the numbers for before and after, and whether the difference can be chance. The agent changes only with your yes.
+
+- A bug counts as found when more than half of the reviews of its change report it as **High**.
+- The limit counts the model and the workspaces of the reviews. Farstep starts no new review when the limit is near, and stops the reviews that run when it is reached. Some models tell their cost only at the end of a review, so a test can go a little over. The small model that compares the findings with the bugs is not in this number.
+- With 20 or more bugs in the set, Farstep keeps about a third of them apart. The thread sees only the total for these. This shows if a rule also finds bugs that it was not written for.
+- A few changes show only large differences. The same rules also give other results each time.
+- Agents with `shell` and the Verifier cannot be tested in this way. For an agent that is a file, the thread changes the file, and you merge it.
+
 ### Principles
 
 Agents and reviewers also follow `PRODUCT.md`, `DESIGN.md` and `SECURITY.md`, at the root of the repository or in `docs/`: who the product is for, how it looks and behaves, and what must stay safe. Your repository does not need them.

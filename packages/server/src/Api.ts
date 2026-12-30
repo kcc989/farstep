@@ -3032,6 +3032,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 };
               }),
             },
+            reviewTests: {
+              now: () => Date.now(),
+              cases: project.reviewCases(),
+              tests: project.reviewTests(),
+              agents: project.reviewAgents(true),
+              saveCases: (cases) => project.saveReviewCases(cases),
+              removeCases: (commits) => project.removeReviewCases(commits),
+              plan: (asked) => project.planReviewTest(asked),
+              start: (asked, agreed) =>
+                project.startReviewTest(ThreadId.make(threadId), asked, agreed.cases),
+              stop: (test) => project.stopReviewTest(test),
+              result: (test) => project.reviewTestResult(test),
+              suggestion: (test) => project.reviewTestSuggestion(test),
+              saveAgent: (agent) => project.saveReviewAgent(agent),
+              approve,
+              said,
+            },
             remember: (asked) => project.remember(threadId, asked),
             history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),

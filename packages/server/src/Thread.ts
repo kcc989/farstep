@@ -8434,6 +8434,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Wait for the result of a thread that this one's agent starts. A string is why not. */
         awaitThread: (threadId: string) => selfWake.awaitThread(threadId),
 
+        /**
+         * Say how far the thing is that this thread waits for with `awaitThread`. False when it waits
+         * for it no more, because a person stopped or resolved the thread.
+         */
+        showAwaited: (id: string, title: string) =>
+          Effect.gen(function* () {
+            const { queue, summary, turn } = yield* meta;
+
+            if (summary.state === "Resolved" || !(yield* selfWake.awaited).includes(id))
+              return false;
+
+            if (turn === null && queue.length === 0 && summary.state === "Working")
+              yield* setNow({
+                kind: "thread",
+                title,
+                startedAt: summary.now?.kind === "thread" ? summary.now.startedAt : Date.now(),
+              });
+
+            return true;
+          }),
+
         /** Whether nothing runs here and nothing is left to run. */
         atRest: () =>
           meta.pipe(Effect.map(({ queue, turn }) => turn === null && queue.length === 0)),

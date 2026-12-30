@@ -778,7 +778,7 @@ const describeMerges = ({ mergeMethod, rules }: Now): ReadonlyArray<string> => [
 /** For `settings_read`. */
 export const describe = (now: Now): ReadonlyArray<string> => [
   ...describeMerges(now),
-  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}\n${AGENT_FILE_GUIDE}\n${ACTIONS_ON_EVENTS_GUIDE}`,
+  `Review agents:\n${now.reviewAgents.map(describeReviewer).join("\n")}\n${AGENT_FILE_GUIDE}\n${ACTIONS_ON_EVENTS_GUIDE}\nA thread can test these agents on old changes that caused bugs, and suggest better rules: give it that task when the owner asks how good they are or wants to improve them (its tool reviewer_test_read says how). Each test needs the owner's yes.`,
   ...now.runNotes.flatMap(({ byOwner, repository, text: notes }) =>
     notes === ""
       ? []
