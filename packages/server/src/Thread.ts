@@ -119,6 +119,7 @@ import {
   sample,
 } from "./adapter/Pi.ts";
 import type { MovedCommand } from "./adapter/PiCommands.ts";
+import type { Followed } from "./adapter/PiSubagents.ts";
 import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
@@ -2844,6 +2845,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               state.storage.get<PiEntryId | null>(`pi:cur:${turnId}`).pipe(Effect.orDie),
             put: (turnId, entryId) =>
               state.storage.put(`pi:cur:${turnId}`, entryId).pipe(Effect.orDie),
+          },
+          followed: {
+            get: (turnId) =>
+              state.storage.get<ReadonlyArray<Followed>>(`pi:sub:${turnId}`).pipe(
+                Effect.orDie,
+                Effect.map((kept) => kept ?? []),
+              ),
+            put: (turnId, kept) => state.storage.put(`pi:sub:${turnId}`, kept).pipe(Effect.orDie),
           },
           stopped: {
             get: state.storage.get<StoppedAnswer>(PI_STOPPED).pipe(Effect.orDie),
@@ -5790,7 +5799,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               : over,
           );
           yield* state.storage
-            .delete([`off:${turn.requestId}`, `pi:cur:${turn.requestId}`])
+            .delete([
+              `off:${turn.requestId}`,
+              `pi:cur:${turn.requestId}`,
+              `pi:sub:${turn.requestId}`,
+            ])
             .pipe(Effect.ignore);
           yield* closeRun(false);
           yield* kickSnap;

@@ -35,6 +35,8 @@ const results: Record<string, string | null> = {};
 for (const check of CHECKS) {
   if (only !== "" && check.id !== only) continue;
 
+  if (check.only?.includes(agent) === false) continue;
+
   current = await chat(agent, cli);
 
   try {
