@@ -9715,11 +9715,29 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       if (caller.restoring === true) return withCors(restoringAnswer);
 
+      if (request.headers[AccessSignIn.ACCESS_HEADER] !== undefined && !accessSeen.has(hash)) {
+        accessSeen.add(hash);
+        yield* exec.waitUntil(adoptAccess(request, caller.userId));
+      }
+
       return yield* signedIn(request, url).pipe(
         Effect.provideService(Spaces.CurrentCaller, caller),
         Effect.provideService(Spaces.CurrentSpace, caller.space),
       );
     });
+
+    /** The devices whose Access login this isolate looked at: once is enough. */
+    const accessSeen = new Set<string>();
+
+    /** Lets the Access login of a signed-in device sign its person in elsewhere (AccessSignIn.adopt). */
+    const adoptAccess = (request: HttpServerRequest.HttpServerRequest, userId: string) =>
+      Effect.gen(function* () {
+        if (!(yield* people().accessOpen(userId))) return;
+
+        const login = yield* accessLoginOf(request);
+
+        if (login !== null) yield* people().adoptAccess(userId, login);
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("Access login not linked", cause)));
 
     /** Routes for a signed-in device; the caller and their space are in context. */
     const signedIn = (request: HttpServerRequest.HttpServerRequest, url: URL) =>
