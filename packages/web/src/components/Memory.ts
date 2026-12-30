@@ -714,6 +714,9 @@ export const MemoryBrowser = Html.component({
           h.div.class("mem-actions").children(actions),
         );
 
+      // Words that are typed during a save would go away with the editor.
+      const waits = h.isRunning(WriteMemory) ? "" : undefined;
+
       const pane = (() => {
         if (model.mode === "new")
           return h.form
@@ -727,6 +730,7 @@ export const MemoryBrowser = Html.component({
                 .attr("aria-label", "Title")
                 .attr("placeholder", "Title, such as Writing style")
                 .value(model.title)
+                .attr("readonly", waits)
                 .on("input", ({ value }) => Message.ChangedTitle({ value }))
                 .on("keydown", editorKeys(indexContent, taken), { preventDefault: true }),
               h.textarea
@@ -739,6 +743,7 @@ export const MemoryBrowser = Html.component({
                     : "What should agents remember about you? Markdown works.",
                 )
                 .value(model.draft)
+                .attr("readonly", waits)
                 .on("input", ({ value }) => Message.ChangedDraft({ value }))
                 .on("keydown", editorKeys(indexContent, taken), { preventDefault: true }),
               h.div
@@ -780,6 +785,7 @@ export const MemoryBrowser = Html.component({
               .class("mem-body-input mono")
               .attr("aria-label", `Edit ${topic.title}`)
               .value(model.draft)
+              .attr("readonly", waits)
               .on("input", ({ value }) => Message.ChangedDraft({ value }))
               .on("keydown", editorKeys(indexContent, taken), { preventDefault: true }),
             h.div.class("mem-compose-foot").children(

@@ -182,7 +182,8 @@ fn pane_meta(p: &Palette, path: &str, rest: String) -> El {
         .child(label(rest, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).shrink().truncate())
 }
 
-/// `.mem-body-input`: the text of a topic, in a field.
+/// `.mem-body-input`: the text of a topic, in a field. It takes no words while a save runs: they would
+/// go away with the editor.
 fn body_input(s: &State, p: &Palette, monospace: bool, placeholder: &str) -> El {
     let style = if monospace { mono(13.0, 20.8, 400.0) } else { sans(tokens::TYPE_PROSE, 24.8, 400.0) };
     text_input(&s.memory.draft, style)
@@ -198,7 +199,7 @@ fn body_input(s: &State, p: &Palette, monospace: bool, placeholder: &str) -> El 
         .border(1.0, p.line.c())
         .placeholder(placeholder, p.ink3.c())
         .color(p.ink.c())
-        .on_edit(|s: &mut State| &mut s.memory.draft)
+        .on_edit(|s: &mut State| if s.memory.busy { &mut s.unused_edit } else { &mut s.memory.draft })
 }
 
 fn foot(p: &Palette, hint_text: El, busy: bool) -> El {
@@ -225,7 +226,7 @@ fn compose(s: &State, p: &Palette, scoped: bool, taken: &[String]) -> El {
         .w_full()
         .placeholder("Title, such as Writing style", p.ink3.c())
         .color(p.ink.c())
-        .on_edit(|s: &mut State| &mut s.memory.title);
+        .on_edit(|s: &mut State| if s.memory.busy { &mut s.unused_edit } else { &mut s.memory.title });
     let placeholder = if scoped {
         "What should threads in this project remember? Markdown works."
     } else {
