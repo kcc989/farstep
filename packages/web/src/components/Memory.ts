@@ -127,6 +127,13 @@ export const pathFor = (title: string, taken: ReadonlyArray<string>) => {
 
 const pointer = (path: string, title: string) => `- [${path}](${path}): ${title}`;
 
+/** A new topic as its file. */
+const contentOf = (title: string, text: string) => {
+  const body = text.trim();
+
+  return `# ${title.trim()}\n\n${body === "" ? "" : `${body}\n`}`;
+};
+
 /** The index with a pointer to a new topic, or null when it already names it. */
 const indexWith = (index: string | null, path: string, title: string) => {
   const base = index ?? "# Memory index\n";
@@ -220,7 +227,12 @@ const Message = UiSchema.TaggedEnum({
   ClickedUndo: {},
   ToggledLearning: { on: Schema.Boolean },
   /** `form`: the editor whose text is saved now. */
-  Saved: { ok: Schema.Boolean, form: Schema.optional(Schema.String) },
+  Saved: {
+    ok: Schema.Boolean,
+    form: Schema.optional(Schema.String),
+    /** The new topic that is saved now. */
+    made: Schema.optional(Schema.String),
+  },
 });
 
 type Msg = typeof Message.Type;
@@ -285,10 +297,16 @@ const typed = <L>(
   );
 };
 
-const write = (projectId: string | null, path: string, content: string, form?: string) =>
+const write = (
+  projectId: string | null,
+  path: string,
+  content: string,
+  form?: string,
+  made?: string,
+) =>
   WriteMemory.make({ projectId: projectIdOf(projectId), file: { path, content } }).pipe(
     Command.match({
-      onSuccess: () => Message.Saved({ ok: true, form }),
+      onSuccess: () => Message.Saved({ ok: true, form, made }),
       onFailure: () => Message.Saved({ ok: false }),
     }),
   );
@@ -453,16 +471,13 @@ export const MemoryBrowser = Html.component({
         if (!isMemoryPath(path))
           return $.evolve({ notice: "Use letters and digits in the title." });
 
-        const body = $.model.draft.trim();
-        const content = `# ${title}\n\n${body === "" ? "" : `${body}\n`}`;
         const nextIndex = indexWith(index, path, title);
 
+        // The editor stays open until the topic is saved.
         return $.evolve({
-          selected: path,
-          mode: "read",
           notice: null,
           followUp: nextIndex === null ? null : { path: INDEX, content: nextIndex },
-        }).run(write(projectId, path, content, form));
+        }).run(write(projectId, path, contentOf(title, $.model.draft), form, path));
       },
       ClickedDelete: ($, deleted) => {
         const nextIndex = indexWithout(deleted.index, deleted.path);
@@ -504,10 +519,15 @@ export const MemoryBrowser = Html.component({
             }),
           ),
         ),
-      Saved: ($, { ok, form }) => {
+      Saved: ($, { ok, form, made }) => {
         if (!ok) return $.evolve({ notice: "Could not save. Try again.", followUp: null });
 
-        const saved = form === undefined ? $ : $.run(forgetForm(form));
+        const opened =
+          made !== undefined && $.model.mode === "new"
+            ? $.evolve({ selected: made, mode: "read" })
+            : $;
+
+        const saved = form === undefined ? opened : opened.run(forgetForm(form));
         const next = $.model.followUp;
 
         if (next !== null)
@@ -515,7 +535,7 @@ export const MemoryBrowser = Html.component({
             .evolve({ followUp: null })
             .run(write($.props.projectId, next.path, next.content));
 
-        return saved.evolve({ mode: $.model.mode === "edit" ? "read" : $.model.mode });
+        return saved.evolve({ mode: (mode) => (mode === "edit" ? "read" : mode) });
       },
     },
     view: (h, model) => {
@@ -548,7 +568,14 @@ export const MemoryBrowser = Html.component({
 
       const index = files.find((file) => file.path === INDEX) ?? null;
       const indexContent = index?.content ?? null;
-      const taken = files.map((file) => file.path);
+
+      // A try whose answer was lost can have made the topic: the next one writes the same file.
+      const written = contentOf(model.title, model.draft);
+
+      const taken = files
+        .filter((file) => model.mode !== "new" || file.content !== written)
+        .map((file) => file.path);
+
       const fallback = shown[0]?.path ?? index?.path ?? null;
 
       const selectedPath =

@@ -79,8 +79,8 @@ pub struct Pane {
 
 /// What a job of the panel brought back.
 pub enum News {
-    /// The comments after a change. `true`: it was what the person wrote in the box.
-    Comments(Result<Vec<DocumentComment>, String>, bool),
+    /// The comments after a change, and what the person wrote in the box for it.
+    Comments(Result<Vec<DocumentComment>, String>, Option<(About, String)>),
     /// The text that was saved, unless somebody saved another version in the meantime. `true`: the
     /// comments go to the agent next.
     Saved(String, Result<Box<SaveDocumentSuccess>, String>, bool),
@@ -308,7 +308,7 @@ fn run(s: &mut State, job: impl FnOnce(&Client, String, String) -> News + Send +
     });
 }
 
-fn change(s: &mut State, change: CommentChange, written: bool) {
+fn change(s: &mut State, change: CommentChange, written: Option<(About, String)>) {
     run(s, move |client, project_id, artifact_id| {
         let payload = ChangeDocumentCommentPayload { project_id, artifact_id, change };
         let done = client.call::<ChangeDocumentComment>(&payload);
@@ -320,6 +320,7 @@ fn change(s: &mut State, change: CommentChange, written: bool) {
 pub fn submit(s: &mut State) {
     let Some((view, pane)) = on_show(s) else { return };
     let Some((about, text)) = &pane.writing else { return };
+    let written = (about.clone(), text.text.clone());
     let text = text.text.trim().to_owned();
     if text.is_empty() {
         return;
@@ -338,15 +339,15 @@ pub fn submit(s: &mut State) {
         About::Whole => add(String::new(), 0, text),
         About::Comment(id) => CommentChange::V1(CommentChangeV1 { op: CommentChangeV1Op::Reply, id, text }),
     };
-    change(s, made, true);
+    change(s, made, Some(written));
 }
 
 pub fn resolve(s: &mut State, id: String, resolved: bool) {
-    change(s, CommentChange::V2(CommentChangeV2 { op: CommentChangeV2Op::Resolve, id, resolved }), false);
+    change(s, CommentChange::V2(CommentChangeV2 { op: CommentChangeV2Op::Resolve, id, resolved }), None);
 }
 
 pub fn delete(s: &mut State, id: String) {
-    change(s, CommentChange::V3(CommentChangeV3 { op: CommentChangeV3Op::Delete, id }), false);
+    change(s, CommentChange::V3(CommentChangeV3 { op: CommentChangeV3Op::Delete, id }), None);
 }
 
 /// Gives the comments that wait to the agent, as one message.
@@ -363,7 +364,7 @@ fn send_now(s: &mut State) {
         let request_id = format!("mac-document-{artifact_id}-{}", now_ms() as u64);
         let done =
             client.call::<SendDocumentComments>(&SendDocumentCommentsPayload { project_id, artifact_id, request_id });
-        News::Comments(done.map_err(|e| error_text(e, "The comments were not sent. Try again.")), false)
+        News::Comments(done.map_err(|e| error_text(e, "The comments were not sent. Try again.")), None)
     });
 }
 
@@ -391,7 +392,9 @@ pub fn take(s: &mut State, artifact_id: &str, news: News) {
     match news {
         News::Comments(Ok(now), written) => {
             pane.comments = Some(now);
-            if written {
+            // The person can write something else meanwhile.
+            let same = |(about, text): &(About, TextEdit)| written == Some((about.clone(), text.text.clone()));
+            if pane.writing.as_ref().is_some_and(same) {
                 pane.writing = None;
             }
         }

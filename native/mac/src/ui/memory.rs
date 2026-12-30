@@ -509,7 +509,7 @@ fn browser(s: &State, p: &Palette) -> El {
         .selected
         .as_deref()
         .filter(|path| s.memory.mode == Mode::History && !topics.iter().any(|(file, _)| file.path == *path));
-    let taken: Vec<String> = files.iter().map(|file| file.path.clone()).collect();
+    let taken = memory::taken(s);
     let pane = if let Some(path) = gone {
         pane_box()
             .child(pane_head(p, &humanize(path), Vec::new()))

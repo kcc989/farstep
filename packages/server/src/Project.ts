@@ -187,6 +187,7 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import { textKey } from "./lib/TextKey.ts";
 import type { WorkflowStart } from "@farstep/contract/Workflow";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
@@ -335,16 +336,6 @@ const AGENT_ISSUE_LIMIT = 20;
 
 /** An agent's request that this project does not take, and why. */
 const refused = (reason: string) => ({ ok: false as const, reason });
-
-/** A short key for a text: FNV-1a. It names a repeat, it protects nothing. */
-const textKey = (text: string) => {
-  let hash = 0x811c9dc5;
-
-  for (let index = 0; index < text.length; index += 1)
-    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
-
-  return (hash >>> 0).toString(36);
-};
 
 const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
   a?.credentialId === b?.credentialId && a?.model === b?.model;

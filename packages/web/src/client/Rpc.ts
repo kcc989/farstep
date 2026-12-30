@@ -1,10 +1,14 @@
 import { Api } from "@farstep/contract/Api";
+import { BrowserComment } from "@farstep/contract/Browser";
+import { ThreadId } from "@farstep/contract/Ids";
+import { ReviewComment } from "@farstep/contract/Review";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
+import { once } from "./Once.ts";
 
 /** Invalidation tags: a Command invalidates a tag and every query carrying it refetches. */
 export const ProjectsTag = Query.Tag("projects");
@@ -752,11 +756,22 @@ export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/R
 }
 
 /** Asks the thread that made a page to correct it. */
-export class AskForFix extends UiRpc.CommandService<AskForFix>()("farstep/AskForFix", {
-  group: Api,
-  client: ApiClient,
-  tag: "SendMessage",
-}) {}
+export class AskForFix extends Command.Service<AskForFix>()("farstep/AskForFix", {
+  args: { threadId: ThreadId, text: Schema.String },
+  success: Schema.Void,
+  error: Schema.String,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return (message) =>
+        once(JSON.stringify(message), (requestId) =>
+          client.SendMessage({ ...message, requestId }),
+        ).pipe(Effect.mapError(() => "The message was not sent."));
+    }),
+  );
+}
 
 export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>()(
   "farstep/ForgetArtifactTool",
@@ -1552,12 +1567,30 @@ export class GetChangeAbout extends UiRpc.QueryService<GetChangeAbout>()("farste
   refetchInterval: "60 seconds",
 }) {}
 
-export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/SendReview", {
-  group: Api,
-  client: ApiClient,
-  tag: "SendReview",
+export class SendReview extends Command.Service<SendReview>()("farstep/SendReview", {
+  args: {
+    threadId: ThreadId,
+    comments: Schema.Array(ReviewComment),
+    note: Schema.String,
+    repository: Schema.optional(Schema.String),
+    change: Schema.optional(Schema.String),
+    page: Schema.optional(Schema.Array(BrowserComment)),
+  },
+  success: Schema.Void,
+  error: Schema.String,
   invalidates: () => [ThreadsTag],
-}) {}
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return (review) =>
+        once(JSON.stringify(review), (requestId) =>
+          client.SendReview({ ...review, requestId }),
+        ).pipe(Effect.mapError(() => "The review was not sent."));
+    }),
+  );
+}
 
 /* ---------- review agents ---------- */
 

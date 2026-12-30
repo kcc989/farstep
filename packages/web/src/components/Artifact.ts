@@ -500,7 +500,6 @@ export const ArtifactPanel = Html.component({
           AskForFix.make({
             threadId: ThreadId.make(threadId),
             text: `The artifact "${$.props.artifactId}" (version ${version}) shows this error when I use it. Please correct it.\n\n    ${($.model.fault ?? "").replaceAll("\n", " ")}`,
-            requestId: globalThis.crypto.randomUUID(),
           }).pipe(
             Command.match({
               onSuccess: () => Message.SentFix({ sent: true }),

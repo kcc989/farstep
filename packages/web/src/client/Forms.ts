@@ -85,5 +85,18 @@ export const discardForm = (form: string) =>
  */
 export const Change = <S extends Schema.Top>(of: S) => Schema.Struct({ from: of, to: of });
 
+/** A changed list on top of the list as it is now: what others added or took away stays so. */
+export const onTopOf = <A extends { readonly slug: string }>(
+  { from, to }: { readonly from: ReadonlyArray<A>; readonly to: ReadonlyArray<A> },
+  saved: ReadonlyArray<A>,
+): ReadonlyArray<A> => {
+  const has = (list: ReadonlyArray<A>, { slug }: A) => list.some((item) => item.slug === slug);
+
+  return [
+    ...saved.filter((item) => has(to, item) || !has(from, item)),
+    ...to.filter((item) => !has(from, item) && !has(saved, item)),
+  ];
+};
+
 export const stillHolds = <A>(change: { from: A; to: A } | undefined, saved: A) =>
   change !== undefined && Equal.equals(change.from, saved) ? change.to : undefined;
