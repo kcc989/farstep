@@ -245,6 +245,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
             deploys: None,
             merge_method: None,
             project_messages: None,
+            thread_limit: None,
             project_id: form.id.clone(),
             name: Some(Some(name)),
             instructions: None,

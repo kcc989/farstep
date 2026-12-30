@@ -20,6 +20,7 @@ import {
   patchOf,
   titled,
 } from "../packages/server/src/lib/AgentEdits.ts";
+import { waitTitle } from "../packages/server/src/lib/Places.ts";
 import * as Replies from "../packages/server/src/lib/Replies.ts";
 import * as Sent from "../packages/server/src/lib/SentComments.ts";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
@@ -2168,6 +2169,25 @@ addThread(
 );
 
 // Its change is merged, and it goes on by itself after the deploy.
+addThread(
+  summary("thr_place_wait", "Shorten the welcome email", "Working", 3, {
+    now: {
+      kind: "thread",
+      title: waitTitle(3),
+      startedAt: now - 2 * MINUTE,
+    },
+  }),
+  [
+    Entry.cases.User.make({
+      id: "pw1",
+      at: now - 2 * MINUTE,
+      relayed: "route",
+      text: "Cut the welcome email to three sentences, and keep the link.",
+      attachments: [],
+    }),
+  ],
+);
+
 addThread(
   summary("thr_deploy_wait", "Measure the start time in production", "Working", 3, {
     branch: "farstep/start-time",
@@ -4492,7 +4512,8 @@ let devReviewAgents: ReadonlyArray<ReviewAgent> = [
 if (devHolds) {
   const [first] = projects;
 
-  if (first !== undefined) projects[0] = { ...first, deploys: true, threadEffort: "high" };
+  if (first !== undefined)
+    projects[0] = { ...first, deploys: true, threadEffort: "high", threadLimit: 3 };
 
   devCloudflare = { account: DEV_ACCOUNTS[0] ?? null, connectedAt: DEV_T0 };
 }

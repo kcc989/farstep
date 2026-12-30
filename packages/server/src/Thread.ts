@@ -201,6 +201,7 @@ import * as Settled from "./lib/Settled.ts";
 import * as SettingWords from "./lib/SettingWords.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
+import * as Places from "./lib/Places.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Meter from "./lib/Meter.ts";
@@ -507,6 +508,10 @@ const Meta = Schema.Struct({
   rewoundComments: Schema.optionalKey(
     Schema.Struct({ text: Schema.String, comments: SentComments }),
   ),
+  /** It has work, but no place to do it: other threads work (lib/Places.ts). */
+  held: Schema.optionalKey(Schema.Literal(true)),
+  /** Messages that a person stopped while it was held, for the next turn. */
+  missed: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -3985,7 +3990,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         at: Effect.Effect<unknown, never, RuntimeContext> = Effect.void,
       ) =>
         Effect.gen(function* () {
-          const { failedTurn: _failed, ...current } = yield* meta;
+          const { failedTurn: _failed, held: _held, ...current } = yield* meta;
 
           drops++;
 
@@ -5233,7 +5238,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** A turn, a waiting message or a merge needs the workspace. */
       const needsBox = (current: Meta) =>
-        current.turn !== null || current.queue.length > 0 || current.summary.state === "Landing";
+        // One that waits for a place can wait for long, and its files are saved.
+        ((current.turn !== null || current.queue.length > 0) && current.held !== true) ||
+        current.summary.state === "Landing";
 
       /**
        * Stop a workspace that nobody uses, with its files saved, so the next start goes on
@@ -5506,12 +5513,90 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         yield* state.storage.delete(FOLDER_LEFT_KEY).pipe(Effect.orDie);
       });
 
+      /** The thread waits for a place no more. */
+      const unhold = Effect.gen(function* () {
+        const { held, ...rest } = yield* meta;
+
+        if (held !== true) return;
+
+        yield* saveMeta(rest);
+        yield* setNow(null);
+      });
+
+      /** Whether the thread may start its next turn now. Else it says that it waits for a place. */
+      const takePlace = Effect.gen(function* () {
+        const { queue, seq, sessionId, sessionKey, summary, turn } = yield* meta;
+        const [next] = queue;
+
+        if (turn === null && next === undefined) {
+          // The message that waited was taken back.
+          if ((yield* meta).held === true) {
+            yield* unhold;
+            yield* setState("Idle");
+          }
+
+          return true;
+        }
+
+        if (summary.kind !== "worker") return true;
+
+        const limit = yield* upcallAsk(
+          summary.projectId,
+          UpcallBody.cases.TakePlace.make({
+            threadId: summary.id,
+            now:
+              // A person who wrote here or answered a question waits for nobody.
+              queue.some((item) => ["person", "approval", "answer"].includes(sourceOf(item))) ||
+              // The agent does this work already.
+              BackgroundWork.isWork((turn ?? next)?.requestId ?? ""),
+            begun: turn !== null || sessionId !== null || sessionKey !== null,
+          }),
+        );
+
+        // No answer lets it start too: a fault here must not stop all work.
+        if (limit === undefined || limit === "") {
+          yield* unhold;
+
+          return true;
+        }
+
+        const now = yield* meta;
+
+        // A person wrote, stopped or resolved it meanwhile: look at it again.
+        if (
+          now.summary.state === "Resolved" ||
+          now.queue.length !== queue.length ||
+          now.seq !== seq
+        )
+          return null;
+
+        yield* saveMeta({ ...now, held: true });
+
+        if (now.summary.state !== "Working") yield* setState("Working");
+
+        yield* setNow({
+          // Older Mac apps do not show a thread with a kind of step that they do not know.
+          kind: "thread",
+          title: Places.waitTitle(Number(limit)),
+          startedAt: now.held === true ? (now.summary.now?.startedAt ?? Date.now()) : Date.now(),
+        });
+
+        return false;
+      });
+
       const driveOnce = Effect.gen(function* () {
         yield* calm.await;
         yield* leaveFolder;
 
+        if ((yield* meta).summary.state === "Resolved") return false;
+
+        const place = yield* takePlace;
+
+        if (place !== true) return place === null;
+
         const current = yield* meta;
 
+        // The question about the place took a call.
         if (current.summary.state === "Resolved") return false;
 
         let turn = current.turn;
@@ -5634,7 +5719,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears)
               turn = {
                 ...turn,
-                prefix: `${turn.prefix ?? ""}${PullNews.block(now.pullNews ?? [])}${ShellCommand.block(now.ran ?? [])}`,
+                prefix: `${turn.prefix ?? ""}${Places.missedBlock(now.missed ?? [])}${PullNews.block(now.pullNews ?? [])}${ShellCommand.block(now.ran ?? [])}`,
               };
 
             const news = hears ? (now.reacted ?? []) : [];
@@ -5661,6 +5746,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               heard: hears ? [] : (now.heard ?? []),
               ran: hears ? [] : (now.ran ?? []),
               pullNews: hears ? [] : (now.pullNews ?? []),
+              ...((now.missed ?? []).length > 0 && { missed: hears ? [] : (now.missed ?? []) }),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 
@@ -5947,6 +6033,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           let more = yield* driveOnce;
 
           while (more) more = yield* driveOnce;
+
+          const { held, summary } = yield* meta;
+
+          if (summary.kind === "worker" && held !== true)
+            yield* upcallChecked(
+              summary.projectId,
+              "place given back",
+              UpcallBody.cases.LeavePlace.make({ threadId: summary.id }),
+            );
         }),
       );
 
@@ -8529,6 +8624,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         atRest: () =>
           meta.pipe(Effect.map(({ queue, turn }) => turn === null && queue.length === 0)),
 
+        /** There is a place for this thread now. False: it has nothing to do any more. */
+        placeFree: () =>
+          Effect.gen(function* () {
+            const { queue, summary, turn } = yield* meta;
+
+            if (summary.state === "Resolved" || (turn === null && queue.length === 0)) return false;
+
+            yield* unhold;
+            yield* kick;
+
+            return true;
+          }),
+
+        /** Whether it runs a turn, or is about to. */
+        worksNow: () =>
+          Effect.map(
+            meta,
+            ({ held, queue, summary, turn }) =>
+              held !== true &&
+              summary.state !== "Resolved" &&
+              summary.state !== "WaitingOnYou" &&
+              (turn !== null || queue.length > 0),
+          ),
+
         /**
          * A thread that this one waits for has a result: run a turn on it. False when this one
          * waits no more, because a person stopped or resolved it.
@@ -8729,7 +8848,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Gives the messages that wait here: the thread goes on with them. */
         stop: (by: string | null) =>
           Effect.gen(function* () {
-            const queue = withoutGoOn(yield* meta);
+            const current = yield* meta;
+
+            // It waits for a place, so what waits here is the very work that the person stops.
+            if (current.held === true && current.turn === null) {
+              const missed = current.queue.flatMap(({ requestId, text }) =>
+                Stalled.isGoOn(requestId) ? [] : [text],
+              );
+
+              yield* saveMeta({ ...current, missed: [...(current.missed ?? []), ...missed] });
+              yield* endTurn(() => [], true, by);
+
+              return [];
+            }
+
+            const queue = withoutGoOn(current);
 
             yield* endTurn(withoutGoOn, true, by);
 
@@ -8795,6 +8928,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* saveMeta({ ...current, queue });
             yield* setSummary({});
+
+            if (current.held === true) yield* kick;
 
             return true;
           }).pipe(Semaphore.withPermit(offering)),
