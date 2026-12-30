@@ -28,6 +28,7 @@ mod inbox;
 mod inspector;
 mod integrations;
 mod issues;
+mod kept;
 mod layer;
 mod look;
 mod mcp;
@@ -55,6 +56,8 @@ mod screen;
 mod secrets;
 mod select;
 mod share;
+pub use share::{Format as ExportFormat, save_export};
+pub use thread::row_ids;
 mod shortcuts;
 mod side_chat;
 pub(crate) mod sidebar;
@@ -76,7 +79,7 @@ mod workspace_browser;
 
 use rune::{Cursor, Cx, El, Tx, col, el, row};
 
-pub use thread::{apps_on_show, cards_on_show, favicon_hosts, show_attempts};
+pub use thread::{cards_on_show, facts_of, favicon_hosts, show_attempts};
 
 use self::parts::{icon, icon_button, label};
 use crate::app::{Route, State, stage_files};
@@ -87,6 +90,10 @@ use crate::sizes::{self, Part};
 use crate::theme;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    crate::ages::watch(s, || window_view(s, cx))
+}
+
+fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     // As on the web, where links and buttons show the pointing hand: every element with a
     // press, such as a thread row in the chat, shows it unless it sets its own cursor.
     cx.press_cursor(Cursor::Pointer);
@@ -283,7 +290,8 @@ fn drop_hint(s: &State, p: &Palette, context: Option<f32>) -> Option<El> {
 /// The bar of the side panel stays over it, level with the chat's bar, and starts `lead` from the left.
 /// `room`: the window has room for the chat too.
 fn beside(page: &State, s: &State, p: &Palette, width: f32, lead: f32, room: bool) -> El {
-    let panel = chat::has_panel(page).then(|| chat::panel_head(page, p, width - 1.0, lead, Some(room)));
+    let panel = chat::has_panel(page)
+        .then(|| chat::panel_head(page, p, width - 1.0, lead, Some(room), &threads::Listed::of(page)));
     let bar = if panel.is_some() { THREAD_BAR } else { tokens::BAR_HEIGHT };
     let close = icon_button(p, &icons::BACK)
         .size(30.0, 30.0)

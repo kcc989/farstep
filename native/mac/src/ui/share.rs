@@ -14,13 +14,24 @@ use crate::theme::sans;
 const ABOUT: &str = "Anyone with the link can read the messages up to now, and the names of the tools used. Tool output, thinking and files stay private.";
 
 #[derive(Clone, Copy)]
-enum Format {
+pub enum Format {
     Markdown(Detail),
     Json,
 }
 
 /// Asks where to save the export, then writes it there.
-fn save_export(s: &mut State, tx: &mut Tx, format: Format) {
+pub fn save_export(s: &mut State, tx: &mut Tx, format: Format) {
+    if s.data.part.older {
+        if let Some(sheet) = s.share.as_mut() {
+            sheet.notice = Some("Loading older messages".into());
+        }
+        s.place.export = Some(format);
+        crate::place::load_all(s);
+        return;
+    }
+    if let Some(sheet) = s.share.as_mut() {
+        sheet.notice = None;
+    }
     let title = s.data.thread.as_ref().map(|thread| thread.title.clone()).unwrap_or_default();
     let now = s.now;
     let (name, text) = match format {

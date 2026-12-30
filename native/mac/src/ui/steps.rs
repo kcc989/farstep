@@ -3,9 +3,11 @@
 //! page row to its text, and a run of commands or edits to the single steps.
 
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 
 use rune::{El, Tx, col, el, row};
 
+use super::kept;
 use super::parts::{icon, label};
 use crate::app::{State, ask_favicons};
 use crate::generated::contract::{BackgroundTask, Entry};
@@ -455,6 +457,32 @@ fn rows(s: &State, p: &Palette, calls: &[Call<'_>], facts: &Facts<'_>) -> Vec<El
             _ => group(s, p, kind, &steps, results),
         })
         .collect()
+}
+
+/// All that `view` draws, for a block that is kept.
+pub fn version(s: &State, block_id: &str, calls: &[Call<'_>], facts: &Facts<'_>, state: &mut dyn Hasher) {
+    let open = s.step_open(block_id);
+    (block_id, kept::icons(s)).hash(&mut &mut *state);
+    calls_version(s, open, calls, facts, state);
+}
+
+/// `open`: each call has a row. Else they are only counted and named, with the sources of the searches.
+fn calls_version(s: &State, open: bool, calls: &[Call<'_>], facts: &Facts<'_>, state: &mut dyn Hasher) {
+    (open, calls.len()).hash(&mut &mut *state);
+    for call in calls {
+        call.name.hash(&mut &mut *state);
+        if open || is_search_tool(call.name) {
+            facts.results.get(call.call_id).hash(&mut &mut *state);
+        }
+        if open {
+            let own = facts.inside.get(call.call_id).map(Vec::as_slice).unwrap_or_default();
+            let row = s.step_open(&step_key(call.id));
+            (call.id, call.input, row, s.step_open(&group_key(call.id)), own.len()).hash(&mut &mut *state);
+            if row {
+                calls_version(s, true, own, facts, state);
+            }
+        }
+    }
 }
 
 /// `.steps`: the summary line, and under it the list of steps when it is open.

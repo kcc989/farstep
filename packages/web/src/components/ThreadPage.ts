@@ -159,11 +159,12 @@ import {
   UnstageFile,
 } from "../client/Attachments.ts";
 import { ForgetMessages } from "../client/Transcripts.ts";
-import { ThreadFeed, type ThreadView } from "../client/Feeds.ts";
+import { knownEntries, ThreadFeed, type ThreadView } from "../client/Feeds.ts";
 import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { isLoading } from "../client/Loading.ts";
-import { firstRow, NearOldest } from "../client/Older.ts";
+import { firstRow, LoadOlder, NearOldest, OLDEST } from "../client/Older.ts";
+import { ReadingPlace, readToOf, ScrollToFoot } from "../client/Place.ts";
 import { once } from "../client/Once.ts";
 import { bubble } from "./Bubble.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
@@ -279,6 +280,7 @@ import {
   type InputDone,
   type ThreadLink,
   asksOf,
+  type ChatItem,
   cardIn,
   chatItemsOf,
   endOf,
@@ -385,7 +387,11 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   /** Show more or less of the agent's work. */
   CycledDetail: {},
   /** The reader comes near the oldest row on the page, or needs them all to search. */
-  NearedOldest: { all: Schema.Boolean },
+  NearedOldest: {
+    all: Schema.Boolean,
+    /** All rows that are here are on the page: older ones are on the server. */
+    last: Schema.Boolean,
+  },
   ClickedResolve: { resolved: Schema.Boolean },
   MergedFromReview: { now: Schema.Boolean },
   ToggledAutoFix: { threadId: ThreadId, on: Schema.Boolean },
@@ -465,6 +471,10 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedCopyShare: { url: Schema.String },
   ClickedStar: { starred: Schema.Boolean },
   SawAnswer: { until: Schema.Number },
+  /** The person read the chat down to this entry. */
+  ReadTo: { id: Schema.String },
+  /** Get the messages from this one on, for a link to it. */
+  WantedLinked: { id: Schema.String },
   ClickedRename: {},
   ChangedTitle: { text: Schema.String },
   SubmittedTitle: {},
@@ -2434,6 +2444,8 @@ type TurnUi = {
   readonly detail: Detail;
   /** As in the page's model. */
   readonly older: number;
+  /** The newest entry that was read when the chat opened; null: all. */
+  readonly readTo: string | null;
   readonly copied: string | null;
   /** The open menu, as in the page's model. */
   readonly menu: string | null;
@@ -2737,16 +2749,21 @@ const exportButton = (
 };
 
 /** The export of the thread, in the share dialog. */
-const exportRow = (h: H, title: string, entries: ReadonlyArray<Entry>) =>
+const exportRow = (h: H, title: string, { entries, older, settled }: ThreadView) =>
   h.div
     .class("share-export")
     .attr("role", "group")
     .attr("aria-label", "Export")
     .children(
-      h.span.class("share-export-label").children("Export"),
-      exportButton(h, "Markdown", title, entries, "messages"),
-      exportButton(h, "Markdown with tools", title, entries, "full"),
-      exportButton(h, "JSON", title, entries, "json"),
+      // The file has all messages, so the older ones come first.
+      ...(older || !settled
+        ? [h.span.class("share-export-label").children("Export: loading all messages")]
+        : [
+            h.span.class("share-export-label").children("Export"),
+            exportButton(h, "Markdown", title, entries, "messages"),
+            exportButton(h, "Markdown with tools", title, entries, "full"),
+            exportButton(h, "JSON", title, entries, "json"),
+          ]),
     );
 
 const waitingBanner = (
@@ -4331,12 +4348,42 @@ const promptForm = (h: H, form: PromptForm) =>
 /* ---------- Page ---------- */
 
 /** Above the first row on the page, while there are older ones. Each step has its own. */
-const olderMark = (h: H, first: number) =>
-  h.div
-    .key(`older-${first}`)
-    .class("transcript-older")
-    .attr("aria-hidden", "true")
-    .onMount(NearOldest().pipe(Mount.map((all) => ThreadPageMessage.NearedOldest({ all }))));
+const olderMark = (h: H, first: number, { from, older }: ThreadView) =>
+  first === 0 && !older
+    ? []
+    : [
+        h.div
+          .key(`older-${first}-${from ?? ""}`)
+          .class("transcript-older")
+          .attr("aria-hidden", "true")
+          .onMount(
+            NearOldest().pipe(
+              Mount.map((all) => ThreadPageMessage.NearedOldest({ all, last: first === 0 })),
+            ),
+          )
+          .children(first === 0 ? "Loading older messages" : null),
+      ];
+
+/** The entries that rows are made of: those that are here, and questions above them that wait. */
+const rowEntries = (view: ThreadView) => {
+  const { from } = view;
+
+  return from === null
+    ? view.entries
+    : knownEntries(view).filter(
+        (entry) =>
+          Number(entry.id) >= Number(from) ||
+          Entry.guards.Approval(entry) ||
+          Entry.guards.McpInput(entry),
+      );
+};
+
+/** The place in `ids` of the first one that was not read, or the end. */
+const placeIn = (ids: ReadonlyArray<string>, readTo: string | null) => {
+  const at = readTo === null ? -1 : ids.findIndex((id) => Number(id) > Number(readTo));
+
+  return at === -1 ? ids.length : at;
+};
 
 /** A worker's transcript, or a standalone chat's: replies, folded steps, reports and notes. */
 const transcript = (
@@ -4359,7 +4406,7 @@ const transcript = (
   for (const { callId } of view.summary?.background ?? [])
     if (callId !== undefined) results.delete(callId);
 
-  const blocks = blocksOf(view.entries);
+  const blocks = blocksOf(rowEntries(view));
 
   const facts: StepFacts = {
     results,
@@ -4372,7 +4419,7 @@ const transcript = (
   // The newest reply keeps its tools in view, once the agent is done.
   const lastReply = working ? undefined : blocks.findLast((block) => block.kind === "agent");
 
-  const again = isOwn(answered(view.entries)?.author, ui.me);
+  const again = isOwn(answered(knownEntries(view))?.author, ui.me);
 
   const titleOf = (threadId: string) => threads.find((thread) => thread.id === threadId)?.title;
 
@@ -4388,7 +4435,7 @@ const transcript = (
       block.calls.length > 0,
   );
 
-  const first = firstRow(shown.length, ui.older);
+  const first = firstRow(shown.length, ui.older, placeIn(shown.map(blockKey), ui.readTo));
 
   // Until all of the thread is here, a question that has an answer looks open.
   const asking = view.settled ? blocks.filter(waitsHere) : [];
@@ -4552,6 +4599,7 @@ const transcript = (
 
     return h.div
       .key(blockKey(block))
+      .attr("data-entry", index < shown.length ? blockKey(block) : undefined)
       .class(
         "block",
         `block-${block.kind}`,
@@ -4571,7 +4619,7 @@ const transcript = (
       );
   });
 
-  return first === 0 ? rows : [olderMark(h, first), ...rows];
+  return [...olderMark(h, first, view), ...rows];
 };
 
 /* ---------- Project chat: messages and the threads that hang under them ---------- */
@@ -4673,7 +4721,7 @@ const FocusComposer = Command.make(
 
 const rowOf = (threadId: string, id: string) =>
   globalThis.document.querySelector(
-    `.thread[data-thread="${CSS.escape(threadId)}"] #${CSS.escape(`m-${id}`)}`,
+    `.thread[data-thread="${CSS.escape(threadId)}"] [data-entry="${CSS.escape(id)}"]`,
   );
 
 /** Scroll to a message of the chat and mark it for a moment. False when it is not on the page. */
@@ -4689,7 +4737,7 @@ const ShowMessage = Command.make(
   },
   ({ drawing, id, threadId }) =>
     Effect.gen(function* () {
-      for (let tries = drawing ? 40 : 0; tries > 0 && rowOf(threadId, id) === null; tries -= 1)
+      for (let tries = drawing ? 200 : 0; tries > 0 && rowOf(threadId, id) === null; tries -= 1)
         yield* Effect.sleep("50 millis");
 
       const row = rowOf(threadId, id);
@@ -4823,6 +4871,8 @@ const timeTitle = (at: number) => dayAndHourOf(new Date(at));
 type ChatUi = {
   /** As in the page's model. */
   readonly older: number;
+  /** The newest entry that was read when the chat opened; null: all. */
+  readonly readTo: string | null;
   readonly menu: string | null;
   readonly copied: string | null;
   /** The id of the person signed in. */
@@ -4968,13 +5018,10 @@ const chatTranscript = (
   h: H,
   projectId: string,
   currentThreadId: string,
-  entries: ReadonlyArray<Entry>,
-  /** The ID of the answer that is being written. */
-  live: string | null,
+  view: ThreadView,
   threads: ReadonlyArray<ThreadSummary>,
   ui: ChatUi,
   open: { readonly artifactId: string; readonly version: number } | null,
-  settled: boolean,
 ): ReadonlyArray<TranscriptContent> => {
   const now = Date.now();
 
@@ -4989,16 +5036,18 @@ const chatTranscript = (
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
-  const all = chatItemsOf(entries);
+  /** The ID of the answer that is being written. */
+  const live = view.live?.entryId ?? null;
+
+  const all = chatItemsOf(rowEntries(view));
   const items = all.filter((item) => !waitsHere(item));
 
-  const first = firstRow(items.length, ui.older);
+  const ids = items.map(({ id }) => id);
+  const first = firstRow(items.length, ui.older, placeIn(ids, ui.readTo));
 
-  const asking = settled ? all.filter(waitsHere) : [];
+  const asking = view.settled ? all.filter(waitsHere) : [];
 
-  const rows = [...items.slice(first), ...asking].map((item, at) => {
-    const index = first + at;
-
+  const chatRow = (item: ChatItem, index: number) => {
     switch (item.kind) {
       case "user":
         return h.div
@@ -5136,9 +5185,15 @@ const chatTranscript = (
             }),
           );
     }
+  };
+
+  const rows = [...items.slice(first), ...asking].map((item, at) => {
+    const index = first + at;
+
+    return chatRow(item, index).attr("data-entry", index < items.length ? item.id : undefined);
   });
 
-  return first === 0 ? rows : [olderMark(h, first), ...rows];
+  return [...olderMark(h, first, view), ...rows];
 };
 
 /**
@@ -5202,6 +5257,22 @@ const subjectId = ({
   readonly queries: Parameters<typeof subjectOf>[1];
 }) => subjectOf(props.threadId, queries)?.id ?? props.threadId;
 
+/** The message that a link names, while it is above what the server sent. */
+const linkedAbove = (
+  props: { readonly split?: string | null | undefined },
+  view: ThreadView | undefined,
+) => {
+  const linked = linkedIn(hashOf(props));
+
+  return linked !== null &&
+    view?.settled === true &&
+    view.older &&
+    view.from !== null &&
+    Number(linked) < Number(view.from)
+    ? linked
+    : null;
+};
+
 /** Send a message. When that fails, its text and files go back in the composer. */
 const land = (threadId: ThreadId, now: boolean) => {
   const ended = {
@@ -5256,6 +5327,9 @@ const notBack = (sending: ReadonlyArray<Sending>, view: ThreadView | undefined) 
       ),
   );
 
+const loadOlder = (threadId: string, to: string | null) =>
+  LoadOlder.make({ threadId, to }).pipe(Command.asNoop);
+
 const showMessage = (threadId: string, id: string, drawing = false) =>
   ShowMessage.make({ threadId, id, drawing }).pipe(
     Command.map((there) =>
@@ -5296,6 +5370,13 @@ const takeBack = (threadId: ThreadId, message: WaitingMessage, edit: boolean) =>
   );
 
 /** What the address says after the thread. With a thread beside this one, it is about that thread. */
+/** The later one of two places in a chat. */
+const furthest = (one: string | null, other: string | null) =>
+  one === null || (other !== null && Number(other) > Number(one)) ? other : one;
+
+/** The message that a link names. */
+const linkedIn = (hash: string) => /^#m-(.+)$/.exec(hash)?.[1] ?? null;
+
 const hashOf = ({ split = null }: { readonly split?: string | null | undefined }) =>
   split === null ? globalThis.location.hash : "";
 
@@ -5396,6 +5477,8 @@ export const ThreadPageNoDeps = Html.component({
     detail: Detail,
     /** How many more steps of older rows are on the page (client/Older.ts). */
     older: Schema.Number,
+    /** What this page knew of the place where the person stopped, when the chat opened. */
+    readTo: Schema.NullOr(Schema.String),
   }),
   message: ThreadPageMessage,
   events: ThreadPageEvents,
@@ -5582,7 +5665,7 @@ export const ThreadPageNoDeps = Html.component({
     reviewOf: changesIn(hashOf(props))?.repository ?? null,
     reviewChange: changesIn(hashOf(props))?.change ?? null,
     // A link to one message opens the run that has it.
-    run: runIn(hashOf(props)) ?? (/^#m-(.+)$/.exec(hashOf(props))?.[1] || null),
+    run: runIn(hashOf(props)) ?? linkedIn(hashOf(props)),
     browser: false,
     side: false,
     pulls: false,
@@ -5599,7 +5682,8 @@ export const ThreadPageNoDeps = Html.component({
     askAttempts: false,
     detail: detail(),
     // A link to one message needs it on the page.
-    older: hashOf(props).startsWith("#m-") ? Infinity : 0,
+    older: linkedIn(hashOf(props)) === null ? 0 : Infinity,
+    readTo: readToOf(props.threadId),
   }),
   update: {
     ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
@@ -5890,7 +5974,10 @@ export const ThreadPageNoDeps = Html.component({
     ClickedAnswered: ($, { id }) => $.run(showMessage($.props.threadId, id)),
     // Once with all rows on the page. A message that is gone then leaves the chat as it is.
     MissedAnswered: ($, { id }) =>
-      $.evolve({ older: Infinity }).run(showMessage($.props.threadId, id, true)),
+      $.evolve({ older: Infinity }).run(
+        loadOlder($.props.threadId, id),
+        showMessage($.props.threadId, id, true),
+      ),
     ClickedCopy: ($, { id, text }) => $.evolve({ copied: id, menu: null }).run(copied(id, text)),
     CopiedPassed: ($, { id }) => ($.model.copied === id ? $.evolve({ copied: null }) : $.model),
     ClickedCopyLink: ($, { id }) =>
@@ -5910,7 +5997,10 @@ export const ThreadPageNoDeps = Html.component({
         files: [],
         answering: null,
         sending: (all) => [...all, message],
-      }).run(sendMessage($.props, message));
+      }).run(
+        sendMessage($.props, message),
+        ScrollToFoot.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
+      );
     },
     RecalledLast: ($) => {
       const view = viewOf($.queries.feed);
@@ -5919,7 +6009,7 @@ export const ThreadPageNoDeps = Html.component({
 
       if (waiting !== undefined) return $.run(takeBack($.props.threadId, waiting, true));
 
-      const last = view?.entries
+      const last = (view === undefined ? [] : knownEntries(view))
         .filter((entry) => Entry.guards.User(entry))
         .findLast((entry) => originOf(entry) === null && isOwn(entry.author, me));
 
@@ -6013,7 +6103,23 @@ export const ThreadPageNoDeps = Html.component({
         slashIndex: 0,
         slashClosed: false,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
-    NearedOldest: ($, { all }) => $.evolve({ older: all ? Infinity : $.model.older + 1 }),
+    // Two more steps when the server is asked: the rows that are here must stay when others come.
+    NearedOldest: ($, { all, last }) => {
+      const next = $.evolve({ older: all ? Infinity : $.model.older + (last ? 2 : 1) });
+
+      return all || last ? next.run(loadOlder($.props.threadId, all ? OLDEST : null)) : next;
+    },
+    WantedLinked: ($, { id }) => $.run(loadOlder($.props.threadId, id)),
+    ReadTo: ($, { id }) =>
+      $.run(
+        // An older server knows only `read`, and starts a workspace without it.
+        WarmThread.make({ threadId: $.props.threadId, read: 0, readTo: id }).pipe(
+          Command.match({
+            onSuccess: () => ThreadPageMessage.FinishedAction(),
+            onFailure: () => ThreadPageMessage.FinishedAction(),
+          }),
+        ),
+      ),
     CycledDetail: ($) => {
       const next = nextDetail($.model.detail);
 
@@ -6106,7 +6212,10 @@ export const ThreadPageNoDeps = Html.component({
       ),
     FinishedAction: ($) => $.model,
     Failed: ($, { reason }) => $.evolve({ notice: reason }),
-    ClickedShare: ($) => $.evolve({ share: true, copied: null, menu: null }),
+    ClickedShare: ($) =>
+      $.evolve({ share: true, copied: null, menu: null, older: $.model.older + 2 }).run(
+        loadOlder($.props.threadId, OLDEST),
+      ),
     ClosedShare: ($) => $.evolve({ share: false }),
     ClickedViewChange: ($) => $.evolve({ change: true }),
     ClosedChange: ($) => $.evolve({ change: false }),
@@ -6209,7 +6318,8 @@ export const ThreadPageNoDeps = Html.component({
         menu: null,
       }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
     ClickedRetry: ($) => {
-      const last = answered(viewOf($.queries.feed)?.entries ?? []);
+      const view = viewOf($.queries.feed);
+      const last = view === undefined ? undefined : answered(knownEntries(view));
 
       return last === undefined
         ? $.model
@@ -6367,6 +6477,9 @@ export const ThreadPageNoDeps = Html.component({
       until === null
         ? Stream.empty
         : inFront.pipe(Stream.map(() => ThreadPageMessage.SawAnswer({ until }))),
+    ),
+    Subscription.make("linked", linkedAbove(props, viewOf(queries.feed)), (id) =>
+      id === null ? Stream.empty : Stream.succeed(ThreadPageMessage.WantedLinked({ id })),
     ),
     // The message box is drawn again when the summary comes, and would lose the focus: a device
     // with no mouse does not give it back. So the words wait until then.
@@ -6623,10 +6736,12 @@ export const ThreadPageNoDeps = Html.component({
         const seen: ThreadView =
           past && summary !== null
             ? {
+                ...value,
                 summary: { ...summary, state: "Idle" },
                 entries: picked.entries,
                 live: null,
-                settled: value.settled,
+                making: undefined,
+                fault: undefined,
               }
             : { ...value, entries: picked.entries };
 
@@ -6700,7 +6815,11 @@ export const ThreadPageNoDeps = Html.component({
           ),
         ];
 
-        const tasks = tasksOf(value.entries);
+        const allKnown = knownEntries(value);
+        const newest = value.entries.findLast(({ id }) => id !== value.live?.entryId);
+        const readTo = furthest(model.readTo, value.readTo);
+        const linked = linkedIn(hashOf(h.props));
+        const tasks = tasksOf(allKnown);
         const background = summary?.background ?? [];
         // The task list says which task it is. A long command, or a wait, is what the line is for.
         const step = summary?.now === undefined || summary.now.kind === "task" ? null : summary.now;
@@ -6888,6 +7007,15 @@ export const ThreadPageNoDeps = Html.component({
                       h.div
                         .key(`chat-${past ? (picked.run?.id ?? "") : ""}`)
                         .class("thread-scroll")
+                        .attr("data-settled", value.settled ? "" : undefined)
+                        .attr("data-read", readOnly ? undefined : (readTo ?? undefined))
+                        .attr("data-last", readOnly ? undefined : newest?.id)
+                        .attr("data-show", linked ?? undefined)
+                        .onMount(
+                          ReadingPlace({ threadId: h.props.threadId }).pipe(
+                            Mount.map((id) => ThreadPageMessage.ReadTo({ id })),
+                          ),
+                        )
                         .children(
                           h.div
                             .class("transcript", orchestrator && "transcript-chat")
@@ -6923,11 +7051,11 @@ export const ThreadPageNoDeps = Html.component({
                                     h,
                                     h.props.projectId,
                                     h.props.threadId,
-                                    value.entries,
-                                    value.live?.entryId ?? null,
+                                    value,
                                     threads,
                                     {
                                       ...model,
+                                      readTo,
                                       me: me?.id ?? null,
                                       project,
                                       statusOf,
@@ -6935,7 +7063,6 @@ export const ThreadPageNoDeps = Html.component({
                                       others,
                                     },
                                     model.artifact,
-                                    value.settled,
                                   )
                                 : transcript(
                                     h,
@@ -6947,6 +7074,7 @@ export const ThreadPageNoDeps = Html.component({
                                     model.artifact,
                                     {
                                       ...model,
+                                      readTo,
                                       me: me?.id ?? null,
                                       project,
                                       statusOf,
@@ -6956,7 +7084,7 @@ export const ThreadPageNoDeps = Html.component({
                                   )),
                               working && !past
                                 ? step === null
-                                  ? activityLine(h, activityOf(value), turnStart(value.entries))
+                                  ? activityLine(h, activityOf(value), turnStart(allKnown))
                                   : activityLine(h, step.title, step.startedAt, step.usualMs)
                                 : null,
                               past || pending !== null ? null : loadingLine(h, value),
@@ -7393,7 +7521,7 @@ export const ThreadPageNoDeps = Html.component({
                                 now,
                                 choosing,
                                 stateKnown,
-                                original === null ? starterOf(value.entries, threads) : undefined,
+                                original === null ? starterOf(allKnown, threads) : undefined,
                               ),
               ),
             panelShown && !model.panelFull ? resizer(h, "panel", "Resize the side panel") : null,
@@ -7420,7 +7548,7 @@ export const ThreadPageNoDeps = Html.component({
                     unshare: ThreadPageMessage.ClickedUnshare(),
                     copy: (url) => ThreadPageMessage.ClickedCopyShare({ url }),
                   },
-                  exportRow(h, summary?.title ?? projectName, value.entries),
+                  exportRow(h, summary?.title ?? projectName, value),
                 )
               : null,
             model.change && summary?.change !== undefined

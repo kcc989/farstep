@@ -36,6 +36,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.alone, &mut other.alone);
     std::mem::swap(&mut s.spot, &mut other.spot);
     std::mem::swap(&mut s.trail, &mut other.trail);
+    std::mem::swap(&mut s.right_until, &mut other.right_until);
     std::mem::swap(&mut s.data.all_threads, &mut other.data.all_threads);
     (s.appearance, s.pointer, s.behind) = (other.appearance, other.pointer, other.behind);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
@@ -279,6 +280,7 @@ pub fn close(s: &mut State) {
     if let Some(mut other) = s.beside.take() {
         // Its loader and its stream stop at their next event.
         other.live.generation.fetch_add(1, Ordering::SeqCst);
+        crate::place::leave(&mut other);
         crate::transcripts::keep(&other);
         crate::drafts::put_away(s, &mut other);
         crate::sending::leave(&mut other, crate::config::read().here.id);

@@ -6260,12 +6260,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           WatchThread: (payload) =>
             Stream.unwrap(
-              threadOf(payload.threadId).pipe(
-                Effect.tap(({ stub }) =>
-                  exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore)),
-                ),
-                Effect.map(({ stub }) => stub.watch(0, payload.beats === true)),
-              ),
+              Effect.gen(function* () {
+                const { stub } = yield* threadOf(payload.threadId);
+
+                if (payload.part?.before !== undefined)
+                  return stub.older(payload.part.before, payload.part.from ?? null);
+
+                yield* exec.waitUntil(stub.lookAtPulls(false).pipe(Effect.ignore));
+
+                return stub.watch(
+                  payload.beats === true,
+                  payload.part === undefined
+                    ? null
+                    : {
+                        from: payload.part.from ?? null,
+                        reader: (yield* currentCaller).userId,
+                      },
+                );
+              }),
             ),
 
           SendMessage: (payload) =>
@@ -6333,6 +6345,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
           WarmThread: (payload) =>
             Effect.gen(function* () {
               const { stub, summary } = yield* threadOf(payload.threadId);
+
+              if (payload.readTo !== undefined)
+                yield* stub.readTo((yield* currentCaller).userId, payload.readTo);
 
               if (payload.read !== undefined) return yield* stub.markRead(payload.read);
 

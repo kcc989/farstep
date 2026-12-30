@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::app::{GENERAL_SCOPE, Route, State, Update, navigate, run_job};
 use crate::generated::contract::{
-    AgentEdit, AgentEditAction, AgentEditRef, DecideAgentEdit, DecideAgentEditPayload, Entry, GetProjectPayload,
+    AgentEdit, AgentEditAction, AgentEditRef, DecideAgentEdit, DecideAgentEditPayload, GetProjectPayload,
     ListAgentEdits,
 };
 use crate::integrations::error_text;
@@ -39,11 +39,7 @@ fn wanted(s: &State) -> BTreeMap<String, String> {
     if let Route::Plugins(project_id, Part::Changes) = &s.route {
         return BTreeMap::from([(project_id.as_deref().unwrap_or(GENERAL_SCOPE).to_owned(), String::new())]);
     }
-    let told = s.data.entries.iter().filter_map(|entry| match entry {
-        Entry::Notice { edit: Some(edit), .. } => Some((edit.project_id.clone(), edit.edit_id.clone())),
-        _ => None,
-    });
-    told.collect()
+    s.data.entries.facts().edits.clone()
 }
 
 fn list(client: &Client, scope: &str) -> Result<Vec<AgentEdit>, ()> {

@@ -28,8 +28,8 @@ use crate::generated::contract::{
     CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
     ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, MemoryFile, ModelChoice,
     PendingMemory, Project, ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload,
-    SendMessage, SendMessagePayload, ThreadEvent, ThreadEventBeatReplay, ThreadSummary, WatchThread,
-    WatchThreadPayload,
+    SendMessage, SendMessagePayload, ThreadEvent, ThreadEventBeatPart, ThreadEventBeatReplay, ThreadSummary,
+    WatchThread, WatchThreadPayload, WatchThreadPayloadPart,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -182,7 +182,9 @@ pub struct Data {
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
     /// The transcript of the thread on show (the project chat on a project screen).
-    pub entries: Vec<Entry>,
+    pub entries: crate::entries::Entries,
+    /// Which part of it is here.
+    pub part: crate::place::Part,
     /// The title of the page that the agent writes now: the answer shows none of it.
     pub making: Option<String>,
     pub thread: Option<ThreadSummary>,
@@ -295,6 +297,10 @@ pub struct State {
     pub data: Data,
     /// Milliseconds since the epoch, for "3m ago" text.
     pub now: f64,
+    /// Until when the texts on show that depend on it are right (`ages.rs`).
+    pub right_until: std::cell::Cell<f64>,
+    /// The entries, and what else the site icons on show were last looked for in.
+    pub favicons_of: Option<(u64, bool, Option<Vec<crate::generated::contract::BackgroundTask>>)>,
     /// When the screen on show opened: Home's greeting stays the same while it is open.
     pub opened_at: f64,
     pub live: Live,
@@ -527,8 +533,9 @@ pub struct State {
     pub background_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
-    /// How much of the transcript there was when the reader went up.
-    pub seen: usize,
+    /// The newest entry when the reader went up.
+    pub seen: u64,
+    pub place: crate::place::Place,
     /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
     /// The Cloudflare cost on the Usage page.
@@ -675,7 +682,7 @@ impl State {
     /// Remembers how much there was to read when the reader left the newest message.
     pub fn set_far_up(&mut self, far: bool) {
         if far && !self.far_up {
-            self.seen = self.data.entries.len();
+            self.seen = crate::place::left_foot(self);
         }
         self.far_up = far;
     }
@@ -704,6 +711,8 @@ impl Default for State {
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
+            right_until: std::cell::Cell::new(f64::INFINITY),
+            favicons_of: None,
             opened_at: now_ms(),
             live: Live::default(),
             answer: None,
@@ -787,6 +796,7 @@ impl Default for State {
             tasks_open: false,
             background_open: false,
             far_up: false,
+            place: crate::place::Place::default(),
             seen: 0,
             integrations: crate::integrations::Forms::default(),
             cost: crate::cost::Panel::default(),
@@ -876,6 +886,10 @@ pub enum Update {
     Connected(String, Result<(), String>),
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
+    /// All that a connection sends at its start.
+    Replay(Option<ThreadEventBeatPart>, Vec<ThreadEvent>),
+    /// Older messages; `None`: they could not be read.
+    Older(Option<crate::place::Older>),
     /// The server sent all that the thread on show holds.
     Settled,
     /// The connection of the thread on show works, or not.
@@ -1035,6 +1049,9 @@ pub struct Live {
     sender: Sender<(u64, Update)>,
     inbox: Inbox,
     pub generation: Arc<AtomicU64>,
+    /// How many times the page found that the server answers again after a cut connection or a sleep
+    /// of the Mac. The thread beside the page has the same number.
+    back: Arc<AtomicU64>,
 }
 
 impl Live {
@@ -1072,16 +1089,17 @@ impl Live {
         std::mem::replace(&mut self.inbox, inbox)
     }
 
-    /// Wakes the same window as `other`.
+    /// Wakes the same window as `other`, and hears from it when the server is back.
     pub fn follow(&mut self, other: &Live) {
         self.waker.clone_from(&other.waker);
+        self.back = other.back.clone();
     }
 }
 
 impl Default for Live {
     fn default() -> Self {
         let (sender, inbox) = channel();
-        Self { waker: None, sender, inbox, generation: Arc::new(AtomicU64::new(0)) }
+        Self { waker: None, sender, inbox, generation: Arc::default(), back: Arc::default() }
     }
 }
 
@@ -1162,6 +1180,7 @@ pub fn navigate(s: &mut State, route: Route) {
         save_preferences(s);
     }
     crate::beside::page_goes(s, &route);
+    crate::place::leave(s);
     crate::transcripts::keep(s);
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     crate::drafts::swap(s, &route);
@@ -1267,7 +1286,13 @@ pub fn navigate(s: &mut State, route: Route) {
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
-    s.data.entries = crate::transcripts::of_shown(s);
+    let kept = crate::transcripts::of_shown(s);
+    // The same chat again: the older messages that the reader loaded stay.
+    if opened || kept.is_none() {
+        let (part, entries) = kept.unwrap_or_default();
+        s.data.set_part(part, entries);
+        crate::place::reset(s);
+    }
     crate::first::show(s);
     crate::sending::settle(s);
     if crate::first::unmade(s) {
@@ -1302,18 +1327,20 @@ pub fn navigate(s: &mut State, route: Route) {
     };
     // Each connection that follows the messages takes the place of the one before.
     let connection = Arc::new(AtomicU64::new(0));
+    crate::place::starts_at(s);
+    let from = s.place.from.clone();
     let follow = {
         let send = send.clone();
         move |thread_id: String| {
             let current = current_screen.clone();
             let on_page = move || current.load(Ordering::SeqCst) == generation;
-            follow_alive(thread_id, connection.clone(), on_page, send.clone());
+            follow_alive(thread_id, from.clone(), connection.clone(), on_page, send.clone());
         }
     };
     // One that the list does not have yet was just made.
     let new = |id: &str| s.data.projects.iter().find(|project| project.id == id).is_none_or(crate::layer::awaits_icon);
     let soon = matches!(&route, Route::Project(id) if new(id));
-    follow_rows(&route, soon, send.clone(), follow.clone());
+    follow_rows(&route, s.right, soon, s.live.back.clone(), send.clone(), follow.clone());
     // Only the page has the sidebar, which shows the inbox's number.
     if !s.right {
         s.inbox.failed = None;
@@ -1348,10 +1375,15 @@ const SILENT_AFTER: Duration = Duration::from_secs(25);
 /// before `Beat` says nothing while a thread is quiet.
 type Heard = std::sync::Mutex<Option<std::time::Instant>>;
 
+/// The entry that the part of the thread here starts at, once that is known: a connection that is
+/// made again asks for the same part.
+type From = Arc<std::sync::Mutex<Option<String>>>;
+
 /// Follows a thread, and connects again when the connection goes silent: a Mac that changes its
 /// network can hold a dead connection that never ends by itself.
 fn follow_alive(
     thread_id: String,
+    from: From,
     connection: Arc<AtomicU64>,
     on_page: impl Fn() -> bool + Clone + Send + 'static,
     send: impl Fn(Update) -> bool + Clone + Send + 'static,
@@ -1368,9 +1400,9 @@ fn follow_alive(
             let heard = Arc::new(Heard::new(Some(std::time::Instant::now())));
             {
                 let (client, thread_id, send) = (client.clone(), thread_id.clone(), send.clone());
-                let (on_show, heard) = (on_show.clone(), heard.clone());
+                let (on_show, heard, from) = (on_show.clone(), heard.clone(), from.clone());
                 crate::config::spawn(move || {
-                    follow_thread(&client, &thread_id, &on_show, &heard, |event| on_show() && send(event));
+                    follow_thread(&client, &thread_id, &from, &on_show, &heard, |event| on_show() && send(event));
                 });
             }
             let silent = || last(&heard).is_some_and(|at| at.elapsed() >= SILENT_AFTER);
@@ -1406,11 +1438,12 @@ pub enum Link {
     Gone,
 }
 
-/// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
-/// deploy restarts the server) is made again, and the server then sends the thread once more.
+/// Sends the part of the thread that the person reads, then its news, while it is on show. A connection that ends (a
+/// deploy restarts the server) is made again, and the server then sends that part once more.
 fn follow_thread(
     client: &Client,
     thread_id: &str,
+    from: &From,
     on_show: impl Fn() -> bool,
     heard: &Heard,
     send: impl Fn(Update) -> bool,
@@ -1419,9 +1452,13 @@ fn follow_thread(
     const LATEST: Duration = Duration::from_secs(10);
     let mut wait = SOONEST;
     while on_show() {
-        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true) };
+        let start = from.lock().unwrap_or_else(|broken| broken.into_inner()).clone();
+        let part = Some(WatchThreadPayloadPart { from: start, before: None });
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true), part };
         *last(heard) = Some(std::time::Instant::now());
         let mut first = true;
+        // What came since the server said that it starts to send what it holds.
+        let mut replay = None;
         let ended = client.stream::<WatchThread>(&payload, |event| {
             wait = SOONEST;
             let first = std::mem::take(&mut first);
@@ -1434,15 +1471,35 @@ fn follow_thread(
             *last(heard) = beats.then(std::time::Instant::now);
             // An older server does not say when it has sent all, so what is here counts at once.
             let told = match &event {
-                ThreadEvent::Beat { replay } => {
+                ThreadEvent::Beat { replay, .. } => {
                     *replay == Some(ThreadEventBeatReplay::Ended) || first && replay.is_none()
                 }
                 _ => first,
             };
+            match &event {
+                ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Started), part } => {
+                    replay = Some((part.clone(), Vec::new()));
+                }
+                ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Ended), .. } => {
+                    if let Some((part, events)) = replay.take()
+                        && !send(Update::Replay(part, events))
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
             if told && !send(Update::Settled) {
                 return false;
             }
-            if beat { on_show() } else { send(Update::Event(Box::new(event))) }
+            match replay.as_mut() {
+                _ if beat => on_show(),
+                Some((_, events)) => {
+                    events.push(event);
+                    on_show()
+                }
+                None => send(Update::Event(Box::new(event))),
+            }
         });
         // The server says no: to ask again gives the same.
         if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
@@ -1495,10 +1552,14 @@ pub fn thread_rows(client: &Client, project_id: &str) -> Option<ThreadRows> {
 
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
 /// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
-/// connection that never ends by itself. `soon`: a new project still gets its icon.
+/// connection that never ends by itself. `beside`: the page next to this side has the same project,
+/// so it reads the lists for both and counts in `back` when to connect again.
+/// `soon`: a new project still gets its icon.
 fn follow_rows(
     route: &Route,
+    beside: bool,
     mut soon: bool,
+    back: Arc<AtomicU64>,
     send: impl Fn(Update) -> bool + Send + 'static,
     follow: impl Fn(String) + Send + 'static,
 ) {
@@ -1512,6 +1573,7 @@ fn follow_rows(
         // Else a call on a dead connection waits for minutes, and nothing says that it is cut.
         let client = client().within(Duration::from_secs(30));
         let mut cut = false;
+        let mut known = back.load(Ordering::SeqCst);
         let mut flows = false;
         for round in 0_u32.. {
             // The ring below the message box.
@@ -1536,6 +1598,18 @@ fn follow_rows(
             std::thread::sleep(if soon { ICON_EVERY } else { ROWS_EVERY });
             // Much more time went by than the pause: the Mac slept.
             cut |= now_ms() - before > 2.0 * ROWS_EVERY.as_secs_f64() * 1000.0;
+            if beside {
+                let now = back.load(Ordering::SeqCst);
+                if std::mem::replace(&mut known, now) != now
+                    && let Some((_, thread_id)) = &shown
+                {
+                    follow(thread_id.clone());
+                }
+                if !read_reviews(&client, shown.as_ref(), &send) {
+                    return;
+                }
+                continue;
+            }
             // An Api that can't be reached leaves the rows as they are.
             let Ok(projects) = client.call::<ListProjects>(&()) else {
                 cut = true;
@@ -1551,30 +1625,39 @@ fn follow_rows(
             if !send(Update::Rows(projects, threads)) {
                 return;
             }
-            if std::mem::take(&mut cut)
-                && let Some(thread_id) = thread_id
-            {
-                follow(thread_id);
+            if std::mem::take(&mut cut) {
+                back.fetch_add(1, Ordering::SeqCst);
+                if let Some(thread_id) = thread_id {
+                    follow(thread_id);
+                }
             }
             if let Some(project_id) = &project_id
                 && let Some(now) = crate::merging::list(&client, project_id)
             {
                 send(Update::Merges(project_id.clone(), crate::merging::News::Listed(now)));
             }
-            if let Some((project_id, thread_id)) = &shown {
-                let reviews = crate::reviews::list(&client, project_id, thread_id);
-                // The pages about a change are those of the thread that made it.
-                let read = reviews.as_deref().and_then(|all| crate::reviews::read_by(all, thread_id));
-                let author = read.map_or(thread_id, |review| &review.thread_id).clone();
-                if let Some(now) = reviews {
-                    send(Update::Reviews(crate::reviews::News::Listed(now)));
-                }
-                if let Some(now) = crate::explain::list(&client, project_id, &author) {
-                    send(Update::Explain(crate::explain::News::Listed(now)));
-                }
+            if !read_reviews(&client, shown.as_ref(), &send) {
+                return;
             }
         }
     });
+}
+
+/// Reads the reviews of the thread on show and the pages about its change. False once nobody looks.
+fn read_reviews(client: &Client, shown: Option<&(String, String)>, send: &impl Fn(Update) -> bool) -> bool {
+    let Some((project_id, thread_id)) = shown else { return true };
+    let reviews = crate::reviews::list(client, project_id, thread_id);
+    // The pages about a change are those of the thread that made it.
+    let read = reviews.as_deref().and_then(|all| crate::reviews::read_by(all, thread_id));
+    let author = read.map_or(thread_id, |review| &review.thread_id).clone();
+    let mut looks = true;
+    if let Some(now) = reviews {
+        looks &= send(Update::Reviews(crate::reviews::News::Listed(now)));
+    }
+    if let Some(now) = crate::explain::list(client, project_id, &author) {
+        looks &= send(Update::Explain(crate::explain::News::Listed(now)));
+    }
+    looks
 }
 
 /// Sends the composer's text: a reply on a thread, a message in a project chat, or, on
@@ -1978,13 +2061,17 @@ fn track_cards(s: &mut State, tx: &mut rune::Tx) {
     if s.live.waker.is_none() {
         return;
     }
+    let mut due = Vec::new();
     for (id, card, at, input) in crate::ui::cards_on_show(s) {
-        let (card, at) = s.cards.get(&id).cloned().unwrap_or((card, at));
-        let Some(pace) = crate::card::pace_of(&card) else { continue };
+        let (card, at) = s.cards.get(id).map_or((card, *at), |(card, at)| (card, *at));
+        let Some(pace) = crate::card::pace_of(card) else { continue };
         tx.wake_after(Duration::from_secs_f64(pace / 1000.0));
-        if crate::card::is_due(&card, at, now_ms()) && !s.cards_failed.contains(&id) {
-            refresh_card(s, &id, &card, &input);
+        if crate::card::is_due(card, at, now_ms()) && !s.cards_failed.contains(id) {
+            due.push((id.clone(), card.clone(), input.clone()));
         }
+    }
+    for (id, card, input) in due {
+        refresh_card(s, &id, &card, &input);
     }
 }
 
@@ -2043,6 +2130,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
+    crate::place::note(s, tx);
     let read = note_read(s);
     crate::dock::show(s);
     read || sides || closed || viewer || under || signed_in || version || backups
@@ -2103,12 +2191,56 @@ fn poll_sides(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed
 }
 
+type Lists = ThreadRows;
+
+fn show_rows(data: &mut Data, projects: Vec<Project>, threads: Option<Lists>) {
+    // The page's head shows the same icon as the sidebar.
+    if let Some(open) = &mut data.project
+        && let Some(now) = projects.iter().find(|project| project.id == open.id)
+    {
+        open.icon = now.icon;
+    }
+    data.projects = projects;
+    if let Some(rows) = threads {
+        crate::merging::show_threads(data, rows);
+    }
+}
+
+/// Whether a list that is read again and again came as it is on show, on both sides.
+fn is_known(s: &State, update: &Update) -> bool {
+    let sides = || std::iter::once(s).chain(s.beside.as_deref().filter(|other| other.right));
+    match update {
+        Update::Rows(projects, threads) => sides().all(|side| {
+            let same = |(threads, checks, reviews): &Lists| {
+                side.data.threads == *threads
+                    && side.data.change_checks == *checks
+                    && side.data.change_reviews == *reviews
+            };
+            side.data.projects == *projects && threads.as_ref().is_none_or(same)
+        }),
+        Update::Merges(id, crate::merging::News::Listed(now)) => sides()
+            .filter(|side| side.route.project_id() == Some(id.as_str()))
+            .all(|side| side.data.merges.as_ref() == Some(now)),
+        Update::Context(_, crate::context::News::Pages(now)) => s.context.pages == *now,
+        Update::Workflows(_, crate::workflows::News::Listed(now)) => s.workflows.list.as_ref() == Some(now),
+        Update::Reviews(crate::reviews::News::Listed(now)) => s.data.reviews == *now,
+        Update::Explain(crate::explain::News::Listed(now)) => s.data.explanations == *now,
+        Update::Inbox(crate::inbox::News::Listed(now)) => s.inbox.now.as_ref() == Some(now),
+        _ => false,
+    }
+}
+
 /// Applies what the loaders of one side sent since the last frame.
 fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     autosave(s, tx);
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = crate::sending::poll_left(s);
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
+        if is_known(s, &update) {
+            // Nothing to apply, but the times on show go on.
+            changed |= crate::ages::is_old(s, now_ms());
+            continue;
+        }
         if let Update::Picture(key, result) = update {
             crate::pictures::take(s, key, result);
             changed = true;
@@ -2247,6 +2379,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 // the project, the person may not see them any more.
                 if s.data.project.is_some() {
                     s.data.entries = before.entries;
+                    s.data.part = before.part;
                     s.data.making = before.making;
                     if s.read {
                         s.data.thread = before.thread.or(s.data.thread.take());
@@ -2277,17 +2410,21 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     crate::merging::refresh(s);
                 }
             }
+            Update::Replay(part, events) => {
+                s.read = true;
+                let again = s.settled;
+                crate::place::apply_replay(&mut s.data, part, events, again);
+                crate::place::starts_at(s);
+                crate::review::open_asked(s);
+            }
+            Update::Older(page) => crate::place::take(s, tx, page),
             Update::Rows(projects, threads) => {
-                // The page's head shows the same icon as the sidebar.
-                if let Some(open) = &mut s.data.project
-                    && let Some(now) = projects.iter().find(|project| project.id == open.id)
-                {
-                    open.icon = now.icon;
+                // The thread beside the page does not ask for the same lists.
+                if let Some(other) = s.beside.as_mut().filter(|other| other.right) {
+                    show_rows(&mut other.data, projects.clone(), threads.clone());
+                    other.now = now_ms();
                 }
-                s.data.projects = projects;
-                if let Some(rows) = threads {
-                    crate::merging::show_threads(&mut s.data, rows);
-                }
+                show_rows(&mut s.data, projects, threads);
             }
             Update::AllThreads(threads) => {
                 s.data.all_threads = threads.or(s.data.all_threads.take()).or(Some(Vec::new()));
@@ -2499,6 +2636,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::sending::settle(s);
     crate::layer::suggest(s);
     crate::slash::track(s);
+    crate::place::track(s, tx, changed);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
     if copied {
         s.copied = None;
@@ -2537,7 +2675,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
         s.now = now_ms();
         crate::secrets::meet(s, tx);
         crate::pictures::ask(s);
-        ask_favicons(s, false);
+        // A press that opens a step, and a card that was read again, ask by themselves.
+        let background = s.data.thread.as_ref().and_then(|thread| thread.background.clone());
+        let now = Some((s.data.entries.stamp(), s.all_steps, background));
+        if s.favicons_of != now {
+            s.favicons_of = now;
+            ask_favicons(s, false);
+        }
     }
     crate::pictures::track(s, tx);
     let metered = meter_voice(s, clock, tx);
@@ -2682,6 +2826,9 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
                 *known = entry;
                 return;
             }
+            if crate::place::is_older(data, &entry) {
+                return;
+            }
             if !matches!(entry, Entry::User { .. }) {
                 data.making = None;
             }
@@ -2692,11 +2839,16 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
         ThreadEvent::Beat { .. } => {}
         ThreadEvent::Delta { entry_id, text, offset, making } => {
             data.making = making;
-            write_draft(&mut data.entries, &entry_id, &text, offset);
+            write_draft(data.entries.for_draft(), &entry_id, &text, offset);
         }
         // A rewind drops its entry and every later one.
         ThreadEvent::Rewound { from } => {
-            if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
+            // The message itself can be above the part that is here.
+            let start = from.parse::<u64>().ok();
+            let later =
+                |known: &Entry| entry_id(known) == from || start.is_some() && crate::place::seq_of(known) >= start;
+            data.part.above.retain(|known| !later(known));
+            if let Some(index) = data.entries.iter().position(later) {
                 data.entries.truncate(index);
             }
         }
@@ -2877,8 +3029,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     data_out.thread =
         thread_id.as_ref().and_then(|id| data_out.threads.iter().find(|thread| &thread.id == id).cloned());
     if let Some(thread_id) = thread_id.filter(|_| transcript) {
-        let events =
-            client.snapshot::<WatchThread>(&WatchThreadPayload { thread_id, beats: None }, Duration::from_millis(400));
+        let events = client.snapshot::<WatchThread>(
+            &WatchThreadPayload { thread_id, beats: None, part: None },
+            Duration::from_millis(400),
+        );
         for event in events {
             apply(&mut data_out, event);
         }
@@ -2979,18 +3133,19 @@ fn write_draft(entries: &mut Vec<Entry>, id: &str, delta: &str, offset: Num) {
 
 /// The web app's `ago`: "now", "5m", "3h", "2d".
 pub fn ago(at: f64, now: f64) -> String {
-    let minutes = ((now - at) / 60_000.0).floor();
-    if minutes < 1.0 {
-        return "now".into();
-    }
-    if minutes < 60.0 {
-        return format!("{minutes}m");
-    }
-    let hours = (minutes / 60.0).floor();
-    if hours < 24.0 {
-        return format!("{hours}h");
-    }
-    format!("{}d", (hours / 24.0).floor())
+    const MINUTE: f64 = 60_000.0;
+    let (step, name) = match now - at {
+        ..MINUTE => {
+            crate::ages::until(at + MINUTE);
+            return "now".into();
+        }
+        past if past < 60.0 * MINUTE => (MINUTE, "m"),
+        past if past < 24.0 * 60.0 * MINUTE => (60.0 * MINUTE, "h"),
+        _ => (24.0 * 60.0 * MINUTE, "d"),
+    };
+    let count = ((now - at) / step).floor();
+    crate::ages::until(at + (count + 1.0) * step);
+    format!("{count}{name}")
 }
 
 /// Full provider names, for settings and pickers (`providerName`).
@@ -3313,7 +3468,7 @@ pub fn warm_thread(s: &mut State) {
     s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
     crate::config::spawn(move || {
         // A start that fails here is tried again by the message itself.
-        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None });
+        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None, read_to: None });
     });
 }
 
@@ -3536,6 +3691,7 @@ mod tests {
         follow_thread(
             &client,
             "t",
+            &super::From::default(),
             || came.borrow().len() < 2,
             &super::Heard::default(),
             |update| {

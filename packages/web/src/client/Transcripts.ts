@@ -1,13 +1,14 @@
-import { Entry, ThreadSummary } from "@farstep/contract/Thread";
+import { Entry, partStart, ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
+import { readToOf } from "./Place.ts";
 import * as Session from "./Session.ts";
 
 /**
  * The messages of the last chats and threads that were open in this browser, in
- * IndexedDB. One that opens shows them at once; then the server sends the whole
- * thread again. Like the lists (Kept.ts) they belong to one server and token,
+ * IndexedDB: those that the chat opens with. One that opens shows them at once; then the server
+ * sends them again, with what is new. Like the lists (Kept.ts) they belong to one server and token,
  * and go at sign-out. Nothing here fails: with no storage, nothing is kept.
  */
 
@@ -24,6 +25,11 @@ const LONGEST = 8 * 1024;
 const Transcript = Schema.Struct({
   summary: Schema.NullOr(ThreadSummary),
   entries: Schema.Array(Entry),
+  /** As in the view of the thread (Feeds.ts). Missing in what an older version kept: all is there. */
+  from: Schema.optional(Schema.NullOr(Schema.String)),
+  older: Schema.optional(Schema.Boolean),
+  above: Schema.optional(Schema.Array(Entry)),
+  readTo: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export type Transcript = typeof Transcript.Type;
@@ -70,11 +76,34 @@ export const toKeep = (entries: ReadonlyArray<Entry>): ReadonlyArray<Entry> =>
     return Entry.guards.ToolResult(entry) ? { ...entry, output: shorten(entry.output) } : entry;
   });
 
+/** Only what a chat opens with: a few messages above the place that the person read to, and the rest. */
+export const opening = (transcript: Transcript) => {
+  const { above = [], entries, from = null, older = false, readTo = null, summary } = transcript;
+
+  const read = readTo === null ? entries : entries.filter(({ id }) => Number(id) <= Number(readTo));
+
+  const start = partStart(read);
+  const first = entries[start];
+  const task = [...above, ...entries].find(Entry.guards.User);
+
+  return start === 0 || first === undefined
+    ? { summary, entries, from, older, above, readTo }
+    : {
+        summary,
+        entries: entries.slice(start),
+        from: first.id,
+        older: true,
+        // The server sends the others.
+        above: task === undefined ? [] : [task],
+        readTo,
+      };
+};
+
 /** The kept messages of a thread. */
 export const read = (owner: string, threadId: string) =>
   withStore("readonly", (store) => answer(store.get(keyOf(owner, threadId)))).pipe(
     Effect.flatMap(Schema.decodeUnknownEffect(Row)),
-    Effect.map((row) => row.transcript),
+    Effect.map((row) => opening(row.transcript)),
     Effect.timeout("1 second"),
     Effect.option,
   );
@@ -83,12 +112,17 @@ export const read = (owner: string, threadId: string) =>
 const deleted = new Set<string>();
 
 /** Keep a thread's messages for `owner`, unless the person signed out since. */
-export const keep = (owner: string, threadId: string, { summary, entries }: Transcript) =>
+export const keep = (owner: string, threadId: string, view: Transcript) =>
   Effect.suspend(() =>
     owner !== Session.owner() || deleted.has(threadId)
       ? Effect.void
       : withStore("readwrite", async (store) => {
-          const transcript = Schema.encodeSync(Transcript)({ summary, entries: toKeep(entries) });
+          const shown = opening({ ...view, readTo: readToOf(threadId) ?? view.readTo });
+
+          const transcript = Schema.encodeSync(Transcript)({
+            ...shown,
+            entries: toKeep(shown.entries),
+          });
 
           await answer(store.put({ key: keyOf(owner, threadId), at: Date.now(), transcript }));
 

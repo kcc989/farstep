@@ -33,7 +33,7 @@ struct Shown {
     tight: bool,
 }
 
-/// Opens what an item is about: a thread in its project, at its end.
+/// Opens what an item is about: a thread in its project. A question is at its end.
 fn open(s: &mut State, tx: &mut Tx, item: &InboxItem) {
     match (item.kind, &item.thread_id, &item.url) {
         (InboxKind::Edit, ..) => {
@@ -46,8 +46,10 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem) {
         (_, Some(thread_id), _) => {
             beside::open(s, item.project_id.clone(), thread_id.clone());
             on_side(s, true, |s| {
-                tx.scroll_to_bottom(s.at("thread-scroll"));
-                if item.kind != InboxKind::Ask {
+                if item.kind == InboxKind::Ask {
+                    // The question stands there.
+                    s.place.to_foot = true;
+                } else {
                     tx.focus(s.at("composer"), false);
                 }
             });
