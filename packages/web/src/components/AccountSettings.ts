@@ -20,6 +20,7 @@ import { PeoplePage } from "./People.ts";
 import { PreferencesPage } from "./Preferences.ts";
 import { needsRenewal } from "./Sidebar.ts";
 import { UsagePage } from "./Usage.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Message = UiSchema.TaggedEnum({
   ClickedSection: { section: SettingsSection },
@@ -286,6 +287,7 @@ export const AccountSettingsWindow = Html.component({
           .on("click", Message.ClickedClose()),
         h.div
           .class("ps-window st-window")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-labelledby", "st-window-title")

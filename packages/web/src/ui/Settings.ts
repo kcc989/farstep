@@ -1,6 +1,7 @@
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { icon } from "./Icons.ts";
+import { LayerFocus } from "../components/LayerFocus.ts";
 
 /** The building blocks of the settings window: flat rows with a line between them. */
 
@@ -112,6 +113,7 @@ export const serviceDialog = <Msg, R = never>(
         .on("click", dialog.close),
       h.div
         .class("auth-sheet st-dialog")
+        .onMount(LayerFocus())
         .attr("role", "dialog")
         .attr("aria-modal", "true")
         .attr("aria-label", dialog.title)
