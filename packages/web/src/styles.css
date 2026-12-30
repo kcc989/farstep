@@ -1290,7 +1290,8 @@ button.side-row {
 
 /* The path needs the room of the thread's state here. The thread's own tabs show it. */
 @media (width < 1100px) {
-  .thread-title-block:has(+ .thread-leaf-sep) .pill {
+  .thread-title-block:has(+ .thread-leaf-sep) .pill,
+  .thread-head:has(> .thread-leaf) > :is(.crumb, .crumb-sep) {
     display: none;
   }
 }
@@ -4615,6 +4616,17 @@ textarea:focus,
 
 .set-row:first-child {
   border-top: 0;
+}
+
+/* On a phone the name keeps its room, and the buttons that have none go below it. */
+@media (width <= 760px) {
+  .set-row:has(> .set-row-name) {
+    flex-wrap: wrap;
+  }
+
+  .set-row > .set-row-name {
+    flex: 1 1 120px;
+  }
 }
 
 .set-row-button {
