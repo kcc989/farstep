@@ -289,6 +289,8 @@ pub struct State {
     pub data: Data,
     /// Milliseconds since the epoch, for "3m ago" text.
     pub now: f64,
+    /// When the screen on show opened: Home's greeting stays the same while it is open.
+    pub opened_at: f64,
     pub live: Live,
     /// The answer that is being written, and how much of it shows.
     pub answer: Option<crate::reveal::Answer>,
@@ -686,6 +688,7 @@ impl Default for State {
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
+            opened_at: now_ms(),
             live: Live::default(),
             answer: None,
             opening: crate::reveal::Opening::default(),
@@ -1177,6 +1180,7 @@ pub fn navigate(s: &mut State, route: Route) {
     s.link = Link::Up;
     if opened {
         s.link_since = now_ms();
+        s.opened_at = now_ms();
     }
     // The same screen again has the answers already.
     s.settled = s.settled && !opened;
