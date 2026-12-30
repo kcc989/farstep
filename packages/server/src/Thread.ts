@@ -222,9 +222,11 @@ import * as Restart from "./lib/Restart.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Sent from "./lib/SentComments.ts";
+import * as Inspect from "./lib/Inspect.ts";
 import * as Runs from "./lib/Runs.ts";
 import { ChangeCommit, type DiffScope, type ThreadDiff } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
+import { RunCalls, type ThreadInspection } from "@farstep/contract/Inspect";
 import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
@@ -293,6 +295,9 @@ const Answered = Schema.Struct({
 
 /** The workspace setup prints this before the name of a repository that it could not check out. */
 const NOT_READY = "farstep-not-ready:";
+
+/** What fills the context, as it was read last (`Inspect.Filled`). */
+const FILLED = "filled";
 
 /** The message that has the agent's 👀, until the agent answers. */
 const SEEN_ON = "react:seen";
@@ -3272,6 +3277,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (Option.isNone(draft)) return;
 
           yield* kv.remove("run");
+          yield* closeCalls(draft.value);
 
           const ended = Runs.counted(draft.value, watched);
 
@@ -3292,6 +3298,75 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               }),
             }),
           );
+        });
+
+      /** One model call of the run in progress, for the session inspector. */
+      const recordCall = (value: Extract<AgentEvent, { _tag: "ModelCall" }>) =>
+        Effect.gen(function* () {
+          const draft = Option.getOrNull(yield* kv.get(Runs.Draft, "run"));
+
+          if (draft === null) return;
+
+          const key = Inspect.callsKey(draft);
+          const run = Option.getOrElse(yield* kv.get(RunCalls, key), () => Inspect.begin(draft));
+
+          yield* kv.put(RunCalls, key, Inspect.noted(run, value));
+        });
+
+      /** The run ended: its calls stay, and those of the oldest runs go. */
+      const closeCalls = (draft: Runs.Draft) =>
+        Effect.gen(function* () {
+          const key = Inspect.callsKey(draft);
+          const run = yield* kv.get(RunCalls, key);
+
+          if (Option.isNone(run)) return;
+
+          yield* kv.put(RunCalls, key, Inspect.ended(run.value, draft, Date.now()));
+
+          const all = yield* keptCalls;
+
+          yield* Effect.forEach(all.slice(Inspect.RUNS_KEPT), ([old]) => kv.remove(old));
+        });
+
+      /** By key, the newest run first. */
+      const keptCalls = kv.list(RunCalls, Inspect.CALLS, { reverse: true });
+
+      const keepFilled = (parts: Inspect.Filled["parts"], counted: boolean) =>
+        Effect.gen(function* () {
+          const runs = (yield* keptCalls).map(([, run]) => run);
+
+          yield* kv.put(Inspect.Filled, FILLED, {
+            session: (yield* meta).sessionKey,
+            call: Inspect.lastCall(runs)?.id ?? null,
+            at: Date.now(),
+            counted,
+            parts,
+          });
+        });
+
+      /** The call that Claude Code was asked about, so that each one is asked about once. */
+      let countedAt: string | null = null;
+
+      /**
+       * Ask Claude Code what fills its context, for whoever looks at the inspector now: they do not
+       * wait for it. Only while its workspace runs, and it costs nothing.
+       */
+      const countContext = (callId: string) =>
+        Effect.sync(() => {
+          if (countedAt === callId) return;
+
+          countedAt = callId;
+
+          const count = Effect.gen(function* () {
+            if (!(yield* box.running)) return;
+
+            const { exitCode, output } = yield* shIn("/opt/farstep/bin/chat-turn --context");
+            const parts = exitCode === 0 ? Inspect.partsCounted(output) : null;
+
+            if (parts !== null) yield* keepFilled(parts, true);
+          });
+
+          void Effect.runPromiseWith(runtime)(count.pipe(Effect.ignoreCause));
         });
 
       /** `beside`: a call that is not of the turn, with its model and who asked for it. */
@@ -3343,6 +3418,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           TextDelta: () => Effect.void,
           Making: () => Effect.void,
           Usage: (value) => recordUsage(value),
+          ModelCall: (value) => recordCall(value),
+          Filled: ({ parts }) => keepFilled(parts, false),
           Text: (value) => {
             const text = value.text.trim();
 
@@ -4963,7 +5040,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 open.set(event.callId, { call: event, at: Date.now() });
 
               // The agent of a dropped turn talks until its stop arrives. Its cost still counts.
-              if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
+              if (dropped === turn.requestId && !AgentEvent.isAnyOf(["Usage", "ModelCall"])(event))
+                return Effect.void;
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
 
@@ -10682,6 +10760,84 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }>,
           author: Author | undefined,
         ) => askBeside(ask, candidates, author),
+
+        /** What the session inspector shows. */
+        inspect: () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+            const choice = choiceOf(current);
+
+            const provider =
+              choice === null
+                ? null
+                : ((yield* credentials
+                    .getByName(choice.credentialId)
+                    .info()
+                    .pipe(Effect.orElseSucceed(() => null)))?.provider ?? null);
+
+            const key = choice === null ? null : sessionKeyOf(choice, current.generation ?? 0);
+
+            // An agent that gets the whole prompt with each message was told nothing that lasts.
+            const told =
+              key === null || provider === null || !keepsPrompt(provider) || isProjectChat(current)
+                ? null
+                : yield* toldAt(`prompt:${inThread(provider) ? inThreadKey(key) : key}`);
+
+            const prompt = Inspect.promptOf(
+              told,
+              provider === null || choice === null
+                ? []
+                : promptNow(current, provider, choice.model),
+            );
+
+            const runs = (yield* keptCalls).map(([, run]) => run);
+            const last = Inspect.lastCall(runs);
+            const context = current.summary.context ?? null;
+            const usedTokens = context?.usedTokens ?? Inspect.usedBy(last);
+            const kept = Option.getOrNull(yield* kv.get(Inspect.Filled, FILLED));
+
+            const known =
+              kept !== null &&
+              kept.session === current.sessionKey &&
+              // Our own agent is read at the end of each turn, and has nothing better in between.
+              (kept.call === (last?.id ?? null) || inThread(provider ?? undefined))
+                ? kept
+                : null;
+
+            // Between the turns: during one, each step would be a new count.
+            if (
+              provider === "claude-subscription" &&
+              known === null &&
+              last !== undefined &&
+              current.turn === null
+            )
+              yield* countContext(last.id);
+
+            const parts =
+              known?.parts ??
+              (usedTokens === null
+                ? []
+                : Inspect.partsOfChat(
+                    prompt.sections,
+                    yield* entriesAfter(Math.max(0, current.seq - 500)),
+                    usedTokens,
+                  ));
+
+            return {
+              prompt: { ...prompt, unseen: Inspect.unseenBy(provider) },
+              context: {
+                usedTokens,
+                windowTokens: context?.windowTokens ?? null,
+                parts,
+                at: parts.length === 0 ? null : (known?.at ?? Date.now()),
+                note: Inspect.noteOf(
+                  known === null ? "chat" : known.counted ? "counted" : "request",
+                  provider,
+                ),
+              },
+              runs,
+            } satisfies ThreadInspection;
+          }),
 
         /** The guess at the owner's next message after `after`: undefined when none was made. */
         suggestion: (after: string) =>

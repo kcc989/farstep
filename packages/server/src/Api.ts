@@ -7121,6 +7121,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               });
             }),
 
+          InspectThread: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.inspect()),
+              asApiError,
+            ),
+
           GetThreadShare: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ summary }) => owner().shareOf(summary.id)),

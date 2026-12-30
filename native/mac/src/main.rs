@@ -36,6 +36,7 @@ mod folders;
 mod generated;
 mod in_force;
 mod inbox;
+mod inspector;
 mod integrations;
 mod issues;
 mod keys;
@@ -172,6 +173,15 @@ const SCENES: &[Scene] = &[
     ("pull-requests", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_two".into()));
         pulls::show_now(s, &app::client());
+    }),
+    // What a session told its model, what fills its context, and its model calls.
+    ("inspector", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        inspector::show_now(s, &app::client());
+    }),
+    ("inspector-chat", |s| {
+        open(s, Route::Project("chat_safari".into()));
+        inspector::show_now(s, &app::client());
     }),
     // The diff of that change, and what changed since the last message.
     ("review", |s| {

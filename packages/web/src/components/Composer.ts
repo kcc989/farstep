@@ -314,9 +314,10 @@ const UsageMessage = UiSchema.TaggedEnum({
   Closed: {},
   Focused: {},
   ClickedCompact: {},
+  ClickedInspect: {},
 });
 
-const UsageEvents = UiSchema.TaggedEnum({ Compact: {} });
+const UsageEvents = UiSchema.TaggedEnum({ Compact: {}, Inspect: {} });
 
 const UsagePanel = Html.ref("UsagePanel", "div");
 
@@ -366,6 +367,7 @@ export const UsageRing = Html.component({
       Closed: ($) => $.evolve({ open: false }),
       Focused: ($) => $.model,
       ClickedCompact: ($) => $.evolve({ open: false }).emit(UsageEvents.Compact()),
+      ClickedInspect: ($) => $.evolve({ open: false }).emit(UsageEvents.Inspect()),
     },
     view: (h, model) => {
       const { context, spend } = h.props;
@@ -467,6 +469,11 @@ export const UsageRing = Html.component({
                       : `${tokenCount(context.usedTokens)} of ${tokenCount(context.windowTokens)}`,
                 ),
                 meter("context", share * 100, "context"),
+                h.button
+                  .class("usage-line usage-inspect")
+                  .attr("type", "button")
+                  .on("click", UsageMessage.ClickedInspect())
+                  .children("What fills it", icon(h, "chevronRight", 12, 2.4)),
                 h.a
                   .class("usage-line")
                   .attr("href", h.props.runsHref)

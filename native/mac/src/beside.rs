@@ -47,6 +47,7 @@ struct View {
     page: Option<String>,
     review: bool,
     pulls: bool,
+    inspector: bool,
     browser: bool,
     side_chat: bool,
     issues: bool,
@@ -66,6 +67,7 @@ impl Spot {
             page: s.page.open.clone(),
             review: s.review.is_some(),
             pulls: s.pulls,
+            inspector: s.inspector.open,
             browser: s.browser.is_some(),
             side_chat: s.side_chat.is_some(),
             issues: s.issues.open,
@@ -240,6 +242,7 @@ pub fn step_to_run(s: &mut State, right: bool, project_id: String, thread_id: St
         crate::review::close(s);
         crate::page::close(s);
         s.pulls = false;
+        s.inspector.open = false;
         s.run = Some(run);
     });
 }

@@ -469,6 +469,34 @@ It changes with each usage report, so clients see it live. Cost is what the prov
 CLI reports; for a subscription it is the API-equivalent cost, and a CLI that reports no
 cost gives zero.
 
+### The session inspector
+
+The tab Session of a thread shows what its model gets and what each call of it took (`InspectThread`,
+`packages/server/src/lib/Inspect.ts`). It is there for a person who asks why an answer was slow,
+expensive or wrong. The agent does not see it.
+
+- **Model calls.** An adapter reports each request with a `ModelCall` event. The thread keeps them by
+  run, under `calls:<run>`: the newest 30 runs, and the newest 300 calls of each. A call can be
+  reported more than once, first when it starts and then with its numbers, so its id decides.
+- **What is not reported is null**, and the apps say so. Nothing is estimated from a price list.
+
+  | Sign-in                   | Time of a call | Tokens of a call | Cost of a call |
+  | ------------------------- | -------------- | ---------------- | -------------- |
+  | Farstep's own agent       | yes            | yes              | with a price   |
+  | Claude Code               | yes            | yes              | no, of the run |
+  | A subagent of Claude Code | only its end   | input only       | no             |
+  | Antigravity               | only its end   | yes              | no             |
+
+- **What fills the context.** Farstep's own agent counts its next request at the end of a turn
+  (`Filled`). Claude Code is asked for its own count (`chat-turn --context`), but only when somebody
+  looks, the thread rests and its workspace runs, because the count makes about 27 free requests. In
+  all other cases the parts are an estimate from the chat, scaled to the provider's total, and the
+  note above them says so.
+- **The prompt** is the text that Farstep told the conversation, by section, with what changed since.
+  The CLIs add a prompt of their own that Farstep never gets; the page says that too.
+- **Who sees it:** whoever can open the thread, by the same check. A shared link and an export never
+  have it, because a prompt can hold memory and instructions.
+
 ### Repeated calls
 
 A run also counts how often its agent read the same thing again with the same result

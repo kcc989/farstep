@@ -37,6 +37,7 @@ import {
   recordOf,
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
+import { Inspector } from "./Inspector.ts";
 import { LiveCard } from "./LiveCard.ts";
 import { said } from "./SentComments.ts";
 import {
@@ -387,6 +388,7 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClosedPanes: {},
   /** Show the thread's pull requests, in place of the chat. */
   OpenedPulls: {},
+  ToggledInspector: {},
   ToggledBrowser: {},
   ClosedBrowser: {},
   ToggledSide: {},
@@ -1579,6 +1581,7 @@ const header = (
   edit: ThreadEdit,
   beside: boolean,
   browser: boolean,
+  inspector: boolean,
   side: boolean,
   /** The thread's tabs, when they stand in this bar. */
   tabs: Content | null,
@@ -1694,7 +1697,7 @@ const header = (
       : null,
     own ? (beside ? null : shareButton(h)) : worker ? threadTools(h, false) : null,
     own
-      ? threadMenu(h, summary, edit, { beside, browser, side })
+      ? threadMenu(h, summary, edit, { beside, browser, inspector, side })
       : worker
         ? null
         : h.a
@@ -1722,8 +1725,8 @@ interface TabsOf {
   /** The thread whose chat is on show: `thread`, or that of one of its reviewers. */
   readonly shown: string;
   readonly reviews: ReadonlyArray<Review>;
-  /** What stands beside the chat, or in its place (`pulls`); null: the chat is alone. */
-  readonly pane: "pulls" | "changes" | "browser" | "side" | "page" | null;
+  /** What stands beside the chat, or in its place (`pulls`, `inspector`); null: the chat is alone. */
+  readonly pane: "pulls" | "changes" | "browser" | "side" | "page" | "inspector" | null;
 }
 
 /** The tab of a pane that is open now, and has no other way back. */
@@ -1731,6 +1734,11 @@ const PANE_TABS = {
   page: { name: "Artifact", title: "The open artifact", icon: "report" },
   browser: { name: "Browser", title: "The agent's browser", icon: "globe" },
   side: { name: "Side chat", title: "Ask about this thread, beside its chat", icon: "chat" },
+  inspector: {
+    name: "Session",
+    title: "The prompt, the context and the model calls",
+    icon: "chart",
+  },
 } as const;
 
 /** How a review stands: it found a problem, also when it still works, it works, or it is good. */
@@ -1764,7 +1772,8 @@ const TabInView = Mount.make("TabInView", {}, (tab: HTMLElement) =>
  * The one navigation of a thread, under its bar, or in it beside the chat. The bar and the panel are
  * of the thread on every tab; a tab changes only what is between them. A new part of a thread gets a
  * tab here, not a link of its own. All review agents share one, so the row stays short. What opens
- * beside the chat (a page, the browser) has a tab while it is open.
+ * beside the chat (a page, the browser) has a tab while it is open, and so has the session inspector,
+ * which few people need.
  */
 const threadTabs = (h: H, { pane, project, reviews, shown, thread }: TabsOf) => {
   const now = Date.now();
@@ -1849,7 +1858,7 @@ const threadTabs = (h: H, { pane, project, reviews, shown, thread }: TabsOf) => 
             ),
           },
         ]),
-    ...(pane === "page" || pane === "browser" || pane === "side"
+    ...(pane === "page" || pane === "browser" || pane === "side" || pane === "inspector"
       ? [
           {
             key: pane,
@@ -1905,7 +1914,12 @@ const threadMenu = (
   h: H,
   summary: ThreadSummary,
   edit: ThreadEdit,
-  shown: { readonly beside: boolean; readonly browser: boolean; readonly side: boolean },
+  shown: {
+    readonly beside: boolean;
+    readonly browser: boolean;
+    readonly inspector: boolean;
+    readonly side: boolean;
+  },
 ) => {
   const starred = summary.starred === true;
   const resolved = summary.state === "Resolved";
@@ -1968,6 +1982,16 @@ const threadMenu = (
                     .children(
                       icon(h, "globe", 15),
                       shown.browser ? "Close browser" : "Open browser",
+                    ),
+                  h.button
+                    .class("msg-menu-item")
+                    .attr("type", "button")
+                    .attr("role", "menuitem")
+                    .attr("title", "The prompt, the context and the model calls")
+                    .on("click", ThreadPageMessage.ToggledInspector())
+                    .children(
+                      icon(h, "chart", 15),
+                      shown.inspector ? "Close session inspector" : "Inspect session",
                     ),
                   h.button
                     .class("msg-menu-item")
@@ -5118,6 +5142,8 @@ export const ThreadPageNoDeps = Html.component({
     side: Schema.Boolean,
     /** The thread's pull requests have the place of the chat, while nothing above is open. */
     pulls: Schema.Boolean,
+    /** The session inspector has the place of the chat, in the same way. */
+    inspector: Schema.Boolean,
     /** The share dialog is open. */
     share: Schema.Boolean,
     /** The diff of the thread's change request is open. */
@@ -5317,6 +5343,7 @@ export const ThreadPageNoDeps = Html.component({
     browser: false,
     side: false,
     pulls: false,
+    inspector: false,
     share: false,
     change: false,
     editing: null,
@@ -5684,7 +5711,7 @@ export const ThreadPageNoDeps = Html.component({
       files.length === 0
         ? $.evolve({ dragging: false })
         : // The files show in the message box, which the tab Pull request does not have.
-          $.evolve({ dragging: false, pulls: false }).run(
+          $.evolve({ dragging: false, pulls: false, inspector: false }).run(
             StageFiles.make({ files, already: $.model.files.length }).pipe(
               Command.map((result) => ThreadPageMessage.StagedFiles(result)),
             ),
@@ -5947,6 +5974,7 @@ export const ThreadPageNoDeps = Html.component({
         run,
         older: 0,
         pulls: false,
+        inspector: false,
         review: false,
         artifact: null,
         browser: false,
@@ -5954,7 +5982,14 @@ export const ThreadPageNoDeps = Html.component({
       }),
     ClosedReview: ($) => $.evolve({ review: false }),
     ClosedPanes: ($) =>
-      $.evolve({ review: false, artifact: null, browser: false, side: false, pulls: false }),
+      $.evolve({
+        review: false,
+        artifact: null,
+        browser: false,
+        side: false,
+        pulls: false,
+        inspector: false,
+      }),
     OpenedPulls: ($) =>
       $.evolve({
         review: false,
@@ -5962,6 +5997,24 @@ export const ThreadPageNoDeps = Html.component({
         browser: false,
         side: false,
         pulls: true,
+        inspector: false,
+        menu: null,
+      }),
+    ToggledInspector: ($) =>
+      $.evolve({
+        review: false,
+        artifact: null,
+        browser: false,
+        side: false,
+        pulls: false,
+        // Behind another pane it comes to the front.
+        inspector: !(
+          $.model.inspector &&
+          $.model.artifact === null &&
+          !$.model.review &&
+          !$.model.browser &&
+          !$.model.side
+        ),
         menu: null,
       }),
     ToggledBrowser: ($) =>
@@ -6073,8 +6126,9 @@ export const ThreadPageNoDeps = Html.component({
     const place: CardPlace = { reviewer: original === null ? null : h.props.threadId };
     const beside = h.props.beside === true;
 
-    const pulls =
-      model.pulls && model.artifact === null && !model.review && !model.browser && !model.side;
+    const covered = model.artifact !== null || model.review || model.browser || model.side;
+    const pulls = model.pulls && !covered;
+    const inspector = model.inspector && !covered;
 
     const tabs = (thread: ThreadSummary) =>
       threadTabs(h, {
@@ -6093,7 +6147,9 @@ export const ThreadPageNoDeps = Html.component({
                   ? "side"
                   : pulls
                     ? "pulls"
-                    : null,
+                    : inspector
+                      ? "inspector"
+                      : null,
       });
 
     return AsyncResult.match(h.queries.feed, {
@@ -6120,6 +6176,7 @@ export const ThreadPageNoDeps = Html.component({
                     details: false,
                   },
                   beside,
+                  false,
                   false,
                   false,
                   beside ? tabs(original) : null,
@@ -6383,11 +6440,15 @@ export const ThreadPageNoDeps = Html.component({
                   },
                   beside,
                   model.browser,
+                  inspector,
                   model.side,
-                  beside && !conversation && !orchestrator ? tabs(original ?? summary) : null,
+                  beside && ((!conversation && !orchestrator) || inspector)
+                    ? tabs(original ?? summary)
+                    : null,
                   stateKnown,
                 ),
-            summary === null || conversation || orchestrator || beside
+            // Without other parts, a chat has tabs only while the inspector is open.
+            summary === null || ((conversation || orchestrator) && !inspector) || beside
               ? null
               : tabs(original ?? summary),
             h.div
@@ -6398,26 +6459,31 @@ export const ThreadPageNoDeps = Html.component({
                 model.review && "thread-body-review",
               )
               .children(
-                pulls && summary !== null
-                  ? pullsPage(
-                      h,
-                      original ?? summary,
-                      {
-                        checks: checksKnown ? checks : null,
-                        records: merges.records,
-                        reviews,
-                        standing: standing(
-                          original ?? summary,
-                          storedChecks,
+                (pulls || inspector) && summary !== null
+                  ? inspector
+                    ? Inspector(h, {
+                        key: `inspector-${h.props.threadId}`,
+                        props: { threadId: h.props.threadId },
+                      })
+                    : pullsPage(
+                        h,
+                        original ?? summary,
+                        {
+                          checks: checksKnown ? checks : null,
+                          records: merges.records,
                           reviews,
-                          merges.queue,
-                          now,
-                        ),
-                        reviewing: stateKnown ? reviewingOf(original ?? summary) : null,
-                      },
-                      place,
-                      now,
-                    )
+                          standing: standing(
+                            original ?? summary,
+                            storedChecks,
+                            reviews,
+                            merges.queue,
+                            now,
+                          ),
+                          reviewing: stateKnown ? reviewingOf(original ?? summary) : null,
+                        },
+                        place,
+                        now,
+                      )
                   : h.div.class("thread-main").children(
                       readOnly
                         ? runBar(h, {
@@ -6528,7 +6594,9 @@ export const ThreadPageNoDeps = Html.component({
                         ),
                       h.form
                         .class("composer-dock")
-                        .on("submit", ThreadPageMessage.SubmittedDraft(), { preventDefault: true })
+                        .on("submit", ThreadPageMessage.SubmittedDraft(), {
+                          preventDefault: true,
+                        })
                         .children(
                           // A chat has cards of the full width here, and the arrow stands over them.
                           orchestrator ? jumpToLatest(h) : null,
@@ -6838,6 +6906,7 @@ export const ThreadPageNoDeps = Html.component({
                                         },
                                         onEmit: {
                                           Compact: () => ThreadPageMessage.ClickedCompact(),
+                                          Inspect: () => ThreadPageMessage.ToggledInspector(),
                                         },
                                       }),
                                 ),
