@@ -30,6 +30,8 @@ export const Seen = Schema.Struct({
   failedSha: Schema.NullOr(Schema.String),
   /** CI fix turns in a row without a green run. */
   rounds: Schema.Number,
+  /** After a restore: checks that failed already at the first look start no turn. */
+  restored: Schema.optionalKey(Schema.Literal(true)),
 });
 
 export type Seen = typeof Seen.Type;
@@ -39,6 +41,13 @@ export const fresh = (now: number): Seen => ({
   failedSha: null,
   rounds: 0,
 });
+
+/**
+ * After a restore the thread looks again, from now on: no agent starts for what is there already.
+ * `head`: the commit of a change that Farstep stores. The host of a pull request can have a newer one.
+ */
+export const afterRestore = (now: number, head: string | null): Seen =>
+  head === null ? { ...fresh(now), restored: true } : { ...fresh(now), failedSha: head };
 
 export type Input = {
   readonly pull: Pick<Pull, "state" | "head">;
@@ -104,13 +113,15 @@ const describe = (remark: Remark) => {
 };
 
 /** Decide what to do after one look at the PR. */
-export const decide = (input: Input, seen: Seen, url: string): Decision => {
+export const decide = (input: Input, before: Seen, url: string): Decision => {
   if (input.pull.state === "merged" || input.pull.state === "closed")
     return Decision.Stop({ reason: input.pull.state });
 
   const sha = input.pull.head;
 
   const failed = input.checks.filter((check) => check.state === "failure");
+  const { restored, ...known } = before;
+  const seen = restored === true && failed.length > 0 ? { ...known, failedSha: sha } : known;
 
   const ci = afterChecks(
     seen,

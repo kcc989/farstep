@@ -4221,6 +4221,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* places.reset;
             yield* workflows.reset;
             yield* reviewTests.reset;
+            yield* mcpEvents.restored(elsewhere);
 
             for (const { id, enabled } of yield* automations.list)
               if (enabled) yield* automations.setEnabled(id, !elsewhere);
@@ -4229,6 +4230,17 @@ This project is shared, so it has no general memory: use only the project scope,
 
             for (const threadId of new Set(queue.map((item) => item.threadId)))
               yield* merges.leave(threadId);
+
+            yield* merges.reset;
+
+            // What the memory did not learn yet from the chats.
+            for (const [key, pending] of yield* kv.list(Learn.Pending, lessonsKey(""))) {
+              const id = key.slice(lessonsKey("").length);
+
+              yield* learn
+                .schedule(id, { after: Learn.delay(pending, Date.now()), payload: { id } })
+                .pipe(Effect.orDie);
+            }
           }),
 
         init: (args: ProjectInit) =>

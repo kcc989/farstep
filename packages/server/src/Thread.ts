@@ -8162,6 +8162,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
+      /** Auto-fix after a restore: from now on, and only here if no other Farstep does the same. */
+      const lookAgain = (elsewhere: boolean) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const open = changesOf(current.summary).filter(({ state: now }) => now === "open");
+
+          if (current.summary.kind !== "worker" || open.length === 0) return;
+
+          if (elsewhere && open.some(({ url }) => url !== null))
+            yield* setSummary({ autoFix: false });
+
+          const now = Date.now();
+
+          yield* saveMeta({
+            ...(yield* meta),
+            autoFix: AutoFix.fresh(now),
+            autoFixOf: open.map(({ head, repository, url }) => ({
+              repository,
+              seen: AutoFix.afterRestore(now, url === null ? (head ?? null) : null),
+            })),
+          });
+          yield* autoFixArm.run;
+        });
+
       /** The thread is at work again after it was resolved, with the messages that wait in it. */
       const openAgain = (next: ThreadState) =>
         Effect.gen(function* () {
@@ -8210,22 +8234,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /**
          * Its data came from a backup of the time `from`. The work of that time does not go on by
          * itself: the world is another one now, and it can cost money. The workspace starts from Git.
+         * `elsewhere`: the Farstep that made the backup can still run, and looks at the same pull requests.
          */
-        restored: (from: number) =>
+        restored: (from: number, elsewhere: boolean) =>
           Effect.gen(function* () {
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.orDie);
 
-            const { queue, summary, turn } = yield* meta;
+            const { failedTurn, queue, summary, turn } = yield* meta;
             const unsent = queue.flatMap((item) => (item.waiting === true ? [item.text] : []));
+            const goingOn = Option.getOrNull(yield* kv.get(GoOn, GO_ON));
 
-            if (turn !== null || queue.length > 0 || atWork(summary.state)) {
-              yield* dropTurn(() => []);
+            const worked =
+              turn !== null ||
+              queue.length > 0 ||
+              atWork(summary.state) ||
+              // It waited for the reset of its usage limit, to go on by itself.
+              (failedTurn !== undefined && goingOn?.requestId === failedTurn.requestId) ||
+              (summary.state === "WaitingOnYou" && summary.waitingReason === DEPLOY_WAITS);
+
+            const left = Option.isSome(yield* kv.get(BackgroundWork.Left, LEFT));
+            const awaited = yield* selfWake.reset;
+            const called = yield* mcp.reset;
+            const waited = summary.state !== "Resolved" && (left || awaited || called);
+
+            yield* kv.remove(GO_ON);
+            yield* kv.remove(LEFT);
+            yield* setBackground([]);
+
+            if (worked) yield* dropTurn(() => []);
+
+            if (worked || waited)
               yield* append(
                 Entry.cases.Notice.make({
                   id: "",
                   at: 0,
                   text: [
-                    `This chat came back from a backup of ${new Date(from).toISOString().slice(0, 16).replace("T", " ")} UTC. What the agent did at that time was stopped. Send a message to go on.`,
+                    `This chat came back from a backup of ${new Date(from).toISOString().slice(0, 16).replace("T", " ")} UTC. What the agent did or waited for at that time was stopped. Send a message to go on.`,
                     ...(unsent.length === 0
                       ? []
                       : [
@@ -8235,8 +8279,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ].join("\n\n"),
                 }),
               );
-              yield* setState("Idle");
-            }
+
+            if (worked) yield* setState("Idle");
+
+            yield* lookAgain(elsewhere);
 
             const { reminder } = summary;
 
