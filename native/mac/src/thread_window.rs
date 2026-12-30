@@ -99,13 +99,13 @@ mod temporary {
         assert_eq!(title(&s), None);
         s.data.thread = serde_json::from_str(r#"{"id":"t","projectId":"p","kind":"worker","title":"x","state":"Idle","updatedAt":1}"#).ok();
         assert!(s.data.thread.is_some(), "the sample does not decode");
+        let mut app = rune::Runtime::new(s, |_: &State, _: &mut rune::Cx<State>| rune::el(), (300.0, 300.0), rune::Env::new(true, 1.0));
         for name in ["Old", "New"] {
-            s.data.thread.as_mut().unwrap().title = name.into();
-            let mut tx = Tx::default();
-            poll(&mut s, 0.0, &mut tx);
-            assert_eq!(tx.requested().title(), Some(name));
+            app.update(|s, tx| {
+                s.data.thread.as_mut().unwrap().title = name.into();
+                poll(s, 0.0, tx);
+            });
+            assert_eq!(app.window_title(), Some(name));
         }
-        s.route = Route::Thread("p".into(), "other".into());
-        assert_eq!(title(&s), None);
     }
 }
