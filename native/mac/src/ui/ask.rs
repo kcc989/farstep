@@ -2,6 +2,8 @@
 //! question (`AskCard.ts`). Each choice is a row with the number key that picks it, and the last
 //! row takes the person's own words.
 
+use std::collections::HashMap;
+
 use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
 
 use serde_json::Value;
@@ -81,20 +83,85 @@ pub enum Answer<'a> {
     Words(&'a str, &'a str),
 }
 
-pub fn answer<'a>(entries: &'a [Entry], done: &'a Entry) -> Option<Answer<'a>> {
-    let (id, words) = said(done)?;
-    let Some(card) = entries.iter().find(|entry| asks(entry) && id_of(entry) == id) else {
-        return Some(Answer::Words(id, words));
-    };
-    // The last one counts, so that a card is there once.
-    let last = entries.iter().rev().find(|entry| said(entry).is_some_and(|(of, _)| of == id));
-    last.is_some_and(|last| std::ptr::eq(last, done)).then_some(Answer::Card(card))
+/// The cards of a chat and what ended them, by the id of the card. Each view of the chat asks this for
+/// every card, so the entries are searched once.
+#[derive(Default)]
+pub struct Asks<'a> {
+    cards: HashMap<&'a str, &'a Entry>,
+    /// The last answer in words, and its entry.
+    said: HashMap<&'a str, (&'a Entry, &'a str)>,
+    approvals: HashMap<&'a str, EntryApprovalDoneDecision>,
+    /// Questions that nobody answered: how each was settled in another place, when that is known.
+    withdrawn: HashMap<&'a str, &'a str>,
+    inputs: HashMap<&'a str, EntryMcpInputDoneAction>,
 }
 
-/// The person's answer to a card, in words. Such a card is not at the place of its question.
-pub fn answered<'a>(entries: &'a [Entry], entry: &Entry) -> Option<&'a str> {
-    let id = id_of(entry);
-    entries.iter().rev().filter_map(said).find_map(|(of, words)| (of == id).then_some(words))
+impl<'a> Asks<'a> {
+    pub fn of(entries: &'a [Entry]) -> Self {
+        let mut all = Self::default();
+        for entry in entries {
+            if asks(entry) {
+                all.cards.entry(id_of(entry)).or_insert(entry);
+            }
+            if let Some((id, words)) = said(entry) {
+                all.said.insert(id, (entry, words));
+            }
+            match entry {
+                Entry::ApprovalDone { approval_id, decision, over, withdrawn, .. } => {
+                    all.approvals.entry(approval_id).or_insert(*decision);
+                    if *withdrawn == Some(true) {
+                        all.withdrawn.entry(approval_id).or_insert(over.as_deref().unwrap_or("No longer needed"));
+                    }
+                }
+                Entry::McpInputDone { input_id, action, .. } => {
+                    all.inputs.entry(input_id).or_insert(*action);
+                }
+                _ => {}
+            }
+        }
+        all
+    }
+
+    pub fn answer(&self, done: &'a Entry) -> Option<Answer<'a>> {
+        let (id, words) = said(done)?;
+        let Some(card) = self.cards.get(id) else { return Some(Answer::Words(id, words)) };
+        // The last one counts, so that a card is there once.
+        self.said.get(id).is_some_and(|(last, _)| std::ptr::eq(*last, done)).then_some(Answer::Card(card))
+    }
+
+    /// The person's answer to a card, in words. Such a card is not at the place of its question.
+    pub fn answered(&self, entry: &Entry) -> Option<&'a str> {
+        self.said.get(id_of(entry)).map(|(_, words)| *words)
+    }
+
+    /// Whether an entry is a card that waits for the person. It stands at the end of the chat, where
+    /// they look (`waitsHere`).
+    pub fn waits(&self, entry: &Entry) -> bool {
+        match entry {
+            Entry::Approval { approval_id: id, .. } => !self.approvals.contains_key(id.as_str()),
+            Entry::McpInput { input_id: id, .. } => !self.inputs.contains_key(id.as_str()),
+            _ => false,
+        }
+    }
+
+    /// How a card was closed: the words for that, from a server that does not say the answer.
+    fn closed(&self, s: &State, entry: &Entry) -> Option<&'a str> {
+        let id = id_of(entry);
+        if let Some(words) = self.withdrawn.get(id) {
+            return Some(words);
+        }
+        let words = |decision| match decision {
+            EntryApprovalDoneDecision::Once => "Allowed once",
+            EntryApprovalDoneDecision::Always => "Allowed in this chat",
+            EntryApprovalDoneDecision::Deny => "Denied",
+        };
+        match entry {
+            Entry::Approval { .. } => self.approvals.get(id).or_else(|| s.approvals_sent.get(id)).copied().map(words),
+            _ => (self.inputs.get(id).copied())
+                .or_else(|| s.inputs.get(id)?.sent.then_some(EntryMcpInputDoneAction::Accept))
+                .map(|action| if action == EntryMcpInputDoneAction::Accept { "Answered" } else { "Closed" }),
+        }
+    }
 }
 
 /// The card's id and the words of the person's answer.
@@ -198,58 +265,6 @@ fn id_of(entry: &Entry) -> &str {
     }
 }
 
-/// Whether an entry is a card that waits for the person. It stands at the end of the chat, where
-/// they look (`waitsHere`).
-pub fn waits(entries: &[Entry], entry: &Entry) -> bool {
-    match entry {
-        Entry::Approval { approval_id: id, .. } => {
-            !entries.iter().any(|other| matches!(other, Entry::ApprovalDone { approval_id, .. } if approval_id == id))
-        }
-        Entry::McpInput { input_id: id, .. } => {
-            !entries.iter().any(|other| matches!(other, Entry::McpInputDone { input_id, .. } if input_id == id))
-        }
-        _ => false,
-    }
-}
-
-/// How a question ended that nobody answered: how it was settled in another place, when that is known.
-fn withdrawn<'a>(entries: &'a [Entry], id: &str) -> Option<&'a str> {
-    entries.iter().find_map(|other| match other {
-        Entry::ApprovalDone { approval_id, over, withdrawn: Some(true), .. } if approval_id == id => {
-            Some(over.as_deref().unwrap_or("No longer needed"))
-        }
-        _ => None,
-    })
-}
-
-/// How a card was closed: the words for that, from a server that does not say the answer.
-fn closed<'a>(s: &State, entries: &'a [Entry], entry: &Entry) -> Option<&'a str> {
-    let id = id_of(entry);
-    if let Some(words) = withdrawn(entries, id) {
-        return Some(words);
-    }
-    let done = entries.iter().find_map(|other| match other {
-        Entry::ApprovalDone { approval_id, decision, .. } if approval_id == id => Some(*decision),
-        _ => None,
-    });
-    let words = |decision| match decision {
-        EntryApprovalDoneDecision::Once => "Allowed once",
-        EntryApprovalDoneDecision::Always => "Allowed in this chat",
-        EntryApprovalDoneDecision::Deny => "Denied",
-    };
-    match entry {
-        Entry::Approval { .. } => done.or_else(|| s.approvals_sent.get(id).copied()).map(words),
-        _ => entries
-            .iter()
-            .find_map(|other| match other {
-                Entry::McpInputDone { input_id, action, .. } if input_id == id => Some(*action),
-                _ => None,
-            })
-            .or_else(|| s.inputs.get(id)?.sent.then_some(EntryMcpInputDoneAction::Accept))
-            .map(|action| if action == EntryMcpInputDoneAction::Accept { "Answered" } else { "Closed" }),
-    }
-}
-
 /// A question about another project has buttons and no numbers, and so has the prompt for a key.
 fn has_numbers(entry: &Entry) -> bool {
     crate::secrets::asked(entry).is_none()
@@ -259,11 +274,9 @@ fn has_numbers(entry: &Entry) -> bool {
 /// A number key picks a row of the oldest card that waits.
 pub fn key(s: &mut State, text: &str) -> bool {
     let Some(index) = text.parse::<usize>().ok().filter(|n| s.settled && (1..=9).contains(n)) else { return false };
-    let waits = s
-        .data
-        .entries
-        .iter()
-        .find(|entry| asks(entry) && has_numbers(entry) && closed(s, &s.data.entries, entry).is_none());
+    let all = Asks::of(&s.data.entries);
+    let waits =
+        (s.data.entries.iter()).find(|entry| asks(entry) && has_numbers(entry) && all.closed(s, entry).is_none());
     let Some(entry) = waits.cloned() else { return false };
     pick(s, &entry, index - 1)
 }
@@ -838,12 +851,12 @@ fn open_card(p: &Palette) -> El {
 }
 
 /// The card of an entry that `asks`, open or closed.
-pub fn view(s: &State, p: &Palette, entries: &[Entry], entry: &Entry) -> El {
-    let ended = closed(s, entries, entry);
-    let withdrawn = withdrawn(entries, id_of(entry)).is_some();
+pub fn view(s: &State, p: &Palette, asks: &Asks<'_>, entry: &Entry) -> El {
+    let ended = asks.closed(s, entry);
+    let withdrawn = asks.withdrawn.contains_key(id_of(entry));
     // An answer that is on its way shows already.
-    let sent = || s.answers_sent.get(id_of(entry)).filter(|_| ended.is_some() && waits(entries, entry));
-    let said = answered(entries, entry).or_else(|| sent().map(String::as_str));
+    let sent = || s.answers_sent.get(id_of(entry)).filter(|_| ended.is_some() && asks.waits(entry));
+    let said = asks.answered(entry).or_else(|| sent().map(String::as_str));
     approval(s, p, entry, ended, said, withdrawn)
         .or_else(|| owner_question(s, p, entry, ended, said))
         .unwrap_or_else(col)

@@ -27,6 +27,7 @@ mod inbox;
 mod inspector;
 mod integrations;
 mod issues;
+mod kept;
 mod layer;
 mod look;
 mod mcp;
@@ -75,7 +76,7 @@ mod workspace_browser;
 
 use rune::{Cursor, Cx, El, Tx, col, el, row};
 
-pub use thread::{apps_on_show, cards_on_show, favicon_hosts, show_attempts};
+pub use thread::{cards_on_show, facts_of, favicon_hosts, show_attempts};
 
 use self::parts::{icon, icon_button, label};
 use crate::app::{Route, State, stage_files};
@@ -86,6 +87,10 @@ use crate::sizes::{self, Part};
 use crate::theme;
 
 pub fn view(s: &State, cx: &mut Cx<State>) -> El {
+    crate::ages::watch(s, || window_view(s, cx))
+}
+
+fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     // As on the web, where links and buttons show the pointing hand: every element with a
     // press, such as a thread row in the chat, shows it unless it sets its own cursor.
     cx.press_cursor(Cursor::Pointer);

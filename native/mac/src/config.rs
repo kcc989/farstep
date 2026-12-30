@@ -12,7 +12,8 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -96,9 +97,31 @@ fn path() -> Option<PathBuf> {
     path_in("farstep")
 }
 
+/// A file as it was read last, with what tells it from the one that a save puts in its place.
+struct Read {
+    path: PathBuf,
+    mark: (u64, i64, i64, u64),
+    config: Option<Config>,
+}
+
+/// Reads the file only when it is another one than last time: each poll asks for the deployment.
+fn load(path: &Path) -> Option<Config> {
+    use std::os::unix::fs::MetadataExt;
+    static LAST: Mutex<Option<Read>> = Mutex::new(None);
+    let about = std::fs::metadata(path).ok()?;
+    let mark = (about.ino(), about.mtime(), about.mtime_nsec(), about.size());
+    let mut last = LAST.lock().unwrap_or_else(|broken| broken.into_inner());
+    if let Some(known) = last.as_ref().filter(|known| known.path == path && known.mark == mark) {
+        return known.config.clone();
+    }
+    let config = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    *last = Some(Read { path: path.to_owned(), mark, config: config.clone() });
+    config
+}
+
 /// The saved file (the legacy folder's when there is no new one yet), or nothing saved.
 pub fn read() -> Config {
-    let load = |path: PathBuf| std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let load = |path: PathBuf| load(&path);
     let legacy = LEGACY.filter(|name| !name.is_empty() && *name != "farstep");
     path().and_then(load).or_else(|| legacy.and_then(path_in).and_then(load)).unwrap_or_default()
 }

@@ -2,8 +2,6 @@
 //! view of `Feeds.ts` in the web app). Text comes in clumps; it is shown at a speed that
 //! changes slowly, in whole words, and half-written Markdown shows as what it becomes.
 
-use std::borrow::Cow;
-
 use crate::app::{DRAFT_ID, entry_id};
 use crate::generated::contract::Entry;
 
@@ -171,25 +169,42 @@ pub fn writing<'a>(answer: &'a Option<Answer>, entries: &[Entry]) -> Option<&'a 
 }
 
 /// The entries as they show: the answer as far as it is out, and nothing after it until then.
-pub fn shown<'a>(answer: &Option<Answer>, entries: &'a [Entry]) -> Cow<'a, [Entry]> {
-    let Some(answer) = answer else { return Cow::Borrowed(entries) };
-    let Some((index, full, ended)) = find(answer, entries) else { return Cow::Borrowed(entries) };
+#[derive(Clone, Copy)]
+pub struct Shown<'a> {
+    pub entries: &'a [Entry],
+    /// The answer that is not all out, and its text so far.
+    cut: Option<(&'a Entry, &'a str)>,
+}
+
+impl<'a> Shown<'a> {
+    pub fn all(entries: &'a [Entry]) -> Self {
+        Self { entries, cut: None }
+    }
+
+    /// The text of the answer `entry`, which is `full` when all of it is out. `None`: nothing is.
+    pub fn text(&self, entry: &Entry, full: &'a str) -> Option<&'a str> {
+        match self.cut {
+            Some((cut, text)) if std::ptr::eq(cut, entry) => Some(text).filter(|text| !text.is_empty()),
+            _ => Some(full),
+        }
+    }
+
+    /// The same for a part of the entries.
+    pub fn part(self, part: std::ops::Range<usize>) -> Self {
+        let end = part.end.min(self.entries.len());
+        Self { entries: &self.entries[part.start.min(end)..end], ..self }
+    }
+}
+
+pub fn shown<'a>(answer: &Option<Answer>, entries: &'a [Entry]) -> Shown<'a> {
+    let Some(answer) = answer else { return Shown::all(entries) };
+    let Some((index, full, ended)) = find(answer, entries) else { return Shown::all(entries) };
     let cut = cut_at(full, answer.shown, ended || answer.quiet);
     if cut == full.len() {
-        return Cow::Borrowed(entries);
+        return Shown::all(entries);
     }
-    let mut out = entries[..index].to_vec();
-    if cut > 0 {
-        let mut entry = entries[index].clone();
-        if let Entry::Assistant { text, .. } = &mut entry {
-            text.truncate(cut);
-        }
-        out.push(entry);
-    }
-    if answer.shown >= full.len() as f64 {
-        out.extend_from_slice(&entries[index + 1..]);
-    }
-    Cow::Owned(out)
+    let end = if answer.shown >= full.len() as f64 { entries.len() } else { index + usize::from(cut > 0) };
+    Shown { entries: &entries[..end], cut: Some((&entries[index], &full[..cut])) }
 }
 
 /// Where to cut `text` when `shown` bytes are out: at the end of a whole word, so no word
@@ -345,8 +360,9 @@ mod tests {
     }
 
     fn length(answer: &Option<Answer>, entries: &[Entry]) -> usize {
-        match shown(answer, entries).first() {
-            Some(Entry::Assistant { text, .. }) => text.len(),
+        let shown = shown(answer, entries);
+        match shown.entries.first() {
+            Some(entry @ Entry::Assistant { text, .. }) => shown.text(entry, text).unwrap_or_default().len(),
             _ => 0,
         }
     }

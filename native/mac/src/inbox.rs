@@ -122,12 +122,7 @@ pub fn take(s: &mut State, news: News) {
 
 /// The items on show: without those that the person answered a moment ago.
 pub fn items(s: &State) -> Vec<&InboxItem> {
-    let gone = |item: &InboxItem| {
-        s.inbox
-            .answered
-            .iter()
-            .any(|done| done.id == item.id && done.version == item.version && s.now - done.at < ANSWER_MS)
-    };
+    let gone = |item: &InboxItem| was_answered(s, &item.id, &item.version);
     s.inbox.now.iter().flat_map(|now| &now.items).filter(|item| !gone(item)).collect()
 }
 
@@ -147,7 +142,14 @@ pub fn unread(s: &State) -> Vec<&InboxUnread> {
 /// The person marked this answer as read a moment ago.
 fn was_read(s: &State, thread_id: &str, at: Num) -> bool {
     let (id, version) = unread_key(thread_id, at);
-    s.inbox.answered.iter().any(|done| done.id == id && done.version == version && s.now - done.at < ANSWER_MS)
+    was_answered(s, &id, &version)
+}
+
+/// Whether the person answered `id` a moment ago. After that it shows again, if the server still has it.
+fn was_answered(s: &State, id: &str, version: &str) -> bool {
+    let is_it = |done: &&Answered| done.id == id && done.version == version && s.now - done.at < ANSWER_MS;
+    let done = s.inbox.answered.iter().find(is_it);
+    done.inspect(|done| crate::ages::until(done.at + ANSWER_MS)).is_some()
 }
 
 /// The unread answer of an item, if it has one. An older deployment does not say when it came.

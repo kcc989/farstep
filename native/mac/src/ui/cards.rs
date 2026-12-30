@@ -38,6 +38,7 @@ pub fn images_of(card: &Card) -> Vec<String> {
 
 /// "9:31 AM" for facts of today, "Dec 21, 11:02 PM" for older ones (`stampOf`).
 fn stamp(at: f64, now: f64) -> String {
+    crate::ages::until(now);
     let zone = jiff::tz::TimeZone::system();
     let local = |ms: f64| jiff::Timestamp::from_millisecond(ms as i64).map(|time| time.to_zoned_datetime(zone.clone()));
     let (Ok(time), Ok(today)) = (local(at), local(now)) else { return String::new() };

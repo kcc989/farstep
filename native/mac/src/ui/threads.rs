@@ -329,6 +329,8 @@ fn step_of(thread: &ThreadSummary) -> Option<ThreadNow> {
 
 /// "4 min · about 3 min left" (`stepTime`).
 fn step_time(step: &ThreadNow, now: f64) -> String {
+    // As soon as the lists are read again.
+    crate::ages::until(now);
     let minutes = ((now - step.started_at.0) / 60_000.0).floor() as i64;
     let so = match minutes {
         ..1 => None,
