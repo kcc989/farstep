@@ -8,7 +8,7 @@ import {
   INSTRUCTIONS_TARGET,
 } from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Api as ApiGroup, type AsideTurn } from "@farstep/contract/Api";
+import { Api as ApiGroup, type AsideTurn, MainApi, WorkflowApi } from "@farstep/contract/Api";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
   authStepKind,
@@ -143,6 +143,7 @@ import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
@@ -648,6 +649,10 @@ const automationOr = (
     : Schema.is(Schema.String)(answer)
       ? Effect.fail(new Invalid({ message: answer }))
       : Effect.succeed(answer);
+
+/** A project answers with why it did nothing, or null. */
+const orInvalid = (problem: string | null) =>
+  problem === null ? Effect.void : Effect.fail(new Invalid({ message: problem }));
 
 const tidyAutomation = (draft: AutomationDraft): AutomationDraft => ({
   ...draft,
@@ -3143,6 +3148,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.as([]),
               );
             },
+            workflows: {
+              list: project.workflows(),
+              find: (runId) => project.findWorkflow(runId),
+              resultOf: (runId, agent) => project.workflowResult(runId, agent),
+              start: (asked) => project.agentWorkflow(threadId, asked),
+              save: (runId) => project.saveWorkflow(runId),
+              stop: (runId) => project.stopWorkflow(runId, "An agent"),
+              submit: (value) => project.submitWorkflowResult(threadId, value),
+            },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
             message: (to, message, question) =>
@@ -3227,6 +3241,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               (self.kind === "worker" || self.kind === "orchestrator") &&
               (yield* reviewAgents).length > 0,
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
+            step: self.kind === "reviewer" ? yield* project.workflowStep(threadId) : null,
           },
           body,
         );
@@ -5737,7 +5752,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return { items: Inbox.historyOf(ended, new Map([...lists, [String(general), []]])) };
     });
 
-    const handlers = ApiGroup.toLayer(
+    const mainHandlers = MainApi.toLayer(
       Guard.guard(
         {
           ListProjects: () =>
@@ -8950,6 +8965,47 @@ export default class Api extends Cloudflare.Worker<Api>()(
         admit,
       ),
     );
+
+    const workflowHandlers = WorkflowApi.toLayer(
+      Guard.guard(
+        {
+          ListWorkflows: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.workflows())),
+
+          RunWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.startWorkflow(payload.start)),
+              Effect.flatMap((begun) =>
+                begun.ok
+                  ? Effect.succeed(begun.run)
+                  : Effect.fail(new Invalid({ message: begun.reason })),
+              ),
+            ),
+
+          StopWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.stopWorkflow(payload.runId, "The owner")),
+              Effect.flatMap(orInvalid),
+            ),
+
+          SaveWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.saveWorkflow(payload.runId)),
+              Effect.flatMap(orInvalid),
+            ),
+
+          DeleteWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteWorkflow(payload.name)),
+              Effect.flatMap(orInvalid),
+            ),
+        },
+        STREAMS,
+        admit,
+      ),
+    );
+
+    const handlers = Layer.merge(mainHandlers, workflowHandlers);
 
     const rpc = RpcServer.toHttpEffect(ApiGroup).pipe(
       Effect.provide(handlers),

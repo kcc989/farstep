@@ -5566,6 +5566,114 @@ pub struct AnswerFolderCallPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedWorkflow {
+    pub name: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkflowRunState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkflowAgentState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowAgent {
+    pub id: i64,
+    pub label: String,
+    #[serde(default)]
+    pub phase: Option<String>,
+    pub state: WorkflowAgentState,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub change: bool,
+    pub reused: bool,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<Num>,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowRun {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub state: WorkflowRunState,
+    pub phases: Vec<String>,
+    #[serde(default)]
+    pub phase: Option<String>,
+    pub log: Vec<String>,
+    pub agents: Vec<WorkflowAgent>,
+    pub args: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    pub result: String,
+    #[serde(default)]
+    pub by: Option<String>,
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowList {
+    pub saved: Vec<SavedWorkflow>,
+    pub runs: Vec<WorkflowRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum WorkflowStart {
+    #[serde(rename = "Saved")]
+    Saved { name: String, args: String },
+    #[serde(rename = "Again")]
+    Again {
+        #[serde(rename = "runId")]
+        run_id: String,
+        keep: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunWorkflowPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub start: WorkflowStart,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StopWorkflowPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "runId")]
+    pub run_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum ApiError {
     #[serde(rename = "NotFound")]
@@ -7857,5 +7965,56 @@ pub struct AnswerFolderCall;
 impl Rpc for AnswerFolderCall {
     const TAG: &'static str = "AnswerFolderCall";
     type Payload = AnswerFolderCallPayload;
+    type Success = ();
+}
+
+pub type ListWorkflowsPayload = GetProjectPayload;
+
+/// The `ListWorkflows` RPC.
+pub struct ListWorkflows;
+
+impl Rpc for ListWorkflows {
+    const TAG: &'static str = "ListWorkflows";
+    type Payload = ListWorkflowsPayload;
+    type Success = WorkflowList;
+}
+
+/// The `RunWorkflow` RPC.
+pub struct RunWorkflow;
+
+impl Rpc for RunWorkflow {
+    const TAG: &'static str = "RunWorkflow";
+    type Payload = RunWorkflowPayload;
+    type Success = WorkflowRun;
+}
+
+/// The `StopWorkflow` RPC.
+pub struct StopWorkflow;
+
+impl Rpc for StopWorkflow {
+    const TAG: &'static str = "StopWorkflow";
+    type Payload = StopWorkflowPayload;
+    type Success = ();
+}
+
+pub type SaveWorkflowPayload = StopWorkflowPayload;
+
+/// The `SaveWorkflow` RPC.
+pub struct SaveWorkflow;
+
+impl Rpc for SaveWorkflow {
+    const TAG: &'static str = "SaveWorkflow";
+    type Payload = SaveWorkflowPayload;
+    type Success = ();
+}
+
+pub type DeleteWorkflowPayload = DeletePreviewKeyPayload;
+
+/// The `DeleteWorkflow` RPC.
+pub struct DeleteWorkflow;
+
+impl Rpc for DeleteWorkflow {
+    const TAG: &'static str = "DeleteWorkflow";
+    type Payload = DeleteWorkflowPayload;
     type Success = ();
 }

@@ -6065,6 +6065,52 @@ input.search-input:focus {
   color: var(--ink);
 }
 
+/* The Workflows panel: rows as in the Issues panel, with the agents of a run under their step. */
+.workflow-detail {
+  padding-left: 10px;
+}
+
+.workflow-step {
+  display: flex;
+  flex-direction: column;
+}
+
+.workflow-step-name {
+  padding: 4px 0;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.workflow-agent {
+  min-height: 32px;
+  align-items: flex-start;
+  padding: 4px 0;
+}
+
+.workflow-agent-text {
+  overflow: hidden;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-agent .rail-thread-glyph {
+  height: 21px;
+}
+
+a.workflow-agent:hover .issue-row-title {
+  text-decoration: underline;
+}
+
+.workflow-log p,
+.workflow-file {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+}
+
 /* The instructions, as the top of a page that goes on below the edge. */
 .ctx-doc {
   display: flex;

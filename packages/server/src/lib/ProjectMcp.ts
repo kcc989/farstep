@@ -14,6 +14,7 @@ import * as AgentEdits from "./AgentEdits.ts";
 import { wordsOf } from "./Feedback.ts";
 import * as ChangeTools from "./ChangeTools.ts";
 import * as DeployTools from "./DeployTools.ts";
+import * as WorkflowTools from "./WorkflowTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
 import { toolName } from "./Mcp.ts";
@@ -292,6 +293,8 @@ export interface Caller {
   readonly cli?: boolean;
   /** The reviewer that runs a change: what it runs. Its result is proof, not findings. */
   readonly runs?: PreviewTools.Checked | null;
+  /** An agent of a workflow that reads (Workflows.ts), with the schema of its result. */
+  readonly step?: { readonly schema: Schema.JsonObject | null } | null;
 }
 
 /** A thread that was started, or why none was. */
@@ -333,6 +336,7 @@ export interface Deps {
   readonly owner: OwnerTools.Deps;
   readonly reviewTests: ReviewTestTools.Deps;
   readonly edits: AgentEdits.Deps;
+  readonly workflows: WorkflowTools.Deps;
   /** Take a reviewer's result. A string is why it was not taken. */
   readonly submitReview: (
     result: ReviewAgents.Submission,
@@ -571,6 +575,7 @@ const PROJECT_TOOLS = [
   ...PreviewTools.TOOLS,
   ...DeployTools.TOOLS,
   ...OwnerTools.PROJECT_TOOLS,
+  ...WorkflowTools.TOOLS,
 ];
 
 /** For every chat, also one that belongs to no project. */
@@ -624,12 +629,18 @@ const CHECK_TOOLS = ChangeTools.TOOLS.filter(
 
 /** The tools one caller sees and may call. */
 export const toolsFor = (caller: Caller) => {
+  const web = caller.cli === true ? [FETCH_TOOL] : [];
+
+  if (caller.step !== undefined && caller.step !== null)
+    return [
+      ...web,
+      ...(caller.step.schema === null ? [] : [WorkflowTools.resultTool(caller.step.schema)]),
+    ];
+
   if (caller.kind === "reviewer")
     return (caller.runs ?? null) === null
       ? [ReviewAgents.TOOL, ...CHECK_TOOLS]
       : [Acceptance.TOOL, Acceptance.FAILED, ...CHECK_TOOLS, ...PreviewTools.PROOF_TOOLS];
-
-  const web = caller.cli === true ? [FETCH_TOOL] : [];
 
   if (caller.kind === "chat") return [...web, ...CHAT_TOOLS];
 
@@ -1081,6 +1092,10 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
         ? ok("The report is saved, and the owner sees it. End your turn with no more text.")
         : fail(problem);
     }
+
+    const ofWorkflows = yield* WorkflowTools.call(deps.workflows, call);
+
+    if (ofWorkflows !== null) return ofWorkflows;
 
     if (isOneOf(PreviewTools.TOOLS, call.name)) {
       const given = Schema.decodeUnknownOption(PreviewTools.Args)(call.arguments ?? {});

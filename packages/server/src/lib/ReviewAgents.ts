@@ -21,7 +21,7 @@ import {
 } from "@farstep/contract/ReviewAgent";
 import { ThreadId } from "@farstep/contract/Ids";
 import { PRINCIPLES_FILES } from "@farstep/contract/Principles";
-import type { Controls } from "@farstep/contract/Controls";
+import { type Controls, decide, type EffectiveControls } from "@farstep/contract/Controls";
 import {
   changeAt,
   changeKey,
@@ -611,6 +611,24 @@ export const REVIEW_CONTROLS: Controls = {
 export const VERIFY_CONTROLS: Controls = {
   ...REVIEW_CONTROLS,
   rules: { ...REVIEW_CONTROLS.rules, bash: "allow" },
+};
+
+/**
+ * An agent of a workflow: the same, and the web. Another agent wrote its task and nobody answers its
+ * questions, so it has the shell and the web only where the settings allow them with no question.
+ */
+export const stepControls = (settings: EffectiveControls): Controls => {
+  const only = (key: string) => (decide(settings, key) === "allow" ? "allow" : "deny");
+
+  return {
+    skills: false,
+    rules: {
+      ...REVIEW_CONTROLS.rules,
+      bash: only("bash"),
+      web_search: only("web_search"),
+      web_fetch: only("web_fetch"),
+    },
+  };
 };
 
 /** The folder with the change's diff and the review rules, next to the checkout. */

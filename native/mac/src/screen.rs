@@ -372,7 +372,7 @@ fn viewer_of<'a>(s: &'a State, path: &str) -> Option<&'a ProjectScreen> {
 
 /// The screen that shows the open file of the Context tab, when the app has no preview for it.
 pub fn of_context(s: &State) -> Option<(&ProjectScreen, &ProjectFile)> {
-    let file = context::open_file(&s.context).filter(|_| s.context.open && !s.issues.open)?;
+    let file = context::open_file(&s.context).filter(|_| s.context.open && !s.issues.open && !s.workflows.open)?;
     let other = context::kind_of(&file.path, &file.content_type, file.size.0) == Kind::Other;
     Some((viewer_of(s, &file.path).filter(|_| other)?, file))
 }

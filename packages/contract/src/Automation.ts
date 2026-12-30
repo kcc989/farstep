@@ -48,6 +48,7 @@ const EVENTS = {
   "preview.ready": { label: "A preview is ready", facts: ["repository", "branch"] },
   "preview.failed": { label: "A preview fails", facts: ["repository", "branch"] },
   "production.error": { label: "Production reports an error", facts: ["title", "source"] },
+  "workflow.finished": { label: "A workflow ends", facts: ["title", "outcome"] },
   "feedback.received": { label: "Feedback arrives", facts: ["title", "source", "from"] },
   // The trigger's own `mcp` says which server and event, and the server filters.
   "mcp.event": { label: "A connected server reports an event", facts: [] },
@@ -72,6 +73,7 @@ export const EventName = Schema.Literals([
   "preview.ready",
   "preview.failed",
   "production.error",
+  "workflow.finished",
   "feedback.received",
   "mcp.event",
 ]);

@@ -38,6 +38,10 @@ const RARE: Lists = new Map([
       "settings_read",
       "settings_update",
       "thread_update",
+      "workflow_read",
+      "workflow_run",
+      "workflow_save",
+      "workflow_stop",
     ]),
   ],
   [

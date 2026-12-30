@@ -68,6 +68,7 @@ mod usage;
 mod user_menu;
 mod version;
 mod window;
+mod workflows;
 mod workspace_browser;
 
 use rune::{Cursor, Cx, El, Tx, col, el, row};

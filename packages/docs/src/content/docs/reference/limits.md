@@ -16,6 +16,8 @@ description: Sizes, counts and times that Farstep sets.
 | Time between runs of a schedule     | 15 minutes or more                                  |
 | Runs of an automation by events     | 20 in 24 hours; you can change it, up to 100        |
 | Runs by events in a project         | 20 an hour                                          |
+| Agents in one workflow              | 100, with 6 at the same time                        |
+| Workflows that run at the same time | 3 in a project                                      |
 | Run history                         | 2,000 runs for each project                         |
 | Threads that work at the same time  | 10 in a project; tell the project chat to change it |
 | **Agents that use Farstep's tools** |                                                     |

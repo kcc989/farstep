@@ -112,6 +112,7 @@ fn project(s: &State) -> Option<String> {
 pub fn show(s: &mut State) {
     s.panel_hidden = false;
     s.context.open = false;
+    s.workflows.open = false;
     s.issues.open = true;
     s.page.open = None;
     let Some(id) = project(s) else { return };

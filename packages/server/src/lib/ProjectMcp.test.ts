@@ -290,6 +290,15 @@ const setup = (
         return { ok: text !== "full", text: "Saved in MEMORY.md." };
       }),
     history: (query, event, page) => Effect.succeed(`${query} ${event} ${page}`),
+    workflows: {
+      list: unused,
+      find: () => unused,
+      resultOf: () => unused,
+      start: () => unused,
+      save: () => unused,
+      stop: () => unused,
+      submit: () => unused,
+    },
     submitReview: () => Effect.succeed(null),
     submitProof: () => Effect.succeed(null),
     submitFailure: () => Effect.succeed(null),
