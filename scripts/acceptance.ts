@@ -2000,7 +2000,13 @@ const program = Effect.gen(function* () {
           }
 
           const threads = client.ListThreads({ projectId: project.id });
-          const reviews = client.ListReviews({ projectId: project.id, threadId: null });
+
+          // Of each thread: the list of the whole project leaves out those of finished changes.
+          const reviews = Effect.flatMap(threads, (all) =>
+            Effect.forEach(all, ({ id }) =>
+              client.ListReviews({ projectId: project.id, threadId: id }),
+            ),
+          ).pipe(Effect.map((lists) => lists.flat()));
 
           for (const message of task.messages) {
             yield* send(project.orchestratorId, message);
