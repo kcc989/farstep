@@ -125,6 +125,9 @@ out through the thread's Egress, so **Change GitHub** in Agent controls counts.
 - In a public one it has only how it ended and the pull request's link. The agent writes an answer to a
   question itself, and knows that everybody can read it.
 - What a card asks the owner never goes to GitHub.
+- "Done." needs a report with the outcome `done`. When a person stopped the work, the answer says that.
+- A comment is saved as waiting before its thread has it. So the end of an earlier turn answers it only
+  when the thread got the message and it waits no more (`saidTo`).
 
 Limits: 30 comments an hour for each person, and those of `countStart` for new threads.
 GitLab and GitHub Enterprise send no webhook, so this is only for github.com.
