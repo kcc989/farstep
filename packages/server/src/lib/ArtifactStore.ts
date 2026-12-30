@@ -61,7 +61,8 @@ export const make = (kv: Pick<Store, "get" | "put" | "list" | "remove">) => {
 
       if (Option.isNone(current)) return null;
 
-      const kept = yield* kv.list(ArtifactVersion, versionPrefix(id));
+      // As `add` keeps them. The records hold the whole text of each version, so none is read.
+      const oldest = Math.max(1, head.version - ARTIFACT_VERSION_LIMIT + 1);
 
       return {
         summary: head,
@@ -69,7 +70,7 @@ export const make = (kv: Pick<Store, "get" | "put" | "list" | "remove">) => {
           current.value.markdown === undefined
             ? current.value
             : { ...current.value, html: plainPage(current.value.title, current.value.markdown) },
-        versions: kept.map(([, item]) => item.version),
+        versions: Array.from({ length: head.version - oldest + 1 }, (_, index) => oldest + index),
       };
     });
 

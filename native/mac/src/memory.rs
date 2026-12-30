@@ -284,6 +284,8 @@ pub struct Browser {
     pub notice: Option<String>,
     /// A save is on its way.
     pub busy: bool,
+    /// The new topic that it makes. Its editor stays open until it is saved.
+    pub making: Option<String>,
     /// The open file's commits, newest first, in history.
     pub versions: Vec<MemoryVersion>,
     /// The version picked in history.
@@ -379,18 +381,28 @@ pub fn pick_change(s: &mut State, path: String, commit: String) {
 
 pub fn new_topic(s: &mut State) {
     s.memory.mode = Mode::New;
-    s.memory.title = TextEdit::default();
-    s.memory.draft = TextEdit::default();
+    s.memory.making = None;
+    let (title, text) = crate::forms::typed_topic(s).unwrap_or_default();
+    s.memory.title = TextEdit::new(title);
+    s.memory.draft = TextEdit::new(text);
     s.memory.notice = None;
 }
 
-pub fn edit(s: &mut State, content: String) {
+pub fn edit(s: &mut State, path: String, content: String) {
+    s.memory.selected = Some(path);
     s.memory.mode = Mode::Edit;
-    s.memory.draft = TextEdit::new(content);
+    s.memory.draft = TextEdit::new(crate::forms::typed_topic(s).map_or(content, |(_, text)| text));
     s.memory.notice = None;
+}
+
+/// Cancel in an editor: what is typed goes away.
+pub fn discard(s: &mut State) {
+    crate::forms::discard_editor(s);
+    cancel(s);
 }
 
 pub fn cancel(s: &mut State) {
+    s.memory.making = None;
     s.memory.mode = Mode::Read;
     s.memory.notice = None;
 }
@@ -460,6 +472,19 @@ pub fn restore(s: &mut State, path: String, content: String) {
     });
 }
 
+/// The new topic as its file.
+fn new_content(s: &State) -> String {
+    let (title, body) = (s.memory.title.text.trim(), s.memory.draft.text.trim());
+    if body.is_empty() { format!("# {title}\n\n") } else { format!("# {title}\n\n{body}\n") }
+}
+
+/// The paths that a new topic cannot have. A try whose answer was lost can have made the topic: the
+/// next one writes the same file.
+pub fn taken(s: &State) -> Vec<String> {
+    let content = new_content(s);
+    files(s).iter().filter(|file| file.content != content).map(|file| file.path.clone()).collect()
+}
+
 /// Save in the editor, or of a new topic (its file, then its pointer in the index).
 pub fn submit(s: &mut State) {
     if s.memory.busy {
@@ -467,6 +492,7 @@ pub fn submit(s: &mut State) {
     }
     if s.memory.mode == Mode::Edit {
         if let Some(path) = s.memory.selected.clone() {
+            crate::forms::sends(s);
             let content = s.memory.draft.text.clone();
             save(s, vec![(path, Some(content))]);
         }
@@ -477,16 +503,14 @@ pub fn submit(s: &mut State) {
         s.memory.notice = Some("Give it a title.".into());
         return;
     }
-    let taken: Vec<String> = files(s).iter().map(|file| file.path.clone()).collect();
-    let path = path_for(&title, &taken);
-    let body = s.memory.draft.text.trim();
-    let content = if body.is_empty() { format!("# {title}\n\n") } else { format!("# {title}\n\n{body}\n") };
+    let path = path_for(&title, &taken(s));
+    let content = new_content(s);
     let mut changes = vec![(path.clone(), Some(content))];
     if let Some(index) = index_with(index_of(s).as_deref(), &path, &title) {
         changes.push((INDEX.into(), Some(index)));
     }
-    s.memory.selected = Some(path);
-    s.memory.mode = Mode::Read;
+    crate::forms::sends(s);
+    s.memory.making = Some(path);
     save(s, changes);
 }
 
@@ -517,9 +541,15 @@ pub fn undo(s: &mut State) {
 /// A save ended: the scope as it is now, or the save failed.
 pub fn saved(s: &mut State, result: Result<(Vec<MemoryFile>, Vec<MemoryVersion>), ()>) {
     s.memory.busy = false;
+    crate::forms::sent(s, result.is_ok());
+    let made = s.memory.making.take();
     match result {
         Ok((files, activity)) => {
             store(s, files, activity);
+            if made.is_some() {
+                s.memory.selected = made;
+                s.memory.mode = Mode::Read;
+            }
             if s.memory.mode == Mode::Edit {
                 s.memory.mode = Mode::Read;
             }
