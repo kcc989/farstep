@@ -138,7 +138,15 @@ import {
   suggests,
 } from "../client/Reading.ts";
 import { FocusField } from "./Focus.ts";
-import { Answering, keepAnswering, keepDraft, readAnswering, readDraft } from "../client/Drafts.ts";
+import {
+  Answering,
+  joinDrafts,
+  keepAnswering,
+  keepDraft,
+  readAnswering,
+  readDraft,
+} from "../client/Drafts.ts";
+import { wordsFor } from "../client/Words.ts";
 import {
   filesOfPaste,
   SendWithFiles,
@@ -336,6 +344,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   FocusedComposer: { at: Schema.Number },
   Warmed: {},
   Dictated: { text: Schema.String, error: Schema.NullOr(Schema.String) },
+  /** Words from search, for the message box. */
+  GotWords: { text: Schema.String },
   SubmittedDraft: {},
   /** Up in an empty composer: the last message again, or the one that still waits. */
   RecalledLast: {},
@@ -4624,10 +4634,6 @@ const resumeThread = (threadId: ThreadId, reason: string) =>
     }),
   );
 
-/** Text that comes back to the composer goes before what was typed meanwhile. */
-const joinDrafts = (back: string, draft: string) =>
-  draft.trim() === "" ? back : back.trim() === "" ? draft : `${back.trimEnd()}\n\n${draft}`;
-
 /** Messages the agent has not taken yet, after the last block of the transcript. */
 const waitingMessages = (
   h: H,
@@ -5856,6 +5862,18 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ draft: text, slashIndex: 0, slashClosed: false }).run(
         FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop),
       ),
+    // What was typed in the box stays, and what covers the chat makes way.
+    GotWords: ($, { text }) =>
+      $.evolve({
+        draft: (draft) => joinDrafts(draft, text),
+        slashIndex: 0,
+        slashClosed: false,
+        panelFull: false,
+        pulls: false,
+        attempts: false,
+        inspector: false,
+        artifact: (artifact) => (artifact === null ? null : { ...artifact, full: false }),
+      }).run(FocusComposer.make({ threadId: $.props.threadId }).pipe(Command.asNoop)),
     OpenedThread: ($, { threadId }) => $.run(showThread($.props.projectId, threadId)),
     DeletedOther: ($, { threadId }) => $.emit(ThreadPageEvents.Deleted({ threadId })),
     OpenedContext: ($) => $.evolve({ railTab: "context" as const, railPicked: true }),
@@ -6203,6 +6221,16 @@ export const ThreadPageNoDeps = Html.component({
       until === null
         ? Stream.empty
         : inFront.pipe(Stream.map(() => ThreadPageMessage.SawAnswer({ until }))),
+    ),
+    // The message box is drawn again when the summary comes, and would lose the focus: a device
+    // with no mouse does not give it back. So the words wait until then.
+    Subscription.make(
+      "words",
+      (viewOf(queries.feed)?.summary ?? null) === null ? null : props.threadId,
+      (to) =>
+        to === null
+          ? Stream.empty
+          : wordsFor(to).pipe(Stream.map((text) => ThreadPageMessage.GotWords({ text }))),
     ),
     Subscription.make("keep-draft", model.draft, (draft) =>
       Stream.fromEffectDrain(keepDraft(props.threadId, draft)),

@@ -11,8 +11,9 @@ import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   filesOfPaste,
@@ -37,8 +38,10 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { FilesNear } from "../client/FilesNear.ts";
+import { joinDrafts } from "../client/Drafts.ts";
+import { NEW_CHAT, wordsFor } from "../client/Words.ts";
 import { dropHint, stagedFiles } from "./Attachments.ts";
-import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
+import { ComposerFocus, FocusNewChat, PlusMenu, slashMenu } from "./Composer.ts";
 import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
 import { holdChat, newProjectId, sentChat, takeChat } from "../client/PendingChat.ts";
 import {
@@ -116,6 +119,8 @@ export const newChatOptions = (
 };
 
 const NewChatMessage = UiSchema.TaggedEnum({
+  /** Words from search, for the message box. */
+  GotWords: { text: Schema.String },
   ChangedDraft: { text: Schema.String },
   MovedSlash: { delta: Schema.Number },
   PickedSlash: { item: SlashItem },
@@ -212,6 +217,13 @@ export const NewChatPage = Html.component({
     }),
     update: {
       ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+      // What was typed in the box stays.
+      GotWords: ($, { text }) =>
+        $.evolve({
+          draft: (draft) => joinDrafts(draft, text),
+          slashIndex: 0,
+          slashClosed: false,
+        }).run(FocusNewChat.make().pipe(Command.asNoop)),
       MovedSlash: ($, { delta }) => $.evolve({ slashIndex: (index) => Math.max(0, index + delta) }),
       PickedSlash: ($, { item }) =>
         SlashItem.guards.Insert(item)
@@ -301,6 +313,11 @@ export const NewChatPage = Html.component({
           MarkOnboarding.make({ mark: "done" }).pipe(Command.asNoop),
         ),
     },
+    subscriptions: () => [
+      Subscription.make("words", NEW_CHAT, (to) =>
+        wordsFor(to).pipe(Stream.map((text) => NewChatMessage.GotWords({ text }))),
+      ),
+    ],
     view: (h, model) => {
       const credentials = AsyncResult.getOrElse(
         h.queries.credentials,
