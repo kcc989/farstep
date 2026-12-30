@@ -37,6 +37,8 @@ work came two or three times, and then the agent told it again. Now the chat sho
 - not while its checks run, or while the merge queue has it. Repairs on the way then give one report;
 - not when a person talks with the thread itself, unless its change gets ready;
 - not when it has the same words as the last one that the chat showed;
+- but always when the project chat sent the thread that message and its report has new words or a
+  file, also with no new commit. When only a `reply` came with the file, the chat shows the reply;
 - not when an error or a card holds the thread, because the report is from before that;
 - not when another thread or a workflow waited for the result and it needs nobody;
 - with a merge, only when the chat did not show a report on that change yet. A change that merges by

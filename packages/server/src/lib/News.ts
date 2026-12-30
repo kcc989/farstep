@@ -77,6 +77,8 @@ const NO_TURNS: typeof Turns.Type = { at: [], alone: 0 };
 /** The last report of a thread that the chat showed. */
 const Shown = Schema.Struct({
   text: Schema.String,
+  /** The answer that stood in place of these words. */
+  reply: Schema.optionalKey(Schema.String),
   /** The thread's changes by then. */
   changes: Schema.Array(Schema.String),
   /** The paths of its files. */
@@ -134,6 +136,10 @@ const toldKey = (id: string) => `news-told:${id}`;
 const mergeKey = (id: string, merge: string) => `news-merge:${id}:${merge}`;
 const attendedKey = (id: string) => `news-attended:${id}`;
 const shownKey = (id: string) => `news-shown:${id}`;
+
+/** The thread's last turn came from the project chat, so its answer belongs there. */
+const askedKey = (id: string) => `news-asked:${id}`;
+
 const TURNS = "news-turns";
 
 const cut = (text: string) => {
@@ -221,7 +227,17 @@ export const make = (deps: Deps) => {
       const last = Option.getOrNull(yield* kv.get(Shown, shownKey(thread.id)));
       const text = report.failureCause ?? report.summary;
 
-      if (last?.text === text) return;
+      const asked = Option.isSome(yield* kv.get(Schema.Boolean, askedKey(thread.id)));
+      const reply = asked && report.reply !== last?.reply ? report.reply : undefined;
+
+      const files = (report.files ?? []).filter(
+        // An answer brings its picture, also one that the chat showed before.
+        ({ path }) => reply !== undefined || last?.files.includes(path) !== true,
+      );
+
+      yield* kv.remove(askedKey(thread.id));
+
+      if (last?.text === text && files.length === 0) return;
 
       const changes = changesOf(thread).map(
         (change) => change.url ?? `${change.repository}#${change.number ?? change.branch}`,
@@ -235,14 +251,18 @@ export const make = (deps: Deps) => {
         if (last !== null && changes.every((change) => last.changes.includes(change))) return;
       }
 
-      const files = (report.files ?? []).filter(({ path }) => last?.files.includes(path) !== true);
-
-      yield* deps.show(thread.id, report, files);
-      yield* kv.put(Shown, shownKey(thread.id), {
+      const seen = {
         text,
         changes,
         files: [...(last?.files ?? []), ...files.map(({ path }) => path)].slice(-50),
-      });
+      };
+
+      yield* deps.show(
+        thread.id,
+        reply === undefined ? report : { ...report, summary: reply, failureCause: null },
+        files,
+      );
+      yield* kv.put(Shown, shownKey(thread.id), reply === undefined ? seen : { ...seen, reply });
     });
 
   const lookAtChange = (thread: ThreadSummary, item: Pending) =>
@@ -362,7 +382,13 @@ export const make = (deps: Deps) => {
       const mark = markOf(thread);
       const told = Option.getOrNull(yield* kv.get(Schema.String, toldKey(thread.id)));
 
-      if (told === mark) return { kind: "drop" };
+      if (told === mark) {
+        // Nothing new to do, but the owner asked in the project chat and waits for the answer there.
+        if (Option.isSome(yield* kv.get(Schema.Boolean, askedKey(thread.id))))
+          yield* showReport(item);
+
+        return { kind: "drop" };
+      }
 
       if (finished) return yield* lookAtChange(thread, item);
 
@@ -452,6 +478,10 @@ export const make = (deps: Deps) => {
         if (byPerson || run.outcome === "stopped")
           yield* kv.put(Schema.Boolean, attendedKey(run.threadId), true);
         else yield* kv.remove(attendedKey(run.threadId));
+
+        if (run.source === "route" && run.outcome !== "stopped")
+          yield* kv.put(Schema.Boolean, askedKey(run.threadId), true);
+        else if (byPerson) yield* kv.remove(askedKey(run.threadId));
       }),
 
     /** Tell the project chat what is ready to tell. */
@@ -560,6 +590,7 @@ export const make = (deps: Deps) => {
             toldKey(id),
             attendedKey(id),
             shownKey(id),
+            askedKey(id),
           ],
           (key) => kv.remove(key),
           { discard: true },

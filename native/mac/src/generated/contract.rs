@@ -589,6 +589,8 @@ pub struct WorkerReport {
     pub files: Option<Vec<Attachment>>,
     #[serde(rename = "morePictures", default, skip_serializing_if = "Option::is_none")]
     pub more_pictures: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

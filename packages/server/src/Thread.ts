@@ -4575,6 +4575,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               picture: submitted?.picture
                 ? Report.pictureAt(yield* sharedAfter(0), submitted.picture)
                 : undefined,
+              reply: submitted?.reply,
               shared: yield* sharedAfter(turn.startSeq ?? 0),
               source: turn.source,
               summary: extracted.summary,

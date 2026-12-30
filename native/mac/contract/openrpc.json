@@ -6226,6 +6226,9 @@
                             ]
                           }
                         ]
+                      },
+                      "reply": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -7944,6 +7947,9 @@
                             ]
                           }
                         ]
+                      },
+                      "reply": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -11282,6 +11288,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "reply": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -13203,6 +13212,9 @@
                                   ]
                                 }
                               ]
+                            },
+                            "reply": {
+                              "type": "string"
                             }
                           },
                           "required": [
@@ -15019,6 +15031,9 @@
                                       ]
                                     }
                                   ]
+                                },
+                                "reply": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -16940,6 +16955,9 @@
                                       ]
                                     }
                                   ]
+                                },
+                                "reply": {
+                                  "type": "string"
                                 }
                               },
                               "required": [
@@ -18753,6 +18771,9 @@
                                     ]
                                   }
                                 ]
+                              },
+                              "reply": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -20674,6 +20695,9 @@
                                     ]
                                   }
                                 ]
+                              },
+                              "reply": {
+                                "type": "string"
                               }
                             },
                             "required": [
@@ -36170,6 +36194,9 @@
                           ]
                         }
                       ]
+                    },
+                    "reply": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -42090,6 +42117,9 @@
                             ]
                           }
                         ]
+                      },
+                      "reply": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -62599,6 +62629,9 @@
                           ]
                         }
                       ]
+                    },
+                    "reply": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -64443,6 +64476,9 @@
                           ]
                         }
                       ]
+                    },
+                    "reply": {
+                      "type": "string"
                     }
                   },
                   "required": [

@@ -1,5 +1,5 @@
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { ThreadSummary, WorkerReport } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -170,6 +170,52 @@ it("shows one report for one piece of work, also when it merges by itself", asyn
   await ended("thr_c", "person", "completed");
   await look();
   expect(shown).toHaveLength(2);
+});
+
+const picture = (name: string) => ({
+  path: `attachments/${name}`,
+  name,
+  contentType: "image/png",
+  size: 1,
+});
+
+const withReport = (thread: ThreadSummary, more: Partial<WorkerReport>): ThreadSummary =>
+  thread.report === null ? thread : { ...thread, report: { ...thread.report, ...more } };
+
+it("shows the answer to a wish from the project chat, also when the work did not change", async () => {
+  const { shown, turns, world, turn, look, ended } = project();
+
+  world.checks = { state: "success", text: "" };
+  await turn(finished("thr_a"));
+  await look();
+
+  // The same commit and other words.
+  await turn(
+    withReport(finished("thr_a"), { summary: "So it looks.", files: [picture("phone.png")] }),
+  );
+  await ended("thr_a", "route", "completed");
+  await look();
+  expect(shown.slice(1)).toEqual([["So it looks.", "phone.png"]]);
+  expect(turns).toHaveLength(1);
+
+  // Only a reply: the summary stays as it was.
+  await turn(reported("thr_b", "The button is green."));
+  await look();
+
+  const answered = withReport(reported("thr_b", "The button is green."), {
+    reply: "Here it is.",
+    files: [picture("button.png")],
+  });
+
+  await turn(answered);
+  await ended("thr_b", "route", "completed");
+  await look();
+  expect(shown.slice(3)).toEqual([["Here it is.", "button.png"]]);
+
+  // Farstep starts the next turn, and nothing is new.
+  await turn(answered);
+  await look();
+  expect(shown).toHaveLength(4);
 });
 
 it("tells of a finished change when its checks and reviews ended, once", async () => {

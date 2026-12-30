@@ -54,6 +54,8 @@ export const WorkerReport = Schema.Struct({
   files: Schema.optionalKey(Schema.Array(Attachment)),
   /** How many other pictures the worker showed. They stay in its thread. */
   morePictures: Schema.optionalKey(Schema.Number),
+  /** The agent's answer that came with files, when the summary is from the report before. */
+  reply: Schema.optionalKey(Schema.String),
 });
 
 export type WorkerReport = typeof WorkerReport.Type;

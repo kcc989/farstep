@@ -200,17 +200,19 @@ const SAME_WORK: ReadonlySet<MessageSource> = new Set([
 export const filesOf = ({
   last,
   picture,
+  reply,
   shared,
   source,
   summary,
 }: {
   readonly last: WorkerReport | null;
   readonly picture: Attachment | undefined;
+  readonly reply: string | null | undefined;
   /** What the agent showed in this turn. */
   readonly shared: ReadonlyArray<Attachment>;
   readonly source: MessageSource | undefined;
   readonly summary: string;
-}): Pick<WorkerReport, "files" | "morePictures"> => {
+}): Pick<WorkerReport, "files" | "morePictures" | "reply"> => {
   const goesOn =
     last !== null && (last.summary === summary || (source !== undefined && SAME_WORK.has(source)));
 
@@ -230,9 +232,16 @@ export const filesOf = ({
 
   const more = pictures.length === 0 && goesOn ? (last.morePictures ?? 0) : pictures.length;
 
-  if (more === 0) return files.length === 0 ? {} : { files };
+  if (files.length === 0) return more === 0 ? {} : { morePictures: more };
 
-  return files.length === 0 ? { morePictures: more } : { files, morePictures: more };
+  const shown = more === 0 ? { files } : { files, morePictures: more };
+  const answer = textOf(reply);
+  const brings = picture !== undefined || shared.some((file) => !isPicture(file));
+
+  // The old summary says nothing about these files.
+  return answer !== null && brings && last?.summary === summary
+    ? { ...shown, reply: answer }
+    : shown;
 };
 
 /**
