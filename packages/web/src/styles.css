@@ -13047,18 +13047,17 @@ button.ask-choice:hover {
 }
 
 .beside .thread-body-artifact .pr-chip {
-  padding: 0 10px;
+  padding: 0 8px;
 }
 
-/* The state gives way, and not the number. */
+/* The name gives way first, but never the number of a change. */
 .pr-chip > span:not(.pr-chip-status) {
-  flex: 0 0 auto;
-  max-width: 100%;
+  min-width: 3ch;
+  flex: 0 1000 auto;
 }
 
 .pr-chip > span {
   overflow: hidden;
-  min-width: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -15113,6 +15112,7 @@ button.ask-choice:hover {
 
 /* Its end can say that the app did not run, so a narrow line wraps it and does not cut it. */
 .review-agent-state {
+  min-width: 72px;
   flex: 0 1000 auto;
   color: var(--ink-3);
   font-size: var(--text-meta);
