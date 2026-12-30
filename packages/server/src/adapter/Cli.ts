@@ -23,6 +23,7 @@ import {
   attachmentDir,
   attachmentNote,
   CredentialRejected,
+  hasRefusedStatus,
   type Adapter,
   type AgentSession,
   type SessionContext,
@@ -354,13 +355,35 @@ const handBackOf = (result: Schema.Json | undefined) =>
     },
   });
 
-const authPattern = /auth|login|oauth|credential|401|403|expired|unauthori/i;
+/**
+ * What the CLIs say when the sign-in itself is refused, read from Claude Code 2.1.356 and
+ * Antigravity 1.6.4. An error can also have paths, code and the words of other tools, so a word
+ * such as "auth" alone says nothing.
+ */
+const refusals = [
+  // "Login expired · Please run /login", "Your organization does not have access. Please login again"
+  /\brun [`']?(?:\/login|(?:claude|agy) (?:auth )?login)\b/,
+  /\b(?:log ?in|sign in) again\b/,
+  // Not `gh`: "You are not logged into any GitHub hosts".
+  /\bnot (?:logged|signed) in(?:to antigravity)?\b/,
+  /\b(?:log ?in|sign-in|oauth (?:session|token)|(?:access|refresh|bearer) token|credentials|api key)(?: has| have| is| are)?(?: been)? (?:expired|revoked|not valid)\b/,
+  /\blogin reached its time limit\b/,
+  /\binvalid (?:api key|x-api-key|auth token|bearer token|(?:authentication )?credentials)\b/,
+  /\b(?:failed to|couldn't) authenticate\b/,
+  /\bnot authenticated\b/,
+  // Not the proxy, a git host ("Authentication failed for 'https://…'") or a cipher.
+  /(?<!\b(?:proxy|github|message|network) )\bauthentication (?:required|expired|timed out|failed(?! for\b))/,
+  /\b(?:authentication_error|authentication_failed|oauth_org_not_allowed|invalid_grant|api_key_invalid)\b/,
+  /(?<![\w/.-])(?:unauthori[sz]ed|unauthenticated)(?![\w/-]|\.\w)/,
+].map((pattern) => new RegExp(pattern, "i"));
 
 /** A CLI's help text names `login` too; a refused argument is no fault of the credential. */
 const usagePattern = /Available subcommands|^usage:|unknown (option|flag|argument)|unrecognized/im;
 
 /** Whether a turn's error says that the credential was refused. */
-export const isAuthError = (error: string) => authPattern.test(error) && !usagePattern.test(error);
+export const isAuthError = (error: string) =>
+  (hasRefusedStatus(error) || refusals.some((pattern) => pattern.test(error))) &&
+  !usagePattern.test(error);
 
 /**
  * The Antigravity CLI's newer `stream-json` shape: `{"event": "<name>", "<name>": {...}}`.

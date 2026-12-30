@@ -5,6 +5,7 @@ import {
   type CommentChange,
   DocumentComment,
   type DocumentReply,
+  occurrenceOf,
   quoteOf,
 } from "@farstep/contract/Artifact";
 import type { Author } from "@farstep/contract/Thread";
@@ -153,15 +154,23 @@ export const markSent = (comments: Comments, sent: Comments): Comments =>
   });
 
 /** The open comments that the agent has got, as it reads them ahead of the text. */
-export const commentsText = (comments: Comments) => {
+export const commentsText = (comments: Comments, markdown: string) => {
   const open = comments.filter((comment) => !comment.resolved && !comment.waiting);
+
+  const placeOf = (comment: DocumentComment) => {
+    if (comment.quote === "") return "the whole document";
+
+    const which = occurrenceOf(comment, markdown);
+
+    return `${JSON.stringify(comment.quote)}${which === null ? "" : ` (${which})`}`;
+  };
 
   return open.length === 0
     ? ""
     : `Open comments (answer each one with comment_reply):\n${open
         .map((comment) =>
           [
-            `- ${comment.id}, on ${comment.quote === "" ? "the whole document" : JSON.stringify(comment.quote)}: ${comment.text}`,
+            `- ${comment.id}, on ${placeOf(comment)}: ${comment.text}`,
             ...comment.replies.map((reply) => `  ${reply.by}: ${reply.text}`),
           ].join("\n"),
         )

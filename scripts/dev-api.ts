@@ -90,7 +90,7 @@ import {
   type ModelSettings,
 } from "@farstep/contract/Credential";
 import { type Environment, type NetworkSecret, parseEnv } from "@farstep/contract/Environment";
-import { secretProblem } from "@farstep/contract/Secrets";
+import { hostProblem, secretProblem } from "@farstep/contract/Secrets";
 import { Invalid, NotFound } from "@farstep/contract/Errors";
 import type { ThreadFolder } from "@farstep/contract/Folder";
 import {
@@ -6361,7 +6361,10 @@ const mainHandlers = MainApi.toLayer({
       if (document !== undefined)
         yield* take(document.threadId, {
           requestId,
-          text: commentsMessage(document, waiting),
+          text: commentsMessage(
+            { ...document, markdown: artifactVersions.get(artifactId)?.at(-1)?.markdown ?? "" },
+            waiting,
+          ),
           attachments: [],
           ...Sent.kept(sentFromDocument(document, waiting)),
         });
@@ -6927,6 +6930,11 @@ const mainHandlers = MainApi.toLayer({
       const problems = parseEnv(rest.envVars).errors;
 
       if (problems.length > 0) return yield* new Invalid({ message: problems.join(" ") });
+
+      const before = environments.find((item) => item.id === key)?.allowedHosts ?? [];
+      const wrongHost = hostProblem(rest.allowedHosts.filter((host) => !before.includes(host)));
+
+      if (wrongHost !== null) return yield* new Invalid({ message: wrongHost });
 
       const environment: Environment = {
         id: key ?? EnvironmentId.make(id("env")),

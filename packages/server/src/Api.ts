@@ -145,6 +145,7 @@ import {
   PushSubscriptionBody,
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
+import * as Arr from "effect/Array";
 import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
@@ -162,6 +163,7 @@ import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import { RpcSerialization, RpcServer } from "effect/rpc";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import Credential, { PROVIDER_CLI } from "./Credential.ts";
@@ -636,6 +638,9 @@ const asApiError = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, A
 
 /** Where a project file's bytes live in the bucket. */
 const fileKey = (projectId: string, path: string) => `${projectId}/${path}`;
+
+/** R2 refuses a call that deletes more keys than this. */
+const R2_DELETE_LIMIT = 1000;
 
 const validPath = (raw: string) => {
   const path = normalizeFilePath(raw);
@@ -4244,10 +4249,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const deleteFiles = (projectId: string, rawPath: string) =>
       Effect.gen(function* () {
         const path = yield* validPath(rawPath);
-        const gone = yield* projects.getByName(projectId).removeFiles(path);
+        const stub = projects.getByName(projectId);
 
-        if (gone.length > 0)
-          yield* bucket.delete(gone.map((item) => fileKey(projectId, item))).pipe(Effect.orDie);
+        // The index goes last: when storage fails, a second try still finds what is left.
+        for (const group of Arr.chunksOf(yield* stub.pathsAt(path), R2_DELETE_LIMIT)) {
+          yield* bucket.delete(group.map((item) => fileKey(projectId, item))).pipe(Effect.orDie);
+          yield* stub.forgetFiles(group);
+        }
 
         if (Spaces.isGeneralScope(projectId)) yield* refreshGeneral;
       });
@@ -5895,7 +5903,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 fileKey(payload.projectId, file.path),
               );
 
-              if (paths.length > 0) yield* bucket.delete(paths).pipe(Effect.ignore);
+              // The index goes with the project, so this is the last time that they can be found.
+              yield* Effect.forEach(
+                Arr.chunksOf(paths, R2_DELETE_LIMIT),
+                (group) =>
+                  bucket.delete(group).pipe(
+                    Effect.retry({ times: 3, schedule: Schedule.exponential("500 millis") }),
+                    Effect.catchCause((cause) =>
+                      Effect.logError(`files of ${payload.projectId} not deleted`, cause),
+                    ),
+                  ),
+                { discard: true },
+              );
 
               yield* readies.getByName(payload.projectId).forget();
               yield* stub.erase();
@@ -7593,8 +7612,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (waiting.length === 0)
                 return yield* new Invalid({ message: "There are no comments to send." });
 
+              const view = yield* project.artifact(payload.artifactId, null);
+              const markdown = view?.current.markdown ?? "";
+
               yield* deliver(yield* threadOf(document.threadId), {
-                text: commentsMessage(document, waiting),
+                text: commentsMessage({ ...document, markdown }, waiting),
                 comments: sentFromDocument(document, waiting),
                 requestId: payload.requestId,
                 attachments: [],
@@ -8245,6 +8267,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
               const id = payload.id ?? EnvironmentId.make(newId("env"));
               const before = payload.id === null ? null : yield* owner().environment(payload.id);
               const secrets: Array<NetworkSecret> = [];
+
+              // One that was saved before this rule stays, so that the rest can be saved.
+              const wrongHost = Secrets.hostProblem(
+                payload.allowedHosts.filter((host) => before?.allowedHosts.includes(host) !== true),
+              );
+
+              if (wrongHost !== null) return yield* new Invalid({ message: wrongHost });
 
               for (const secret of payload.secrets) {
                 const old = before?.secrets.find((item) => item.name === secret.name);

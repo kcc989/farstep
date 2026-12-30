@@ -93,6 +93,7 @@ import {
   AgentEvent,
   attachmentNote,
   CredentialRejected,
+  hasRefusedStatus,
   PICTURE_NOTE,
   type Adapter,
   type AgentSession,
@@ -503,7 +504,8 @@ export const modelEventsOf = (
 
 /** Whether a failed model call says the credential was refused. */
 export const isAuthFailure = (message: string) =>
-  /\b(401|403)\b|unauthori[sz]ed|authenticat|oauth|invalid[^.]{0,20}(api key|token)|expired[^.]{0,20}token/i.test(
+  hasRefusedStatus(message) ||
+  /unauthori[sz]ed|authenticat|oauth|invalid[^.]{0,20}(api key|token)|expired[^.]{0,20}token/i.test(
     message,
   );
 

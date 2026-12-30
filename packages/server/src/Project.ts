@@ -6590,26 +6590,29 @@ This project is shared, so it has no general memory: use only the project scope,
             return true;
           }),
 
-        /** Forget a file, or every file under a folder. Returns the removed paths. */
-        removeFiles: (path: string) =>
-          Effect.gen(function* () {
-            const all = yield* files;
+        /** The path of a file, or of every file under a folder. */
+        pathsAt: (path: string) =>
+          files.pipe(
+            Effect.map((all) =>
+              all
+                .filter((file) => file.path === path || file.path.startsWith(`${path}/`))
+                .map((file) => file.path),
+            ),
+          ),
 
-            const gone = all
-              .filter((file) => file.path === path || file.path.startsWith(`${path}/`))
-              .map((file) => file.path);
-
-            yield* Effect.forEach(gone, (item) =>
+        /** Forget files that are gone from storage. */
+        forgetFiles: (paths: ReadonlyArray<string>) =>
+          Effect.forEach(
+            paths,
+            (item) =>
               kv
                 .remove(`file:${item}`)
                 .pipe(
                   Effect.andThen(kv.remove(`pintext:${item}`)),
                   Effect.andThen(noteCustomization(item, null)),
                 ),
-            );
-
-            return gone;
-          }),
+            { discard: true },
+          ),
 
         artifacts: () => artifacts.list,
 
@@ -6729,7 +6732,7 @@ This project is shared, so it has no general memory: use only the project scope,
                   version,
                   html,
                   markdown,
-                  comments: Documents.commentsText(yield* comments.list(id)),
+                  comments: Documents.commentsText(yield* comments.list(id), markdown),
                 };
           }),
 

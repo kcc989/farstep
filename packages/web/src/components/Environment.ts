@@ -9,7 +9,7 @@ import {
 import { ProjectId } from "@farstep/contract/Ids";
 import { DEFAULT_POLICY } from "@farstep/contract/Network";
 import { Project } from "@farstep/contract/Project";
-import { headersOf, hostsOf, valueProblem } from "@farstep/contract/Secrets";
+import { headersOf, hostProblem, hostsOf, valueProblem } from "@farstep/contract/Secrets";
 import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -78,6 +78,8 @@ const Draft = Schema.Struct({
   network: Schema.NullOr(Network),
   /** The host being typed. */
   host: Schema.String,
+  /** Why it cannot be added. */
+  hostProblem: Schema.NullOr(Schema.String),
   github: Schema.Boolean,
   secrets: Schema.Array(NetworkSecret),
   /** New values by key (`headersOf`). Keys left out keep their stored value. */
@@ -99,6 +101,7 @@ const draftOf = (environment: Environment | null): Draft => ({
   envVars: null,
   network: null,
   host: "",
+  hostProblem: null,
   github: environment?.secrets.some(isGithub) ?? false,
   secrets: environment?.secrets.filter((secret) => !isGithub(secret)) ?? [],
   values: [],
@@ -132,14 +135,25 @@ type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
 
-/** The network as the page shows it, with the host that is typed but not added yet. */
-const networkWithHost = (draft: Draft, environment: Environment | null): Network => {
+/**
+ * The network as the page shows it, with the host that is typed but not added yet, or why that host
+ * cannot be added. While its field is not on the page, a wrong one is left out.
+ */
+const networkWithHost = (draft: Draft, environment: Environment | null) => {
   const network = draft.network ?? networkOf(environment);
-  const typed = draft.host.toLowerCase().split(/[\s,]+/);
+
+  const typed = draft.host
+    .toLowerCase()
+    .split(/[\s,]+/)
+    .filter((host) => host !== "" && !network.allowedHosts.includes(host));
+
+  const problem = hostProblem(typed);
+
+  if (problem !== null) return { network, problem: network.network === "limited" ? problem : null };
 
   return {
-    ...network,
-    allowedHosts: [...new Set([...network.allowedHosts, ...typed.filter((host) => host !== "")])],
+    network: { ...network, allowedHosts: [...new Set([...network.allowedHosts, ...typed])] },
+    problem: null,
   };
 };
 
@@ -191,7 +205,7 @@ const changedParts = (
   ];
 };
 
-const networkEditor = (h: H, network: Network, host: string) => {
+const networkEditor = (h: H, network: Network, host: string, problem: string | null) => {
   const change = (part: Partial<Network>) =>
     Message.ChangedNetwork({ network: { ...network, ...part } });
 
@@ -248,6 +262,9 @@ const networkEditor = (h: H, network: Network, host: string) => {
                   h.button.class("button").attr("type", "submit").children("Add host"),
                 ),
             ),
+          problem === null
+            ? null
+            : h.p.key("problem").class("bad small").attr("role", "alert").children(problem),
           h.div.key("more").children(
             settingsRow(
               h,
@@ -388,9 +405,14 @@ const EnvironmentEditor = Html.component({
       ClickedBack: ($, { part }) => $.evolve({ back: (back) => [...back, part] }),
       ChangedEnvVars: ($, { value }) => $.evolve({ envVars: value, notice: null }),
       ChangedNetwork: ($, { network }) => $.evolve({ network }),
-      ChangedHost: ($, { value }) => $.evolve({ host: value }),
-      SubmittedHost: ($) =>
-        $.evolve({ network: networkWithHost($.model, $.props.environment), host: "" }),
+      ChangedHost: ($, { value }) => $.evolve({ host: value, hostProblem: null }),
+      SubmittedHost: ($) => {
+        const { network, problem } = networkWithHost($.model, $.props.environment);
+
+        return problem === null
+          ? $.evolve({ network, host: "", hostProblem: null })
+          : $.evolve({ hostProblem: problem });
+      },
       ClickedAddSecret: ($) =>
         $.evolve({ editing: "", secret: newSecret, token: "", problem: null }),
       ClickedEditSecret: ($, { name }) => {
@@ -480,11 +502,15 @@ const EnvironmentEditor = Html.component({
           return $.evolve({ notice: "Correct the variables first" });
 
         const typed = $.model.host.trim() !== "";
-        const network = networkWithHost($.model, environment);
+        const { network, problem } = networkWithHost($.model, environment);
+
+        if (problem !== null)
+          return $.evolve({ notice: "Correct the hosts first", hostProblem: problem });
 
         return $.evolve({
           notice: null,
           host: "",
+          hostProblem: null,
           network: typed ? network : $.model.network,
         }).run(
           SaveEnvironment.make({
@@ -647,7 +673,12 @@ const EnvironmentEditor = Html.component({
           problems.map((problem) => h.p.key(problem).class("bad small").children(problem)),
         ),
 
-        networkEditor(h, model.network ?? networkOf(h.props.environment), model.host),
+        networkEditor(
+          h,
+          model.network ?? networkOf(h.props.environment),
+          model.host,
+          model.hostProblem,
+        ),
 
         parts.map(({ code, part, text, title }) =>
           h.div

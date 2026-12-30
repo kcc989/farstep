@@ -105,6 +105,16 @@ export class CredentialRejected extends Schema.TaggedError<CredentialRejected>()
 
 export type AdapterFailure = AdapterError | CredentialRejected;
 
+/**
+ * Whether an error has 401 or 403 as the status of an answer: "API Error: 401", "HTTP/1.1 403",
+ * `"code":401`, "401 Unauthorized". Not as a part of a path or the number of a line:
+ * "messages.403.content", "403 | const a = 1".
+ */
+export const hasRefusedStatus = (error: string) =>
+  /(?:^|(?<![a-z])(?:error|status(?:[ _]?code)?|code|http(?:\/[\d.]+)?|failed|rejected)["']?[ :=("'[]{1,4})(?:401|403)(?![\w-]|[.:]\w| *\|)/i.test(
+    error,
+  ) || /(?<![\w./:-])(?:401|403)[ :,("]{1,3}(?:unauthori[sz]ed|forbidden|status code)/i.test(error);
+
 export interface TurnInput {
   readonly text: string;
   readonly requestId: string;
