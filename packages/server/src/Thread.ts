@@ -127,6 +127,7 @@ import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
 import Owner from "./Owner.ts";
+import * as BackupParts from "./lib/BackupParts.ts";
 import * as Cards from "./lib/Cards.ts";
 import * as Box from "./lib/Box.ts";
 import * as BrowserBox from "./lib/BrowserBox.ts";
@@ -662,6 +663,8 @@ const WAIT_TITLE = {
 };
 
 const MAX_FAILURES = 5;
+
+const atWork = (state: ThreadState) => state === "Working" || state === "Landing";
 
 /** A route or relay the project did not take is tried this many times before the chat says so. */
 const UPCALL_TRIES = 3;
@@ -8202,6 +8205,50 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       }).pipe(whileStopping);
 
       return {
+        ...BackupParts.make(state),
+
+        /**
+         * Its data came from a backup of the time `from`. The work of that time does not go on by
+         * itself: the world is another one now, and it can cost money. The workspace starts from Git.
+         */
+        restored: (from: number) =>
+          Effect.gen(function* () {
+            yield* state.storage.delete(SNAP_KEY).pipe(Effect.orDie);
+
+            const { queue, summary, turn } = yield* meta;
+            const unsent = queue.flatMap((item) => (item.waiting === true ? [item.text] : []));
+
+            if (turn !== null || queue.length > 0 || atWork(summary.state)) {
+              yield* dropTurn(() => []);
+              yield* append(
+                Entry.cases.Notice.make({
+                  id: "",
+                  at: 0,
+                  text: [
+                    `This chat came back from a backup of ${new Date(from).toISOString().slice(0, 16).replace("T", " ")} UTC. What the agent did at that time was stopped. Send a message to go on.`,
+                    ...(unsent.length === 0
+                      ? []
+                      : [
+                          "These messages still waited, and the agent did not get them:",
+                          ...unsent,
+                        ]),
+                  ].join("\n\n"),
+                }),
+              );
+              yield* setState("Idle");
+            }
+
+            const { reminder } = summary;
+
+            if (reminder !== undefined && !reminder.due)
+              yield* asideJob
+                .schedule("aside", {
+                  after: Math.max(0, reminder.at - Date.now()),
+                  payload: { at: reminder.at },
+                })
+                .pipe(Effect.orDie);
+          }),
+
         init: (args: ThreadInit) =>
           Effect.gen(function* () {
             const existing = yield* loadMeta;

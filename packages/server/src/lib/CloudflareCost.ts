@@ -245,7 +245,7 @@ export const isResource = (at: Deployment, id: string, name: string) => {
 };
 
 const WORKERS = ["api", "web", "programs", "ci"];
-const BUCKETS = ["projectfiles", "snapshots", "macreleases", "pipelineworkspaces"];
+const BUCKETS = ["projectfiles", "snapshots", "macreleases", "pipelineworkspaces", "backupfiles"];
 
 /* ---------- what Cloudflare answers ---------- */
 

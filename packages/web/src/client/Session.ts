@@ -152,6 +152,11 @@ export const noteVersion = (seen: string | undefined) => {
   version ??= seen;
 };
 
+/** Sent when the server says that a restore replaces its data now. */
+export const RESTORING = "farstep-restoring";
+
+export const noteRestoring = () => globalThis.dispatchEvent(new Event(RESTORING));
+
 /**
  * fetch for Api calls. When the Access sign-in has run out, Access answers an
  * Api call on this origin with a redirect to its login page, which the browser

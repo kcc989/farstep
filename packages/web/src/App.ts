@@ -6,7 +6,7 @@ import * as Stream from "effect/Stream";
 import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, type HtmlKeyboard, HtmlSubscription } from "effect/ui/html";
 import { NotificationFeed } from "./client/Feeds.ts";
-import { SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
+import { RESTORING, SaveApiUrl, SessionState, UseToken, apiUrl } from "./client/Session.ts";
 import {
   LoadSignIn,
   MagicLink,
@@ -29,6 +29,7 @@ import {
   ArtifactPage,
   ChecksPage,
   PluginsPage,
+  RestoringPage,
   RunsPage,
   SharedPage,
   WelcomePage,
@@ -87,6 +88,8 @@ const AppMessage = UiSchema.TaggedEnum({
   SubmittedToken: {},
   CheckedToken: { ok: Schema.Boolean },
   ClickedRetry: {},
+  /** A restore replaces the data of the deployment now. */
+  Restoring: {},
   ChangedServer: { value: Schema.String },
   SubmittedServer: {},
 });
@@ -155,6 +158,7 @@ export const App = Html.component({
     /** The page shown: the route, or the page under a window. */
     shown: AppRoute,
     session: Session,
+    restoring: Schema.Boolean,
     drawer: Schema.Boolean,
     collapsed: Schema.Boolean,
     /** Null when the browser cannot tell where back and forward lead. */
@@ -194,6 +198,7 @@ export const App = Html.component({
         route: $.props.route,
         shown: pageUnder($.props.route),
         session: "checking",
+        restoring: false,
         drawer: false,
         collapsed: false,
         trail: readTrail(),
@@ -368,6 +373,7 @@ export const App = Html.component({
         $.model.server.trim() === ""
           ? $.model
           : $.run(SaveApiUrl.make({ url: $.model.server }).pipe(Command.asNoop)),
+      Restoring: ($) => ($.model.restoring ? $ : $.evolve({ restoring: true })),
       ClickedRetry: ($) => $.evolve({ session: "checking" }).run(checkSession),
     },
     head: () => [
@@ -375,6 +381,10 @@ export const App = Html.component({
       Head.titleTemplate((title) => (title === "Farstep" ? title : `${title} · Farstep`)),
     ],
     subscriptions: ({ model }) => [
+      Subscription.make(
+        "restoring",
+        Stream.fromEventListener(globalThis, RESTORING).pipe(Stream.as(AppMessage.Restoring())),
+      ),
       Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })),
       Subscription.make(
         "trail",
@@ -438,6 +448,9 @@ export const App = Html.component({
                   ),
               ),
           );
+
+      if (model.restoring && model.session === "ready")
+        return RestoringPage(h, { key: "restoring", fallback: untilLoaded(h) });
 
       if (model.session === "checking")
         return h.div

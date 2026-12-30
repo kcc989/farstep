@@ -151,6 +151,8 @@ export interface Caller {
   readonly role: Role;
   readonly space: string;
   readonly deviceId: string;
+  /** A restore replaces the data now: only the routes of backups answer (Backups.ts). */
+  readonly restoring?: true;
 }
 
 const text = (row: Record<string, SqlStorageValue> | undefined, key: string) => {
@@ -448,6 +450,7 @@ export const resolve = (sql: SqlLike, hash: string): Caller | null => {
     role: roleOf(text(row, "role")),
     space: text(row, "space"),
     deviceId: text(row, "deviceId"),
+    ...(getSetting(sql, RESTORING) === null ? undefined : { restoring: true }),
   };
 };
 
@@ -542,6 +545,14 @@ export const putSetting = (sql: SqlLike, key: string, value: string | null) => {
   else sql.exec(`insert or replace into "setting" ("key", "value") values (?, ?)`, key, value);
 };
 
+/** Set while a restore replaces the data of this deployment. */
+const RESTORING = "restoring";
+
+export const setRestoring = (sql: SqlLike, on: boolean) =>
+  putSetting(sql, RESTORING, on ? "1" : null);
+
+export const isRestoring = (sql: SqlLike) => getSetting(sql, RESTORING) !== null;
+
 const ORIGINS = "origins";
 
 export const origins = (sql: SqlLike): ReadonlyArray<string> =>
@@ -579,6 +590,83 @@ export const otherAddresses = (
   [...new Set([...(domain === null ? [] : [domain]), ...origins(sql)])].filter(
     (item) => !except.includes(item),
   );
+
+/* ---------- a restore ---------- */
+
+/** What stays of the people who are here now: how their devices and agents are signed in. */
+const KEPT_TABLES = ["device", "agent", "agentToken"] as const;
+
+/** Never brought back: a code or a sign-in of the time of the backup can be one that was ended. */
+const CLEARED_TABLES = [
+  "agentToken",
+  "agentCode",
+  "agent",
+  "device",
+  "invite",
+  "session",
+  "verification",
+];
+
+/**
+ * The people of a backup in place of the ones here (`write`). A device that was signed out since
+ * then stays out, and a device that is signed in now stays in if its person is in the backup. The
+ * one that asked for the restore is let in as the first person, or nobody could open a deployment
+ * that got the backup of another one. Ends the time of the restore.
+ */
+export const replacePeople = (sql: SqlLike, deviceId: string, write: () => void) => {
+  const kept = KEPT_TABLES.map((table) => ({
+    table,
+    rows: sql.exec(`select * from "${table}"`).toArray(),
+  }));
+
+  const here = origins(sql);
+
+  write();
+  // A backup of an older version does not have every table.
+  migrate(sql);
+
+  for (const table of CLEARED_TABLES) sql.exec(`delete from "${table}"`);
+
+  const people = new Map(
+    sql
+      .exec(`select "userId", "space" from "member" order by "role", "createdAt"`)
+      .toArray()
+      .map((row) => [text(row, "userId"), text(row, "space")]),
+  );
+
+  const first =
+    [...people].find(([, space]) => space === FIRST_SPACE)?.[0] ?? people.keys().next().value;
+
+  if (first === undefined) throw new Error("The backup has no person in it.");
+
+  const agents = new Set<string>();
+
+  for (const { table, rows } of kept)
+    for (const row of rows) {
+      const asked = table === "device" && text(row, "id") === deviceId;
+
+      const next = asked && !people.has(text(row, "userId")) ? { ...row, userId: first } : row;
+
+      if (
+        table === "agentToken"
+          ? !agents.has(text(row, "agentId"))
+          : !people.has(text(next, "userId"))
+      )
+        continue;
+
+      if (table === "agent") agents.add(text(row, "id"));
+
+      const columns = Object.keys(next);
+
+      sql.exec(
+        `insert into "${table}" (${columns.map((name) => `"${name}"`).join(", ")}) values (${columns.map(() => "?").join(", ")})`,
+        ...Object.values(next),
+      );
+    }
+
+  putSetting(sql, ORIGINS, here.join("\n"));
+  setRestoring(sql, false);
+};
 
 /* ---------- better-auth ---------- */
 

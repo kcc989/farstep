@@ -595,9 +595,11 @@ const check = async (config: TestConfig, { stage, env }: Running) => {
       [
         name === "first-run"
           ? "scripts/first-run.ts"
-          : PLAYS.has(name)
-            ? "scripts/play.ts"
-            : "scripts/acceptance.ts",
+          : name === "backup"
+            ? "scripts/backup-check.ts"
+            : PLAYS.has(name)
+              ? "scripts/play.ts"
+              : "scripts/acceptance.ts",
         name,
         ...(name === "vault" || name === "preview" ? [stage] : [only]),
       ],

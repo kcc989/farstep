@@ -59,6 +59,7 @@ const Check = Schema.Struct({
     "busy",
     "context",
     "journey",
+    "backup",
     "threads",
     "types",
     "ready",
@@ -94,6 +95,8 @@ const CHECKS: ReadonlyArray<typeof Check.Encoded> = [
   { name: "speed", optional: true },
   { name: "signin" },
   { name: "signin-agy" },
+  // Last: a restore replaces all that is there.
+  { name: "backup" },
 ];
 
 /** A project that a test deployment starts with. */

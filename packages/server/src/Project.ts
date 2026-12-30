@@ -69,6 +69,7 @@ import { DEFAULT_SIZE, parseEnv, type WorkspaceSize } from "@farstep/contract/En
 import { DEFAULT_COMMIT, preferencesPrompt } from "@farstep/contract/Preferences";
 import { MAX_RUNS, MessageSource, Run } from "@farstep/contract/Run";
 import { UsageRow } from "@farstep/contract/Usage";
+import * as BackupParts from "./lib/BackupParts.ts";
 import * as Diff from "./lib/Diff.ts";
 import * as Runs from "./lib/Runs.ts";
 import {
@@ -853,6 +854,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
 
       const summaries = kv
         .list(ThreadSummary, "thread:")
+        .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
+
+      const reviewerThreads = kv
+        .list(ThreadSummary, "reviewer:")
         .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
 
       const artifacts = ArtifactStore.make(kv);
@@ -4187,6 +4192,45 @@ This project is shared, so it has no general memory: use only the project scope,
       mergeNews.found = news.found;
 
       return {
+        ...BackupParts.make(kv.state),
+
+        /** The other objects with data of this project. A project that was never made has none. */
+        backupParts: () =>
+          Effect.gen(function* () {
+            const project = Option.getOrNull(yield* kv.get(ProjectInfo, "info"));
+            const all = [...(yield* summaries), ...(yield* reviewerThreads)];
+
+            return {
+              threads: [
+                ...new Set([
+                  ...all.map(({ id }) => id),
+                  ...(project === null ? [] : [project.orchestratorId]),
+                ]),
+              ],
+              repositories: project?.repositories ?? [],
+            };
+          }),
+
+        /**
+         * Its data came from a backup, which has no timers. Schedules start again here, from now:
+         * what they missed is not made up for. `elsewhere`: the Farstep that made the backup can
+         * still run, so here they are off, or both would do the work. No merge goes on by itself.
+         */
+        restored: (elsewhere: boolean) =>
+          Effect.gen(function* () {
+            yield* places.reset;
+            yield* workflows.reset;
+            yield* reviewTests.reset;
+
+            for (const { id, enabled } of yield* automations.list)
+              if (enabled) yield* automations.setEnabled(id, !elsewhere);
+
+            const { queue } = yield* merges.state;
+
+            for (const threadId of new Set(queue.map((item) => item.threadId)))
+              yield* merges.leave(threadId);
+          }),
+
         init: (args: ProjectInit) =>
           Effect.gen(function* () {
             const existing = yield* kv.get(ProjectInfo, "info");

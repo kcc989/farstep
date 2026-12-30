@@ -26,6 +26,8 @@ that it looks for the key in the chat, in the inbox and its history, in all that
 the rest of the log and in each file of the storage. It must be in none of them. It does the same with a key
 that is typed as an answer, as an older app can.
 
+Last, it runs `scripts/backup-check.ts`: a backup, and a restore over changed data ([backups.md](backups.md)).
+
 ## What is real
 
 | Real                                                                     | Stand-in                                                            |
@@ -33,6 +35,7 @@ that is typed as an answer, as an older app can.
 | All Workers and Durable Objects, in Cloudflare's runtime (`alchemy dev`) | The model: `scripts/stand-in-agents.js`, in the place of OpenRouter |
 | Storage, buckets, the web app and the API                                | Docker: it says that there is no container                          |
 | Farstep's own agent (`adapter/Pi.ts`) and the turn driver                | Cloudflare's API: `scripts/local-server/no-cloud.ts`                |
+| Git, for memory and stored code                                          | Artifacts: `scripts/local-server/artifacts.ts`, on folders here     |
 
 - **Nothing can reach a Cloudflare account.** Alchemy gets no token, no `.env` and none of your
   settings, and each of its requests that would leave the machine is refused. So the log has the error
@@ -41,10 +44,11 @@ that is typed as an answer, as an older app can.
 - **The model** is put into the package `pi-ai` in `node_modules` and taken out at the end. It answers
   only requests with the key of the local server. When a run was killed, what is left there does
   nothing, and the next start or `bun install --force` removes it.
+- **Artifacts** has no local version, so its client in `node_modules` is changed in the same way.
 
 ## Limits
 
-- No workspaces: no commands, no Claude Code or Antigravity, no code in Git, no merges and no
+- No workspaces: no commands, no Claude Code or Antigravity, no merges and no
   previews. A [test deployment](test-deployments.md) has them.
 - One model is on offer, and it says "Stand-in", or the text that a message asks for with "Reply with this exact text and
   nothing else: …".

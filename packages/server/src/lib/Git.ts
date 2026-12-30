@@ -230,7 +230,7 @@ export const pack = (objects: ReadonlyArray<GitObject>) =>
     return concat([body, yield* sha1(body)]);
   });
 
-const pktLine = (text: string) => {
+export const pktLine = (text: string) => {
   const bytes = encode(text);
 
   return concat([encode((bytes.length + 4).toString(16).padStart(4, "0")), bytes]);

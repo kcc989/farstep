@@ -7,6 +7,7 @@ mod app_general;
 pub mod ask;
 mod attempts;
 mod auto_notice;
+mod backups;
 mod cards;
 mod chat;
 pub(crate) mod composer;

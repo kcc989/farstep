@@ -1056,6 +1056,31 @@ export const make = (deps: Deps) => {
         return null;
       }),
 
+    /** After a restore: no run goes on by itself, and no thread is told. */
+    reset: Effect.gen(function* () {
+      const at = deps.now();
+
+      for (const { id, state } of yield* runs)
+        if (state === "running")
+          yield* change(id, (run) => ({
+            ...run,
+            state: "stopped",
+            endedAt: at,
+            told: true,
+            result: "It ran when the backup was made.",
+            agents: run.agents.map((agent) =>
+              isOver(agent)
+                ? agent
+                : {
+                    ...agent,
+                    state: "failed",
+                    endedAt: at,
+                    text: "It worked when the backup was made.",
+                  },
+            ),
+          }));
+    }),
+
     /** Something changed in a thread. True: a run waits for this thread, and hears of it. */
     threadChanged: (next: ThreadSummary) =>
       Effect.gen(function* () {

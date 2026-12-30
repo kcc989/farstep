@@ -15424,6 +15424,34 @@ button.ask-choice:hover {
   color: var(--ink);
 }
 
+/* ---------- Backups ---------- */
+
+.backup-key {
+  display: block;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-control);
+  background: var(--bubble);
+  font-size: var(--text-meta);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
+.backup-key-input {
+  font-family: var(--font-mono);
+}
+
+.backup-file {
+  align-self: flex-start;
+  gap: 8px;
+}
+
+.restore-step {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .side-update {
   padding: 8px 12px 0;
 }

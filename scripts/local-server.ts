@@ -2,7 +2,7 @@
  * The real Farstep server on this machine, with no cloud, no key and no cost (docs/local-server.md).
  *
  *   bun scripts/local-server.ts          start it, and leave it until Ctrl+C
- *   bun scripts/local-server.ts check    start it, run the checks `smoke`, `resolved`, `fallback`, `workflow` and `secret`, and stop it
+ *   bun scripts/local-server.ts check    start it, run its checks, and stop it
  *
  * The Workers, Durable Objects and the web app are the code of this folder, in Cloudflare's own
  * runtime (`alchemy dev`). A model with a script answers for OpenRouter. Each start is a new, empty
@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { putArtifacts } from "./local-server/artifacts.ts";
 import { putStandIn } from "./stand-in.ts";
 
 const OWNER = "farstep-local-owner-0123456789abcdef";
@@ -70,6 +71,7 @@ for (const old of [".alchemy/state/Farstep/local", ".alchemy/local"])
 
 const home = mkdtempSync(join(tmpdir(), "farstep-local-"));
 const putBack = putStandIn(MODEL_KEY);
+const stopArtifacts = putArtifacts(join(home, "artifacts"));
 
 /**
  * A Docker with no containers and no images. An object that can have a workspace asks for its
@@ -121,6 +123,7 @@ const stop = async (code: number) => {
   clearTimeout(killed);
   await docker.stop(true);
   putBack();
+  await stopArtifacts();
   rmSync(LOCK, { force: true });
   rmSync(home, { recursive: true, force: true });
   process.exit(code);
@@ -147,7 +150,10 @@ const run = async (
   args: ReadonlyArray<string>,
   more: Readonly<Record<string, string>> = {},
 ) => {
-  const child = Bun.spawn(["bun", "scripts/acceptance.ts", ...args], {
+  // A script of its own, or a check of the acceptance runs.
+  const script = args[0]?.endsWith(".ts") === true ? [] : ["scripts/acceptance.ts"];
+
+  const child = Bun.spawn(["bun", ...script, ...args], {
     stdio: ["ignore", "inherit", "inherit"],
     env: {
       ...process.env,
@@ -219,6 +225,8 @@ try {
     await run(api, ["fallback"]);
     await run(api, ["workflow"]);
     await checkSecret(api);
+    // Last: a restore replaces all that is there.
+    await run(api, ["scripts/backup-check.ts"]);
     await stop(0);
   }
 

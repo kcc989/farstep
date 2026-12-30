@@ -199,6 +199,8 @@ import {
   taskFrom,
   PUSH_PATH,
 } from "@farstep/contract/Thread";
+import { BACKUP_PATH, RESTORING_HEADER } from "@farstep/contract/Backup";
+import { askBackups, isRestoring } from "./dev-backups.ts";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -7459,7 +7461,7 @@ const cors = {
   "access-control-allow-headers":
     "authorization, content-type, traceparent, tracestate, b3, x-claim-code",
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
-  "access-control-expose-headers": VERSION_HEADER,
+  "access-control-expose-headers": `${VERSION_HEADER}, ${RESTORING_HEADER}`,
 };
 
 const withCors = (response: Response) => {
@@ -7558,6 +7560,13 @@ Bun.serve({
 
     if (url.pathname !== "/health" && !authorized(request))
       return withCors(new Response("Unauthorized\n", { status: 401 }));
+
+    if (url.pathname.startsWith(BACKUP_PATH)) return withCors(await askBackups(request, url));
+
+    if (isRestoring())
+      return withCors(
+        new Response("Restoring\n", { status: 503, headers: { [RESTORING_HEADER]: "1" } }),
+      );
 
     if (url.pathname === "/access-login") {
       if (request.method === "POST") accessLinked = accessNow;

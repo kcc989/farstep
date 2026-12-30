@@ -118,6 +118,9 @@ export const make = (deps: Deps) =>
     return {
       settle,
 
+      /** After a restore: no thread works or waits. */
+      reset: save(NOBODY),
+
       /**
        * A thread wants to start a turn. Null: it may. A number is the limit that holds it, and then
        * it is in the line. `atOnce`: a person wrote to it, and nobody lets a person wait.
