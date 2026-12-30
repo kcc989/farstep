@@ -50,6 +50,11 @@ export class McpConnectionError extends Schema.TaggedError<McpConnectionError>()
   { message: Schema.String },
 ) {}
 
+/** The provider did not make a new token now, and the old one ended. The sign-in still stands. */
+class NotRenewed extends Schema.TaggedError<NotRenewed>()("NotRenewed", {
+  message: Schema.String,
+}) {}
+
 const newId = (prefix: string) =>
   `${prefix}_${crypto.randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
@@ -253,10 +258,13 @@ export const make = (host: Host) =>
         }),
       );
 
-    /** The token to send now, refreshed when it is close to expiry. null: send none. */
+    /**
+     * The token to send now, refreshed when it is close to expiry. null: send none, because nobody
+     * signed in or the provider refused. A provider that is only out of order is an error.
+     */
     const accessToken = (
       connection: McpConnection,
-    ): Effect.Effect<string | null, never, RuntimeContext> =>
+    ): Effect.Effect<string | null, NotRenewed, RuntimeContext> =>
       Effect.gen(function* () {
         if (authOf(connection) === "none" || !(yield* isSame(connection))) return null;
 
@@ -293,18 +301,33 @@ export const make = (host: Host) =>
 
             if (renew === null) return null;
 
-            const next = yield* renew.pipe(Effect.option);
+            const next = yield* renew.pipe(Effect.result);
 
-            if (Option.isNone(next)) return null;
+            if (Result.isSuccess(next)) {
+              const isKept = yield* saveOAuth(
+                connection,
+                { ...secret, tokens: next.success },
+                null,
+                stored.value.sealed,
+              );
 
-            const isKept = yield* saveOAuth(
-              connection,
-              { ...secret, tokens: next.value },
-              null,
-              stored.value.sealed,
-            );
+              if (isKept) return next.success.access;
+            } else {
+              const now = Option.getOrNull(yield* kv.get(SealedToken, `mcpoauth:${connection.id}`));
 
-            if (isKept) return next.value.access;
+              if (now?.sealed === stored.value.sealed && (yield* isSame(connection))) {
+                if (next.failure.refused === true) return null;
+
+                yield* Effect.logWarning("MCP sign-in not renewed now", next.failure.message);
+
+                // The renewal starts a minute early, so the token can still be good.
+                if (tokens.expires !== null && tokens.expires > Date.now()) return tokens.access;
+
+                return yield* new NotRenewed({
+                  message: `The sign-in provider of ${connection.name} did not answer. Try again later.`,
+                });
+              }
+            }
 
             // The person signed in again meanwhile: that sign-in counts, when it is for this address.
             const newer = yield* loadOAuth(connection.id);
@@ -383,7 +406,15 @@ export const make = (host: Host) =>
             });
         }
 
-        const token = yield* accessToken(connection);
+        const renewed = yield* accessToken(connection).pipe(Effect.result);
+
+        if (Result.isFailure(renewed))
+          return yield* updateSame(connection, {
+            error: renewed.failure.message,
+            checkedAt: Date.now(),
+          });
+
+        const token = renewed.success;
 
         const probed = yield* McpAuth.probe(connection.url, token).pipe(
           Effect.mapError((cause) => cause.message),
@@ -603,16 +634,23 @@ export const make = (host: Host) =>
           return (yield* check(id)).find((item) => item.id === id)?.name ?? "MCP server";
         }),
 
-      /** Where to send a request and the token to sign it with. Null: nobody signed in. */
+      /**
+       * Where to send a request and the token to sign it with. Null: nobody signed in.
+       * "unavailable": the provider makes no new token now, so try again later.
+       */
       target: (id: string) =>
         Effect.gen(function* () {
           const connection = (yield* list).find((item) => item.id === id);
 
           if (connection === undefined || connection.status !== "active") return null;
 
-          const token = yield* accessToken(connection);
+          const token = yield* accessToken(connection).pipe(Effect.result);
 
-          return (yield* isSame(connection)) ? { url: connection.url, token } : null;
+          if (!(yield* isSame(connection))) return null;
+
+          return Result.isFailure(token)
+            ? ("unavailable" as const)
+            : { url: connection.url, token: token.success };
         }),
 
       /** What these servers say about how to use them, for the prompt. */

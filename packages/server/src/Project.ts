@@ -828,6 +828,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
               message: `${found.connection.name} needs sign-in`,
             });
 
+          if (target === "unavailable")
+            return yield* new McpConnections.McpConnectionError({
+              message: `The sign-in provider of ${found.connection.name} did not answer. Try again later.`,
+            });
+
           return {
             connection: found.connection,
             server: McpConnections.serverWith(target.url, target.token),
@@ -6967,7 +6972,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const target = yield* owners.getByName(found.space).mcpTarget(found.connection.id);
 
-            return target === null ? null : { ...target, tools: found.tools };
+            return target === null || target === "unavailable"
+              ? target
+              : { ...target, tools: found.tools };
           }),
 
         mcpRejected: (

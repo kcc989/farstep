@@ -608,6 +608,10 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
 - **One address, one sign-in.** A sign-in and its tokens belong to the address that they began with. A
   person can replace or remove a connection while a server still answers, so the `Owner` DO looks again
   before it saves or gives out a token. A refused token pauses the connection only while it is the newest.
+- **A provider that is out of order.** Only a refusal, such as `invalid_grant`, ends a sign-in. After
+  another failure of a renewal the old token goes on while it is valid. Then the gateway answers 503,
+  and the connection stays on.
+- **The saved address is whole.** The gateway keeps its parameters and takes none from a request.
 - **Projects from before that** have connections of their own and no `gateway`. The first
   read hands them to the person with their sealed sign-ins, and gives the project a gateway
   with only those, under the names it knows. Its own copy stays for a rollback, until the
