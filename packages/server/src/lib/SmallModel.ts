@@ -1,4 +1,3 @@
-import type { Provider } from "@farstep/contract/Credential";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,6 +17,29 @@ export interface Prompt {
 
 type Credentials = Effect.Success<typeof Credential>;
 
+/** The Mode A credentials to ask in turn, each with its small model. The thread's own goes first. */
+export const candidates = (
+  credentials: Credentials,
+  ids: ReadonlyArray<string>,
+  chosen: string | null,
+) =>
+  Effect.map(
+    Effect.forEach(ids, (id) => credentials.getByName(id).info(), { concurrency: 8 }),
+    (infos) =>
+      ChatTitle.titleCandidates(
+        chosen,
+        infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
+      ).flatMap(({ id, provider }) => {
+        const model = ChatTitle.TITLE_MODELS[provider];
+
+        return model === undefined ||
+          provider === "claude-subscription" ||
+          provider === "antigravity-subscription"
+          ? []
+          : [{ id, provider, model }];
+      }),
+  );
+
 /**
  * Ask on the owner's own Mode A credentials, each tried in turn. `accept` gives null for an
  * answer that is of no use. Null when none could write it.
@@ -30,25 +52,8 @@ export const ask = <A>(
   accept: (raw: string) => A | null,
 ) =>
   Effect.gen(function* () {
-    const infos = yield* Effect.forEach(ids, (id) => credentials.getByName(id).info(), {
-      concurrency: 8,
-    });
-
-    const candidates = ChatTitle.titleCandidates(
-      chosen,
-      infos.flatMap((info) => (info === null || info.status === "failed" ? [] : [info])),
-    );
-
-    for (const credential of candidates) {
-      const provider: Provider = credential.provider;
-      const model = ChatTitle.TITLE_MODELS[provider];
-
-      if (
-        model === undefined ||
-        provider === "claude-subscription" ||
-        provider === "antigravity-subscription"
-      )
-        continue;
+    for (const credential of yield* candidates(credentials, ids, chosen)) {
+      const { model, provider } = credential;
 
       const grant = credentials
         .getByName(credential.id)

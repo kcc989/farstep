@@ -628,6 +628,8 @@ pub struct ReplyTo {
     pub from: ReplyToFrom,
     #[serde(rename = "threadId", default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
     pub text: String,
 }
 
@@ -1419,6 +1421,12 @@ pub enum ThreadEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AsideTurn {
+    pub question: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendMessagePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -1429,6 +1437,8 @@ pub struct SendMessagePayload {
     pub attachments: Option<Vec<Attachment>>,
     #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<AsideTurn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2347,11 +2357,15 @@ pub struct AskAsidePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<Vec<AsideTurn>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AskAsideSuccess {
     pub answer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

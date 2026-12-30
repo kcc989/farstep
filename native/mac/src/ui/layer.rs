@@ -3,12 +3,11 @@
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
-use super::parts::{TEXT_BOX, button, elevate, icon, label, lets_files_through, spinner, state_glyph};
-use super::prose::prose;
+use super::parts::{TEXT_BOX, button, elevate, icon, label, lets_files_through, state_glyph};
 use crate::app::State;
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
-use crate::layer::{Answer, Found, Layer, Mark, ask_aside, delete_chat, marked, open_found, pick, results, step};
+use crate::layer::{Found, Layer, Mark, delete_chat, marked, open_found, pick, results, step};
 use crate::theme::{mono, sans};
 
 pub fn close(s: &mut State) {
@@ -98,49 +97,6 @@ fn search(s: &State, p: &Palette, query: &rune::TextEdit, index: usize) -> El {
     elevate(col().w(600.0).radius(tokens::RADIUS_COMPOSER).fill(p.sheet.c()), p.e2).child(field).child(list)
 }
 
-fn aside(p: &Palette, question: &rune::TextEdit, answer: &Answer) -> El {
-    let input = text_input(question, sans(14.0, 21.0, 400.0))
-        .key("aside")
-        .label("Side question")
-        .placeholder("Why did it change that file?", p.ink3.c())
-        .color(p.ink.c())
-        .w_full()
-        .py(8.0)
-        .px(12.0)
-        .radius(tokens::RADIUS_BUTTON)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .on_edit(|s: &mut State| match &mut s.layer {
-            Some(Layer::Aside { question, .. }) => question,
-            _ => &mut s.unused_edit,
-        })
-        .on_submit(|s: &mut State, _| ask_aside(s));
-    let about = "The answer comes from this chat. Nothing is added to it.";
-    let below = match answer {
-        Answer::None => None,
-        Answer::Reading => Some(row().gap(8.0).items_center().child(spinner(13.0, p, p.ink.c())).child(label(
-            "Reading",
-            sans(14.0, 21.0, 400.0),
-            p.ink3.c(),
-        ))),
-        Answer::Failed => Some(label("No answer came. Try again.", sans(13.0, 19.5, 400.0), p.danger.c()).wrap()),
-        Answer::Said(text) => Some(
-            col()
-                .key("aside-answer")
-                .w_full()
-                .max_h(420.0)
-                .pt(12.0)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
-                .scroll(ScrollSpec { stick_bottom: false })
-                .child(prose(text, p)),
-        ),
-    };
-    sheet(p, 560.0, "Side question")
-        .child(label(about, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap())
-        .child(input)
-        .children(below)
-}
-
 fn delete(p: &Palette, name: &str) -> El {
     let text = "Delete this chat and its files? This cannot be undone.";
     sheet(p, 420.0, "Delete chat")
@@ -165,7 +121,6 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     }
     let panel = match layer {
         Layer::Search { query, marked: mark } => search(s, p, query, marked(query, mark)),
-        Layer::Aside { question, answer } => aside(p, question, answer),
         Layer::NewProject(form) => super::projects::dialog(s, p, form, height),
         Layer::Delete(_, name) => delete(p, name),
         Layer::Folder(chosen) => super::folders::ask(s, p, chosen),

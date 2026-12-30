@@ -8,7 +8,7 @@ import {
   INSTRUCTIONS_TARGET,
 } from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import { Api as ApiGroup } from "@farstep/contract/Api";
+import { Api as ApiGroup, type AsideTurn } from "@farstep/contract/Api";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
   authStepKind,
@@ -5341,6 +5341,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         readonly forAgent?: true;
         /** The entry of this thread that it answers. */
         readonly replyTo?: string | undefined;
+        /** The answer of a side chat that it passes on. */
+        readonly aside?: AsideTurn | undefined;
         readonly comments?: SentComments;
       },
     ) =>
@@ -5351,9 +5353,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         // An entry that is gone, as after a rewind, does not hold the message back.
         const replyTo =
-          message.replyTo === undefined
-            ? undefined
-            : ((yield* stub.replyTo(message.replyTo)) ?? undefined);
+          message.aside !== undefined
+            ? Replies.ofAside(message.aside)
+            : message.replyTo === undefined
+              ? undefined
+              : ((yield* stub.replyTo(message.replyTo)) ?? undefined);
 
         const project = projects.getByName(summary.projectId);
         const sharing = yield* project.sharing();
@@ -6002,6 +6006,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   attachments,
                   source: "person",
                   replyTo: payload.replyTo,
+                  aside: payload.aside,
+                  // They pressed the button that sends it to the agent.
+                  ...(payload.aside !== undefined && { forAgent: true as const }),
                 },
               );
 
@@ -6636,24 +6643,28 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "The question is empty or too long." });
 
               const { stub, summary } = yield* threadOf(payload.threadId);
+              const inTeam = (yield* Spaces.space) === Spaces.TEAM_SPACE;
+              const who = inTeam ? yield* currentCaller : null;
 
-              const answer = yield* askSmall(
+              const candidates = yield* SmallModel.candidates(
+                credentials,
+                yield* owner().credentialIds(),
                 summary.model?.credentialId ?? null,
-                {
-                  system: Aside.ASIDE_SYSTEM,
-                  user: Aside.asidePrompt(yield* stub.conversationText(), question),
-                  maxTokens: 800,
-                },
-                (raw) => (raw.trim() === "" ? null : raw.trim()),
               );
 
-              if (answer === null)
-                return yield* new Invalid({
-                  message:
-                    "No answer. Side questions need a ChatGPT sign-in, an OpenRouter key or an Anthropic key.",
-                });
+              const said = yield* stub.aside(
+                { question, earlier: (payload.earlier ?? []).slice(-20) },
+                candidates,
+                who === null ? undefined : { userId: who.userId, name: who.name },
+              );
 
-              return { answer };
+              return (
+                said ??
+                (yield* new Invalid({
+                  message:
+                    "No answer came. With only Antigravity connected, or with Claude in a chat that has no files, side chats need a ChatGPT sign-in, an OpenRouter key or an Anthropic key.",
+                }))
+              );
             }).pipe(asApiError),
 
           SuggestNext: (payload) =>

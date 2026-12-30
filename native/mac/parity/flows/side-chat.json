@@ -1,0 +1,8 @@
+[
+  { "t": 1.0, "type": "tap", "key": "open-side-chat" },
+  { "t": 2.0, "type": "tap", "key": "side-chat-input" },
+  { "t": 2.4, "type": "type", "text": "Which version of Safari?" },
+  { "t": 3.8, "type": "key", "name": "Enter" },
+  { "t": 6.5, "type": "tap", "key": "side-send-0" },
+  { "t": 9.5, "type": "mark", "name": "end" }
+]

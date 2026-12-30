@@ -1,6 +1,6 @@
 ---
 title: Chats
-description: Use a chat for questions and one-off work, with files, voice, commands and side questions.
+description: Use a chat for questions and one-off work, with files, voice, commands and a side chat.
 ---
 
 A chat is one conversation with an agent, with no project around it. Use it to ask a question, search the web, write a script or make an artifact. Press **New chat**, or ⇧⌘O.
@@ -71,7 +71,11 @@ Point at a message and press the smiley to put an emoji on it. Press the emoji u
 
 ## Ask on the side
 
-Press ⌘; to ask a side question, such as "Why did it change that file?" The answer comes from the chat, and nothing is added to it. Side questions need a ChatGPT sign-in, an OpenRouter key or an Anthropic key.
+Press ⌘; to open the side chat, and ask something such as "Why did it change that file?" Another agent answers while the agent of the chat goes on with its work. It reads the chat, the code and the changes, and can search the web. It cannot change a file or run a command. In a thread, **Open side chat** is also in the menu at the top.
+
+Nothing goes into the main chat by itself. Press **Send to main chat** under an answer to give it to the agent there. That agent does not read it as your yes to a merge.
+
+The side chat uses the model of the chat where it can, and its cost counts with the chat. It stays until you press **Clear**, close the browser tab or quit the Mac app. With only Antigravity connected, or with Claude in a chat that has no files, it needs a ChatGPT sign-in, an OpenRouter key or an Anthropic key too.
 
 ## Change what you said
 

@@ -6244,6 +6244,9 @@
                         "threadId": {
                           "type": "string"
                         },
+                        "aside": {
+                          "type": "boolean"
+                        },
                         "text": {
                           "type": "string"
                         }
@@ -7873,6 +7876,9 @@
                         },
                         "threadId": {
                           "type": "string"
+                        },
+                        "aside": {
+                          "type": "boolean"
                         },
                         "text": {
                           "type": "string"
@@ -10198,6 +10204,9 @@
                             },
                             "threadId": {
                               "type": "string"
+                            },
+                            "aside": {
+                              "type": "boolean"
                             },
                             "text": {
                               "type": "string"
@@ -12988,6 +12997,9 @@
                               "threadId": {
                                 "type": "string"
                               },
+                              "aside": {
+                                "type": "boolean"
+                              },
                               "text": {
                                 "type": "string"
                               }
@@ -13790,6 +13802,9 @@
                                 },
                                 "threadId": {
                                   "type": "string"
+                                },
+                                "aside": {
+                                  "type": "boolean"
                                 },
                                 "text": {
                                   "type": "string"
@@ -16580,6 +16595,9 @@
                                   "threadId": {
                                     "type": "string"
                                   },
+                                  "aside": {
+                                    "type": "boolean"
+                                  },
                                   "text": {
                                     "type": "string"
                                   }
@@ -17379,6 +17397,9 @@
                               },
                               "threadId": {
                                 "type": "string"
+                              },
+                              "aside": {
+                                "type": "boolean"
                               },
                               "text": {
                                 "type": "string"
@@ -20169,6 +20190,9 @@
                                 "threadId": {
                                   "type": "string"
                                 },
+                                "aside": {
+                                  "type": "boolean"
+                                },
                                 "text": {
                                   "type": "string"
                                 }
@@ -21063,6 +21087,26 @@
             "type": "string"
           },
           "required": false
+        },
+        {
+          "name": "aside",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "question",
+              "answer"
+            ],
+            "additionalProperties": false
+          },
+          "required": false
         }
       ],
       "result": {
@@ -21124,6 +21168,22 @@
           },
           "replyTo": {
             "type": "string"
+          },
+          "aside": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "question",
+              "answer"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -31295,6 +31355,29 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "earlier",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "answer"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": false
         }
       ],
       "result": {
@@ -31304,6 +31387,12 @@
           "properties": {
             "answer": {
               "type": "string"
+            },
+            "looked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -31320,6 +31409,25 @@
           },
           "question": {
             "type": "string"
+          },
+          "earlier": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "answer"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -35437,6 +35545,9 @@
                       },
                       "threadId": {
                         "type": "string"
+                      },
+                      "aside": {
+                        "type": "boolean"
                       },
                       "text": {
                         "type": "string"
@@ -40654,6 +40765,9 @@
                         },
                         "threadId": {
                           "type": "string"
+                        },
+                        "aside": {
+                          "type": "boolean"
                         },
                         "text": {
                           "type": "string"
@@ -61014,6 +61128,9 @@
                       "threadId": {
                         "type": "string"
                       },
+                      "aside": {
+                        "type": "boolean"
+                      },
                       "text": {
                         "type": "string"
                       }
@@ -62769,6 +62886,9 @@
                       },
                       "threadId": {
                         "type": "string"
+                      },
+                      "aside": {
+                        "type": "boolean"
                       },
                       "text": {
                         "type": "string"

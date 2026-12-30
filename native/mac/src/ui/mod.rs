@@ -52,6 +52,7 @@ mod secrets;
 mod select;
 mod share;
 mod shortcuts;
+mod side_chat;
 pub(crate) mod sidebar;
 mod skills;
 mod slash;
