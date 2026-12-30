@@ -4880,6 +4880,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return yield* repoOf(projectId);
     });
 
+    /** One read of a memory. A failure is told: it must not look like an empty memory. */
+    const readMemory = <A>(
+      projectId: ProjectId | null,
+      read: (repo: MemoryRepo.Repo) => Effect.Effect<A, MemoryRepo.MemoryError, RuntimeContext>,
+    ) =>
+      Effect.flatMap(memoryOf(projectId), (repo) =>
+        read(repo).pipe(Effect.mapError((error) => new Invalid({ message: error.message }))),
+      );
+
     /** The owner writes one file: content null deletes it. */
     const ownerWrite = (
       projectId: ProjectId | null,
@@ -4890,7 +4899,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
     ) =>
       Effect.gen(function* () {
         const repo = yield* memoryOf(projectId);
-        const why = Memory.refusal(yield* repo.list, { path, content });
+
+        const all = yield* repo.list.pipe(
+          Effect.mapError((error) => new Invalid({ message: error.message })),
+        );
+
+        const why = Memory.refusal(all, { path, content });
 
         if (why !== null) return yield* new Invalid({ message: why });
 
@@ -7435,8 +7449,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* acted(Inbox.approvalAct(threadId, approvalId, decision, lost));
             }),
 
-          ListMemory: (payload) =>
-            memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
+          ListMemory: (payload) => readMemory(payload.projectId, (repo) => repo.files),
 
           WriteMemory: (payload) =>
             ownerWrite(
@@ -7619,9 +7632,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ownerWrite(payload.projectId, payload.path, null, "delete", MemoryRepo.OWNER),
 
           MemoryHistory: (payload) =>
-            memoryOf(payload.projectId).pipe(
-              Effect.flatMap((repo) => repo.history(payload.path, 50)),
-            ),
+            readMemory(payload.projectId, (repo) => repo.history(payload.path, 50)),
 
           GetMemoryLearning: (payload) =>
             payload.projectId === null
@@ -7636,9 +7647,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ),
 
           ReadMemoryVersion: (payload) =>
-            memoryOf(payload.projectId).pipe(
-              Effect.flatMap((repo) => repo.readAt(payload.commit, payload.path)),
-            ),
+            readMemory(payload.projectId, (repo) => repo.readAt(payload.commit, payload.path)),
 
           ListPendingMemory: () => owner().pendingMemory(),
 
@@ -7779,11 +7788,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ResolvePendingMemory: (payload) =>
             Effect.gen(function* () {
-              const change = yield* owner().takePendingMemory(payload.id);
+              const waiting = yield* owner().pendingMemory();
+              const change = waiting.find(({ id }) => id === payload.id);
 
-              if (change === null) return yield* notFound("pending memory change", payload.id);
+              if (change === undefined) return yield* notFound("pending memory change", payload.id);
 
-              if (!payload.approve) return;
+              if (!payload.approve) return yield* owner().dropPendingMemory(payload.id);
 
               yield* ownerWrite(
                 null,
@@ -7795,6 +7805,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   change.threadId,
                 ),
               );
+
+              // Last: a write that failed leaves the change there to approve again.
+              yield* owner().dropPendingMemory(payload.id);
             }),
 
           ListAutomations: (payload, { headers }) =>
