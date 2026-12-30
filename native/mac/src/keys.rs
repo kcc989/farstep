@@ -105,7 +105,7 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command('n') if s.layer.is_none() => new_chat(s, tx),
         Key::Command('o') if ev.mods.shift && s.layer.is_none() => new_chat(s, tx),
         // With a thread beside a project's chat, the side chat is about that thread.
-        Key::Command(';') if s.layer.is_none() => {
+        Key::Command(';') if crate::side_chat::ON && s.layer.is_none() => {
             on_side(s, s.beside.is_some(), |s| crate::side_chat::toggle(s, tx));
         }
         Key::Command('\'') if chat => flip_detail(s),

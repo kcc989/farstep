@@ -309,7 +309,9 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 
 ### Side chat
 
-A person can ask about a thread while its agent works (`AskAside`, `aside` in `Thread.ts`). Another
+The side chat is off: neither app has a way to open it, until it has a new design (`SIDE_CHAT` in
+`client/SideChat.ts` of the web app, `ON` in `side_chat.rs` of the Mac app). The code stays, and the
+server still answers `AskAside` for a Mac app that is not updated yet. With the switches on, a person can ask about a thread while its agent works (`AskAside`, `aside` in `Thread.ts`). Another
 agent answers. It shares the workspace with the agent of the thread, so it only reads:
 
 - Its tools are `read`, `grep`, `glob`, `changes` and `web_search` (`lib/AsideTools.ts`). `changes` is the
