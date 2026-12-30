@@ -116,6 +116,14 @@ export const InboxUnread = Schema.Struct({
 
 export type InboxUnread = typeof InboxUnread.Type;
 
+/** A thing that the person themselves did: an answer to a question, or a yes to a change. */
+export const InboxDeed = Schema.Struct({
+  kind: Schema.Literals(["answered", "approved"]),
+  at: Schema.Number,
+});
+
+export type InboxDeed = typeof InboxDeed.Type;
+
 export const Inbox = Schema.Struct({
   /** In the order to show them: group by group, the newest first. */
   items: Schema.Array(InboxItem),
@@ -127,6 +135,11 @@ export const Inbox = Schema.Struct({
   /** Threads that work now, and in how many projects. */
   working: Schema.Number,
   workingProjects: Schema.Number,
+  /**
+   * What the person did lately, each question and each change once. It goes back more than a day,
+   * because only the app knows when their day began. Missing on an older deployment.
+   */
+  did: Schema.optionalKey(Schema.Array(InboxDeed)),
 });
 
 export type Inbox = typeof Inbox.Type;
@@ -147,6 +160,24 @@ export type InboxPast = typeof InboxPast.Type;
 export const InboxHistory = Schema.Struct({ items: Schema.Array(InboxPast) });
 
 export type InboxHistory = typeof InboxHistory.Type;
+
+const several = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
+
+/** "You answered 6 questions and approved 2 changes today." Null: nothing since `midnight`. */
+export const didToday = ({ did = [] }: Pick<Inbox, "did">, midnight: number) => {
+  const total = (kind: InboxDeed["kind"]) =>
+    did.filter((deed) => deed.kind === kind && deed.at >= midnight).length;
+
+  const answered = total("answered");
+  const approved = total("approved");
+
+  const parts = [
+    ...(answered === 0 ? [] : [`answered ${several(answered, "question")}`]),
+    ...(approved === 0 ? [] : [`approved ${several(approved, "change")}`]),
+  ];
+
+  return parts.length === 0 ? null : `You ${parts.join(" and ")} today.`;
+};
 
 /** How long an item stays away, when nothing about it changes. */
 export const LATER_MS = 24 * 60 * 60_000;

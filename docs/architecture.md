@@ -139,6 +139,11 @@ permission, and it does not count as a no of the person. A new kind of question 
   that came and went while no app was open is not there. Each answer of the person also says what they
   did (`acted` in `Api.ts`), from the inbox or the thread. The last 200 stay, and those of a project or thread that the
   person cannot open any more do not show.
+- **What the person did today** (`Inbox.did`): an empty inbox says "You answered 6 questions and approved 2
+  changes today." The `Owner` DO keeps each answer and each yes to a merge for a day, by the question or
+  the change, so each counts once (`deedsOf` in `lib/Inbox.ts`). The history cannot tell this: it has the time
+  when a list missed the item. What ended without the person, and an answer to a card that was closed
+  already, does not count. The app knows when the day began, so it makes the sentence (`didToday`).
 - An older app shows a dismissed item under Later, and an older server takes a dismissal as Later.
 - `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
   merge queue, the news and the lists use it, and it keeps the result on the change.

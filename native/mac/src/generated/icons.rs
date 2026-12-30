@@ -12,6 +12,22 @@ pub const MARK_BASE: Icon = Icon::svg(
     "mark-base",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\"><path fill=\"currentColor\" d=\"M4.71 18.85H9.85V15.85H13.85V12.85H17.85V9.85H21.77A10 10 0 0 1 4.71 18.85Z\"/></svg>",
 );
+pub const SCENE_SKY: Icon = Icon::svg(
+    "scene-sky",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-3 1 30 30\"><path fill=\"currentColor\" d=\"M5.61 17H8V14H12V11H16V8H18.59A0.35 0.35 0 0 0 18.89 7.46A8.25 8.25 0 0 0 5.33 16.86A0.35 0.35 0 0 0 5.61 17Z\"/></svg>",
+);
+pub const SCENE_FAR: Icon = Icon::svg(
+    "scene-far",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-3 1 30 30\"><path fill=\"currentColor\" d=\"M6.7 9.2a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0ZM-1.4 8.8a1 1 0 0 1 -0.1 -2a1.5 1.5 0 0 1 2.75 -0.5a1.25 1.25 0 0 1 0.75 2.5ZM22.6 17.2a1 1 0 0 1 -0.1 -2a1.5 1.5 0 0 1 2.75 -0.5a1.25 1.25 0 0 1 0.75 2.5ZM5 24H19a.2 .2 0 0 1 0 .4H5a.2 .2 0 0 1 0-.4Z\"/></svg>",
+);
+pub const SCENE_RING: Icon = Icon::svg(
+    "scene-ring",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-3 1 30 30\"><path fill=\"currentColor\" d=\"M4.19 18.25A10 10 0 1 1 21.61 9.25H17.25V12.25H13.25V15.25H9.25V18.25ZM5.61 17H8V14H12V11H16V8H18.59A0.35 0.35 0 0 0 18.89 7.46A8.25 8.25 0 0 0 5.33 16.86A0.35 0.35 0 0 0 5.61 17Z\"/></svg>",
+);
+pub const SCENE_BASE: Icon = Icon::svg(
+    "scene-base",
+    "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"-3 1 30 30\"><path fill=\"currentColor\" d=\"M4.71 18.85H9.85V15.85H13.85V12.85H17.85V9.85H21.77A10 10 0 0 1 4.71 18.85ZM13.56 11V9.54H13.84V11ZM12.75 8.4a0.95 1.19 0 1 0 1.9 0a0.95 1.19 0 1 0 -1.9 0ZM10.06 14V13.12H10.34V14ZM9.5 12.3a0.7 0.88 0 1 0 1.4 0a0.7 0.88 0 1 0 -1.4 0Z\"/></svg>",
+);
 pub const PEN: Icon = Icon::svg(
     "pen",
     "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 20h9\"/><path d=\"M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z\"/></svg>",

@@ -5674,9 +5674,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
       const { own, shared } = yield* openProjects;
       const general = Spaces.generalScope(yield* Spaces.space);
 
-      const [put, edits, found] = yield* Effect.all(
+      const [put, did, edits, found] = yield* Effect.all(
         [
           owner().inboxLater(),
+          owner().inboxDeeds(),
           projects.getByName(general).agentEdits(),
           Effect.forEach(
             [...own, ...shared],
@@ -5716,7 +5717,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             { concurrency: 8 },
           ),
         ],
-        { concurrency: 3 },
+        { concurrency: 4 },
       );
 
       yield* exec.waitUntil(
@@ -5775,6 +5776,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         unread: Inbox.unreadOf(sources, items),
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
+        did: did.map(({ at, kind }) => ({ at, kind })),
       };
     });
 
@@ -6434,7 +6436,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 if (problem !== null) return yield* new Invalid({ message: problem });
 
                 yield* dealtWith(thread);
-                yield* acted({ id: `thread:${summary.id}`, how: "You chose to merge it." });
+                yield* acted({
+                  id: `thread:${summary.id}`,
+                  how: "You chose to merge it.",
+                  approved: Inbox.approvedOf(summary),
+                });
               } else {
                 const { sent } = yield* stub.leaveQueue(summary.id);
 
@@ -7446,7 +7452,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (refused.length > 0 && (reason ?? "").trim() === "")
                 yield* (yield* projectOf(summary.projectId)).refuseMerges(refused);
 
-              yield* acted(Inbox.approvalAct(threadId, approvalId, decision, lost));
+              // Something else can have closed the card before the person: then it is no answer.
+              yield* acted(
+                Inbox.approvalAct(threadId, approvalId, decision, lost, taken !== "gone"),
+              );
             }),
 
           ListMemory: (payload) => readMemory(payload.projectId, (repo) => repo.files),

@@ -13726,6 +13726,11 @@ button.ask-choice:hover {
   text-align: center;
 }
 
+.scene {
+  display: block;
+  margin: 0 auto 20px;
+}
+
 .inbox-none h2 {
   margin: 0 0 6px;
   font-size: var(--text-card-title);
@@ -13737,6 +13742,26 @@ button.ask-choice:hover {
   margin: 0 auto;
   color: var(--ink-3);
   font-size: var(--text-ui);
+  text-wrap: balance;
+}
+
+.inbox-none .inbox-did {
+  margin-bottom: 6px;
+  color: var(--ink-2);
+}
+
+.not-found {
+  padding: 96px 24px 48px;
+}
+
+.not-found h1 {
+  margin: 0 0 6px;
+  font-size: var(--text-card-title);
+  font-weight: 600;
+}
+
+.not-found .button {
+  margin-top: 20px;
 }
 
 /* On a phone, and beside an open thread: the answers go under the question. */
