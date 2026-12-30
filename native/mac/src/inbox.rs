@@ -186,7 +186,7 @@ pub fn read_all(s: &mut State) {
 /// The person saw the answer that came at `until`, in the thread or in this list.
 pub fn read_answer(s: &mut State, thread_id: String, until: Num) {
     let (id, version) = unread_key(&thread_id, until);
-    let payload = WarmThreadPayload { thread_id, read: Some(until) };
+    let payload = WarmThreadPayload { thread_id, read: Some(until), read_to: None };
     leave(s, id, version, move |client| client.call::<WarmThread>(&payload));
 }
 

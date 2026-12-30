@@ -1354,7 +1354,7 @@ fn follow_thread(
     const LATEST: Duration = Duration::from_secs(10);
     let mut wait = SOONEST;
     while on_show() {
-        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true) };
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true), part: None };
         *last(heard) = Some(std::time::Instant::now());
         let mut first = true;
         let ended = client.stream::<WatchThread>(&payload, |event| {
@@ -1369,7 +1369,7 @@ fn follow_thread(
             *last(heard) = beats.then(std::time::Instant::now);
             // An older server does not say when it has sent all, so what is here counts at once.
             let told = match &event {
-                ThreadEvent::Beat { replay } => {
+                ThreadEvent::Beat { replay, .. } => {
                     *replay == Some(ThreadEventBeatReplay::Ended) || first && replay.is_none()
                 }
                 _ => first,
@@ -2818,8 +2818,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     data_out.thread =
         thread_id.as_ref().and_then(|id| data_out.threads.iter().find(|thread| &thread.id == id).cloned());
     if let Some(thread_id) = thread_id.filter(|_| transcript) {
-        let events =
-            client.snapshot::<WatchThread>(&WatchThreadPayload { thread_id, beats: None }, Duration::from_millis(400));
+        let events = client.snapshot::<WatchThread>(
+            &WatchThreadPayload { thread_id, beats: None, part: None },
+            Duration::from_millis(400),
+        );
         for event in events {
             apply(&mut data_out, event);
         }
@@ -3202,7 +3204,7 @@ pub fn warm_thread(s: &mut State) {
     s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
     crate::config::spawn(move || {
         // A start that fails here is tried again by the message itself.
-        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None });
+        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None, read_to: None });
     });
 }
 
