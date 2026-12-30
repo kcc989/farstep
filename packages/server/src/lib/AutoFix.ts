@@ -28,8 +28,12 @@ export const Seen = Schema.Struct({
   since: Schema.String,
   /** Head commit whose CI failure already got a turn. */
   failedSha: Schema.NullOr(Schema.String),
-  /** CI fix turns in a row without a green run. */
+  /** CI fix turns in a row without a commit on which all passed. */
   rounds: Schema.Number,
+  /** After a restore: checks that failed already at the first look start no turn. */
+  restored: Schema.optionalKey(Schema.Literal(true)),
+  /** The last commit on which something passed and nothing failed so far. */
+  passedSha: Schema.optionalKey(Schema.String),
 });
 
 export type Seen = typeof Seen.Type;
@@ -39,6 +43,13 @@ export const fresh = (now: number): Seen => ({
   failedSha: null,
   rounds: 0,
 });
+
+/**
+ * After a restore the thread looks again, from now on: no agent starts for what is there already.
+ * `head`: the commit of a change that Farstep stores. The host of a pull request can have a newer one.
+ */
+export const afterRestore = (now: number, head: string | null): Seen =>
+  head === null ? { ...fresh(now), restored: true } : { ...fresh(now), failedSha: head };
 
 export type Input = {
   readonly pull: Pick<Pull, "state" | "head">;
@@ -72,19 +83,28 @@ interface AfterChecks {
 /**
  * What a thread does about the checks of one commit: one turn for each commit that failed, and
  * MAX_CI_ROUNDS of them in a row at most.
+ *
+ * Several sources tell of one commit, in any order: a pipeline, an action on an event, the Git
+ * host. So one that passed does not say that the commit is good. The count starts again at the first
+ * failure of a later commit, when nothing failed on the one that passed.
  */
 export const afterChecks = (
   seen: Seen,
   sha: string,
   state: "success" | "failure" | "pending",
 ): AfterChecks => {
-  if (state === "success") return { step: "wait", seen: { ...seen, rounds: 0, failedSha: null } };
-
   if (state === "pending" || seen.failedSha === sha) return { step: "wait", seen };
 
-  return seen.rounds >= MAX_CI_ROUNDS
-    ? { step: "giveUp", seen: { ...seen, failedSha: sha } }
-    : { step: "fix", seen: { ...seen, failedSha: sha, rounds: seen.rounds + 1 } };
+  if (state === "success")
+    return { step: "wait", seen: { ...seen, failedSha: null, passedSha: sha } };
+
+  const { passedSha = sha, ...rest } = seen;
+  const rounds = passedSha === sha ? seen.rounds : 0;
+  const next: Seen = { ...rest, failedSha: sha };
+
+  return rounds >= MAX_CI_ROUNDS
+    ? { step: "giveUp", seen: { ...next, rounds } }
+    : { step: "fix", seen: { ...next, rounds: rounds + 1 } };
 };
 
 const clip = (text: string, max: number) =>
@@ -104,13 +124,15 @@ const describe = (remark: Remark) => {
 };
 
 /** Decide what to do after one look at the PR. */
-export const decide = (input: Input, seen: Seen, url: string): Decision => {
+export const decide = (input: Input, before: Seen, url: string): Decision => {
   if (input.pull.state === "merged" || input.pull.state === "closed")
     return Decision.Stop({ reason: input.pull.state });
 
   const sha = input.pull.head;
 
   const failed = input.checks.filter((check) => check.state === "failure");
+  const { restored, ...known } = before;
+  const seen = restored === true && failed.length > 0 ? { ...known, failedSha: sha } : known;
 
   const ci = afterChecks(
     seen,

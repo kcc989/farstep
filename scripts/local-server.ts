@@ -8,6 +8,7 @@
  * runtime (`alchemy dev`). A model with a script answers for OpenRouter. Each start is a new, empty
  * Farstep.
  */
+import { Database } from "bun:sqlite";
 import {
   existsSync,
   mkdirSync,
@@ -207,6 +208,36 @@ const checkSecret = async (api: string) => {
   console.log(`secret: the key is not in the log, the model's messages or ${files.length} files`);
 };
 
+/** A restore that ended without its last step left the deployment closed: the next call opens it. */
+const checkOpens = async (api: string) => {
+  const root = ".alchemy/local";
+  const folder = readdirSync(root).find((name) => name.endsWith("-Users")) ?? "";
+
+  for (const name of readdirSync(join(root, folder)).filter((file) => /^\w+\.sqlite$/.test(file))) {
+    if (name === "metadata.sqlite") continue;
+
+    const people = new Database(join(root, folder, name));
+
+    people.run("PRAGMA busy_timeout = 3000");
+    people.run(`insert or replace into "setting" ("key", "value") values ('restoring', '1')`);
+
+    const { status } = await fetch(`${api}/push`, {
+      headers: { authorization: `Bearer ${OWNER}` },
+    });
+
+    const left = people.query(`select * from "setting" where "key" = 'restoring'`).all().length;
+
+    people.close();
+
+    if (status !== 200 || left > 0)
+      throw new Error(`backup: closed with no restore, and it stays so (HTTP ${status})`);
+
+    return console.log("backup: a deployment that is closed with no restore opens again");
+  }
+
+  throw new Error("backup: the storage of the people was not found");
+};
+
 try {
   const { api, web } = await started();
 
@@ -227,6 +258,7 @@ try {
     await checkSecret(api);
     // Last: a restore replaces all that is there.
     await run(api, ["scripts/backup-check.ts"]);
+    await checkOpens(api);
     await stop(0);
   }
 

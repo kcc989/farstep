@@ -25,6 +25,10 @@ export const keepDraft = (threadId: string, text: string) =>
     }
   });
 
+/** One text before the other, as two paragraphs, when both have words. */
+export const joinDrafts = (first: string, then: string) =>
+  then.trim() === "" ? first : first.trim() === "" ? then : `${first.trimEnd()}\n\n${then}`;
+
 /** The message that the draft answers (Reply): its entry, and its start in plain words. */
 export const Answering = Schema.Struct({ id: Schema.String, text: Schema.String });
 

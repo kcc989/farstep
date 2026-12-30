@@ -173,8 +173,8 @@ pub struct Data {
     pub change_checks: Vec<CheckSummary>,
     /// What the review agents found in the project's changes.
     pub change_reviews: Vec<crate::generated::contract::Review>,
-    /// The threads of every project, read when search opens.
-    pub all_threads: Vec<ThreadSummary>,
+    /// The threads of every project, read when search opens. `None`: they still load.
+    pub all_threads: Option<Vec<ThreadSummary>>,
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
     /// The transcript of the thread on show (the project chat on a project screen).
@@ -240,6 +240,8 @@ pub struct Data {
     /// Where an outside agent connects. None from an older deployment.
     pub agent_address: Option<String>,
     pub passkeys: Vec<crate::generated::contract::Passkey>,
+    /// The Cloudflare Access login as a way to sign in. None when it could not be read.
+    pub access_login: Option<crate::rpc::AccessLogin>,
     /// The people of this Farstep, on Team: `None` when they could not be read.
     pub members: Option<Vec<crate::generated::contract::Member>>,
     /// The keys that shared projects run on, and what these projects cost this month.
@@ -293,6 +295,8 @@ pub struct State {
     pub right_until: std::cell::Cell<f64>,
     /// The entries, and what else the site icons on show were last looked for in.
     pub favicons_of: Option<(u64, bool, Option<Vec<crate::generated::contract::BackgroundTask>>)>,
+    /// When the screen on show opened: Home's greeting stays the same while it is open.
+    pub opened_at: f64,
     pub live: Live,
     /// The answer that is being written, and how much of it shows.
     pub answer: Option<crate::reveal::Answer>,
@@ -692,6 +696,7 @@ impl Default for State {
             now: now_ms(),
             right_until: std::cell::Cell::new(f64::INFINITY),
             favicons_of: None,
+            opened_at: now_ms(),
             live: Live::default(),
             answer: None,
             opening: crate::reveal::Opening::default(),
@@ -865,7 +870,8 @@ pub enum Update {
     /// The sidebar's projects, and the threads of the project on show, read again.
     Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
     /// The threads of every project, for search.
-    AllThreads(Vec<ThreadSummary>),
+    /// `None`: they could not be read.
+    AllThreads(Option<Vec<ThreadSummary>>),
     /// Open this page, or read it again.
     Open(Route),
     /// What became of a new conversation, by its id.
@@ -1187,6 +1193,7 @@ pub fn navigate(s: &mut State, route: Route) {
     s.link = Link::Up;
     if opened {
         s.link_since = now_ms();
+        s.opened_at = now_ms();
     }
     // The same screen again has the answers already.
     s.settled = s.settled && !opened;
@@ -2045,7 +2052,9 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
-    note_read(s) || sides || viewer || under || signed_in || version || backups
+    let read = note_read(s);
+    crate::dock::show(s);
+    read || sides || viewer || under || signed_in || version || backups
 }
 
 /// `App::on_focus`. The next `poll` marks what is on show as read.
@@ -2328,7 +2337,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
                 show_rows(&mut s.data, projects, threads);
             }
-            Update::AllThreads(threads) => s.data.all_threads = threads,
+            Update::AllThreads(threads) => {
+                s.data.all_threads = threads.or(s.data.all_threads.take()).or(Some(Vec::new()));
+            }
             Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
             Update::PageDeleted(id, result) => crate::page::deleted(s, &id, result),
