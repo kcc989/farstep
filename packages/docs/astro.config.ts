@@ -105,6 +105,7 @@ export default defineConfig({
             "deploy/domain",
             "deploy/access",
             "deploy/update",
+            "deploy/backups",
             "deploy/usage",
             "deploy/security",
             "deploy/troubleshooting",

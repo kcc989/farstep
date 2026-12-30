@@ -260,25 +260,30 @@ export const WelcomePage = Html.component({
       })();
 
       return h.section.class("page welcome").children(
-        h.div
-          .class("welcome-head")
-          .children(
-            h.div.children(
-              h.h1.class("page-title").children("Welcome to Farstep"),
-              h.p
-                .class("page-sub")
-                .children(
-                  doneCount(FIRST_STEPS, done) === FIRST_STEPS.length
-                    ? "You are set up. The rest can wait, and all of it is in Settings too."
-                    : "Three short steps to your first answer. You can change all of it later in Settings.",
-                ),
-            ),
-            h.button
-              .class("button button-quiet")
-              .attr("type", "button")
-              .on("click", Message.ClickedLeave())
-              .children("Finish later"),
+        h.div.class("welcome-head").children(
+          h.div.children(
+            h.h1.class("page-title").children("Welcome to Farstep"),
+            h.p
+              .class("page-sub")
+              .children(
+                doneCount(FIRST_STEPS, done) === FIRST_STEPS.length
+                  ? "You are set up. The rest can wait, and all of it is in Settings too."
+                  : "Three short steps to your first answer. You can change all of it later in Settings.",
+              ),
           ),
+          // The person who moves from another Farstep has one thing to do, and it is not here.
+          member?.role === "admin"
+            ? h.a
+                .class("button button-quiet")
+                .attr("href", AppRoute.General.href())
+                .children("Restore from a backup")
+            : null,
+          h.button
+            .class("button button-quiet")
+            .attr("type", "button")
+            .on("click", Message.ClickedLeave())
+            .children("Finish later"),
+        ),
         h.div.class("welcome-body").children(
           rail(h, later, step, done),
           h.div.class("welcome-panel").children(

@@ -116,6 +116,7 @@ const INDEX: [Entry; 34] = [
     ("Folders on this Mac", "local files directory access permission", Route::General),
     ("Updates", "version mac app this device restart", Route::General),
     ("This deployment", "version server update upgrade cloudflare new", Route::General),
+    ("Backups", "backup restore recovery key export move", Route::General),
     ("About you", "instructions rules role custom", Route::Preferences),
     ("How agents answer", "response style tone concise formal", Route::Preferences),
     ("Memory", "remember forget facts topics", Route::Memory),

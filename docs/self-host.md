@@ -119,6 +119,12 @@ Vault Worker, which is the new one at once, says which version runs (`asRunning`
 The code: `packages/server/src/lib/Updates.ts` (the steps), `packages/server/src/builder/update.sh` and
 `scripts/update/run.sh` (what runs in the container).
 
+### Back up and restore
+
+**Settings > General > Backups** makes a backup, by itself each day if you want, and restores it here or on
+another copy. `npx farstep remove` also deletes the backups that are stored in the copy, so download one
+first. How it works: [backups.md](backups.md).
+
 To work in a checkout of your own instead (you need Bun 1.4.4 or later):
 
 ```sh

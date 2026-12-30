@@ -47,3 +47,9 @@ export const PipelineWorkspaces = Cloudflare.R2.Bucket("PipelineWorkspaces", {
     },
   ],
 });
+
+/**
+ * Backups of the whole deployment (Backups.ts), under `<id>/<part>`: files that only their recovery
+ * key opens. A bucket of its own, so no agent and no token of a preview ever reads them.
+ */
+export const BackupFiles = Cloudflare.R2.Bucket("BackupFiles");

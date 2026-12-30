@@ -8,6 +8,12 @@ import {
   INSTRUCTIONS_TARGET,
 } from "@farstep/contract/AgentEdit";
 import * as Cloudflare from "@alchemy.run/cloudflare";
+import {
+  BACKUP_FILE_END,
+  BACKUP_PATH,
+  BackupAsk,
+  RESTORING_HEADER,
+} from "@farstep/contract/Backup";
 import { Api as ApiGroup } from "@farstep/contract/Api";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
@@ -264,13 +270,14 @@ import {
   UpcallBody,
 } from "./lib/Props.ts";
 import type { MergeAsked } from "./lib/MergeQueue.ts";
+import Backups from "./Backups.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
 import Owner, { type GitHostRecord, type LinearAppRecord } from "./Owner.ts";
 import Pipeline from "./Pipeline.ts";
 import Project, { type ProjectPatch } from "./Project.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
-import { MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
+import { BackupFiles, MacReleases, ProjectFiles, Snapshots } from "./Storage.ts";
 import Thread from "./Thread.ts";
 import Users from "./Users.ts";
 import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
@@ -309,7 +316,7 @@ const CORS = {
   "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS",
   "access-control-allow-headers":
     "authorization, content-type, mcp-protocol-version, traceparent, tracestate, b3, cf-access-client-id, cf-access-client-secret, x-claim-code",
-  "access-control-expose-headers": `content-type, content-length, www-authenticate, ${VERSION_HEADER}`,
+  "access-control-expose-headers": `content-type, content-length, www-authenticate, ${VERSION_HEADER}, ${RESTORING_HEADER}`,
   "access-control-max-age": "86400",
 };
 
@@ -458,6 +465,14 @@ const MCP_CLIENT = "/mcp/client.json";
 
 /** Where services POST errors from production: /hooks/{projectId}/{key}. */
 const ERROR_HOOKS = "/hooks/";
+
+/** What comes from outside, and must not reach the data while a restore replaces it. */
+const OUTSIDE = /^\/(?:mcp|oauth|github|linear|hooks|feedback|shared)(?:\/|$)/;
+
+const restoringAnswer = HttpServerResponse.text(
+  "A backup is being restored here. Try again in some minutes.\n",
+  { status: 503, headers: { [RESTORING_HEADER]: "1", "retry-after": "60" } },
+);
 
 /** Bytes of one item of feedback, as a form sends it. */
 const FEEDBACK_LIMIT = 32_000;
@@ -819,12 +834,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     // Only `Thread` uses it, but an object that is not named here is missing at run time.
     yield* Merges;
     const readies = yield* Ready;
+    const backups = yield* Backups;
     const ai = yield* SystemOne.AiBinding;
     const dataKey = yield* Keys.dataKey;
     const exec = yield* Cloudflare.WorkerExecutionContext;
     const bucket = yield* Cloudflare.R2.ReadWriteBucket(ProjectFiles);
     const snapshots = yield* Cloudflare.R2.ReadWriteBucket(Snapshots);
     const macReleases = yield* Cloudflare.R2.ReadWriteBucket(MacReleases);
+    const backupFiles = yield* Cloudflare.R2.ReadWriteBucket(BackupFiles);
     const memoryRepos = yield* MemoryRepo.Binding;
     const claimCode = yield* ClaimCode.make;
     const codeRepos = yield* CodeRepo.Binding;
@@ -892,7 +909,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const keepSpace = (projectId: string, found: string) =>
       projectSpaces.set(projectId, {
         space: found,
-        until: found === Spaces.TEAM_SPACE ? Number.POSITIVE_INFINITY : Date.now() + 5000,
+        // Not for ever: a restore can bring back the time before it was shared.
+        until: Date.now() + (found === Spaces.TEAM_SPACE ? 60_000 : 5000),
       });
 
     /** True when a project exists and its space lists it. */
@@ -9146,6 +9164,102 @@ export default class Api extends Cloudflare.Worker<Api>()(
         return yield* answer(OutsideAgents.backTo(ask, issuer, { code }));
       });
 
+    /* ---------- backups (Backups.ts) ---------- */
+
+    const theBackups = () => backups.getByName("backups");
+
+    const backupDownload = (ticket: string) =>
+      Effect.gen(function* () {
+        const file = yield* theBackups().file(ticket);
+
+        if (file === null)
+          return HttpServerResponse.text("This link does not work any more. Get a new one.\n", {
+            status: 404,
+          });
+
+        const context = yield* Effect.context<RuntimeContext>();
+
+        const body = Stream.fromIterable(file.keys).pipe(
+          Stream.flatMap((key) =>
+            Stream.unwrap(
+              backupFiles
+                .get(key)
+                .pipe(Effect.map((part) => part?.body ?? Stream.die(new Error(`no part ${key}`)))),
+            ),
+          ),
+          Stream.orDie,
+          Stream.provideContext(context),
+        );
+
+        const day = new Date(file.at).toISOString().slice(0, 10);
+
+        return HttpServerResponse.stream(body, {
+          contentType: "application/octet-stream",
+          contentLength: file.bytes,
+        }).pipe(
+          HttpServerResponse.setHeaders({
+            "content-disposition": `attachment; filename="farstep-${day}${BACKUP_FILE_END}"`,
+            "cache-control": "no-store",
+          }),
+        );
+      });
+
+    /** For the person who set this deployment up only: a backup has the data of everyone. */
+    const backupRoute = (
+      request: HttpServerRequest.HttpServerRequest,
+      url: URL,
+      caller: Auth.Caller,
+    ) =>
+      Effect.gen(function* () {
+        if (caller.space !== Auth.FIRST_SPACE || caller.role !== "admin")
+          return HttpServerResponse.text(
+            "Only the person who set up this Farstep can use its backups.\n",
+            { status: 403 },
+          );
+
+        if (url.pathname === BACKUP_PATH && request.method === "GET")
+          return (yield* HttpServerResponse.json(yield* theBackups().state())).pipe(
+            HttpServerResponse.setHeader("cache-control", "no-store"),
+          );
+
+        if (url.pathname === BACKUP_PATH && request.method === "POST") {
+          const ask = yield* request.text.pipe(
+            Effect.map(Schema.decodeUnknownOption(Schema.fromJsonString(BackupAsk))),
+            Effect.map(Option.getOrNull),
+            Effect.orElseSucceed(() => null),
+          );
+
+          if (ask === null) return HttpServerResponse.text("Bad request\n", { status: 400 });
+
+          return (yield* HttpServerResponse.json(
+            yield* theBackups().ask(ask, caller.deviceId),
+          )).pipe(HttpServerResponse.setHeader("cache-control", "no-store"));
+        }
+
+        const [, id = "", number = ""] =
+          /^\/backup\/upload\/(bak_\w+)\/(\d{1,6})$/.exec(url.pathname) ?? [];
+
+        const part =
+          id !== "" && request.method === "PUT"
+            ? yield* theBackups().uploadPart(id, Number(number))
+            : null;
+
+        if (part === null) return HttpServerResponse.text("Not found\n", { status: 404 });
+
+        // Never more than was said: the whole part is in memory here.
+        if (Number(request.headers["content-length"] ?? part.size) > part.size)
+          return HttpServerResponse.text("Too large\n", { status: 413 });
+
+        const bytes = yield* request.arrayBuffer.pipe(Effect.orElseSucceed(() => null));
+
+        if (bytes?.byteLength !== part.size)
+          return HttpServerResponse.text("This part is not whole.\n", { status: 400 });
+
+        yield* backupFiles.put(part.key, bytes).pipe(Effect.orDie);
+
+        return HttpServerResponse.empty({ status: 204 });
+      });
+
     /* ---------- public routes ---------- */
 
     const publicRoutes = Effect.gen(function* () {
@@ -9172,6 +9286,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
           { headers: { "cache-control": "public, max-age=3600" } },
         );
       }
+
+      if (OUTSIDE.test(url.pathname) && (yield* people().restoring()))
+        return withCors(restoringAnswer);
+
+      // A browser saves the file by its address, so its ticket is the only key. The file is sealed.
+      if (url.pathname.startsWith(`${BACKUP_PATH}/file/`) && request.method === "GET")
+        return yield* backupDownload(url.pathname.slice(`${BACKUP_PATH}/file/`.length));
 
       if (url.pathname === MCP_CALLBACK && request.method === "GET") {
         return yield* mcpCallback(url);
@@ -9350,6 +9471,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
       if (caller === null)
         return withCors(HttpServerResponse.text("Unauthorized\n", { status: 401 }));
+
+      if (url.pathname === BACKUP_PATH || url.pathname.startsWith(`${BACKUP_PATH}/`))
+        return withCors(yield* backupRoute(request, url, caller));
+
+      if (caller.restoring === true) return withCors(restoringAnswer);
 
       return yield* signedIn(request, url).pipe(
         Effect.provideService(Spaces.CurrentCaller, caller),

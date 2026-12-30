@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as BackupParts from "./lib/BackupParts.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
 import * as InboxStore from "./lib/InboxStore.ts";
 import * as Keys from "./lib/Keys.ts";
@@ -243,6 +244,8 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
       });
 
       return {
+        ...BackupParts.make(kv.state),
+
         /* ---------- this person's MCP connections: tokens live here and only here ---------- */
 
         mcpConnections: () => mcp.list,

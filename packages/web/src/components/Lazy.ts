@@ -21,6 +21,10 @@ export const DocumentBody = Component.lazy("DocumentBody", () =>
   import("./Document.ts").then((module) => module.DocumentBody),
 );
 
+export const RestoringPage = Component.lazy("RestoringPage", () =>
+  import("./Backups.ts").then((module) => module.RestoringPage),
+);
+
 export const ChecksPage = Component.lazy("ChecksPage", () =>
   import("./Checks.ts").then((module) => module.ChecksPage),
 );

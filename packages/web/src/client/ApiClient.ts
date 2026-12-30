@@ -1,4 +1,5 @@
 import { Api } from "@farstep/contract/Api";
+import { RESTORING_HEADER } from "@farstep/contract/Backup";
 import { VERSION_HEADER } from "@farstep/contract/Version";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -25,7 +26,11 @@ export class ApiClient extends Context.Service<
                   HttpClientRequest.setHeaders(request, Session.apiHeaders()),
                 ),
                 HttpClient.tap(({ headers }) =>
-                  Effect.sync(() => Session.noteVersion(headers[VERSION_HEADER])),
+                  Effect.sync(() => {
+                    Session.noteVersion(headers[VERSION_HEADER]);
+
+                    if (headers[RESTORING_HEADER] !== undefined) Session.noteRestoring();
+                  }),
                 ),
               ),
           }),

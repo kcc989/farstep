@@ -40,7 +40,7 @@ A fork can test each new version with a real message. Make a device token in **S
 ## Remove
 
 :::danger
-This deletes your deployment and all its data: chats, projects, files, memory and code stored in Farstep. You cannot undo it. First clone the repositories you want to keep.
+This deletes your deployment and all its data: chats, projects, files, memory and code stored in Farstep. You cannot undo it. Backups that are stored in it go too. First [download a backup](/deploy/backups/).
 :::
 
 ```sh

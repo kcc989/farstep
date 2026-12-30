@@ -8,6 +8,7 @@ mod account;
 mod app;
 mod audio;
 mod auto_notice;
+mod backups;
 mod beside;
 mod browser;
 mod cache;
@@ -359,6 +360,11 @@ const SCENES: &[Scene] = &[
     ("deployment-update", |s| {
         version::show_now(&app::client());
         open(s, Route::General);
+    }),
+    // General with backups. The dev Api has some.
+    ("backups", |s| {
+        backups::show_now();
+        open_settings(s, Route::General);
     }),
     ("conversation-steps", |s| {
         open(s, Route::Project("chat_safari".into()));

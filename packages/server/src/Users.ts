@@ -5,9 +5,11 @@ import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as AccessSignIn from "./lib/AccessSignIn.ts";
 import * as Auth from "./lib/Auth.ts";
+import * as BackupParts from "./lib/BackupParts.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Keys from "./lib/Keys.ts";
 import * as OutsideAgents from "./lib/OutsideAgents.ts";
+import * as StorageCopy from "./lib/StorageCopy.ts";
 
 /** A sign-in request forwarded from the Api (a Request does not cross a Durable Object call). */
 export interface AuthRequest {
@@ -101,6 +103,32 @@ export default class Users extends Cloudflare.DurableObject<Users>()(
         });
 
       return {
+        ...BackupParts.make(state),
+
+        spaces: () =>
+          Effect.sync(() =>
+            Auth.members(sql).flatMap(({ id }) => {
+              const space = Auth.spaceOf(sql, id);
+
+              return space === null ? [] : [space];
+            }),
+          ),
+
+        restoring: () => Effect.sync(() => Auth.isRestoring(sql)),
+
+        setRestoring: (on: boolean) => Effect.sync(() => Auth.setRestoring(sql, on)),
+
+        /** The end of a restore, all in one step: `parts` are the lines of the backup's people. */
+        replacePeople: (parts: ReadonlyArray<string>, deviceId: string) =>
+          Effect.sync(() =>
+            state.raw.storage.transactionSync(() =>
+              Auth.replacePeople(sql, deviceId, () => {
+                for (const [index, part] of parts.entries())
+                  StorageCopy.write(state.raw.storage, part, index === 0);
+              }),
+            ),
+          ),
+
         claimed: () => Effect.sync(() => Auth.hasMembers(sql)),
 
         /**

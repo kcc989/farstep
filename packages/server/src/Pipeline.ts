@@ -12,6 +12,7 @@ import { RepositoryHost } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as BackupParts from "./lib/BackupParts.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as DeployRisks from "./lib/DeployRisks.ts";
@@ -594,6 +595,11 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
         });
 
       return {
+        ...BackupParts.make(state),
+
+        /** Its data came from a backup: a pipeline that ran then is gone, and the alarm finds that. */
+        restored: () => state.storage.setAlarm(Date.now()).pipe(Effect.orDie),
+
         start,
 
         /**

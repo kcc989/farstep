@@ -9,6 +9,7 @@ import { icon, type IconName } from "../ui/Icons.ts";
 import { AccountPage } from "./Account.ts";
 import { ThinkingSection, ToolRules } from "./Controls.ts";
 import { CredentialsPage } from "./Credentials.ts";
+import { BackupsSection } from "./Backups.ts";
 import { UpdateSection } from "./DeploymentUpdate.ts";
 import { ConnectionDetails, GeneralPage } from "./General.ts";
 import { IntegrationsPage } from "./Integrations.ts";
@@ -239,7 +240,11 @@ export const AccountSettingsWindow = Html.component({
 
         switch (section) {
           case "general":
-            return [UpdateSection(h, { key: "update" }), GeneralPage(h, { key: "general" })];
+            return [
+              UpdateSection(h, { key: "update" }),
+              BackupsSection(h, { key: "backups" }),
+              GeneralPage(h, { key: "general" }),
+            ];
           case "preferences":
             return [
               PreferencesPage(h, { key: "preferences" }),

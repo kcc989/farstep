@@ -34,3 +34,4 @@ With Claude and Antigravity, the sign-in is in the thread's container, so an age
 - Set tools that change things outside the workspace to **Ask** or **Off** in [Agent controls](/agents/controls/).
 - Read a change before you merge it.
 - Remove devices you do not use in **Settings > Account**.
+- Keep the recovery key of your [backups](/deploy/backups/) in a password manager, not beside the files. With both, a person has all your sign-ins and secrets.

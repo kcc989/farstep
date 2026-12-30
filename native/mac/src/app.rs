@@ -1964,11 +1964,12 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::beside::follow(s);
     let under = crate::window::on_page(s, |s| poll_sides(s, clock, tx));
     let version = crate::version::track(s);
+    let backups = crate::backups::track(s);
     let sides = poll_sides(s, clock, tx);
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
-    note_read(s) || sides || viewer || under || signed_in || version
+    note_read(s) || sides || viewer || under || signed_in || version || backups
 }
 
 /// `App::on_focus`. The next `poll` marks what is on show as read.

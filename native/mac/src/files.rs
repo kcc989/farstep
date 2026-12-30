@@ -142,12 +142,12 @@ fn file_url(project_id: &str, path: &str) -> String {
     format!("{}/files/{}/{}", config::api_url(), encode(project_id), path.join("/"))
 }
 
-fn agent() -> ureq::Agent {
+pub fn agent() -> ureq::Agent {
     ureq::Agent::config_builder().http_status_as_error(false).build().into()
 }
 
 /// Adds the Cloudflare Access service token headers, when one is set.
-fn with_access<B>(mut request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
+pub fn with_access<B>(mut request: ureq::RequestBuilder<B>) -> ureq::RequestBuilder<B> {
     for (name, value) in config::access_headers() {
         request = request.header(name, value);
     }

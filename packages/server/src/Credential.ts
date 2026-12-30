@@ -20,6 +20,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as BackupParts from "./lib/BackupParts.ts";
 import * as Box from "./lib/Box.ts";
 import * as Codex from "./lib/Codex.ts";
 import * as Crypto from "./lib/Crypto.ts";
@@ -1084,6 +1085,20 @@ export default class Credential extends Cloudflare.DurableObject<Credential>()(
         });
 
       return {
+        ...BackupParts.make(state),
+
+        /** Whether it holds a sign-in now. */
+        isSetUp: () => Effect.map(sealedSecret, (sealed) => sealed !== undefined),
+
+        /** Its data came from a backup, which has no timers. */
+        restored: () =>
+          Effect.gen(function* () {
+            const current = Option.getOrNull(yield* info);
+
+            if (current !== null && current.expiresAt !== null)
+              yield* armWarning(current.expiresAt);
+          }),
+
         setup: Effect.fn(function* (id: CredentialId, provider: Provider, label: string) {
           const existing = yield* info;
 

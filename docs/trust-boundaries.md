@@ -62,7 +62,9 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
 3. A refresh token never leaves the `Credential` DO.
 4. Credentials and secrets are encrypted at rest in DO storage with AES-GCM. The data key is
    a secret of the `Api` Worker. `Api` (with `Egress` and `McpGateway`), `Project`, `Owner`, `Users` and
-   `Credential` use it. The Vault has a key of its own.
+   `Credential` use it, and `Backups`, which puts it in each backup. The Vault has a key of its own.
+   A backup holds all sign-ins and secrets of the deployment, encrypted with the recovery key. Only the
+   person who claimed the deployment can read that key, make a backup or restore one ([backups.md](backups.md)).
 5. Each device has its own bearer token. The `Users` object stores only its SHA-256 hash.
 6. Containers that run agents, checks or project code start with `enableInternet: false`, so DNS and non-HTTP traffic cannot carry
    data out. All threads of a project can start from one saved disk, the ready workspace. No agent runs in
