@@ -63,14 +63,15 @@ const isSeen = (item: Drawn) => item.opacity * item.layerOpacity > 0.05 && item.
 const SHORT = 8;
 
 /** Its place is so narrow that a line holds a letter or a word, or that a short text is cut. */
-const isSqueezed = ({ rect, text = "", textCut, textStyle, truncate }: Drawn) => {
-  const [, , width, height] = rect;
+const isSqueezed = ({ rect, text = "", textCut, textSize, textStyle, truncate }: Drawn) => {
+  const [, , width] = rect;
 
   if (truncate === true) return textCut === true && (text.length <= SHORT || width < 24);
 
-  if (textStyle === undefined) return false;
+  if (textStyle === undefined || textSize === undefined) return false;
 
-  const lines = Math.round(height / textStyle.lineHeight);
+  // Not from `rect`, which can be as high as its row.
+  const lines = Math.round(textSize[1] / textStyle.lineHeight);
 
   // The second one is a short word that breaks.
   return (text.length > SHORT && width < 48 && lines > 3) || (/^\S{2,12}$/.test(text) && lines > 1);

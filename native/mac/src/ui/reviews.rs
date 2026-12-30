@@ -84,7 +84,7 @@ fn finding_row(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El
         .gap(8.0)
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
-        .child(el().w(48.0).shrink_by(0.0).child(label(
+        .child(el().w(48.0).child(label(
             word,
             sans(tokens::TYPE_MICRO, 17.409, 600.0),
             if closed { p.ink3.c() } else { ink },
@@ -169,7 +169,7 @@ fn proof_row(s: &State, p: &Palette, open: bool, review: &Review, item: &Proof) 
         .gap(8.0)
         .radius(tokens::RADIUS_CONTROL)
         .hover_fill(p.sunken.c())
-        .child(el().w(48.0).shrink_by(0.0).child(label(word, sans(tokens::TYPE_MICRO, 17.409, 600.0), ink)))
+        .child(el().w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 17.409, 600.0), ink)))
         .child(label(&item.title, sans(13.0, 18.2, 500.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
         .on_press(move |s: &mut State| {
             s.reviews.notice = None;
