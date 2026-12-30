@@ -134,8 +134,17 @@ pub fn items(s: &State) -> Vec<&InboxItem> {
 /// The number on the Inbox row: what waits for the person and what is there to read, each thing once
 /// (`inboxCount`). Suggestions can wait for ever, so one counts only while its answer is unread.
 pub fn count(s: &State) -> usize {
-    let counts = |item: &&InboxItem| !item.later && (item.group != InboxGroup::Suggested || is_new(s, item));
-    unread(s).len() + items(s).into_iter().filter(counts).count()
+    unread(s).len() + items(s).into_iter().filter(|item| counts(item, is_new(s, item))).count()
+}
+
+fn counts(item: &InboxItem, new: bool) -> bool {
+    !item.later && (item.group != InboxGroup::Suggested || new)
+}
+
+/// The same number for a deployment that is not in use.
+pub fn count_in(inbox: &Inbox) -> usize {
+    let items = inbox.items.iter().filter(|item| counts(item, item.unread == Some(true)));
+    inbox.unread.iter().flatten().count() + items.count()
 }
 
 /// The answers that nobody read yet, the newest first. They ask for nothing.
