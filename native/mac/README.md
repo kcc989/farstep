@@ -272,7 +272,11 @@ cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png
 
 All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root (30 seconds,
 after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
-must hold at the end.
+must hold at the end. A flow also fails when text leaves its box at its end.
+
+`bun scripts/text-fit/mac.ts [scene]` draws every scene with names that are far too long, in three sizes,
+presses each kind of button once, and finds each text that leaves its box ("Text in its box" in
+`DESIGN.md`). CI runs it too.
 
 The rows of a chat are kept until something that they draw changes (`ui/kept.rs`). After a change of a
 row, play the flows with `RUNE_VERIFY_MEMO=panic`: a row that shows something old ends its flow.

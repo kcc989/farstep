@@ -1,6 +1,7 @@
 //! The parts of the settings window (`ui/Settings.ts` in the web app): flat rows with a line between
 //! them, one control at the right, and no cards.
 
+use super::parts::Words as _;
 use rune::{El, Icon, TextEdit, col, el, row, text_input};
 
 use super::parts::{elevate, icon, icon_button, label, underlined};
@@ -42,8 +43,8 @@ pub fn line(p: &Palette, lead: Option<El>, title: &str, sub: &str, side: impl In
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0)
-        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).wrap())
-        .children((!sub.is_empty()).then(|| label(sub, SUB, p.ink3.c()).wrap()));
+        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).wraps())
+        .children((!sub.is_empty()).then(|| label(sub, SUB, p.ink3.c()).wraps()));
     row()
         .w_full()
         .min_h(52.0)
@@ -62,12 +63,12 @@ pub fn item(line: El, under: Option<El>) -> El {
 
 /// `.st-note`: a quiet line of text.
 pub fn note(p: &Palette, text: impl Into<String>) -> El {
-    label(text, SUB, p.ink3.c()).wrap()
+    label(text, SUB, p.ink3.c()).wraps()
 }
 
 /// `.st-note.bad`: why something did not work.
 pub fn bad(p: &Palette, text: impl Into<String>) -> El {
-    label(text, SUB, p.danger.c()).wrap()
+    label(text, SUB, p.danger.c()).wraps()
 }
 
 /// `.button` in the window: filled, not raised.

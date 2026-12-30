@@ -550,9 +550,9 @@ export const SidebarNoDeps = Html.component({
         .children(
           h.span.class("avatar").children((myName.trim()[0] ?? "·").toUpperCase()),
           h.span
-            .class("side-account-name")
+            .class("side-account-who")
             .children(
-              myName,
+              h.span.class("side-account-name").children(myName),
               h.span.class("side-account-meta").children(` · ${admin ? "Admin" : "Member"}`),
             ),
           renewals === 0 ? icon(h, "updown", 14) : h.span.class("dot-signal"),

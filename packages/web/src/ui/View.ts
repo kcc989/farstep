@@ -142,7 +142,10 @@ export const creditCount = (credits: number) => Math.round(credits).toLocaleStri
 export const statePill = <Msg>(h: Html.H<Msg>, { group, text }: ThreadStatus) =>
   h.span
     .class("pill", `pill-${groupState[group]}`)
-    .children(group === "waiting" ? h.span.class("dot-signal") : icon(h, "clock", 12, 2.2), text);
+    .children(
+      group === "waiting" ? h.span.class("dot-signal") : icon(h, "clock", 12, 2.2),
+      h.span.class("button-name").children(text),
+    );
 
 export const field = <Msg>(
   h: Html.H<Msg>,

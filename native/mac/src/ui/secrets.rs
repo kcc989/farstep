@@ -1,6 +1,7 @@
 //! The fields of a network secret (`SecretForm.ts`), and the prompt for a key in a chat
 //! (`SecretPrompt.ts`).
 
+use super::parts::Words as _;
 use std::rc::Rc;
 
 use rune::{El, TextEdit, Tx, col, row};
@@ -89,7 +90,7 @@ fn noted(p: &Palette, field: El, note: &str) -> El {
 }
 
 fn small(p: &Palette, note: &str) -> El {
-    label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap().w_full()
+    label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps().w_full()
 }
 
 fn header_rows(p: &Palette, at: &Place, now: &SecretForm) -> El {
@@ -180,7 +181,7 @@ pub fn fields(p: &Palette, at: &Place, now: &SecretForm, named: bool) -> El {
             .radius(tokens::RADIUS_CONTROL)
             .fill(p.raised.c())
             .border(1.0, p.line.c())
-            .child(label(now.curl(), mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wrap_anywhere().selectable(true))
+            .child(label(now.curl(), mono(tokens::TYPE_CODE, 20.0, 400.0), p.ink2.c()).wraps().selectable(true))
     });
     col()
         .w_full()
@@ -213,7 +214,7 @@ pub fn prompt(s: &State, p: &Palette, id: &str, message: &str, secret: &NetworkS
             .radius(tokens::RADIUS_CARD)
             .fill(p.sunken.c())
             .border(1.0, p.line.c())
-            .child(label(question, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wrap().w_full())
+            .child(label(question, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wraps().w_full())
             .child(
                 row()
                     .gap(6.0)
@@ -252,7 +253,7 @@ pub fn prompt(s: &State, p: &Palette, id: &str, message: &str, secret: &NetworkS
             small,
             p.ink3.c(),
         )
-        .wrap()
+        .wraps()
         .grow(1.0)
         .flex_basis(0.0)
         .min_w(0.0),
@@ -279,10 +280,10 @@ pub fn prompt(s: &State, p: &Palette, id: &str, message: &str, secret: &NetworkS
     let failed = s.inputs.get(id).and_then(|answering| answering.error.as_deref()).map(str::to_owned);
     let card = col().w_full().padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
     elevate(card, p.card)
-        .child(label(question, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wrap().selectable(true).w_full())
+        .child(label(question, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wraps().selectable(true).w_full())
         .children(
             (!reason.is_empty()).then(|| {
-                label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2.c()).wrap().selectable(true).w_full()
+                label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2.c()).wraps().selectable(true).w_full()
             }),
         )
         .child(body)

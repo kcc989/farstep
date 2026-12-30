@@ -1,6 +1,7 @@
 //! The card where the person answers an MCP server (`McpInputCard`): a form, a page to open, or
 //! a model request to approve.
 
+use super::parts::Words as _;
 use rune::{El, TextEdit, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
@@ -23,9 +24,7 @@ pub struct Request<'a> {
 }
 
 fn hint(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_META, tokens::TYPE_META * tokens::TYPE_UI_LEADING, 400.0), p.ink3.c())
-        .wrap_anywhere()
-        .shrink()
+    label(text, sans(tokens::TYPE_META, tokens::TYPE_META * tokens::TYPE_UI_LEADING, 400.0), p.ink3.c()).wraps()
 }
 
 /// The changes to one request, made when the person first touches it.
@@ -120,8 +119,7 @@ fn field(s: &State, p: &Palette, input_id: &str, key: &str, field: &Field, value
 fn part(s: &State, p: &Palette, input_id: &str, request: &McpInputRequest, closed: bool) -> El {
     let none = Answering::default();
     let answering = s.inputs.get(input_id).unwrap_or(&none);
-    let message =
-        label(request.message.clone(), sans(14.0, 21.0, 400.0), p.ink2.c()).wrap_anywhere().selectable(true).w_full();
+    let message = label(request.message.clone(), sans(14.0, 21.0, 400.0), p.ink2.c()).wraps().selectable(true).w_full();
     let sampling = (request.mode == McpInputRequestMode::Sampling)
         .then(|| hint(p, "It runs on this thread's credential and model. The answer goes back to the server only."));
     let page = (request.mode == McpInputRequestMode::Url).then_some(request.url.as_deref()).flatten().map(|url| {
@@ -167,8 +165,7 @@ pub fn view(s: &State, p: &Palette, Request { input_id, server, tool, requests, 
         p.ink.c(),
     ));
     let ink = if closed { p.ink3 } else { p.ink };
-    let headline =
-        label(headline, sans(14.0, 21.0, if closed { 500.0 } else { 600.0 }), ink.c()).wrap_anywhere().shrink();
+    let headline = label(headline, sans(14.0, 21.0, if closed { 500.0 } else { 600.0 }), ink.c()).wraps();
     let head = row().w_full().gap(10.0).items_center().child(tile).child(headline);
     let card = col().w_full().max_w(640.0).gap(12.0).radius(tokens::RADIUS_CARD);
     let card = if closed {

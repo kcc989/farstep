@@ -1,6 +1,7 @@
 //! The menu of a thread in the Threads panel (`ThreadMenu.ts`), with Share and the reminder as
 //! lists beside it.
 
+use super::parts::Words as _;
 use rune::{Align, El, Side as Edge, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, lets_files_through};
@@ -60,7 +61,7 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
     };
     let warn = menu.confirm.then(|| {
         let text = "Delete this thread and its transcript? This cannot be undone.";
-        label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap().pt(4.0).px(10.0).pb(6.0)
+        label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wraps().pt(4.0).px(10.0).pb(6.0)
     });
     let main = panel(p, WIDTH)
         .children(warn)

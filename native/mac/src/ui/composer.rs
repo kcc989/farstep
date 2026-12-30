@@ -208,7 +208,7 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref()?;
     let style = sans(13.0, 19.5, 400.0);
     let line = |name: String, value: String| {
-        row().w_full().gap(12.0).justify_between().child(label(name, style, p.ink2.c())).child(label(
+        row().w_full().gap(12.0).justify_between().child(label(name, style, p.ink2.c()).truncate()).child(label(
             value,
             style,
             p.ink.c(),
@@ -309,7 +309,7 @@ fn almost_full(s: &State, p: &Palette) -> Option<El> {
 
 /// `.composer-foot`: a problem at the left, the chat's settings at the right.
 fn foot(s: &State, p: &Palette) -> El {
-    let mut foot = row().w_full().h(28.0).mt(6.0).px(8.0).gap(2.0).items_center();
+    let mut foot = row().w_full().min_h(28.0).flex_wrap().mt(6.0).px(8.0).gap(2.0).items_center();
     if let Some(reason) = &s.send_error {
         foot = foot.child(
             label(reason.as_str(), sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()).pl(8.0).shrink().truncate(),

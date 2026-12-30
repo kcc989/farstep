@@ -2,6 +2,7 @@
 //! still holds (`InForce.ts`). There is nothing to set: each part shows only while it differs from
 //! a new project, with one button to end it.
 
+use super::parts::Words as _;
 use rune::{El, col, row};
 
 use super::controls::{control_facts, switch};
@@ -26,7 +27,7 @@ fn line(p: &Palette, name: Option<&str>, text: String, side: impl IntoIterator<I
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(2.0)
-        .children(name.map(|name| label(name, sans(14.0, 21.0, 500.0), p.ink.c()).wrap()))
+        .children(name.map(|name| label(name, sans(14.0, 21.0, 500.0), p.ink.c()).wraps()))
         .child(flat::note(p, text));
     row().w_full().gap(16.0).items_center().child(words).children(side)
 }

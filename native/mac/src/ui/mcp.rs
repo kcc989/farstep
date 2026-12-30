@@ -1,6 +1,7 @@
 //! The person's MCP connections (`Mcp.ts`) on the Plugins page: every sign-in and token is here
 //! once, for all projects.
 
+use super::parts::Words as _;
 use rune::{El, Tx, col, row};
 
 use super::flat::{field, input, share};
@@ -47,7 +48,7 @@ fn empty(p: &Palette) -> El {
         .gap(6.0)
         .items_center()
         .child(label("No connections yet", sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()))
-        .child(label(what, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().max_w(520.0))
+        .child(label(what, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps().max_w(520.0))
 }
 
 fn lock_note(p: &Palette) -> El {
@@ -62,7 +63,7 @@ fn lock_note(p: &Palette) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(icon(&icons::LOCK, 15.0, p.ink3.c()).mt(1.0))
-        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
 }
 
 pub fn view(s: &State, p: &Palette) -> Vec<El> {
@@ -110,7 +111,7 @@ fn pick_access(s: &mut State, tx: &mut Tx, now: Access) {
 
 /// `.mcp-form`.
 fn form(s: &State, p: &Palette, draft: &Form) -> El {
-    let hint = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap();
+    let hint = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps();
     let pair = |left: El, right: El| row().w_full().gap(16.0).child(share(left)).child(share(right));
     let name = if draft.replacing {
         // The name says which connection gets the new secret.
@@ -135,7 +136,7 @@ fn form(s: &State, p: &Palette, draft: &Form) -> El {
         .child(hint(about))
         .children((now == Access::Client).then(|| {
             let address = format!("{}/mcp/callback", crate::config::api_url().trim_end_matches('/'));
-            label(address, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).selectable(true).wrap_anywhere()
+            label(address, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).selectable(true).wraps()
         }));
     let secret = match now {
         Access::Auto => None,
@@ -229,7 +230,7 @@ fn sign_in(p: &Palette, connection_id: &str, url: &str) -> El {
     col()
         .w_full()
         .gap(10.0)
-        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap())
+        .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wraps())
         .child(row().gap(8.0).items_center().children([open, done, cancel]))
 }
 
@@ -239,7 +240,7 @@ fn connection_row(s: &State, p: &Palette, connection: &McpConnection) -> El {
 
     // The detail lines sit under the name, past the tile (`grid-column: 2 / -1`).
     let error = connection.error.as_ref().and_then(Option::as_ref);
-    let error = error.map(|error| label(error, sans(13.0, 19.5, 400.0), p.danger.c()).wrap());
+    let error = error.map(|error| label(error, sans(13.0, 19.5, 400.0), p.danger.c()).wraps());
     let signing = s.plugins.sign_in.as_ref().filter(|(id, _)| *id == connection.id);
     let signing = signing.map(|(id, url)| sign_in(p, id, url));
     let tools = connection.tools.as_ref().and_then(Option::as_deref).unwrap_or_default();

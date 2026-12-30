@@ -1,5 +1,6 @@
 //! The side chat of a thread beside its chat (`SideChat.ts`).
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, col, el, row, text_input};
 
 use super::composer::send_button;
@@ -66,9 +67,11 @@ fn looked(s: &State, p: &Palette, looks: &[String], at: usize, open: bool) -> El
                 pane.open = if pane.open == Some(at) { None } else { Some(at) };
             }
         });
-    col().w_full().gap(6.0).child(row().w_full().child(line)).children(
-        open.then(|| col().w_full().pl(19.0).children(looks.iter().map(|look| hint(look, p).wrap_anywhere()))),
-    )
+    col()
+        .w_full()
+        .gap(6.0)
+        .child(row().w_full().child(line))
+        .children(open.then(|| col().w_full().pl(19.0).children(looks.iter().map(|look| hint(look, p).wraps()))))
 }
 
 fn answer(s: &State, p: &Palette, pane: &Pane, turn: &Turn, at: usize, sends: bool) -> El {
@@ -136,8 +139,8 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
     let empty = talk.turns.is_empty() && talk.asked.is_none();
     let log = if empty {
         let about = "Ask about the work or the code. The agent of this chat works on, and does not see it.";
-        let words = label(about, sans(14.0, 21.0, 400.0), p.ink3.c()).wrap();
-        col().w_full().grow(1.0).min_h(0.0).padding(24.0).center().child(el().max_w(320.0).child(words))
+        let words = label(about, sans(14.0, 21.0, 400.0), p.ink3.c()).wraps();
+        col().w_full().grow(1.0).min_h(0.0).padding(24.0).center().child(col().w_full().max_w(320.0).child(words))
     } else {
         col()
             .key(s.at("side-chat-log"))
@@ -148,7 +151,7 @@ pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {
             .child(col().w_full().padding(16.0).gap(28.0).children(turns).children(waits))
     };
     let problem = talk.problem.as_ref().map(|problem| {
-        el().w_full().px(16.0).pb(8.0).child(label(problem, sans(13.0, 19.5, 400.0), p.danger.c()).wrap())
+        el().w_full().px(16.0).pb(8.0).child(label(problem, sans(13.0, 19.5, 400.0), p.danger.c()).wraps())
     });
     col()
         .key(s.at("side-chat"))

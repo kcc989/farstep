@@ -373,7 +373,7 @@ export const MergeButton = Html.component({
           .attr("title", says)
           .disabled(busy)
           .on("click", MergeMessage.Clicked({ what }))
-          .children(text);
+          .children(h.span.class("button-name").children(text));
 
       if (force && model.forcing)
         return h.span.class("merge-force").children(

@@ -1,6 +1,7 @@
 //! A folder on this Mac that a chat works in: the question before it opens, its mark at the chat and
 //! in the message box, and the list of all in Settings (`folders.rs`).
 
+use super::parts::Words as _;
 use rune::{El, Tx, el, row};
 
 use super::flat::{line, rows, section as part, soft_button};
@@ -32,15 +33,15 @@ pub fn ask(s: &State, p: &Palette, chosen: &Chosen) -> El {
         .radius(tokens::RADIUS_BUTTON)
         .fill(p.sunken.c())
         .child(icon(&icons::FOLDER, 15.0, p.ink2.c()))
-        .child(label(folders::short(&chosen.folder.path), mono(13.0, 19.5, 400.0), p.ink.c()).wrap().min_w(0.0));
+        .child(label(folders::short(&chosen.folder.path), mono(13.0, 19.5, 400.0), p.ink.c()).wraps().min_w(0.0));
     let may = format!(
         "{who} can read, change and delete everything in this folder, and run commands in it. What it reads goes to your model."
     );
     let not = "macOS keeps it out of all your other files, your other apps and the network. You can disconnect the folder at any time.";
     sheet(p, 460.0, "Let Farstep work in this folder?")
         .child(path)
-        .child(label(may, style, p.ink.c()).wrap())
-        .child(label(not, style, p.ink2.c()).wrap())
+        .child(label(may, style, p.ink.c()).wraps())
+        .child(label(not, style, p.ink2.c()).wraps())
         .child(
             row()
                 .w_full()
@@ -124,6 +125,6 @@ pub fn section(p: &Palette) -> Option<El> {
         line(p, None, &grant.name, &path, [end])
     });
     let about = "A chat works in each of these. macOS keeps it inside the folder.";
-    let about = label(about, super::flat::SUB, p.ink3.c()).wrap();
+    let about = label(about, super::flat::SUB, p.ink3.c()).wraps();
     Some(part(p, "Folders on this Mac", None, [about, rows(p, lines)]))
 }

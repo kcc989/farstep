@@ -1,6 +1,7 @@
 //! Merging (`Merging.ts`): the rule in Project settings, and the buttons on a change. The queue
 //! shows in the Threads panel (`threads.rs`).
 
+use super::parts::Words as _;
 use rune::{El, Tx, col, el, row};
 
 use super::flat;
@@ -298,7 +299,8 @@ pub fn card_merge(s: &State, p: &Palette, thread: &ThreadSummary) -> Option<El> 
     if act.is_none() && failed.is_none() {
         return None;
     }
-    let note = note.flatten().map(|note| label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap());
+    let note =
+        note.flatten().map(|note| label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wraps().max_w_full());
     Some(row().min_w(0.0).shrink().flex_wrap().items_center().gap(12.0).children(note).children(act).children(failed))
 }
 
@@ -314,7 +316,7 @@ fn force_question(s: &State, p: &Palette, thread: &ThreadSummary) -> El {
         .flex_wrap()
         .items_center()
         .gap(8.0)
-        .child(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap())
+        .child(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wraps())
         .child(yes.on_press(move |s: &mut State| merging::force(s, id.clone())))
         .child(no.on_press(|s: &mut State| s.merging.forcing = None))
 }

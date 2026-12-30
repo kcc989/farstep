@@ -41,6 +41,9 @@ Farstep runs coding agents on Cloudflare. TypeScript with Effect, Bun, one Rust 
   out.png --size 1280x820` draws a screen to a picture. `bun scripts/mac-flows.ts` plays all
   scripted flows after `cargo build`. Linux needs the package `libasound2-dev`. See
   `native/mac/README.md`.
+- Text that leaves its box: `bun scripts/text-fit/mac.ts [scene]` and
+  `bun scripts/text-fit/web.ts [part of an address]` measure the drawn screens with very long names
+  ("Text in its box" in `DESIGN.md`). CI runs both.
 - A change of what people see goes in both the web app and the Mac app, with a picture of each.
 - Agent behaviour (handoffs, restarts, repairs) before and after: `docs/offline-eval.md`.
 - What the ideal agent would do, over several turns with a real model (costs money):

@@ -1,6 +1,7 @@
 //! Plugins (`Plugins.ts`): everything that adds to what agents can do, of the person or as one
 //! project uses it. The person's is a normal page; a project's is a section of its settings.
 
+use super::parts::Words as _;
 use rune::{El, Tx, col, el, row};
 
 use super::controls::switch;
@@ -74,12 +75,12 @@ pub fn part_head(p: &Palette, title: &str, sub: &str, side: Option<El>) -> [El; 
         .items_center()
         .child(label(title, sans(14.0, 21.0, 600.0), p.ink.c()).grow(1.0))
         .children(side);
-    [head, label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()]
+    [head, label(sub, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps()]
 }
 
 /// Why the last press did not work.
 pub fn failure(p: &Palette, reason: Option<&String>) -> Option<El> {
-    reason.map(|reason| label(reason, sans(13.0, 19.5, 400.0), p.danger.c()).wrap())
+    reason.map(|reason| label(reason, sans(13.0, 19.5, 400.0), p.danger.c()).wraps())
 }
 
 /* ---------- what one project uses of the person's connections ---------- */
