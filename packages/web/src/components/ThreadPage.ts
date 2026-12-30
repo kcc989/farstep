@@ -311,6 +311,7 @@ import {
   statePill,
   tokenCount,
 } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /** The side panel's own tabs in the project chat. */
 const OwnTab = Schema.Literals(["threads", "issues", "context"]);
@@ -2048,6 +2049,7 @@ const ATTEMPT_TOTALS = Array.from({ length: ATTEMPT_LIMIT - 1 }, (_, index) => i
 const attemptsMenu = (h: H) =>
   h.div
     .class("msg-menu thread-menu")
+    .onMount(LayerFocus())
     .attr("role", "menu")
     .children(
       h.p
@@ -2094,6 +2096,7 @@ const threadMenu = (
     edit.menuOpen && !edit.attempts
       ? h.div
           .class("msg-menu thread-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             edit.confirmDelete
@@ -2232,6 +2235,7 @@ const folderMark = (h: H, { folder, id }: ThreadSummary, open: boolean) =>
         open
           ? h.div
               .class("msg-menu thread-menu project-menu")
+              .onMount(LayerFocus())
               .attr("role", "menu")
               .children(
                 h.p.class("thread-menu-warn").children(`${folder.path} on ${folder.mac}`),
@@ -2264,6 +2268,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
     open
       ? h.div
           .class("msg-menu thread-menu project-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -2349,7 +2354,9 @@ const reactionMenu = (
   ui.menu === `react:${id}`
     ? h.div
         .class("msg-menu msg-reactions")
+        .onMount(LayerFocus())
         .attr("role", "menu")
+        .attr("aria-orientation", "horizontal")
         .children(
           QUICK_REACTIONS.map((emoji) => {
             const mine = (reactions ?? []).some(
@@ -3562,6 +3569,7 @@ const changeSheet = (
       .on("click", ThreadPageMessage.ClosedChange()),
     h.div
       .class("auth-sheet change-sheet")
+      .onMount(LayerFocus())
       .attr("role", "dialog")
       .attr("aria-modal", "true")
       .attr("aria-labelledby", "change-sheet-title")
@@ -4906,6 +4914,7 @@ const messageActions = (
     moreOpen
       ? h.div
           .class("msg-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -7378,6 +7387,7 @@ export const ThreadPageNoDeps = Html.component({
                     .on("click", ThreadPageMessage.ClosedSignIn()),
                   h.div
                     .class("auth-sheet")
+                    .onMount(LayerFocus())
                     .attr("role", "dialog")
                     .attr("aria-modal", "true")
                     .attr("aria-labelledby", "auth-sheet-title")

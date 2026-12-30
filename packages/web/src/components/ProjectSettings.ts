@@ -55,6 +55,7 @@ import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
 import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /**
  * What was changed here and is not saved. A field that is left out shows what the project has: the
@@ -558,6 +559,7 @@ const ProjectEditor = Html.component({
             model.lookOpen
               ? h.div
                   .class("msg-menu look-menu")
+                  .onMount(LayerFocus())
                   .attr("role", "dialog")
                   .attr("aria-label", "Icon and color")
                   .children(

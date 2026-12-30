@@ -65,6 +65,9 @@ const project = () => {
   /** The reports in the chat: their words, then their files. */
   const shown: Array<ReadonlyArray<string>> = [];
 
+  /** After how long each next look was planned. */
+  const planned: Array<number> = [];
+
   const pending: After = { state: "pending", text: "" };
 
   const world = {
@@ -74,6 +77,8 @@ const project = () => {
     queued: false,
     held: "",
     found: "",
+    /** Happens while a look reads the reviews. */
+    onRead: () => {},
   };
 
   const kv: Deps["kv"] = {
@@ -97,7 +102,12 @@ const project = () => {
     thread: (id) => Effect.sync(() => threads.get(id) ?? null),
     threads: Effect.sync(() => [...threads.values()]),
     checks: () => Effect.sync(() => world.checks),
-    reviews: () => Effect.sync(() => ({ running: world.reviewing, problem: null })),
+    reviews: () =>
+      Effect.sync(() => {
+        world.onRead();
+
+        return { running: world.reviewing, problem: null };
+      }),
     foundInMerged: () => Effect.sync(() => (world.found === "" ? null : world.found)),
     merging: () =>
       Effect.sync(() => ({ queued: world.queued, held: world.held === "" ? null : world.held })),
@@ -105,7 +115,7 @@ const project = () => {
     show: (_id, report, files) =>
       Effect.sync(() => void shown.push([report.summary, ...files.map(({ name }) => name)])),
     wake: (_requestId, text) => Effect.sync(() => void turns.push(text)),
-    later: () => Effect.void,
+    later: (after) => Effect.sync(() => void planned.push(after)),
   });
 
   const change = async (next: ThreadSummary) => {
@@ -129,7 +139,7 @@ const project = () => {
   const ended = (id: string, source: "person" | "route", outcome: "completed" | "stopped") =>
     run(news.runEnded({ threadId: ThreadId.make(id), source, outcome }));
 
-  return { news, turns, shown, world, change, turn, look, ended };
+  return { news, turns, shown, planned, world, change, turn, look, ended };
 };
 
 const says = (thread: ThreadSummary, summary: string): ThreadSummary =>
@@ -244,6 +254,58 @@ it("tells of a finished change when its checks and reviews ended, once", async (
   await turn(finished("thr_a", "b2"));
   await look();
   expect(turns).toHaveLength(2);
+});
+
+const checked = (state: "pending" | "success"): ThreadSummary => {
+  const thread = finished("thr_a");
+
+  return thread.change === undefined
+    ? thread
+    : {
+        ...thread,
+        changes: [
+          {
+            ...thread.change,
+            url: "https://github.com/me/notes/pull/1",
+            checks: { sha: "a1", state, at: 1 },
+          },
+        ],
+      };
+};
+
+it("looks again soon when checks or a review end, and each minute for what it missed", async () => {
+  const { change, look, news, planned, turn, world } = project();
+  const id = ThreadId.make("thr_a");
+  const next = () => planned.at(-1);
+
+  // Nothing waits for them.
+  await run(news.settled(id));
+  expect(planned).toEqual([]);
+
+  await turn(checked("pending"));
+  await look();
+  expect(next()).toBe(MINUTE);
+
+  await run(news.settled(id));
+  expect(next()).toBe(10_000);
+
+  // The thread read them at the Git host of its pull request.
+  await look();
+  expect(next()).toBe(MINUTE);
+  await change(checked("success"));
+  expect(next()).toBe(10_000);
+
+  // One that ends while a look runs keeps its time.
+  world.onRead = () => {
+    world.onRead = () => {};
+
+    void run(news.settled(id));
+  };
+
+  await look();
+  expect(next()).toBe(10_000);
+  await look();
+  expect(next()).toBe(MINUTE);
 });
 
 it("tells of a merge by hand too, and of each merge once", async () => {
