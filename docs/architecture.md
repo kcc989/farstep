@@ -175,6 +175,12 @@ Chat titles: after a chat's first message, a small model writes the title, in th
 on the owner's Codex subscription or OpenRouter key, else Claude Haiku 5.5 on an Anthropic key. Mode B credentials never
 write titles, by the rules above; with no Mode A credential the chat keeps its first line.
 
+Project icons: when a project is made, the same small models pick its icon from its name, in the background
+(`lib/ProjectIcons.ts`), and Workers AI does it when no credential can. The server saves it in `icon`, the field of the
+person's own choice, so each app shows it, also an older one. It is picked once: not again after a rename, not for a
+project from before, and never over a choice of the person. With no answer in 20 seconds the project keeps the folder.
+Both apps ask for the projects each 2 seconds in that time (`awaitsIcon`).
+
 Subscription sign-in has two paths, both through the provider's own unmodified CLI. In the
 cloud, the server signs in: `claude setup-token` and `agy login` run in a workspace and the
 owner pastes the code the provider's page shows; ChatGPT uses its device code. On the owner's
@@ -770,7 +776,8 @@ Package hosts are for downloads only (`requestAllowed`), unless the environment 
 A project's standing context is its instructions, its repositories and its files (the Context panel).
 
 - Instructions go into every prompt of the project.
-- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
+- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read. Up to four are cloned at once (`atOnce` in `lib/WorkTree.ts`).
+- The first turn of a worker on a CLI starts its workspace while Farstep looks for related memory (`bootAhead` in `Thread.ts`), after the thread has its place and its sign-in is checked.
 - Files live in project storage. Pinned text files (100 KB each at most) go into every prompt, up to 48,000 characters together; the prompt only names one that does not fit, and lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.

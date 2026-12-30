@@ -180,8 +180,7 @@ export const build = ({ repositories, setup }: Spec) => {
     "ready_from=$(date +%s)",
     "mkdir -p /workspace /var/farstep",
     // A thread clones by itself what is not here, and says so when it cannot.
-    ...others.map((place) => `( ${WorkTree.cloneDefault(place)} ) || true`),
-    `{ ${WorkTree.cloneDefault(first)}; } || exit 1`,
+    ...WorkTree.startIn(first, others, WorkTree.cloneDefault),
     ...(script.length > 0 ? script : [install(places), "rm -rf /root/.npm/_cacache"]),
     ...prebuild(places),
     // A thread changes the branch next. What git ignores stays: that is what was installed.

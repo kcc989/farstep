@@ -512,6 +512,8 @@ export const ThreadSummary = Schema.Struct({
   /** The folder on a person's Mac that the thread works in, in place of a workspace. */
   folder: Schema.optionalKey(ThreadFolder),
   attempt: Schema.optionalKey(Attempt),
+  /** A person or Farstep stopped its work, and nothing ran since. Missing: no, or an older deployment. */
+  stopped: Schema.optionalKey(Schema.Boolean),
 });
 
 /** Longest thread title the owner can set. */
@@ -552,10 +554,11 @@ export const isTrying = ({
   report,
   spend,
   state,
-}: Pick<ThreadSummary, "report" | "spend" | "state">) =>
+  stopped,
+}: Pick<ThreadSummary, "report" | "spend" | "state" | "stopped">) =>
   state === "Working" ||
   state === "Landing" ||
-  (state === "Idle" && report === null && spend === undefined);
+  (state === "Idle" && report === null && spend === undefined && stopped !== true);
 
 const attemptMark = ({ number }: Attempt) => ` (attempt ${number})`;
 
