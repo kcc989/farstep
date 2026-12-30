@@ -8,7 +8,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
-import { once } from "./Once.ts";
+import { sendOnce } from "./SendOnce.ts";
 
 /** Invalidation tags: a Command invalidates a tag and every query carrying it refetches. */
 export const ProjectsTag = Query.Tag("projects");
@@ -766,7 +766,7 @@ export class AskForFix extends Command.Service<AskForFix>()("farstep/AskForFix",
       const client = yield* ApiClient;
 
       return (message) =>
-        once(JSON.stringify(message), (requestId) =>
+        sendOnce(JSON.stringify(message), (requestId) =>
           client.SendMessage({ ...message, requestId }),
         ).pipe(Effect.mapError(() => "The message was not sent."));
     }),
@@ -1585,7 +1585,7 @@ export class SendReview extends Command.Service<SendReview>()("farstep/SendRevie
       const client = yield* ApiClient;
 
       return (review) =>
-        once(JSON.stringify(review), (requestId) =>
+        sendOnce(JSON.stringify(review), (requestId) =>
           client.SendReview({ ...review, requestId }),
         ).pipe(Effect.mapError(() => "The review was not sent."));
     }),

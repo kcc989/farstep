@@ -20,17 +20,17 @@ afterEach(() => {
 const load = () => {
   vi.resetModules();
 
-  return import("./Once.ts");
+  return import("./SendOnce.ts");
 };
 
 it("sends the same thing with the same id until the server has it", async () => {
   const ids: Array<string> = [];
 
   const send = async (what: string, answers: boolean) => {
-    const { once } = await load();
+    const { sendOnce } = await load();
 
     await Effect.runPromise(
-      once(what, (id) => {
+      sendOnce(what, (id) => {
         ids.push(id);
 
         return answers ? Effect.void : Effect.fail("lost");

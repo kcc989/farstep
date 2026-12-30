@@ -30,7 +30,7 @@ const idOf = (what: string) => {
 };
 
 /** Sends `what` with an id that stays the same until the server says that it has it. */
-export const once = <A, E, R>(
+export const sendOnce = <A, E, R>(
   what: string,
   send: (requestId: string) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>

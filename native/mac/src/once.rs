@@ -1,4 +1,4 @@
-//! What is sent again after an error arrives once (`Once.ts` on the web). The server can have taken
+//! What is sent again after an error arrives once (`SendOnce.ts` on the web). The server can have taken
 //! it, with only its answer lost: the next try has the same id, and the server takes an id once.
 
 use std::collections::BTreeMap;
