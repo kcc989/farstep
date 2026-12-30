@@ -259,6 +259,7 @@ import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
 import * as DefaultModels from "./lib/DefaultModels.ts";
+import * as Documents from "./lib/Documents.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import * as Aside from "./lib/Aside.ts";
@@ -7608,7 +7609,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               yield* deliver(yield* threadOf(document.threadId), {
                 text: commentsMessage(document, waiting),
                 comments: sentFromDocument(document, waiting),
-                requestId: payload.requestId,
+                requestId: Documents.sendId(document.id, waiting),
                 attachments: [],
                 source: "person",
                 forAgent: true,

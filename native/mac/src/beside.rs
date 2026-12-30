@@ -281,6 +281,7 @@ pub fn close(s: &mut State) {
         other.live.generation.fetch_add(1, Ordering::SeqCst);
         crate::transcripts::keep(&other);
         crate::drafts::put_away(s, &mut other);
+        crate::sending::leave(&mut other, crate::config::read().here.id);
     }
 }
 
