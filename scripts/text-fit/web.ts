@@ -212,7 +212,7 @@ await each(addresses, PAGES, async (address) => {
 
 console.log(`${addresses.length} pages, ${presses.length} presses.`);
 
-let missed = 0;
+const missed: Array<string> = [];
 
 await each(presses, PAGES, async ({ address, kind }) => {
   const page = await open(address);
@@ -240,7 +240,7 @@ await each(presses, PAGES, async ({ address, kind }) => {
         () => false,
       ));
 
-  if (!isMeasured) missed += 1;
+  if (!isMeasured) missed.push(`${address} ${kind.trim()}`);
 
   // What a press opened stays in front of the next page.
   for (const other of page.context().pages()) if (other !== page) await other.close();
@@ -254,6 +254,10 @@ web.kill();
 
 sample.stop();
 
-console.log(`${missed} presses missed.`);
+if (process.env.MISSED) console.log(missed.join("\n"));
+console.log(`${missed.length} presses missed.`);
 
-report(seen, addresses.length + presses.length - missed, OUT);
+// Some do: a press took the answer that another one needed. More of them is a fault here.
+if (missed.length > presses.length / 5) throw new Error(`Too many: ${missed.join(", ")}`);
+
+report(seen, addresses.length + presses.length - missed.length, OUT);

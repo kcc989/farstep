@@ -1189,7 +1189,7 @@ button.side-row {
 
 /* The review agent keeps its name: the run beside it gives way. */
 .run-bar > .dropdown:has(+ .dropdown, + .run-bar-name) {
-  max-width: 100%;
+  max-width: 60%;
   flex: none;
 }
 
@@ -1197,6 +1197,10 @@ button.side-row {
   .run-bar {
     flex-wrap: wrap;
     row-gap: 8px;
+  }
+
+  .run-bar > .dropdown:has(+ .dropdown, + .run-bar-name) {
+    max-width: 100%;
   }
 }
 
@@ -2775,6 +2779,7 @@ button.model-picker {
 }
 
 .change-base {
+  min-width: 0;
   color: var(--ink-2);
   font-size: var(--text-meta);
 }
@@ -4630,6 +4635,20 @@ textarea:focus,
 .models-browse-list {
   max-height: 320px;
   overflow-y: auto;
+}
+
+/* The long name of a model gives way to its short one. */
+.models-browse-list .set-row-name {
+  max-width: 70%;
+  flex: 1 0 auto;
+}
+
+.models-browse-list .set-row-meta {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-moves {
@@ -6988,14 +7007,19 @@ a.workflow-agent:hover .issue-row-title {
 }
 
 .thread-title-block > .pill {
-  min-width: 0;
-  flex: 0 1 auto;
+  max-width: 50%;
+}
+
+/* In a narrow place "Open" gets a line of its own. */
+.artifact-card,
+.sent-comments-head {
+  flex-wrap: wrap;
 }
 
 .artifact-card-text {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 75px;
   flex-direction: column;
   gap: 1px;
 }
@@ -7598,6 +7622,7 @@ a.workflow-agent:hover .issue-row-title {
 
 .doc-side-foot {
   display: flex;
+  flex-wrap: wrap;
   flex: none;
   align-items: center;
   padding: 8px 10px;
@@ -8853,6 +8878,7 @@ a.workflow-agent:hover .issue-row-title {
 
 .msg-shared .attach-thumb,
 .msg-agent .attach-thumb {
+  grid-template-columns: minmax(0, 1fr);
   width: auto;
   max-width: 100%;
   height: auto;
@@ -8861,6 +8887,7 @@ a.workflow-agent:hover .issue-row-title {
 .msg-shared .attach-wait,
 .msg-agent .attach-wait {
   width: 360px;
+  max-width: 100%;
   height: 240px;
 }
 
@@ -10542,6 +10569,18 @@ summary.inspect-row:hover .inspect-name {
 .project-menu {
   right: auto;
   left: 0;
+}
+
+/* A long name puts its button at the right edge. The name has room enough for the menu. */
+@media (width <= 1000px) {
+  .project-menu {
+    right: 0;
+    left: auto;
+  }
+
+  .thread-title-block:has(+ .thread-menu-anchor) {
+    min-width: 64px;
+  }
 }
 
 .folder-mark {
@@ -12996,6 +13035,25 @@ button.ask-choice:hover {
 
 .pr-chip:hover {
   background: color-mix(in srgb, var(--ink) 5%, var(--raised));
+}
+
+/* A thread beside the project chat, with the diff open: its message box is very narrow. */
+.beside .thread-body-artifact .composer-tab {
+  display: none;
+}
+
+.beside .thread-body-artifact .dock-status > .pr-chips {
+  max-width: 100%;
+}
+
+.beside .thread-body-artifact .pr-chip {
+  padding: 0 10px;
+}
+
+/* The state gives way, and not the number. */
+.pr-chip > span:not(.pr-chip-status) {
+  flex: 0 0 auto;
+  max-width: 100%;
 }
 
 .pr-chip > span {
