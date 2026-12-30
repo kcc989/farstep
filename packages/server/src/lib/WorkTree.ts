@@ -7,6 +7,7 @@ import {
 } from "@farstep/contract/Project";
 import type { ChangeCommit } from "@farstep/contract/Review";
 import type { ThreadChange } from "@farstep/contract/Thread";
+import * as Arr from "effect/Array";
 import * as Box from "./Box.ts";
 import * as CodeRepo from "./CodeRepo.ts";
 
@@ -152,6 +153,59 @@ export const checkout = (place: Place, worker: Worker, copied: boolean) => {
     `${choices.map(([when, then], index) => `${index === 0 ? "if" : "elif"} ${when}; then ${then}`).join("; ")}; else ${start(`base/${quote(repo.defaultBranch)}`)}; fi`,
   ].join(" && ");
 };
+
+/** More at once could take all the memory of a small workspace. */
+const AT_ONCE = 4;
+
+/**
+ * Shell: run the script of each repository beside those of the others, and wait for all of them.
+ * `missed` runs for one that failed. It runs here and in order, so its lines stay whole.
+ */
+export const atOnce = (
+  places: ReadonlyArray<Place>,
+  scriptOf: (place: Place) => string,
+  missed: (place: Place) => string = () => "true",
+) =>
+  Arr.chunksOf(places, AT_ONCE).flatMap((some) => [
+    ...some.map((place, index) => `( { ${scriptOf(place)}; } || exit 1 ) & work_${index}=$!`),
+    ...some.map((place, index) => `wait "$work_${index}" || ${missed(place)}`),
+  ]);
+
+/**
+ * `atOnce` for repositories to work in: it ends in the folder of the first one. A failure of the
+ * first one ends the script, after the others are done.
+ */
+export const startIn = (
+  first: Place,
+  others: ReadonlyArray<Place>,
+  scriptOf: (place: Place) => string,
+  missed?: (place: Place) => string,
+) => [
+  "first_missed=",
+  ...atOnce([first, ...others], scriptOf, (place) =>
+    place === first ? "first_missed=1" : (missed?.(place) ?? "true"),
+  ),
+  '[ -z "$first_missed" ] || exit 1',
+  `cd ${pathOf(first)}`,
+];
+
+/** The workspace setup prints this before the name of a repository that it could not check out. */
+export const NOT_READY = "farstep-not-ready:";
+
+/** Shell: `checkout` in all repositories. `changed`: the slugs of those that the worker changed. */
+export const checkoutAll = (
+  first: Place,
+  others: ReadonlyArray<Place>,
+  worker: Worker,
+  changed: ReadonlyArray<string>,
+) =>
+  startIn(
+    first,
+    others,
+    (place) => checkout(place, worker, place === first || changed.includes(place.repo.slug)),
+    // The work can go on without a repository beside the first one, so the agent hears it.
+    ({ repo }) => `echo ${quote(`${NOT_READY}${repo.slug}`)}`,
+  );
 
 /** Go to a repository that the worker may have changed. */
 const enter = ({ repo, dir, first }: Place, branch: string) =>

@@ -85,13 +85,16 @@ const machine = () => {
 
 /** What a thread runs in a workspace that started from the ready one. */
 const thread = (script = "") => {
-  const places = WorkTree.placesOf(REPOSITORIES);
+  const [first, ...others] = WorkTree.placesOf(REPOSITORIES);
   const worker = { threadId: "thr_1", branch: "farstep/x", baseBranch: null, baseThread: null };
+
+  if (first === undefined) return "";
+
+  const places = [first, ...others];
 
   return [
     "set -e",
-    // As in Thread.ts: the first one last, and the script stays in its folder.
-    ...places.toReversed().map((place) => WorkTree.checkout(place, worker, true)),
+    ...WorkTree.checkoutAll(first, others, worker, ["notes"]),
     ...ReadyWorkspace.catchUp(places, spec(script).setup),
   ].join("\n");
 };

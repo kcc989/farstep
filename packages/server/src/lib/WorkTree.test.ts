@@ -102,6 +102,39 @@ it("ships each repository that has work, and leaves the others alone", () => {
   expect(sh("cat /workspace/docs/b /workspace/notes/c")).toBe("b\nc\nd\n");
 });
 
+it("names each repository that is missing, and stops only without the first one", () => {
+  const { sh } = workspace();
+
+  const gone = ["a", "b", "c", "d"].map((name) =>
+    place({ slug: `acme/${name}`, defaultBranch: "main" }),
+  );
+
+  const start = (first: WorkTree.Place, others: ReadonlyArray<WorkTree.Place>) =>
+    sh(
+      [
+        "set -e; exec 2>/dev/null",
+        // What the script said before it failed, and how it ended.
+        `( ${WorkTree.checkoutAll(first, others, WORKER, []).join("\n")}\npwd ) || echo "exit $?"`,
+      ].join("\n"),
+    )
+      .trim()
+      .split("\n");
+
+  const missing = gone.map(({ repo }) => `${WorkTree.NOT_READY}${repo.slug}`);
+
+  // More than run at once, with one that is there at the end.
+  const said = start(APP, [...gone, DOCS]);
+
+  expect(said.slice(0, -1)).toEqual(missing);
+  expect(said.at(-1)).toMatch(/\/workspace\/app$/);
+  expect(sh("git -C /workspace/docs branch --show-current").trim()).toBe(WORKER.branch);
+
+  sh("rm -rf /workspace/app /workspace/docs");
+  expect(start(gone[0] ?? APP, [...gone.slice(1), DOCS])).toEqual([...missing.slice(1), "exit 1"]);
+  // The others are there all the same.
+  expect(sh("git -C /workspace/docs branch --show-current").trim()).toBe(WORKER.branch);
+});
+
 it("does not ship a branch that the agent only looked at", () => {
   const { sh, ship } = workspace();
 
