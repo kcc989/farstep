@@ -561,6 +561,15 @@ pub enum WorkerReportOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attachment {
+    pub path: String,
+    pub name: String,
+    #[serde(rename = "contentType")]
+    pub content_type: String,
+    pub size: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorkerReport {
     pub outcome: WorkerReportOutcome,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -576,6 +585,12 @@ pub struct WorkerReport {
     pub tests_failed: Option<Num>,
     #[serde(rename = "failureCause", default)]
     pub failure_cause: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<Vec<Attachment>>,
+    #[serde(rename = "morePictures", default, skip_serializing_if = "Option::is_none")]
+    pub more_pictures: Option<Num>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -611,15 +626,6 @@ pub struct ThreadSpend {
 pub struct ThreadReminder {
     pub at: Num,
     pub due: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Attachment {
-    pub path: String,
-    pub name: String,
-    #[serde(rename = "contentType")]
-    pub content_type: String,
-    pub size: Num,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1043,6 +1049,20 @@ pub struct InboxUnread {
     pub at: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum InboxDeedKind {
+    #[serde(rename = "answered")]
+    Answered,
+    #[serde(rename = "approved")]
+    Approved,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct InboxDeed {
+    pub kind: InboxDeedKind,
+    pub at: Num,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Inbox {
     pub items: Vec<InboxItem>,
@@ -1051,6 +1071,8 @@ pub struct Inbox {
     pub working: Num,
     #[serde(rename = "workingProjects")]
     pub working_projects: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub did: Option<Vec<InboxDeed>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

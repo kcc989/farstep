@@ -12,6 +12,7 @@ import { loadServedUrl, lockFrames } from "./client/Session.ts";
 import { applySizes } from "./client/Sizes.ts";
 import { watchTextBoxes } from "./client/TextBoxes.ts";
 import { applyTheme, theme } from "./client/Theme.ts";
+import { clearOnClose } from "./client/Waiting.ts";
 import { loadRest } from "./components/Lazy.ts";
 import { AppRoute } from "./routes.ts";
 import "./styles.css";
@@ -25,6 +26,8 @@ applySizes();
 watchInputKind();
 
 watchTextBoxes();
+
+clearOnClose();
 
 const tokens = document.createElement("style");
 

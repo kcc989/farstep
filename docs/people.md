@@ -32,7 +32,7 @@ device and can remove one, which signs it out at once.
 | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Passkey      | Nothing. Added on Settings > Account by a device that is signed in. The passkey belongs to the web app's address (its hostname).                                    |
 | Magic link   | `FARSTEP_EMAIL_FROM` (see below). Only sent to addresses of people here.                                                                                            |
-| Cloudflare   | Cloudflare Access in front of the deployment, and a person who turned it on (see "With Cloudflare Access").                                                         |
+| Cloudflare   | Cloudflare Access in front of the deployment, and a person whose login is linked (see "With Cloudflare Access").                                                    |
 | GitHub       | An OAuth app; the admin pastes its client ID and secret on Settings > Team > Sign-in methods and addresses. Signs in the person whose email matches the GitHub one. |
 | Google       | An OAuth client (Web application), the same way.                                                                                                                    |
 | Device token | Made on Settings > Account > Signed in on, for an app or the CLI, or pasted on the sign-in page.                                                                    |
@@ -84,12 +84,18 @@ app's own sign-in. List each person's email in `FARSTEP_ACCESS_EMAIL`
 people sign in with passkeys.
 
 **Continue with Cloudflare** makes the Access login enough for one person: it signs them in on a new
-phone with nothing else at hand. It is off until they turn it on in Settings > Account, on a browser
-that is signed in. Farstep then keeps the team, the application and the user id of the Access token
-(`lib/AccessSignIn.ts`), and `POST /access-exchange` gives a device token only for a token that
-Cloudflare signed for the same three. The email address does not count: an admin can type any. So an
-Access login that nobody turned on opens the sign-in page and no more. When the Access application is
-made again, its id changes and each person turns this on again.
+phone with nothing else at hand. Farstep keeps the team, the application and the user id of their
+Access token (`lib/AccessSignIn.ts`), and `POST /access-exchange` gives a device token only for a
+token that Cloudflare signed for the same three. An Access login that is not linked opens the sign-in
+page and no more.
+
+The link is made by itself, from a request of a device that is signed in: a browser, or the Mac app
+after its sign-in with the browser (`adopt`). A service token is no person and links nothing. It
+happens only when the login is surely that person's: they are the only person here, or the login has
+their email address. Without this rule, an admin who opens the invite of someone else in their own
+browser would give their login to that person. Everyone else turns it on in Settings > Account.
+There a person also turns it off, and then it stays off. When the Access application is made again,
+its id changes, and each person turns this off and on again.
 
 Without Access, the ways in that need no other device are a passkey, a magic link, GitHub and Google.
 A sign-in to the Cloudflare account with a code (as for updates) is left out on purpose: anyone could

@@ -83,13 +83,14 @@ const outcome = (pipeline: Pipeline) => {
   );
 
   const passed = checks.filter((step) => step.state === "success").length;
-  const deploy = pipeline.steps.find((step) => step.kind === "deploy");
+  const deploys = pipeline.steps.filter((step) => step.kind === "deploy");
 
   if (pipeline.steps.length === 0) return pipeline.state === "success" ? "No checks set up" : null;
 
-  if (deploy?.state === "success") return "Deployed";
+  // One of several that failed is a failed deploy.
+  if (deploys.some((step) => step.state === "failure")) return "Deploy failed";
 
-  if (deploy?.state === "failure") return "Deploy failed";
+  if (deploys.some((step) => step.state === "success")) return "Deployed";
 
   if (pipeline.steps.some((step) => step.kind === "preview" && step.state === "success"))
     return "Preview deployed";

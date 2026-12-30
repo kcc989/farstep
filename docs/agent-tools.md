@@ -259,8 +259,9 @@ about 14,000 characters; `before` reads on. "project" is the project chat.
 `share_files` puts an answer with `attachments` in the transcript. A path that is no project file
 is one in the workspace: the thread runs a script there that sends the file to the project files
 host (`lib/Share.ts`), under `attachments/<thread id>/`. A chat with no workspace can show
-project files only, such as a picture that a thread shared. The project chat shows a worker's
-pictures under its report. Limits: 10 files a call, 30 MB a file. They are not in share links.
+project files only, such as a picture that a thread shared. A worker's pictures stay in its thread,
+and the project chat links to them. It shows one only when the report names it (`picture`,
+[project-news.md](project-news.md)). Limits: 10 files a call, 30 MB a file. They are not in share links.
 
 ## GitHub App permission
 
