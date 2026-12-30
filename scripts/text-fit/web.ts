@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { chromium, type Page } from "playwright-core";
 import { faultsInPage } from "./page.ts";
-import { each, freshFolder, report, type Seen, startSample, TOKEN } from "./sample.ts";
+import { answers, each, freshFolder, report, type Seen, startSample, TOKEN } from "./sample.ts";
 
 const args = process.argv.slice(2);
 const wanted = args.find((arg) => !arg.startsWith("--")) ?? "";
@@ -140,6 +140,8 @@ const web = Bun.spawn(["bunx", "vite", "preview", "--outDir", SITE, "--port", St
 });
 
 process.on("exit", () => web.kill());
+
+await answers(`http://localhost:${WEB_PORT}`);
 
 const chrome = process.env["FARSTEP_CHROME"] ?? "";
 

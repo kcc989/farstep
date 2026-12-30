@@ -11623,6 +11623,14 @@ button.review-row:focus-visible .review-add-mark {
   display: flex;
   height: 148px;
   background: color-mix(in srgb, var(--sky-bottom) 70%, black);
+  container: weather-days / inline-size;
+}
+
+/* A day has no room for the drop and its number: the number stays. */
+@container weather-days (width < 330px) {
+  .weather-day .icon-drop {
+    display: none;
+  }
 }
 
 .weather-curve {

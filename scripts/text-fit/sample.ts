@@ -21,7 +21,8 @@ export const freshFolder = (path: string) => {
   return path;
 };
 
-const answers = async (address: string) => {
+/** Waits until a server is up. */
+export const answers = async (address: string) => {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const up = await fetch(address).then(
       () => true,
