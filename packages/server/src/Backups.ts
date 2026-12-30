@@ -224,6 +224,13 @@ const again = (object: { startAgain: () => Effect.Effect<void, unknown> }) =>
   // It ends with an error each time: the object is gone before it can answer.
   object.startAgain().pipe(Effect.catchCause(() => Effect.void));
 
+/** An error of `tryPromise` has its reason inside. */
+const reasonOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return "no answer";
+
+  return error.cause instanceof Error ? reasonOf(error.cause) : error.message;
+};
+
 const refuse = (problem: string) => Effect.succeed({ problem });
 
 export default class Backups extends Cloudflare.DurableObject<Backups>()(
@@ -1237,7 +1244,7 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
                   problem:
                     error instanceof BackupProblem
                       ? error.message
-                      : `It stopped after ${WAITS.length + 1} tries: ${error instanceof Error ? error.message : "no answer"}`.slice(
+                      : `It stopped after ${WAITS.length + 1} tries: ${reasonOf(error)}`.slice(
                           0,
                           400,
                         ),
