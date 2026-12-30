@@ -9,6 +9,12 @@ import { ApiClient } from "./ApiClient.ts";
 import { ThreadsTag } from "./Rpc.ts";
 
 /**
+ * Off: nobody can open the side chat, and nothing in the app names it, because its design did not
+ * work. The code stays for a new design. `ON` in `side_chat.rs` is the same switch for the Mac app.
+ */
+export const SIDE_CHAT: boolean = false;
+
+/**
  * The side chat of each thread. The server keeps nothing of it, so it lives here, as long as the
  * browser tab. It is outside the component: an answer that comes after the person left the thread
  * is there when they come back.
