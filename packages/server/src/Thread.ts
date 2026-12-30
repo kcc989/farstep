@@ -84,6 +84,7 @@ import {
 } from "@farstep/contract/Thread";
 import * as Alchemy from "alchemy";
 import type { RuntimeContext } from "alchemy";
+import { outsideAlarmPass } from "alchemy/Workers/Workerd/AlarmCallback";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
@@ -1477,6 +1478,26 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       // One setup at a time: a second caller (tool calls of one turn run together) waits
       // for the clones of the first, and then finds the work done.
       const boxLock = yield* Semaphore.make(1);
+
+      /**
+       * Held for a save of the workspace, and for the stop that comes right after one, so that two
+       * saves never overlap and no save is cut off. Taken before `boxLock`, never while it is held.
+       */
+      const saveLock = yield* Semaphore.make(1);
+
+      /**
+       * Run a long job beside the others. An object runs one job at a time, so a message that comes
+       * meanwhile would wait for its end. The job is over at once then: a restart of the object does
+       * not run it again.
+       */
+      const apart = <E, R>(job: Effect.Effect<void, E, R>) =>
+        state.waitUntil(
+          job.pipe(
+            Effect.catchCause((cause) => Effect.logWarning("thread: a job failed", cause)),
+            // Else it could plan no other job after its own is over.
+            outsideAlarmPass,
+          ),
+        );
 
       /** Held while a rewind brings files back, so no turn starts on files that still change. */
       const filesLock = yield* Semaphore.make(1);
@@ -5373,21 +5394,29 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           else yield* finishOrchestratorTurn(session, done);
         });
 
+      /** Whether the clones and the setup of the workspace are done. */
+      const isSetUp = Box.run(box, ["test", "-f", READY_FILE], { limit: Box.SHORT_LIMIT }).pipe(
+        Effect.map(({ exitCode }) => exitCode === 0),
+      );
+
       /**
        * Save the workspace. The platform gives a stopped
        * workspace a fresh disk; the next start restores this in place of a clone and a
-       * setup, and the vendor CLI still has its conversation.
+       * setup, and the vendor CLI still has its conversation. Only with `saveLock`.
        */
       const saveBox = (current: Meta) =>
         Effect.gen(function* () {
           const from = Date.now();
           const age = boxAge;
+
+          // It is still set up: a save of it would replace the one that has the agent's work.
+          if (prepared === null && !(yield* isSetUp)) return;
+
+          const image = yield* state.storage.get<string>(IMAGE_KEY).pipe(Effect.orDie);
           const made = yield* Box.snapshot(box, current.summary.id);
 
           // The project was shared meanwhile: these are files of the time before.
           if (age !== boxAge) return;
-
-          const image = yield* state.storage.get<string>(IMAGE_KEY).pipe(Effect.orDie);
 
           yield* state.storage
             .put(SNAP_KEY, { ...made, image: image ?? made.image })
@@ -5452,6 +5481,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return from;
         }).pipe(
+          Semaphore.withPermit(saveLock),
           Effect.catch((error) =>
             Effect.logWarning("workspace not looked at during its work", error).pipe(
               Effect.as(savedAt),
@@ -5472,16 +5502,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const snap = yield* Alchemy.makeCallback(
         "snap",
-        Effect.fn(function* () {
-          const current = yield* meta;
+        // A message that comes during the save starts its turn at once: a save of files that
+        // change is good, as those in the middle of a turn are (`guardFiles`).
+        () =>
+          Effect.gen(function* () {
+            const current = yield* meta;
 
-          // A turn writes files; its end schedules the next save.
-          if (current.turn !== null || current.queue.length > 0) return;
+            // A turn writes files; its end schedules the next save.
+            if (current.turn !== null || current.queue.length > 0) return;
 
-          if (!(yield* box.running)) return;
+            if (!(yield* box.running)) return;
 
-          yield* saveBox(current);
-        }, Effect.ignore),
+            yield* saveBox(current);
+          }).pipe(Semaphore.withPermit(saveLock), apart),
       );
 
       const kickSnap = Effect.suspend(() =>
@@ -5509,17 +5542,17 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        * from them. False when something needed it meanwhile. A save that fails is an error,
        * and the workspace stays up: its files are nowhere else.
        */
-      const restBox = (saved: boolean) =>
+      const restBox = (
+        saved: boolean,
+        /** When it was seen unused: a use since then keeps it up. */
+        from: number,
+      ) =>
         Effect.gen(function* () {
-          const from = Date.now();
-
-          const ready = yield* Box.run(box, ["test", "-f", READY_FILE], {
-            limit: Box.SHORT_LIMIT,
-          });
+          const ready = yield* isSetUp;
 
           // A workspace without the mark was never set up (a merge started it): a save of it
           // would replace the save that has the agent's work.
-          if (!saved && ready.exitCode === 0) {
+          if (!saved && ready) {
             let whole = false;
 
             // A command that still runs can write during a save, which takes seconds.
@@ -5544,7 +5577,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             return true;
           }).pipe(Semaphore.withPermit(boxLock));
-        });
+        }).pipe(Semaphore.withPermit(saveLock));
 
       /** Note what the agent left running in the background, for `tellCut`. */
       const noteLeft = (turn: Turn) =>
@@ -5613,9 +5646,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /**
        * Stop the workspace after its idle time. The platform's own timer starts only when
        * this object goes quiet, and an open chat, the CI watch or auto-fix keeps it awake.
+       * It runs beside the turns (`apart`), so after each wait it looks if one came.
        */
-      const stopUnused = yield* Alchemy.makeCallback("idle", (since: number) =>
+      const lookUnused = (since: number) =>
         Effect.gen(function* () {
+          const from = Date.now();
           const up = yield* box.running;
           const current = yield* meta;
 
@@ -5636,6 +5671,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             Effect.tapError((error) => Effect.logWarning("workspace not read; looks again", error)),
             Effect.option,
           );
+
+          const now = yield* meta;
+
+          // Someone used it while it answered, so what it said is old: look again later. The chat
+          // is longer also when a whole turn ran meanwhile.
+          if (usedAt > from || now.turn !== null || now.seq !== current.seq) return yield* touch;
 
           /** What still runs keeps the workspace up. A reviewer's result is delivered already. */
           const stays = (runs: { readonly busy: boolean; readonly waits: boolean }) =>
@@ -5689,7 +5730,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return yield* idleArm.look(BUSY_AGAIN_MS, since);
           }
 
-          const stopped = yield* restBox(saved).pipe(
+          const stopped = yield* restBox(saved, from).pipe(
             Effect.tapError((error) =>
               Effect.logWarning("workspace not saved; it stays up", error),
             ),
@@ -5700,7 +5741,34 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* Effect.logInfo(`thread ${current.summary.id}: workspace stopped, unused`);
           yield* tellCut(true);
-        }).pipe(Effect.ignore),
+        }).pipe(Effect.ignore);
+
+      /** A look runs now. */
+      let looking = false;
+
+      const stopUnused: Alchemy.Callback<number> = yield* Alchemy.makeCallback(
+        "idle",
+        Effect.fn(function* (since: number) {
+          // It takes long, and its end can plan no next look.
+          if (looking) return yield* idleArm.look(BUSY_AGAIN_MS, since);
+
+          looking = true;
+
+          // A restart of the object ends the look, and without a next one the workspace would
+          // stay up, or stop with files that are not saved.
+          yield* stopUnused
+            .schedule("again", { after: BUSY_AGAIN_MS, payload: since, progress: Date.now() })
+            .pipe(Effect.ignore);
+
+          yield* lookUnused(since).pipe(
+            Effect.ensuring(
+              stopUnused
+                .cancel("again")
+                .pipe(Effect.ignore, Effect.ensuring(Effect.sync(() => void (looking = false)))),
+            ),
+            apart,
+          );
+        }),
       );
 
       idleArm.look = (after, since) =>
@@ -6479,6 +6547,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
        */
       const warm = yield* Alchemy.makeCallback(
         "warm",
+        // The start can take minutes with a setup. A message meanwhile starts its turn, which
+        // waits for the workspace only when it needs it (`boxLock`).
         Effect.fn(function* () {
           const current = yield* meta;
           const choice = choiceOf(current);
@@ -6499,7 +6569,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           yield* ensureContainer(info.provider);
           yield* touch;
-        }, Effect.ignore),
+        }, apart),
       );
 
       /**
@@ -10835,7 +10905,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const savingAt = Date.now();
 
             const rested = yield* Box.use(box).pipe(
-              Effect.flatMap(({ saved }) => restBox(saved)),
+              Effect.flatMap(({ saved }) => restBox(saved, savingAt)),
               Effect.orElseSucceed(() => false),
             );
 
