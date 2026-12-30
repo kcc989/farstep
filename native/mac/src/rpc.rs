@@ -66,6 +66,15 @@ pub struct Client {
     reads: Reads,
 }
 
+/// `AccessLogin` in the contract. Its route is no RPC, so it is not in the generated types.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccessLogin {
+    /// The Access login that this app came with; `None` without Access.
+    pub current: Option<String>,
+    /// The one that signs this person in; `None` when it is off.
+    pub linked: Option<String>,
+}
+
 /// Where the answers of a `Client` come from.
 #[derive(Clone, Copy, PartialEq)]
 enum Reads {
@@ -163,6 +172,27 @@ impl Client {
     /// The same client, which gives only the last answers and never waits for the server.
     pub fn kept(self) -> Self {
         Self { reads: Reads::Kept, ..self }
+    }
+
+    /// The Cloudflare Access login as a way to sign in (`/access-login`): `GET` reads it, `POST`
+    /// turns it on and `DELETE` off.
+    pub fn access_login(&self, method: &str) -> Result<AccessLogin, RpcError> {
+        let transport = |e: String| RpcError::Transport(e);
+        let mut request = ureq::http::Request::builder().method(method).uri(format!("{}/access-login", self.url));
+        if let Some(token) = &self.token {
+            request = request.header("authorization", format!("Bearer {token}"));
+        }
+        for (name, value) in crate::config::access_headers() {
+            request = request.header(name, value);
+        }
+        let request = request.body(()).map_err(|e| transport(e.to_string()))?;
+        let mut response =
+            self.agent.clone().unwrap_or_else(shared_agent).run(request).map_err(|e| transport(e.to_string()))?;
+        if !response.status().is_success() {
+            return Err(transport(format!("access-login: HTTP {}", response.status())));
+        }
+        let text = response.body_mut().read_to_string().map_err(|e| transport(e.to_string()))?;
+        serde_json::from_str(&text).map_err(|e| transport(e.to_string()))
     }
 
     /// Calls a unary RPC and decodes its success value.

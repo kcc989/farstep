@@ -6,7 +6,7 @@ use rune::{Align, El, Icon, Side, Tx, col, el, row};
 
 use super::flat::danger;
 use super::parts::{elevate, icon, label, quiet_button};
-use super::sidebar::renewals;
+use super::sidebar::{renewals, waiting_count};
 use crate::app::{Route, State};
 use crate::beside::go;
 use crate::config::{self, Deployment};
@@ -126,6 +126,8 @@ fn deployment(p: &Palette, one: &Deployment, here: bool) -> El {
         .hover_fill(p.sunken.c())
         .child(tile)
         .child(words)
+        // The Dock icon counts these too, and the sidebar has the number of the one in use.
+        .children(if here { None } else { waiting_count(p, crate::dock::count_of(&one.id)) })
         .children(here.then(|| icon(&icons::CHECK, 16.0, p.ink.c())))
         .on_press(move |s: &mut State| {
             s.layer = None;

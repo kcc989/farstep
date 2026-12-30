@@ -59,6 +59,7 @@ import {
 import { ago, groupState, prNumber, stateLabel, unreadDot } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
 import { mergeFailure } from "./Merging.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /**
  * The threads of a project by their state, first those that wait on the person. Each thread is there
@@ -466,6 +467,7 @@ const searchRow = (h: H, query: string, filter: Filter, menuOpen: boolean) =>
       menuOpen
         ? h.div
             .class("msg-menu thread-menu")
+            .onMount(LayerFocus())
             .attr("role", "menu")
             .children(
               Filter.literals.map((item) =>

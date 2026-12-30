@@ -48,6 +48,11 @@ button {
   outline-offset: 2px;
 }
 
+/* An open window or menu has the focus itself until a key goes on (`LayerFocus.ts`). */
+:is([role="dialog"], [role="alertdialog"], [role="menu"]):focus-visible {
+  outline: none;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--signal) 22%, transparent);
 }
@@ -2518,6 +2523,7 @@ button.model-picker {
 
 .model-menu-row:hover,
 .model-menu-row:focus-visible,
+.model-menu-row:has(:focus-visible),
 .model-menu-more.open > .model-menu-row {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   outline: none;
@@ -3623,6 +3629,10 @@ textarea:focus,
 
 .plug-part .setting-head {
   align-items: center;
+}
+
+.plug-part .st-none {
+  padding: 0;
 }
 
 .plug-part .segment {
@@ -5395,9 +5405,22 @@ input.search-input:focus {
   font: var(--text-micro) var(--font-mono);
 }
 
+.search-list {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .search-results {
   overflow: auto;
   padding: 6px;
+}
+
+/* Under the results, and in view also when they scroll. */
+.search-asks {
+  flex: none;
+  padding: 6px;
+  border-top: 1px solid var(--line);
 }
 
 .search-row {
@@ -6565,17 +6588,17 @@ a.workflow-agent:hover .issue-row-title {
   cursor: pointer;
 }
 
+.ctx-upload:not(.msg-menu-item):focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
 .ctx-file-input {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-
-.ctx-upload:focus-within {
-  outline: 2px solid var(--signal);
-  outline-offset: 2px;
 }
 
 .ctx-columns {
@@ -8272,6 +8295,7 @@ a.workflow-agent:hover .issue-row-title {
   font-size: var(--text-title-overview);
   font-weight: 600;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
@@ -8441,9 +8465,12 @@ a.workflow-agent:hover .issue-row-title {
   text-decoration: none;
 }
 
-.msg-menu-item:hover {
+.msg-menu-item:hover,
+.msg-menu-item:focus-visible,
+.msg-menu-item:has(:focus-visible) {
   background: var(--sunken);
   color: var(--ink);
+  outline: none;
 }
 
 .menu-scrim {
@@ -13333,13 +13360,18 @@ button.ask-choice:hover {
   display: none;
 }
 
-/* An artifact in full screen: in place of its chat, and of another chat beside it. */
+/*
+ * An artifact in full screen: in place of its chat, and of another chat beside it. What it hides is
+ * named: with a `:not()` here, the browser styled the whole page again for each frame of an answer.
+ */
 .page-full > .thread-head,
 .page-full > .thread-tabs,
 .page-full .thread-main,
-.beside:has(.page-full) > :not(.thread),
-.sheet-split:has(.page-full)
-  > :not(.page-full, .expand-sidebar, .resizer-sidebar, :has(> .page-full)) {
+.beside:has(> .page-full) > .resizer-beside,
+.beside:has(> .page-full) > .beside-close,
+.sheet-split > .thread.page-full ~ .beside,
+.sheet-split:has(> .beside > .page-full) > .thread,
+.sheet-split:has(> .beside > .page-full) > .thread-loading {
   display: none;
 }
 
@@ -13725,6 +13757,11 @@ button.ask-choice:hover {
   text-align: center;
 }
 
+.scene {
+  display: block;
+  margin: 0 auto 20px;
+}
+
 .inbox-none h2 {
   margin: 0 0 6px;
   font-size: var(--text-card-title);
@@ -13736,6 +13773,26 @@ button.ask-choice:hover {
   margin: 0 auto;
   color: var(--ink-3);
   font-size: var(--text-ui);
+  text-wrap: balance;
+}
+
+.inbox-none .inbox-did {
+  margin-bottom: 6px;
+  color: var(--ink-2);
+}
+
+.not-found {
+  padding: 96px 24px 48px;
+}
+
+.not-found h1 {
+  margin: 0 0 6px;
+  font-size: var(--text-card-title);
+  font-weight: 600;
+}
+
+.not-found .button {
+  margin-top: 20px;
 }
 
 /* On a phone, and beside an open thread: the answers go under the question. */
@@ -15358,13 +15415,25 @@ button.ask-choice:hover {
 }
 
 .update-changes summary {
+  display: flex;
   width: fit-content;
+  align-items: center;
   cursor: pointer;
+  gap: 8px;
+  list-style: none;
+}
+
+.update-changes summary::-webkit-details-marker {
+  display: none;
+}
+
+.update-changes[open] summary .icon {
+  transform: rotate(90deg);
 }
 
 .update-group {
   max-width: 64ch;
-  padding-left: 18px;
+  padding-left: 22px;
   margin-top: 14px;
 }
 

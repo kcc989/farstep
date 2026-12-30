@@ -5,12 +5,13 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
-import { Html, HtmlCommand } from "effect/ui/html";
+import { Html } from "effect/ui/html";
 import { GetProject, ListCustomizations, ListPlanUsage, RefreshPlanUsage } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import type { MenuRow, SlashItem } from "../ui/Slash.ts";
 import { creditCount, money, tokenCount } from "../ui/View.ts";
 import { ControlsEditor, skillNames } from "./Controls.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /**
  * What goes with a message box: the plus menu in it, and below it, as small plain text,
@@ -64,6 +65,17 @@ export const ComposerFocus = Mount.make("ComposerFocus", {}, (input: HTMLTextAre
   }),
 );
 
+/** Puts the keys in the message box of Home. */
+export const FocusNewChat = Command.make("farstep/FocusNewChat", {}, () =>
+  Effect.sync(() => {
+    const input = globalThis.document.querySelector<HTMLTextAreaElement>(
+      ".new-chat .composer-input",
+    );
+
+    if (input !== null) toEnd(input);
+  }),
+);
+
 /* ---------- The / and @ menu ---------- */
 
 export const slashMenu = <Msg>(
@@ -101,7 +113,6 @@ const PlusMessage = UiSchema.TaggedEnum({
   Toggled: {},
   Closed: {},
   OpenedTools: {},
-  Focused: {},
   PickedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
   Started: { text: Schema.String },
 });
@@ -111,8 +122,6 @@ const PlusEvents = UiSchema.TaggedEnum({
   /** Text that opens one of the message box's lists. */
   Started: { text: Schema.String },
 });
-
-const PlusPanel = Html.ref("PlusPanel", "div");
 
 /** Everything a message can take with it: files, skills, resources, and which tools are on. */
 export const PlusMenu = Html.component({
@@ -148,17 +157,9 @@ export const PlusMenu = Html.component({
     init: () => ({ open: null }),
     update: {
       Toggled: ($) =>
-        $.model.open === null
-          ? $.evolve({ open: "menu" as const }).run(
-              HtmlCommand.focus(PlusPanel, () => PlusMessage.Focused(), { preventScroll: true }),
-            )
-          : $.evolve({ open: null }),
+        $.model.open === null ? $.evolve({ open: "menu" as const }) : $.evolve({ open: null }),
       Closed: ($) => $.evolve({ open: null }),
-      OpenedTools: ($) =>
-        $.evolve({ open: "tools" as const }).run(
-          HtmlCommand.focus(PlusPanel, () => PlusMessage.Focused(), { preventScroll: true }),
-        ),
-      Focused: ($) => $.model,
+      OpenedTools: ($) => $.evolve({ open: "tools" as const }),
       PickedFiles: ($, { files }) => $.evolve({ open: null }).emit(PlusEvents.Files({ files })),
       Started: ($, { text }) => $.evolve({ open: null }).emit(PlusEvents.Started({ text })),
     },
@@ -191,14 +192,10 @@ export const PlusMenu = Html.component({
             h.kbd.class("model-menu-key").children(text),
           );
 
-      const panel = h.div
-        .ref(PlusPanel)
-        .attr("tabindex", "-1")
-        .on("keydown", ({ key }) => (key === "Escape" ? PlusMessage.Closed() : undefined));
-
       const menu = () =>
-        panel
+        h.div
           .class("model-menu-panel plus-panel")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .attr("aria-label", "Add to this message")
           .children(
@@ -221,8 +218,9 @@ export const PlusMenu = Html.component({
           );
 
       const tools = () =>
-        panel
+        h.div
           .class("tools-popover")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-label", "Tools and connections")
           .children(
@@ -312,14 +310,11 @@ const UsageMessage = UiSchema.TaggedEnum({
   Toggled: {},
   Read: {},
   Closed: {},
-  Focused: {},
   ClickedCompact: {},
   ClickedInspect: {},
 });
 
 const UsageEvents = UiSchema.TaggedEnum({ Compact: {}, Inspect: {} });
-
-const UsagePanel = Html.ref("UsagePanel", "div");
 
 const RADIUS = 7;
 
@@ -354,7 +349,6 @@ export const UsageRing = Html.component({
         $.model.open
           ? $.evolve({ open: false })
           : $.evolve({ open: true }).run(
-              HtmlCommand.focus(UsagePanel, () => UsageMessage.Focused(), { preventScroll: true }),
               // The full reading: the ring's own query then shows it.
               RefreshPlanUsage.make({ refresh: false }).pipe(
                 Command.match({
@@ -365,7 +359,6 @@ export const UsageRing = Html.component({
             ),
       Read: ($) => $.model,
       Closed: ($) => $.evolve({ open: false }),
-      Focused: ($) => $.model,
       ClickedCompact: ($) => $.evolve({ open: false }).emit(UsageEvents.Compact()),
       ClickedInspect: ($) => $.evolve({ open: false }).emit(UsageEvents.Inspect()),
     },
@@ -445,12 +438,10 @@ export const UsageRing = Html.component({
           : null,
         model.open
           ? h.div
-              .ref(UsagePanel)
               .class("model-menu-panel usage-panel")
+              .onMount(LayerFocus())
               .attr("role", "dialog")
               .attr("aria-label", "Usage")
-              .attr("tabindex", "-1")
-              .on("keydown", ({ key }) => (key === "Escape" ? UsageMessage.Closed() : undefined))
               .children(
                 ...(plan?.windows ?? []).flatMap((window) => [
                   line(limitName(window), `${Math.round(usedPercent(window))}% used`),

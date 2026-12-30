@@ -34,6 +34,7 @@ import { ago } from "../ui/View.ts";
 import { FileThumb, fileView, hasThumb } from "./FileView.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { FocusField } from "./Focus.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /** Drag type for a file row dragged onto the Pinned zone. */
 const PATH_TYPE = "application/x-farstep-path";
@@ -440,9 +441,9 @@ const menuOf = (
     open
       ? h.div
           .class("msg-menu ctx-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .attr("aria-label", label)
-          .on("keydown", ({ key }) => (key === "Escape" ? Message.ClosedMenu() : undefined))
           .children(items())
       : null,
   );

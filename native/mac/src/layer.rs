@@ -4,7 +4,7 @@
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 
 use crate::app::{FormSave, Route, State, Update, report, thread_on_show};
-use crate::beside::go;
+use crate::beside::{go, on_side};
 use crate::generated::contract::{
     DeleteProject, DeleteProjectPayload, Entry, ListAllThreads, Project, ProjectHue, ProjectIcon, ProjectKind,
     SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, ThreadStatus, ThreadStatusGroup, ThreadSummary,
@@ -45,14 +45,30 @@ pub enum Mark {
     Gear,
     Key,
     Plus,
+    Pen,
+}
+
+/// Where a result goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum To {
+    Page(Route),
+    /// The New project dialog.
+    NewProject,
+    /// A chat, with these words in its message box.
+    Ask(Route, String),
 }
 
 pub struct Found {
     pub label: String,
     pub meta: String,
     pub mark: Mark,
-    /// The page it opens; `None` is the New project dialog.
-    pub route: Option<Route>,
+    pub to: To,
+}
+
+impl Found {
+    pub fn asks(&self) -> bool {
+        matches!(self.to, To::Ask(..))
+    }
 }
 
 const RESULT_LIMIT: usize = 12;
@@ -63,14 +79,51 @@ const THREAD_LIMIT: usize = 8;
 /// Where a found thread stands. The project chat has the facts of its own threads. Elsewhere the list
 /// of all threads says it, and an older deployment does not: then the thread itself is all there is.
 fn status(s: &State, thread: &ThreadSummary) -> ThreadStatus {
-    let listed = || s.data.all_threads.iter().find(|one| one.id == thread.id)?.status.clone();
+    let listed = || s.data.all_threads.iter().flatten().find(|one| one.id == thread.id)?.status.clone();
     let own = matches!(&s.route, Route::Project(id) if *id == thread.project_id);
     (!own).then(listed).flatten().unwrap_or_else(|| crate::ui::threads::status(s, thread))
 }
 
-/// Threads, then this project's pages, then chats and projects that match (`resultsOf`).
+/// Until the lists are there, nobody knows that nothing matches (`isSearching`).
+pub fn searching(s: &State) -> bool {
+    !s.data.loaded || s.data.projects_read.is_none() || s.data.all_threads.is_none()
+}
+
+/// What to do with the words when they are no name of anything: ask them (`asksOf`).
+fn asks(s: &State, words: &str) -> Vec<Found> {
+    // While more can come, Return must not take the words away from a result that is on its way.
+    if words.is_empty() || searching(s) {
+        return Vec::new();
+    }
+    let ask = Found {
+        label: format!("Ask Farstep: {words}"),
+        meta: "New chat".into(),
+        mark: Mark::Pen,
+        to: To::Ask(Route::Home, words.to_owned()),
+    };
+    let project = s.data.project.as_ref().filter(|project| !is_chat(project)).map(|project| Found {
+        label: format!("Ask in the {} project: {words}", project.name),
+        meta: "Project chat".into(),
+        mark: Mark::Chat,
+        to: To::Ask(Route::Project(project.id.clone()), words.to_owned()),
+    });
+    std::iter::once(ask).chain(project).collect()
+}
+
+/// What has the words in its name, and last the rows that ask them, so that Return opens what was
+/// found (`resultsOf`).
 pub fn results(s: &State, query: &str) -> Vec<Found> {
-    let query = query.trim().to_lowercase();
+    let words = query.trim();
+    let asks = asks(s, words);
+    let mut results = named(s, &words.to_lowercase());
+    results.truncate(RESULT_LIMIT - asks.len());
+    results.extend(asks);
+    results
+}
+
+/// Threads, then this project's pages, then chats and projects that match (`namedOf`). `query` is
+/// in small letters.
+fn named(s: &State, query: &str) -> Vec<Found> {
     let is_chat = |kind: &Option<Option<ProjectKind>>| *kind == Some(Some(ProjectKind::Conversation));
     let current = s.data.project.as_ref();
     let here = current.map(|project| project.id.as_str());
@@ -80,11 +133,11 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
     threads.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
     if !query.is_empty() {
         let is_elsewhere = |thread: &&ThreadSummary| Some(thread.project_id.as_str()) != here;
-        let mut others: Vec<_> = s.data.all_threads.iter().filter(is_worker).filter(is_elsewhere).collect();
+        let mut others: Vec<_> = s.data.all_threads.iter().flatten().filter(is_worker).filter(is_elsewhere).collect();
         others.sort_by(|a, b| b.updated_at.0.total_cmp(&a.updated_at.0));
         threads.extend(others);
     }
-    let threads = threads.into_iter().filter(|thread| thread.title.to_lowercase().contains(&query));
+    let threads = threads.into_iter().filter(|thread| thread.title.to_lowercase().contains(query));
     let threads = threads.take(THREAD_LIMIT).map(|thread| {
         let ThreadStatus { group, text } = status(s, thread);
         let mut projects = s.data.projects.iter().filter(|project| Some(project.id.as_str()) != here);
@@ -93,7 +146,7 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
             label: thread.title.clone(),
             meta: elsewhere.map_or_else(|| text.clone(), |project| format!("{} · {text}", project.name)),
             mark: Mark::Thread(group_state(group), group == ThreadStatusGroup::Waiting && thread.reauth_url.is_some()),
-            route: Some(Route::Thread(thread.project_id.clone(), thread.id.clone())),
+            to: To::Page(Route::Thread(thread.project_id.clone(), thread.id.clone())),
         }
     });
     let pages = current.filter(|project| !is_chat(&project.kind)).map(|project| {
@@ -101,7 +154,7 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
             label,
             meta: "Page".into(),
             mark,
-            route: Some(route(project.id.clone())),
+            to: To::Page(route(project.id.clone())),
         };
         [
             page(format!("{} chat", project.name), Mark::Chat, Route::Project),
@@ -112,17 +165,17 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
         label: project.name.clone(),
         meta: if is_chat(&project.kind) { "Chat" } else { "Project" }.into(),
         mark: Mark::Chat,
-        route: Some(Route::Project(project.id.clone())),
+        to: To::Page(Route::Project(project.id.clone())),
     });
     let credentials =
-        Found { label: "Model accounts".into(), meta: "Settings".into(), mark: Mark::Key, route: Some(Route::Models) };
-    let new_project = Found { label: "New project".into(), meta: "Action".into(), mark: Mark::Plus, route: None };
+        Found { label: "Model accounts".into(), meta: "Settings".into(), mark: Mark::Key, to: To::Page(Route::Models) };
+    let new_project =
+        Found { label: "New project".into(), meta: "Action".into(), mark: Mark::Plus, to: To::NewProject };
     threads
         .chain(pages.into_iter().flatten())
         .chain(projects)
         .chain([credentials, new_project])
-        .filter(|found| found.label.to_lowercase().contains(&query))
-        .take(RESULT_LIMIT)
+        .filter(|found| found.label.to_lowercase().contains(query))
         .collect()
 }
 
@@ -130,7 +183,7 @@ pub fn open_search(s: &mut State, tx: &mut Tx) {
     s.layer = Some(Layer::Search { query: Box::default(), marked: Default::default() });
     tx.focus("search", false);
     // A deployment from before this call finds the threads of the open project, as it did.
-    report(s, "", |client| Ok(client.call::<ListAllThreads>(&()).ok().map(Update::AllThreads)));
+    report(s, "", |client| Ok(Some(Update::AllThreads(client.call::<ListAllThreads>(&()).ok()))));
 }
 
 /// The row that Return opens.
@@ -149,18 +202,34 @@ pub fn step(s: &mut State, down: bool) {
 }
 
 /// Opens a result.
-pub fn open_found(s: &mut State, tx: &mut Tx, route: Option<Route>) {
-    match route {
-        Some(route) => go(s, route),
-        None => crate::projects::open(s, tx),
+pub fn open_found(s: &mut State, tx: &mut Tx, to: To) {
+    match to {
+        To::Page(route) => go(s, route),
+        To::NewProject => crate::projects::open(s, tx),
+        To::Ask(route, words) => ask(s, tx, route, &words),
     }
+}
+
+/// Puts the words in the message box of `route`. The person sends them: a half-typed search must
+/// not start paid work.
+fn ask(s: &mut State, tx: &mut Tx, route: Route, words: &str) {
+    go(s, route);
+    // A thread that has the whole page would hide the box.
+    if s.beside.is_some() && s.side(false).whole.get() {
+        crate::beside::close(s);
+    }
+    on_side(s, false, |s| {
+        s.panel_full = false;
+        crate::drafts::add(s, words);
+    });
+    tx.focus("composer", false);
 }
 
 /// Opens the marked result.
 pub fn pick(s: &mut State, tx: &mut Tx) {
     let Some(Layer::Search { query, marked: mark }) = &s.layer else { return };
     if let Some(found) = results(s, &query.text).into_iter().nth(marked(query, mark)) {
-        open_found(s, tx, found.route);
+        open_found(s, tx, found.to);
     }
 }
 

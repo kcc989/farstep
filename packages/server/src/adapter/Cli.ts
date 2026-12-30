@@ -195,6 +195,8 @@ const Line = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
   result: Schema.optional(Schema.String),
   code: Schema.optional(Schema.Number),
+  /** `farstep_exit`: the messages that the turn took and its agent did not read. */
+  unread: Schema.optional(Schema.Array(Schema.String)),
   /** `farstep_background`: all that runs in the background, from `chat-turn`. */
   tasks: Schema.optional(Schema.Array(Schema.Json)),
   /** `farstep_background_end`: the call that started what ended, and what came of it. */
@@ -793,6 +795,7 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
           AgentEvent.cases.TurnEnded.make({
             stopReason: line.code === 0 ? "end" : "interrupted",
             error: endOf(line.code),
+            ...(line.unread !== undefined && { unread: line.unread }),
           }),
         );
       }
@@ -1410,7 +1413,7 @@ const cliAdapter =
                         ? stderrTail(id).pipe(
                             Effect.map((detail) =>
                               AgentEvent.cases.TurnEnded.make({
-                                stopReason: event.stopReason,
+                                ...event,
                                 error: exitMessage(event.error ?? "", detail),
                               }),
                             ),

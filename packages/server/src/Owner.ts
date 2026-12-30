@@ -908,17 +908,13 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
             change,
           ),
 
-        /** Remove one pending change and return it, or null if it is gone. */
-        takePendingMemory: (id: string) =>
+        /** Remove one pending change: it is saved, or the owner refused it. */
+        dropPendingMemory: (id: string) =>
           Effect.gen(function* () {
             const rows = yield* kv.list(PendingMemory, "pendingmem:");
             const row = rows.find(([, change]) => change.id === id);
 
-            if (row === undefined) return null;
-
-            yield* kv.remove(row[0]);
-
-            return row[1];
+            if (row !== undefined) yield* kv.remove(row[0]);
           }),
 
         notify: (notification: Notification) =>
