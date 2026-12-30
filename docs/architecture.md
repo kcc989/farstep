@@ -107,6 +107,10 @@ permission, and it does not count as a no of the person. A new kind of question 
   counts once. Proposals of agents do not count, unless their answer is unread.
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
+- That number also shows outside the app. On the web the tab's icon gets a blue dot, and an installed app
+  the number (`client/Waiting.ts`). A query rests while its page is hidden, so `App.ts` asks once a
+  minute then, and at each notification. The Dock icon of the Mac app (`dock.rs`) adds up all deployments
+  that the Mac is signed in to, and the account menu shows the number of each other one.
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
   history and no Later. A thread that has an item is not in that list: the item says `unread`. Older
   apps do not see them.
