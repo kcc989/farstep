@@ -1,9 +1,11 @@
 import * as Customize from "../lib/Customize.ts";
+import * as Inspect from "../lib/Inspect.ts";
 import type { RuntimeContext } from "alchemy";
 import { BACKGROUND_CONTEXT, type Context as CallContext } from "@earendil-works/chord/context";
 import type {
   Context,
   ImageContent,
+  JsonObject,
   Message,
   OAuthCredential,
   TextContent,
@@ -408,6 +410,37 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
   return compacted !== null ? [compacted] : modelEventsOf(record, window);
 };
 
+/** The model call behind an answer. One with no tokens failed before it had an answer. */
+const callOf = ({
+  content,
+  durationMs,
+  model,
+  responseId,
+  timestamp,
+  usage,
+}: Extract<Message, { role: "assistant" }>) => {
+  const counted = usage.input + usage.cacheRead + usage.cacheWrite + usage.output > 0;
+
+  return AgentEvent.cases.ModelCall.make({
+    // The time too: not each service gives an answer an id of its own.
+    id: `${timestamp}:${responseId ?? ""}`,
+    model,
+    startedAt: timestamp,
+    ...(durationMs !== undefined && { endedAt: timestamp + durationMs }),
+    ...(counted && {
+      inputTokens: usage.input,
+      outputTokens: usage.output,
+      cacheReadTokens: usage.cacheRead,
+      cacheWriteTokens: usage.cacheWrite,
+      // Zero: the model has no price in Pi's list.
+      ...(usage.cost.total > 0 && { costUsd: usage.cost.total }),
+    }),
+    tools: content.flatMap((part) =>
+      part.type === "toolCall" ? [{ id: part.id, name: part.name }] : [],
+    ),
+  });
+};
+
 /** What one stored entry says to the thread. */
 export const modelEventsOf = (
   record: Pick<EntryRecord, "model">,
@@ -434,6 +467,7 @@ export const modelEventsOf = (
       });
 
       return [
+        callOf(message),
         ...message.content.map(
           Match.type<(typeof message.content)[number]>().pipe(
             Match.discriminatorsExhaustive("type")({
@@ -741,13 +775,11 @@ const searchTools = (host: PiHost) =>
         replay: "safe",
         execute: async (args, api, context) =>
           guarded(host, api, context, "read", JSON.stringify(args), async () => {
-            const only = args.glob === undefined ? "" : ` --include=${quoteSh(args.glob)}`;
-
             const { here, shell } = await lookIn(
               host,
               args.path,
               (code) => code.grep(args.pattern, args.path, args.glob),
-              `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${only} -e ${quoteSh(args.pattern)} -- ${quoteSh(args.path)} | cut -c1-400 | head -300`,
+              WorkspaceTools.grepScript(args.pattern, args.path, args.glob),
             );
 
             if (here !== null) return failedWhen(here.failed, text(here.text));
@@ -1384,7 +1416,7 @@ const subagentExtension = (
             if (handle === undefined)
               return failedWhen(true, text("The subagent could not start."));
 
-            following.started(child, api.callId);
+            following.started(child, api.callId, args.subagent_type);
 
             try {
               const submission = await handle.submit(
@@ -1528,6 +1560,138 @@ export const completeOnce = (
       },
       catch: (cause) =>
         new AdapterError({ message: `completion: ${String(cause)}`, retryable: false }),
+    });
+  });
+
+/** A tool of `lookAndAnswer`. It only reads. */
+export interface LookTool {
+  readonly name: string;
+  readonly description: string;
+  readonly parameters: object;
+  readonly run: (args: JsonObject) => Effect.Effect<CodeFiles.Said, never, RuntimeContext>;
+}
+
+export interface Look {
+  readonly system: string;
+  readonly user: string;
+  readonly tools: ReadonlyArray<LookTool>;
+  readonly seconds: number;
+  /** Each call that gave something. */
+  readonly onCall: (name: string, args: JsonObject) => void;
+  /** The use of each model call, also when no answer comes. */
+  readonly onUsage: (
+    usage: Omit<Extract<AgentEvent, { _tag: "Usage" }>, "_tag">,
+  ) => Effect.Effect<void, never, RuntimeContext>;
+}
+
+/** After this many steps, or this much text from its tools, the model has to answer. */
+const LOOK = { steps: 24, characters: 300_000 } as const;
+
+/**
+ * One answer from a model that looks around first, with no thread of its own: the side chat.
+ * Nothing is stored, so a restart loses the answer and the person asks again.
+ */
+export const lookAndAnswer = (
+  provider: PiProvider,
+  modelId: string,
+  grant: PiHost["grant"],
+  look: Look,
+) =>
+  Effect.gen(function* () {
+    const runtime = yield* Effect.context<RuntimeContext>();
+
+    const runPromise = <A, E>(effect: Effect.Effect<A, E, RuntimeContext>) =>
+      Effect.runPromiseWith(runtime)(effect);
+
+    return yield* Effect.tryPromise({
+      try: async (left) => {
+        const models = modelsFor(provider, { grant, runPromise });
+        const model = models.getModel(piProviderId[provider], modelId);
+
+        if (model === undefined) throw new Error(`unknown model ${modelId}`);
+
+        const signal = AbortSignal.any([left, AbortSignal.timeout(look.seconds * 1000)]);
+        const level = thinkingOf(model, null);
+
+        const options =
+          level === null || level === "off" ? { signal } : { signal, reasoning: level };
+
+        const messages: Array<Message> = [{ role: "user", content: look.user, timestamp: 0 }];
+
+        let read = 0;
+
+        for (let step = 1; ; step++) {
+          const last = step >= LOOK.steps || read >= LOOK.characters;
+
+          const said = await models.completeSimple(
+            model,
+            {
+              systemPrompt: look.system,
+              messages,
+              tools: look.tools.map(({ description, name, parameters }) => ({
+                name,
+                description,
+                parameters,
+              })),
+            },
+            last && look.tools.length > 0 ? { ...options, toolChoice: "none" } : options,
+          );
+
+          await runPromise(
+            look.onUsage({
+              inputTokens: said.usage.input,
+              outputTokens: said.usage.output,
+              cacheReadTokens: said.usage.cacheRead,
+              cacheWriteTokens: said.usage.cacheWrite,
+              costUsd: said.usage.cost.total,
+            }),
+          );
+
+          if (said.stopReason === "error" || said.stopReason === "aborted")
+            throw new Error(said.errorMessage ?? said.stopReason);
+
+          const calls = said.content.filter((part) => part.type === "toolCall");
+
+          if (calls.length === 0 || last)
+            return said.content
+              .map((part) => (part.type === "text" ? part.text : ""))
+              .join("")
+              .trim();
+
+          messages.push(said);
+
+          const results = await Promise.all(
+            calls.map(async (call) => {
+              const tool = look.tools.find(({ name }) => name === call.name);
+
+              const result =
+                tool === undefined
+                  ? { failed: true, text: `There is no tool ${call.name}.` }
+                  : await runPromise(tool.run(call.arguments));
+
+              if (!result.failed) look.onCall(call.name, call.arguments);
+
+              return { call, result };
+            }),
+          );
+
+          signal.throwIfAborted();
+
+          for (const { call, result } of results) {
+            read += result.text.length;
+            messages.push({
+              role: "toolResult",
+              toolCallId: call.id,
+              toolName: call.name,
+              content: [{ type: "text", text: result.text }],
+              isError: result.failed,
+              timestamp: 0,
+            });
+          }
+        }
+      },
+      catch: (cause) =>
+        new AdapterError({ message: `side chat: ${String(cause)}`, retryable: false }),
     });
   });
 
@@ -2090,6 +2254,23 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
               }),
       );
 
+      /** For the session inspector. A turn does not fail for it. */
+      const filled = Effect.tryPromise(async () => {
+        const view = await conversation.context(ctx);
+
+        const summaries = new Set(
+          view.entries.flatMap((entry, index) =>
+            entry.kind === COMPACTION_ENTRY ? (view.contributions[index] ?? []) : [],
+          ),
+        );
+
+        return [
+          AgentEvent.cases.Filled.make({
+            parts: Inspect.partsOfRequest(view.messages, summaries),
+          }),
+        ];
+      }).pipe(Effect.orElseSucceed((): ReadonlyArray<AgentEvent> => []));
+
       const polled: AgentSession["stream"] = Stream.fromEffectSchedule(
         Effect.zip(newEntries, settled),
         Schedule.spaced("100 millis"),
@@ -2153,6 +2334,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
           return Stream.fromIterable([...events, ...end]);
         }),
+        Stream.mapEffect((event) =>
+          AgentEvent.guards.TurnEnded(event)
+            ? Effect.map(filled, (all): ReadonlyArray<AgentEvent> => [...all, event])
+            : Effect.succeed([event]),
+        ),
+        Stream.flatMap((all) => Stream.fromIterable(all)),
         Stream.tap((event) =>
           Effect.sync(() => {
             if (AgentEvent.guards.Text(event)) lastText = event.text;

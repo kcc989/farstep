@@ -270,6 +270,10 @@ export const globScript = (glob: string, path: string) =>
     `find . \\( -name .git -o -name node_modules \\) -prune -o -type f -print | sed 's|^\\./||' | grep -E -e ${quote(`^${globPattern(glob)}$`)} | LC_ALL=C sort | sed "s|^|$PWD/|" | head -500`,
   ].join("\n");
 
+/** The lines under a folder, or of a file, that fit a pattern of grep -E. */
+export const grepScript = (pattern: string, path: string, glob: string | undefined) =>
+  `grep -rnIE --exclude-dir=.git --exclude-dir=node_modules${glob === undefined ? "" : ` --include=${quote(glob)}`} -e ${quote(pattern)} -- ${quote(path)} | cut -c1-400 | head -300`;
+
 const TYPE_ERRORS = "/opt/farstep/bin/type-errors";
 
 /**

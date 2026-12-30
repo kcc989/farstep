@@ -110,6 +110,8 @@ export const note = (draft: Draft, event: AgentEvent): Draft | null =>
     Thinking: () => null,
     Background: () => null,
     Session: () => null,
+    ModelCall: () => null,
+    Filled: () => null,
     Context: () => null,
     Compacted: () => null,
   });

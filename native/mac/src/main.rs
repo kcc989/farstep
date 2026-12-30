@@ -37,6 +37,7 @@ mod folders;
 mod generated;
 mod in_force;
 mod inbox;
+mod inspector;
 mod integrations;
 mod issues;
 mod keys;
@@ -65,6 +66,7 @@ mod screen;
 mod secrets;
 mod select;
 mod sending;
+mod side_chat;
 mod sizes;
 mod slash;
 mod tasks;
@@ -178,6 +180,15 @@ const SCENES: &[Scene] = &[
         open(s, Route::Thread("proj_farstep".into(), "thr_search_1".into()));
         s.attempts.on = true;
     }),
+    // What a session told its model, what fills its context, and its model calls.
+    ("inspector", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        inspector::show_now(s, &app::client());
+    }),
+    ("inspector-chat", |s| {
+        open(s, Route::Project("chat_safari".into()));
+        inspector::show_now(s, &app::client());
+    }),
     // The diff of that change, and what changed since the last message.
     ("review", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
@@ -191,6 +202,10 @@ const SCENES: &[Scene] = &[
     ("browser", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
         workspace_browser::show_now(s, &app::client());
+    }),
+    ("side-chat", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        side_chat::show_now(s, &app::client(), "Why did it change Export.ts?");
     }),
     ("verifier", |s| open(s, Route::Thread("proj_farstep".into(), "thr_verifier".into()))),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),

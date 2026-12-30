@@ -652,9 +652,9 @@ pub fn show_passage(s: &mut State, artifact_id: String, quote: String, nth: usiz
     s.page.sought = Some(Sought { quote, nth, waits: true });
 }
 
-/// The page that has the place of all chats. The diff and the browser stand over it.
+/// The page that has the place of all chats. The diff, the browser and the side chat stand over it.
 pub fn in_full(s: &State) -> Option<&str> {
-    s.page.open.as_deref().filter(|_| s.page.full && s.review.is_none() && s.browser.is_none())
+    s.page.open.as_deref().filter(|_| s.page.full && s.review.is_none() && s.browser.is_none() && s.side_chat.is_none())
 }
 
 pub fn toggle_full(s: &mut State, tx: &mut Tx) {

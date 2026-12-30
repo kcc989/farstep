@@ -304,6 +304,28 @@ for this (`lib/CodeFiles.ts`):
 
 A project chat on a Mode B model runs its CLI in the container and reads the checkout there.
 
+### Side chat
+
+A person can ask about a thread while its agent works (`AskAside`, `aside` in `Thread.ts`). Another
+agent answers. It shares the workspace with the agent of the thread, so it only reads:
+
+- Its tools are `read`, `grep`, `glob`, `changes` and `web_search` (`lib/AsideTools.ts`). `changes` is the
+  diff of the thread with what is not committed, and takes no lock of git. A tool that the controls deny,
+  or ask about, is left out, because nobody sees a question here. The project's own `PreToolUse` hooks can
+  still refuse a call. Its other hooks do not run: a hook that runs tests would write files.
+- With a Claude subscription, a separate `claude -p` in the workspace answers, with only `Read`, `Grep`,
+  `Glob` and `WebSearch`, and keeps no session (`claudeScript` in `lib/Aside.ts`). Every other sign-in is
+  asked from the DO (`lookAndAnswer` in `adapter/Pi.ts`), first with the thread's own model, else with a
+  small one. So Antigravity alone, or Claude in a chat with no files, cannot answer.
+- One question has at most 4 minutes, 24 steps and 300,000 characters of what the tools give. Its cost is
+  in the usage of the thread.
+- A project chat reads its code with no container, as above. Other threads start their workspace when it
+  is asleep.
+- The server keeps nothing. The client keeps the turns and sends them along as `earlier`: the web app until
+  the browser tab closes, the Mac app until it quits.
+- **Send to main chat** sends a message with `aside`. The question and the answer become its `replyTo`, from
+  an agent, so no words in them can agree to a merge.
+
 ## Durability
 
 - `events` in the SQLite of each `Thread` DO has every message, reply, tool result and report, whole
@@ -448,6 +470,34 @@ A thread's summary also carries `spend`: cost, tokens and runs since the thread 
 It changes with each usage report, so clients see it live. Cost is what the provider or
 CLI reports; for a subscription it is the API-equivalent cost, and a CLI that reports no
 cost gives zero.
+
+### The session inspector
+
+The tab Session of a thread shows what its model gets and what each call of it took (`InspectThread`,
+`packages/server/src/lib/Inspect.ts`). It is there for a person who asks why an answer was slow,
+expensive or wrong. The agent does not see it.
+
+- **Model calls.** An adapter reports each request with a `ModelCall` event. The thread keeps them by
+  run, under `calls:<run>`: the newest 30 runs, and the newest 300 calls of each. A call can be
+  reported more than once, first when it starts and then with its numbers, so its id decides.
+- **What is not reported is null**, and the apps say so. Nothing is estimated from a price list.
+
+  | Sign-in                   | Time of a call | Tokens of a call | Cost of a call |
+  | ------------------------- | -------------- | ---------------- | -------------- |
+  | Farstep's own agent       | yes            | yes              | with a price   |
+  | Claude Code               | yes            | yes              | no, of the run |
+  | A subagent of Claude Code | only its end   | input only       | no             |
+  | Antigravity               | only its end   | yes              | no             |
+
+- **What fills the context.** Farstep's own agent counts its next request at the end of a turn
+  (`Filled`). Claude Code is asked for its own count (`chat-turn --context`), but only when somebody
+  looks, the thread rests and its workspace runs, because the count makes about 27 free requests. In
+  all other cases the parts are an estimate from the chat, scaled to the provider's total, and the
+  note above them says so.
+- **The prompt** is the text that Farstep told the conversation, by section, with what changed since.
+  The CLIs add a prompt of their own that Farstep never gets; the page says that too.
+- **Who sees it:** whoever can open the thread, by the same check. A shared link and an export never
+  have it, because a prompt can hold memory and instructions.
 
 ### Repeated calls
 

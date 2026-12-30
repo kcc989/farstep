@@ -646,6 +646,8 @@ pub struct ReplyTo {
     pub from: ReplyToFrom,
     #[serde(rename = "threadId", default, skip_serializing_if = "Option::is_none")]
     pub thread_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<bool>,
     pub text: String,
 }
 
@@ -1447,6 +1449,12 @@ pub enum ThreadEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AsideTurn {
+    pub question: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SendMessagePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
@@ -1457,6 +1465,8 @@ pub struct SendMessagePayload {
     pub attachments: Option<Vec<Attachment>>,
     #[serde(rename = "replyTo", default, skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aside: Option<AsideTurn>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2377,11 +2387,15 @@ pub struct AskAsidePayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub question: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub earlier: Option<Vec<AsideTurn>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AskAsideSuccess {
     pub answer: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub looked: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2855,6 +2869,153 @@ pub struct ThreadShare {
     pub shared_at: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PromptSectionChange {
+    #[serde(rename = "changed")]
+    Changed,
+    #[serde(rename = "added")]
+    Added,
+    #[serde(rename = "removed")]
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PromptSection {
+    pub key: String,
+    pub text: String,
+    pub tokens: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<PromptSectionChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInspectionPrompt {
+    pub sent: bool,
+    pub sections: Vec<PromptSection>,
+    #[serde(default)]
+    pub unseen: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextPartItems {
+    pub name: String,
+    pub tokens: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextPart {
+    pub name: String,
+    pub tokens: Num,
+    pub items: Vec<ContextPartItems>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInspectionContext {
+    #[serde(rename = "usedTokens", default)]
+    pub used_tokens: Option<Num>,
+    #[serde(rename = "windowTokens", default)]
+    pub window_tokens: Option<Num>,
+    pub parts: Vec<ContextPart>,
+    #[serde(default)]
+    pub at: Option<Num>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MessageSource {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "linear")]
+    Linear,
+    #[serde(rename = "github")]
+    Github,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "thread")]
+    Thread,
+    #[serde(rename = "schedule")]
+    Schedule,
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "issue")]
+    Issue,
+    #[serde(rename = "auto-fix")]
+    AutoFix,
+    #[serde(rename = "conflict")]
+    Conflict,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "checks")]
+    Checks,
+    #[serde(rename = "reminder")]
+    Reminder,
+    #[serde(rename = "approval")]
+    Approval,
+    #[serde(rename = "answer")]
+    Answer,
+    #[serde(rename = "reaction")]
+    Reaction,
+    #[serde(rename = "tool-result")]
+    ToolResult,
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "outside")]
+    Outside,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareAccount {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCall {
+    pub id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<Num>,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    #[serde(rename = "inputTokens", default)]
+    pub input_tokens: Option<Num>,
+    #[serde(rename = "outputTokens", default)]
+    pub output_tokens: Option<Num>,
+    #[serde(rename = "cacheReadTokens", default)]
+    pub cache_read_tokens: Option<Num>,
+    #[serde(rename = "cacheWriteTokens", default)]
+    pub cache_write_tokens: Option<Num>,
+    #[serde(rename = "costUsd", default)]
+    pub cost_usd: Option<Num>,
+    pub tools: Vec<CloudflareAccount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunCalls {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MessageSource>,
+    pub prompt: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    #[serde(rename = "costUsd", default)]
+    pub cost_usd: Option<Num>,
+    pub calls: Vec<ModelCall>,
+    pub dropped: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInspection {
+    pub prompt: ThreadInspectionPrompt,
+    pub context: ThreadInspectionContext,
+    pub runs: Vec<RunCalls>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ForkThreadPayload {
     #[serde(rename = "threadId")]
@@ -3271,48 +3432,6 @@ pub enum RunTrigger {
     Approval,
     #[serde(rename = "tool-result")]
     ToolResult,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum MessageSource {
-    #[serde(rename = "person")]
-    Person,
-    #[serde(rename = "linear")]
-    Linear,
-    #[serde(rename = "github")]
-    Github,
-    #[serde(rename = "route")]
-    Route,
-    #[serde(rename = "thread")]
-    Thread,
-    #[serde(rename = "schedule")]
-    Schedule,
-    #[serde(rename = "event")]
-    Event,
-    #[serde(rename = "issue")]
-    Issue,
-    #[serde(rename = "auto-fix")]
-    AutoFix,
-    #[serde(rename = "conflict")]
-    Conflict,
-    #[serde(rename = "review")]
-    Review,
-    #[serde(rename = "checks")]
-    Checks,
-    #[serde(rename = "reminder")]
-    Reminder,
-    #[serde(rename = "approval")]
-    Approval,
-    #[serde(rename = "answer")]
-    Answer,
-    #[serde(rename = "reaction")]
-    Reaction,
-    #[serde(rename = "tool-result")]
-    ToolResult,
-    #[serde(rename = "app")]
-    App,
-    #[serde(rename = "outside")]
-    Outside,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4725,12 +4844,6 @@ pub struct SaveLinearAppPayload {
     pub client_secret: String,
     #[serde(rename = "webhookSecret")]
     pub webhook_secret: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CloudflareAccount {
-    pub id: String,
-    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6247,6 +6360,17 @@ impl Rpc for ShareThread {
     const TAG: &'static str = "ShareThread";
     type Payload = ShareThreadPayload;
     type Success = ThreadShare;
+}
+
+pub type InspectThreadPayload = StopThreadPayload;
+
+/// The `InspectThread` RPC.
+pub struct InspectThread;
+
+impl Rpc for InspectThread {
+    const TAG: &'static str = "InspectThread";
+    type Payload = InspectThreadPayload;
+    type Success = ThreadInspection;
 }
 
 pub type GetThreadSharePayload = StopThreadPayload;

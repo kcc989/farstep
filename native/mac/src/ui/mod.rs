@@ -23,6 +23,7 @@ mod general;
 mod home;
 mod in_force;
 mod inbox;
+mod inspector;
 mod integrations;
 mod issues;
 mod layer;
@@ -53,6 +54,7 @@ mod secrets;
 mod select;
 mod share;
 mod shortcuts;
+mod side_chat;
 pub(crate) mod sidebar;
 mod skills;
 mod slash;
@@ -238,9 +240,10 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
     }
     side.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
         on_side(s, right, |s| {
-            // The files show in the message box, which the tab Pull request does not have.
+            // The files show in the message box, which the tabs in place of the chat do not have.
             s.pulls = false;
             s.attempts.on = false;
+            s.inspector.open = false;
             stage_files(s, paths);
         });
     })

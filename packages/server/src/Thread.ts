@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { AsideTurn, PullRequestCheck } from "@farstep/contract/Api";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   Controls,
@@ -112,7 +112,9 @@ import {
   type CostSeen,
 } from "./adapter/Cli.ts";
 import {
+  lookAndAnswer,
   piAdapter,
+  type PiProvider,
   type PiConversationId,
   type PiEntryId,
   type PiHost,
@@ -153,6 +155,8 @@ import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type HostRefused, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
+import * as Aside from "./lib/Aside.ts";
+import * as AsideTools from "./lib/AsideTools.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
 import * as Turns from "./lib/Turns.ts";
@@ -200,6 +204,7 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import { AccessGrant } from "./lib/Secrets.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SettingWords from "./lib/SettingWords.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
@@ -219,9 +224,11 @@ import * as Restart from "./lib/Restart.ts";
 import * as Repeats from "./lib/RepeatedCalls.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Sent from "./lib/SentComments.ts";
+import * as Inspect from "./lib/Inspect.ts";
 import * as Runs from "./lib/Runs.ts";
 import { ChangeCommit, type DiffScope, type ThreadDiff } from "@farstep/contract/Review";
 import { MessageSource } from "@farstep/contract/Run";
+import { RunCalls, type ThreadInspection } from "@farstep/contract/Inspect";
 import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
 import { sourceOf } from "./lib/Source.ts";
@@ -290,6 +297,9 @@ const Answered = Schema.Struct({
 
 /** The workspace setup prints this before the name of a repository that it could not check out. */
 const NOT_READY = "farstep-not-ready:";
+
+/** What fills the context, as it was read last (`Inspect.Filled`). */
+const FILLED = "filled";
 
 /** The message that has the agent's 👀, until the agent answers. */
 const SEEN_ON = "react:seen";
@@ -2932,7 +2942,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
-          code: codeAt,
+          code: (path) => codeAt(path),
           sh: (script) =>
             ensureContainer(provider).pipe(Effect.andThen(shIn(script, undefined, AGENT_LIMIT))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
@@ -3271,6 +3281,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           if (Option.isNone(draft)) return;
 
           yield* kv.remove("run");
+          yield* closeCalls(draft.value);
 
           const ended = Runs.counted(draft.value, watched);
 
@@ -3293,7 +3304,80 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
-      const recordUsage = (value: Extract<AgentEvent, { _tag: "Usage" }>) =>
+      /** One model call of the run in progress, for the session inspector. */
+      const recordCall = (value: Extract<AgentEvent, { _tag: "ModelCall" }>) =>
+        Effect.gen(function* () {
+          const draft = Option.getOrNull(yield* kv.get(Runs.Draft, "run"));
+
+          if (draft === null) return;
+
+          const key = Inspect.callsKey(draft);
+          const run = Option.getOrElse(yield* kv.get(RunCalls, key), () => Inspect.begin(draft));
+
+          yield* kv.put(RunCalls, key, Inspect.noted(run, value));
+        });
+
+      /** The run ended: its calls stay, and those of the oldest runs go. */
+      const closeCalls = (draft: Runs.Draft) =>
+        Effect.gen(function* () {
+          const key = Inspect.callsKey(draft);
+          const run = yield* kv.get(RunCalls, key);
+
+          if (Option.isNone(run)) return;
+
+          yield* kv.put(RunCalls, key, Inspect.ended(run.value, draft, Date.now()));
+
+          const all = yield* keptCalls;
+
+          yield* Effect.forEach(all.slice(Inspect.RUNS_KEPT), ([old]) => kv.remove(old));
+        });
+
+      /** By key, the newest run first. */
+      const keptCalls = kv.list(RunCalls, Inspect.CALLS, { reverse: true });
+
+      const keepFilled = (parts: Inspect.Filled["parts"], counted: boolean) =>
+        Effect.gen(function* () {
+          const runs = (yield* keptCalls).map(([, run]) => run);
+
+          yield* kv.put(Inspect.Filled, FILLED, {
+            session: (yield* meta).sessionKey,
+            call: Inspect.lastCall(runs)?.id ?? null,
+            at: Date.now(),
+            counted,
+            parts,
+          });
+        });
+
+      /** The call that Claude Code was asked about, so that each one is asked about once. */
+      let countedAt: string | null = null;
+
+      /**
+       * Ask Claude Code what fills its context, for whoever looks at the inspector now: they do not
+       * wait for it. Only while its workspace runs, and it costs nothing.
+       */
+      const countContext = (callId: string) =>
+        Effect.sync(() => {
+          if (countedAt === callId) return;
+
+          countedAt = callId;
+
+          const count = Effect.gen(function* () {
+            if (!(yield* box.running)) return;
+
+            const { exitCode, output } = yield* shIn("/opt/farstep/bin/chat-turn --context");
+            const parts = exitCode === 0 ? Inspect.partsCounted(output) : null;
+
+            if (parts !== null) yield* keepFilled(parts, true);
+          });
+
+          void Effect.runPromiseWith(runtime)(count.pipe(Effect.ignoreCause));
+        });
+
+      /** `beside`: a call that is not of the turn, with its model and who asked for it. */
+      const recordUsage = (
+        value: Omit<Extract<AgentEvent, { _tag: "Usage" }>, "_tag">,
+        beside?: { readonly model: string; readonly author: Author | undefined },
+      ) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const spend = current.summary.spend ?? NO_SPEND;
@@ -3317,8 +3401,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             current.summary.projectId,
             UpcallBody.cases.Usage.make({
               threadId: current.summary.id,
-              ...Runs.authored(Option.getOrUndefined(draft)?.author),
-              model: choiceOf(current)?.model ?? "unknown",
+              ...Runs.authored(
+                beside === undefined ? Option.getOrUndefined(draft)?.author : beside.author,
+              ),
+              model: beside?.model ?? choiceOf(current)?.model ?? "unknown",
               inputTokens: value.inputTokens,
               outputTokens: value.outputTokens,
               cacheReadTokens: value.cacheReadTokens,
@@ -3336,6 +3422,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           TextDelta: () => Effect.void,
           Making: () => Effect.void,
           Usage: (value) => recordUsage(value),
+          ModelCall: (value) => recordCall(value),
+          Filled: ({ parts }) => keepFilled(parts, false),
           Text: (value) => {
             const text = value.text.trim();
 
@@ -4956,7 +5044,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 open.set(event.callId, { call: event, at: Date.now() });
 
               // The agent of a dropped turn talks until its stop arrives. Its cost still counts.
-              if (dropped === turn.requestId && !AgentEvent.guards.Usage(event)) return Effect.void;
+              if (dropped === turn.requestId && !AgentEvent.isAnyOf(["Usage", "ModelCall"])(event))
+                return Effect.void;
 
               if (AgentEvent.guards.Text(event) && event.text.trim() !== "") said = true;
 
@@ -6982,8 +7071,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const codeLock = yield* Semaphore.make(1);
 
-      /** The project's code for the project chat, as it is when the turn first looks at it. */
-      const codeAt: PiHost["code"] = (path) =>
+      /**
+       * The project's code for the project chat, as it is when the turn first looks at it. Between
+       * turns `asker` stands for the turn: the side chat gives one for each question.
+       */
+      const codeAt = (path: string, asker: string | null = null) =>
         Effect.gen(function* () {
           const current = yield* meta;
 
@@ -6996,7 +7088,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           codeFiles ??= CodeFiles.make(state.raw.storage.sql);
 
-          const turn = current.turn?.requestId ?? null;
+          const turn = current.turn?.requestId ?? asker;
 
           if (lookedAt === null || lookedAt.turn !== turn) {
             lookedAt = { turn, fits: new Map() };
@@ -7036,6 +7128,156 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return codeFiles.reader(roots);
         }).pipe(Semaphore.withPermit(codeLock));
+
+      /** The conversation as text, for a model that only reads it. */
+      const conversationText = Effect.gen(function* () {
+        const current = yield* meta;
+
+        // A long thread's newest part is enough to answer from.
+        const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
+
+        return conversationLines(entries).join("\n\n");
+      });
+
+      const askBeside = (
+        ask: { readonly question: string; readonly earlier: ReadonlyArray<AsideTurn> },
+        candidates: ReadonlyArray<{
+          readonly id: string;
+          readonly provider: PiProvider;
+          readonly model: string;
+        }>,
+        author: Author | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const controls = controlsOf(current);
+          const choice = choiceOf(current);
+          const { kind } = current.summary;
+          const asker = crypto.randomUUID();
+
+          // The agent's own sign-in, as the space has it now.
+          const own =
+            choice === null || !(yield* mayUse(current, choice.credentialId))
+              ? null
+              : yield* credentials.getByName(choice.credentialId).info();
+
+          // A chat with no repository has files only when its agent made a workspace before.
+          const files =
+            decide(controls, "read") === "allow" &&
+            current.context !== null &&
+            current.summary.folder === undefined &&
+            ((current.context.repositories ?? []).length > 0 ||
+              (yield* box.running) ||
+              (yield* savedSnapshot) !== null);
+
+          // A question that nobody sees cannot be asked here, so "ask" leaves the tool out too.
+          const web = decide(controls, "web_search") === "allow";
+          const places = files && kind === "worker" ? placesIn(current) : [];
+
+          const inWorkspace = (
+            script: string,
+            env: Readonly<Record<string, string>> | undefined = undefined,
+          ) =>
+            Effect.gen(function* () {
+              // While the agent works its workspace is up, and is not to be touched.
+              if (prepared === null || !(yield* box.running))
+                yield* ensureContainer(own?.provider ?? "openrouter-key");
+
+              yield* touch;
+
+              return yield* shIn(script, env, Duration.seconds(Aside.ASIDE_SECONDS + 30));
+            });
+
+          const prompt = Aside.asidePrompt(yield* conversationText, ask.earlier, ask.question);
+
+          if (files && choice !== null && own?.provider === "claude-subscription") {
+            const said = yield* grantOf(choice.credentialId).pipe(
+              Effect.flatMap((grant) =>
+                AccessGrant.guards.ClaudeToken(grant)
+                  ? inWorkspace(Aside.claudeScript({ model: choice.model, prompt, places, web }), {
+                      CLAUDE_CODE_OAUTH_TOKEN: grant.token,
+                      IS_SANDBOX: "1",
+                    })
+                  : Effect.fail(new AdapterError({ message: "wrong grant", retryable: false })),
+              ),
+              Effect.map(({ output }) => Aside.claudeAnswer(output)),
+              Effect.catch((error) =>
+                Effect.as(Effect.logWarning(`side chat: ${error.message}`), null),
+              ),
+            );
+
+            if (said?.usage) yield* recordUsage(said.usage, { model: choice.model, author });
+
+            if (said !== null && said.answer !== null)
+              return { answer: said.answer, looked: said.looked };
+          }
+
+          const hooked = current.context?.claude?.hooks?.includes("PreToolUse") === true;
+
+          for (const candidate of candidates) {
+            // The thread's own model where its sign-in can be asked from here.
+            const model =
+              choice !== null && candidate.id === choice.credentialId
+                ? choice.model
+                : candidate.model;
+
+            const looked: Array<string> = [];
+
+            const tools = AsideTools.make(
+              {
+                code: (path) => codeAt(path, asker),
+                sh: inWorkspace,
+                blocked: (tool, input) =>
+                  !hooked
+                    ? Effect.succeed(null)
+                    : inWorkspace(
+                        Customize.hookCommand(
+                          "PreToolUse",
+                          tool,
+                          JSON.stringify({
+                            session_id: current.summary.id,
+                            cwd: "/workspace",
+                            hook_event_name: "PreToolUse",
+                            tool_name: tool,
+                            tool_input: input,
+                          }),
+                        ),
+                      ).pipe(Effect.map(({ output }) => Customize.hookOutcome(output).block)),
+                places,
+                search: web
+                  ? (query) =>
+                      grantOf(candidate.id).pipe(
+                        Effect.flatMap((grant) => Web.search(grant, model, query)),
+                        Effect.catch((error) =>
+                          Effect.succeed(`Web search failed: ${error.message}`),
+                        ),
+                      )
+                  : null,
+              },
+              files,
+            );
+
+            const answer = yield* lookAndAnswer(candidate.provider, model, grantOf(candidate.id), {
+              system: Aside.asideSystem(files ? "tools" : "none"),
+              user: prompt,
+              tools,
+              seconds: Aside.ASIDE_SECONDS,
+              onCall: (name, args) => void looked.push(Aside.lookedAt(name, args)),
+              onUsage: (usage) => recordUsage(usage, { model, author }),
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.as(
+                  Effect.logWarning(`side chat: ${candidate.provider}: ${error.message}`),
+                  "",
+                ),
+              ),
+            );
+
+            if (answer !== "") return { answer, looked };
+          }
+
+          return null;
+        });
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
@@ -10598,14 +10840,98 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** The conversation as text, for a model that only reads it. */
-        conversationText: () =>
+        conversationText: () => conversationText,
+
+        /**
+         * The answer to a question of the side chat, or null when no sign-in gave one. Nothing of
+         * it goes in the thread but what it cost.
+         */
+        aside: (
+          ask: { readonly question: string; readonly earlier: ReadonlyArray<AsideTurn> },
+          candidates: ReadonlyArray<{
+            readonly id: string;
+            readonly provider: PiProvider;
+            readonly model: string;
+          }>,
+          author: Author | undefined,
+        ) => askBeside(ask, candidates, author),
+
+        /** What the session inspector shows. */
+        inspect: () =>
           Effect.gen(function* () {
             const current = yield* meta;
+            const choice = choiceOf(current);
 
-            // A long thread's newest part is enough to answer from.
-            const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
+            const provider =
+              choice === null
+                ? null
+                : ((yield* credentials
+                    .getByName(choice.credentialId)
+                    .info()
+                    .pipe(Effect.orElseSucceed(() => null)))?.provider ?? null);
 
-            return conversationLines(entries).join("\n\n");
+            const key = choice === null ? null : sessionKeyOf(choice, current.generation ?? 0);
+
+            // An agent that gets the whole prompt with each message was told nothing that lasts.
+            const told =
+              key === null || provider === null || !keepsPrompt(provider) || isProjectChat(current)
+                ? null
+                : yield* toldAt(`prompt:${inThread(provider) ? inThreadKey(key) : key}`);
+
+            const prompt = Inspect.promptOf(
+              told,
+              provider === null || choice === null
+                ? []
+                : promptNow(current, provider, choice.model),
+            );
+
+            const runs = (yield* keptCalls).map(([, run]) => run);
+            const last = Inspect.lastCall(runs);
+            const context = current.summary.context ?? null;
+            const usedTokens = context?.usedTokens ?? Inspect.usedBy(last);
+            const kept = Option.getOrNull(yield* kv.get(Inspect.Filled, FILLED));
+
+            const known =
+              kept !== null &&
+              kept.session === current.sessionKey &&
+              // Our own agent is read at the end of each turn, and has nothing better in between.
+              (kept.call === (last?.id ?? null) || inThread(provider ?? undefined))
+                ? kept
+                : null;
+
+            // Between the turns: during one, each step would be a new count.
+            if (
+              provider === "claude-subscription" &&
+              known === null &&
+              last !== undefined &&
+              current.turn === null
+            )
+              yield* countContext(last.id);
+
+            const parts =
+              known?.parts ??
+              (usedTokens === null
+                ? []
+                : Inspect.partsOfChat(
+                    prompt.sections,
+                    yield* entriesAfter(Math.max(0, current.seq - 500)),
+                    usedTokens,
+                  ));
+
+            return {
+              prompt: { ...prompt, unseen: Inspect.unseenBy(provider) },
+              context: {
+                usedTokens,
+                windowTokens: context?.windowTokens ?? null,
+                parts,
+                at: parts.length === 0 ? null : (known?.at ?? Date.now()),
+                note: Inspect.noteOf(
+                  known === null ? "chat" : known.counted ? "counted" : "request",
+                  provider,
+                ),
+              },
+              runs,
+            } satisfies ThreadInspection;
           }),
 
         /** The guess at the owner's next message after `after`: undefined when none was made. */

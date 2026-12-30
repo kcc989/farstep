@@ -1050,6 +1050,16 @@ export class ListRuns extends UiRpc.QueryService<ListRuns>()("farstep/ListRuns",
   refetchInterval: "20 seconds",
 }) {}
 
+/** Not kept on the device: the prompt can hold private text. */
+export class InspectThread extends UiRpc.QueryService<InspectThread>()("farstep/InspectThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "InspectThread",
+  tags: [],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
+}) {}
+
 export class ListThreadSpend extends UiRpc.QueryService<ListThreadSpend>()(
   "farstep/ListThreadSpend",
   {
@@ -1462,12 +1472,6 @@ export class CancelUpdate extends UiRpc.CommandService<CancelUpdate>()("farstep/
 
 /** The review pane's diff. It changes only when the branch gets a push, so it refetches on demand. */
 export const DiffTag = Query.Tag("diff");
-
-export class AskAside extends UiRpc.CommandService<AskAside>()("farstep/AskAside", {
-  group: Api,
-  client: ApiClient,
-  tag: "AskAside",
-}) {}
 
 export class SuggestNext extends UiRpc.QueryService<SuggestNext>()("farstep/SuggestNext", {
   group: Api,

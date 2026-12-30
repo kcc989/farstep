@@ -240,6 +240,8 @@ export const ReplyTo = Schema.Struct({
   from: Schema.Literals(["agent", "person", "thread"]),
   /** With `from` "thread": which one. */
   threadId: Schema.optionalKey(ThreadId),
+  /** An answer from a side chat of this thread, with `from` "agent". It is in no transcript. */
+  aside: Schema.optionalKey(Schema.Boolean),
   /** Its Markdown, cut when it is long. */
   text: Schema.String,
 });

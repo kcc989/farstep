@@ -495,6 +495,8 @@ pub struct State {
     pub pulls: bool,
     /// The tab with the attempts at its task, in the same place.
     pub attempts: crate::attempts::Tab,
+    /// The session inspector, also in place of the chat.
+    pub inspector: crate::inspector::Panel,
     /// The run that a reviewer's chat shows; `None`: the newest.
     pub run: Option<crate::reviews::RunAt>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
@@ -534,6 +536,8 @@ pub struct State {
     pub review: Option<Box<crate::review::Pane>>,
     /// The browser of the thread's workspace, beside its chat.
     pub browser: Option<Box<crate::workspace_browser::Pane>>,
+    /// The side chat of the thread, beside its chat.
+    pub side_chat: Option<Box<crate::side_chat::Pane>>,
     /// The thread whose diff opens as soon as the thread is here, and which one.
     pub changes_of: Option<(String, crate::review::Place)>,
     /// What holds in the project, on its General settings.
@@ -751,6 +755,7 @@ impl Default for State {
             details: None,
             pulls: false,
             attempts: crate::attempts::Tab::default(),
+            inspector: crate::inspector::Panel::default(),
             run: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
@@ -772,6 +777,7 @@ impl Default for State {
             screen: None,
             viewer: None,
             browser: None,
+            side_chat: None,
             edits: crate::edits::Page::default(),
             reviews: crate::reviews::Card::default(),
             review: None,
@@ -900,17 +906,18 @@ pub enum Update {
     Pulls(crate::pulls::News),
     /// What a job on several attempts at a task brought back.
     Attempts(crate::attempts::News),
+    /// What the session inspector read.
+    Inspected(crate::inspector::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     Browser(crate::workspace_browser::News),
+    SideChat(crate::side_chat::News),
     /// A site's icon arrived, for this host.
     Favicon(String, Vec<u8>),
     /// A card's facts read again, for the block with this id: the tool output and its time.
     Card(String, Option<(String, f64)>),
     /// A change on Skills and plugins finished: the form closes, or says why it failed.
     SkillsDone(Result<(), String>),
-    /// The answer to this side question, or none came.
-    Aside(String, Option<String>),
     /// What the person could say after this entry.
     Suggested(String, Option<String>),
     /// The MCP connections' prompts and resources, for `/` and `@`.
@@ -1119,6 +1126,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.details = None;
         s.pulls = false;
         s.attempts = crate::attempts::Tab::default();
+        s.inspector = crate::inspector::Panel::default();
         s.run = None;
         s.far_up = false;
         s.open_steps.clear();
@@ -1205,6 +1213,7 @@ pub fn navigate(s: &mut State, route: Route) {
     if !opened {
         crate::review::read_again(s);
         crate::pulls::read_again(s);
+        crate::inspector::read_again(s);
         crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
@@ -1741,12 +1750,15 @@ pub fn deliver(
 ) -> Result<(), String> {
     let attachments = if files.is_empty() { None } else { Some(crate::files::upload(project_id, &thread_id, files)?) };
     let reply_to = answering.map(|answering| answering.id.clone());
-    hand_over(client, &SendMessagePayload { thread_id, text: text.to_owned(), request_id, attachments, reply_to })
+    hand_over(
+        client,
+        &SendMessagePayload { thread_id, text: text.to_owned(), request_id, attachments, reply_to, aside: None },
+    )
 }
 
 /// Sends a message, and again on a new connection when it fails: the connection can be dead, or the
 /// server restarts for an update. The server takes a message with the same request id once.
-fn hand_over(client: &Client, message: &SendMessagePayload) -> Result<(), String> {
+pub fn hand_over(client: &Client, message: &SendMessagePayload) -> Result<(), String> {
     const TRIES: u32 = 3;
     const PATIENCE: Duration = Duration::from_secs(20);
     let mut client = client.clone().within(PATIENCE);
@@ -1778,7 +1790,7 @@ pub fn request_id() -> String {
 
 /// A message with a request id of its own.
 pub fn message(thread_id: String, text: String, attachments: Option<Vec<Attachment>>) -> SendMessagePayload {
-    SendMessagePayload { thread_id, text, request_id: request_id(), attachments, reply_to: None }
+    SendMessagePayload { thread_id, text, request_id: request_id(), attachments, reply_to: None, aside: None }
 }
 
 /// Sends a message that the person agreed to. Blocking: runs off the UI thread.
@@ -2226,8 +2238,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Pulls(news) => crate::pulls::take(s, news),
             Update::Attempts(news) => crate::attempts::take(s, news),
+            Update::Inspected(news) => crate::inspector::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
+            Update::SideChat(news) => crate::side_chat::take(s, tx, news),
             Update::ProjectMade(id, result) => crate::projects::made(s, &id, result),
             Update::Repos(news) => {
                 if let Some(picker) = crate::repos::picker(s) {
@@ -2379,7 +2393,6 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::SendFailed(reason, text, files) => put_back(s, reason, text, files, None),
             Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
-            Update::Aside(asked, said) => crate::layer::answered(s, &asked, said),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
             Update::Catalog(catalog) => crate::slash::got_catalog(s, catalog),
             Update::Paths(paths) => crate::slash::got_paths(s, paths),
@@ -2418,6 +2431,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed |= crate::screen::track_panel(s, tx);
     crate::edits::track(s);
     crate::pulls::track(s, tx);
+    crate::inspector::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     // The times in the list of what runs in the background count up, also when the agent rests.
