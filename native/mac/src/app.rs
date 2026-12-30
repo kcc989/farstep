@@ -472,7 +472,7 @@ pub struct State {
     /// Since when the thread on show loads, or has no connection.
     pub link_since: f64,
     /// A copy of the thread on show is on its way (`go_on_in_copy`).
-    pub copying: bool,
+    pub copying_chat: bool,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -759,7 +759,7 @@ impl Default for State {
             settings_text: rune::TextEdit::default(),
             skills_notice: None,
             confirm_delete: None,
-            copying: false,
+            copying_chat: false,
             copied: None,
             editing: None,
             edit_keeps_files: false,
@@ -881,7 +881,7 @@ pub enum Update {
     /// The connection of the thread on show works, or not.
     Link(Link),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
+    Rows(Vec<Project>, Option<ThreadRows>),
     /// The threads of every project, for search.
     /// `None`: they could not be read.
     AllThreads(Option<Vec<ThreadSummary>>),
@@ -1181,7 +1181,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.voice = Voice::Idle;
         close_skills_editor(s);
         s.chat_name = None;
-        s.copying = false;
+        s.copying_chat = false;
         s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
@@ -1483,6 +1483,16 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.usage = data.usage.take().or(kept.usage);
 }
 
+/// The threads of a project, with the checks and the reviews of their changes.
+pub type ThreadRows = (Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>);
+
+pub fn thread_rows(client: &Client, project_id: &str) -> Option<ThreadRows> {
+    let threads = client.threads(project_id).ok()?;
+    let checks = crate::issues::change_checks(client, project_id, &threads);
+    let reviews = crate::reviews::of_project(client, project_id, &threads);
+    Some((threads, checks, reviews))
+}
+
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
 /// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
 /// connection that never ends by itself. `soon`: a new project still gets its icon.
@@ -1536,12 +1546,7 @@ fn follow_rows(
                 let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
                 Some(chat.orchestrator_id.clone())
             });
-            let threads = project_id.as_ref().and_then(|project_id| {
-                let threads = client.threads(project_id).ok()?;
-                let checks = crate::issues::change_checks(&client, project_id, &threads);
-                let reviews = crate::reviews::of_project(&client, project_id, &threads);
-                Some((threads, checks, reviews))
-            });
+            let threads = project_id.as_ref().and_then(|project_id| thread_rows(&client, project_id));
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
@@ -2247,6 +2252,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                         s.data.thread = before.thread.or(s.data.thread.take());
                     }
                 }
+                crate::merging::mark(&mut s.data);
                 crate::window::tell_page(s);
                 fill_forms(s);
                 crate::review::open_asked(s);
@@ -2279,10 +2285,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     open.icon = now.icon;
                 }
                 s.data.projects = projects;
-                if let Some((threads, checks, reviews)) = threads {
-                    s.data.threads = threads;
-                    s.data.change_checks = checks;
-                    s.data.change_reviews = reviews;
+                if let Some(rows) = threads {
+                    crate::merging::show_threads(&mut s.data, rows);
                 }
             }
             Update::AllThreads(threads) => {
@@ -2314,7 +2318,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.data.model_settings = settings.or(s.data.model_settings.take());
             }
             Update::Copied(route, unsent) => {
-                s.copying = false;
+                s.copying_chat = false;
                 if let Some(text) = unsent {
                     crate::drafts::keep(s, &route, text, Vec::new(), None);
                 }
@@ -2464,7 +2468,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => {
-                s.copying = false;
+                s.copying_chat = false;
                 put_back(s, reason, text, files, None);
             }
             Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
@@ -3245,10 +3249,10 @@ fn copy_of(entries: &[Entry]) -> (Option<String>, Option<Said>) {
 
 /// Goes on in a copy of the thread on show, for a turn that can only fail here.
 pub fn go_on_in_copy(s: &mut State) {
-    let Some(thread_id) = thread_on_show(s).filter(|_| !s.copying) else { return };
+    let Some(thread_id) = thread_on_show(s).filter(|_| !s.copying_chat) else { return };
     let (up_to, again) = copy_of(&s.data.entries);
     let here = s.route.project_id().map(str::to_owned);
-    s.copying = true;
+    s.copying_chat = true;
     report(s, "Could not make the copy. Check the connection.", move |client| {
         let payload = ForkThreadPayload { thread_id, up_to, attempts: None };
         let copy = client.call::<ForkThread>(&payload).map_err(|_| ())?;

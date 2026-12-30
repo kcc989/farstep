@@ -5837,6 +5837,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const dealtWith = (stub: ReturnType<typeof threads.getByName>) =>
       stub.markRead(Date.now()).pipe(Effect.ignore);
 
+    /** All changes of the thread are in: a press on an old Merge button has what it asks for. */
+    const isMerged = (stub: ReturnType<typeof threads.getByName>) =>
+      Effect.map(stub.summary(), (summary) => {
+        const states = summary === null ? [] : changesOf(summary).map(({ state }) => state);
+
+        return states.includes("merged") && !states.includes("open");
+      });
+
     const inboxHistory = Effect.gen(function* () {
       const [{ own, shared }, ended] = yield* Effect.all([openProjects, owner().inboxEnded()], {
         concurrency: 2,
@@ -6445,7 +6453,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 payload.force === true,
               );
 
-              if (problem !== null) return yield* new Invalid({ message: problem });
+              if (problem !== null && !(yield* isMerged(thread)))
+                return yield* new Invalid({ message: problem });
 
               yield* dealtWith(thread);
             }),
@@ -6505,14 +6514,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   payload.afterReviews === true,
                 );
 
-                if (problem !== null) return yield* new Invalid({ message: problem });
+                if (problem !== null && !(yield* isMerged(thread)))
+                  return yield* new Invalid({ message: problem });
 
                 yield* dealtWith(thread);
-                yield* acted({
-                  id: `thread:${summary.id}`,
-                  how: "You chose to merge it.",
-                  approved: Inbox.approvedOf(summary),
-                });
+
+                if (problem === null)
+                  yield* acted({
+                    id: `thread:${summary.id}`,
+                    how: "You chose to merge it.",
+                    approved: Inbox.approvedOf(summary),
+                  });
               } else {
                 const { sent } = yield* stub.leaveQueue(summary.id);
 
