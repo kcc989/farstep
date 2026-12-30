@@ -1049,6 +1049,8 @@ pub fn setup(s: &mut State, waker: Waker) {
 
 /// How often the sidebar's rows are read again.
 const ROWS_EVERY: Duration = Duration::from_secs(15);
+/// The same while a new project still gets its icon.
+const ICON_EVERY: Duration = Duration::from_secs(2);
 /// The limits of the plans are read again after this many reads of the rows: 5 minutes.
 const PLANS_EVERY: u32 = 20;
 /// So many rounds of the rows between two looks at the workflows, while none runs.
@@ -1250,7 +1252,10 @@ pub fn navigate(s: &mut State, route: Route) {
             follow_alive(thread_id, connection.clone(), on_page, send.clone());
         }
     };
-    follow_rows(&route, send.clone(), follow.clone());
+    // One that the list does not have yet was just made.
+    let new = |id: &str| s.data.projects.iter().find(|project| project.id == id).is_none_or(crate::layer::awaits_icon);
+    let soon = matches!(&route, Route::Project(id) if new(id));
+    follow_rows(&route, soon, send.clone(), follow.clone());
     // Only the page has the sidebar, which shows the inbox's number.
     if !s.right {
         s.inbox.failed = None;
@@ -1419,9 +1424,10 @@ fn show_kept(data: &mut Data, kept: Data) {
 
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
 /// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
-/// connection that never ends by itself.
+/// connection that never ends by itself. `soon`: a new project still gets its icon.
 fn follow_rows(
     route: &Route,
+    mut soon: bool,
     send: impl Fn(Update) -> bool + Send + 'static,
     follow: impl Fn(String) + Send + 'static,
 ) {
@@ -1456,7 +1462,7 @@ fn follow_rows(
                 send(Update::Workflows(project_id.clone(), crate::workflows::News::Listed(now)));
             }
             let before = now_ms();
-            std::thread::sleep(ROWS_EVERY);
+            std::thread::sleep(if soon { ICON_EVERY } else { ROWS_EVERY });
             // Much more time went by than the pause: the Mac slept.
             cut |= now_ms() - before > 2.0 * ROWS_EVERY.as_secs_f64() * 1000.0;
             // An Api that can't be reached leaves the rows as they are.
@@ -1464,6 +1470,7 @@ fn follow_rows(
                 cut = true;
                 continue;
             };
+            soon = projects.iter().any(crate::layer::awaits_icon);
             let thread_id = shown.as_ref().map(|(_, thread_id)| thread_id.clone()).or_else(|| {
                 let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
                 Some(chat.orchestrator_id.clone())
@@ -2242,6 +2249,12 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 }
             }
             Update::Rows(projects, threads) => {
+                // The page's head shows the same icon as the sidebar.
+                if let Some(open) = &mut s.data.project
+                    && let Some(now) = projects.iter().find(|project| project.id == open.id)
+                {
+                    open.icon = now.icon;
+                }
                 s.data.projects = projects;
                 if let Some((threads, checks, reviews)) = threads {
                     s.data.threads = threads;

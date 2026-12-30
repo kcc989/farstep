@@ -1,4 +1,5 @@
 import { Api } from "@farstep/contract/Api";
+import { awaitsIcon, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -33,6 +34,10 @@ const InboxTag = Query.Tag("inbox");
  * A `persist` query shows its last answer after a reload, while it is asked again (Kept.ts).
  */
 
+/** Often only while a new project still gets its icon. */
+const projectsEvery = (projects: ReadonlyArray<Project>) =>
+  projects.some((project) => awaitsIcon(project, Date.now())) ? "2 seconds" : "20 seconds";
+
 export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/ListProjects", {
   group: Api,
   client: ApiClient,
@@ -41,7 +46,7 @@ export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/Li
   staleTime: "10 seconds",
   persist: true,
   // The sidebar shows which chats work or need the owner.
-  refetchInterval: "20 seconds",
+  refetchInterval: (list) => projectsEvery(AsyncResult.getOrElse(list, () => [])),
 }) {}
 
 export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetProject", {
@@ -52,7 +57,8 @@ export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetPro
   staleTime: "10 seconds",
   persist: true,
   // An agent or another person can add a tab to it.
-  refetchInterval: "20 seconds",
+  refetchInterval: (project) =>
+    projectsEvery(AsyncResult.isSuccess(project) ? [project.value] : []),
 }) {}
 
 export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/ListThreads", {

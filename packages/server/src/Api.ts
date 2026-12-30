@@ -67,6 +67,8 @@ import {
 import {
   CODE_HOST,
   codeForkStore,
+  awaitsIcon,
+  ICON_WITHIN_MS,
   type Project as ProjectInfo,
   type Repository,
   fallbackChatTitle,
@@ -262,6 +264,7 @@ import * as DefaultModels from "./lib/DefaultModels.ts";
 import { AccessGrant } from "./lib/Secrets.ts";
 import * as Voice from "./lib/Voice.ts";
 import * as Aside from "./lib/Aside.ts";
+import * as ProjectIcons from "./lib/ProjectIcons.ts";
 import * as SmallModel from "./lib/SmallModel.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
 import * as Web from "./lib/Web.ts";
@@ -4989,6 +4992,24 @@ export default class Api extends Cloudflare.Worker<Api>()(
         yield* stub.markTitleDone();
       }).pipe(Effect.catchCause((cause) => Effect.logWarning("chat title not written", cause)));
 
+    /**
+     * A new project's icon, from its name (lib/ProjectIcons.ts). In the background: the project is
+     * made with or without it. Only once, so an icon never changes later by itself.
+     */
+    const pickProjectIcon = (project: ProjectInfo) =>
+      Effect.gen(function* () {
+        const prompt = ProjectIcons.iconPrompt(project.name);
+
+        const icon =
+          (yield* askSmall(null, prompt, ProjectIcons.iconIn)) ??
+          (yield* SmallModel.askWorkersAi(ai, prompt, ProjectIcons.iconIn));
+
+        if (icon !== null) yield* projects.getByName(project.id).startIcon(icon);
+      }).pipe(
+        Effect.timeout(ICON_WITHIN_MS),
+        Effect.catchCause((cause) => Effect.logWarning("project icon not picked", cause)),
+      );
+
     /** Reads a provider's own list with the owner's credential, else the bundled one. */
     const readProviderModels = (provider: Provider) =>
       Effect.gen(function* () {
@@ -5826,6 +5847,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* notFound("project", id);
 
               yield* owner().addProject({ id, name: project.name, createdAt: project.createdAt });
+
+              if (awaitsIcon(project, Date.now())) yield* exec.waitUntil(pickProjectIcon(project));
 
               return project;
             }).pipe(asApiError),
