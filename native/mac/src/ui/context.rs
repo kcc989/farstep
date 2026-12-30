@@ -13,6 +13,7 @@ use crate::files::MAX_FILE_BYTES;
 use crate::generated::contract::{ArtifactFormat, ArtifactSummary, ProjectFile, ProjectStorage, Repository};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
+use crate::pictures::{self, Full, ROW};
 use crate::theme::{mono, sans};
 
 /// "820 bytes", "12 KB", "1.4 MB", "53.7 GB" (`formatBytes`).
@@ -541,7 +542,9 @@ fn listing(s: &State, p: &Palette) -> Vec<El> {
         .border_layout()
         .child(column_head(p, now, Sort::Name).grow(1.0))
         .child(column_head(p, now, Sort::Edited).w(TIME));
-    let list = if now.storage.is_none() {
+    let list = if now.unread {
+        col().w_full().pt(8.0).child(super::failed::part(p, "The files did not load", context::show))
+    } else if now.storage.is_none() {
         note(p, "Loading files").mt(8.0)
     } else if entries.is_empty() {
         let text = if searching {
@@ -583,17 +586,32 @@ fn column_head(p: &Palette, now: &Panel, sort: Sort) -> El {
 
 /// `.ctx-thumb`: a small picture of an image file, loaded when its row comes on screen.
 fn small_picture(s: &State, p: &Palette, file: &ProjectFile) -> El {
-    let tile =
-        el().size(32.0, 40.0).radius(tokens::RADIUS_SMALL).fill(p.sunken.c()).border(1.0, p.line.c()).clip_rounded(6.0);
-    match s.thumbs.get(&context::small_key(file)) {
-        Some(image) => tile.child(el().size(32.0, 40.0).pixels_fit(image.pixels(), rune::SurfaceFit::Fill)),
+    let tile = el()
+        .size(ROW.0, ROW.1)
+        .radius(tokens::RADIUS_SMALL)
+        .fill(p.sunken.c())
+        .border(1.0, p.line.c())
+        .clip_rounded(6.0);
+    let right = s.right;
+    match s.pictures.get(&context::small_key(file)) {
+        Some(image) => {
+            let key = context::small_key(file);
+            let view = el().size(ROW.0, ROW.1).pixels_fit(image.pixels(), rune::SurfaceFit::Fill);
+            tile.child(view.key("here").on_visible(move |s: &mut State, on, tx| {
+                tx.live_only();
+                if on {
+                    crate::beside::on_side(s, right, |s| pictures::seen(s, &key));
+                }
+            }))
+        }
         None => {
             let file = file.clone();
-            tile.on_visible(move |s: &mut State, on, _| {
+            tile.child(el().size(ROW.0, ROW.1).key("wait").on_visible(move |s: &mut State, on, tx| {
+                tx.live_only();
                 if on {
-                    context::ask_small(s, &file);
+                    crate::beside::on_side(s, right, |s| context::ask_small(s, &file));
                 }
-            })
+            }))
         }
     }
 }
@@ -693,18 +711,19 @@ fn file_view(s: &State, p: &Palette, file: &ProjectFile, inner: f32) -> Vec<El> 
     }
     let body = match (kind, text) {
         (Kind::Other, _) => note(p, "This file has no preview here. Download it to open it. Agents can still use it."),
-        (Kind::Image, _) => match s.thumbs.get(&context::image_key(file)) {
-            Some(image) => el()
+        (Kind::Image, _) => match now.picture.as_ref().filter(|(key, _)| *key == context::image_key(file)) {
+            Some((_, Some(Ok(Full(image))))) => el()
                 .size(inner, inner)
                 .radius(tokens::RADIUS_CONTROL)
                 .fill(p.sunken.c())
                 .clip_rounded(tokens::RADIUS_CONTROL)
                 .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
                 .image_menu(rune::ImageMenu::new(image)),
-            None => note(p, "Loading the file"),
+            Some((_, Some(Err(())))) => note(p, "The file could not be loaded."),
+            _ => note(p, "Loading the file"),
         },
         (_, None) => note(p, "Loading the file"),
-        (_, Some(Err(()))) => note(p, "The file could not be loaded."),
+        (_, Some(Err(()))) => super::failed::part(p, "The file did not load", context::try_file),
         (_, Some(Ok(text))) if text.trim().is_empty() => note(p, "This file is empty."),
         (Kind::Markdown, Some(Ok(text))) => prose_sized(text, p, 14.0),
         (_, Some(Ok(text))) => super::prose::code(text, context::name_of(&file.path), p),

@@ -1,5 +1,6 @@
 import { CheckSummary } from "./Checks.ts";
-import { MergeAllowed, type QueuedMerge } from "./Merge.ts";
+import { hasOpenChange } from "./Issue.ts";
+import { MergeAllowed, type MergeRecord, type QueuedMerge, withMerged } from "./Merge.ts";
 import { Review } from "./ReviewAgent.ts";
 import { type ThreadChange, ThreadSummary } from "./Thread.ts";
 import * as Schema from "effect/Schema";
@@ -188,4 +189,27 @@ it("says one thing about a thread: its words fit who has to act", () => {
   // A wait for a deploy is no work.
   expect(status({ state: "Idle", now: deploy }, "none")).toBe("idle: Waits for the deploy");
   expect(status({ state: "Resolved", now: deploy }, "none")).toBe("resolved: Resolved");
+});
+
+it("does not offer a change again that has a record of its merge", () => {
+  const url = "https://github.com/acme/notes/pull/3";
+  const merged = threadWith(url);
+  const next = threadWith("https://github.com/acme/notes/pull/4");
+
+  const record: MergeRecord = {
+    id: "m",
+    threadId: merged.id,
+    title: "t",
+    repository: "notes",
+    change: url,
+    commit: "def",
+    allowed: MergeAllowed.cases.Person.make({ by: null }),
+    at: 1,
+    after: "pending",
+    problem: null,
+    revertThreadId: null,
+    dismissed: false,
+  };
+
+  expect(withMerged([merged, next], [record]).map(hasOpenChange)).toEqual([false, true]);
 });

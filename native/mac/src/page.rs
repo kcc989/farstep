@@ -18,7 +18,7 @@ use serde_json::{Value, json};
 use crate::app::{Route, State, Update, client, now_ms, run_job};
 use crate::document::{self, Pane};
 use crate::generated::contract::{
-    ArtifactData, ArtifactDataPayload, ArtifactDataReply, ArtifactDataRequest, ArtifactDataRequestV0,
+    ApiFailure, ArtifactData, ArtifactDataPayload, ArtifactDataReply, ArtifactDataRequest, ArtifactDataRequestV0,
     ArtifactDataRequestV0Op, ArtifactDataRequestV1, ArtifactDataRequestV1Op, ArtifactDataRequestV2,
     ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
@@ -27,7 +27,7 @@ use crate::generated::contract::{
     SendMessage, SendMessagePayload, SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
-use crate::rpc::Client;
+use crate::rpc::{Client, RpcError};
 
 /// The most tabs one project may add (`PROJECT_TAB_LIMIT`).
 const TAB_LIMIT: usize = 5;
@@ -126,6 +126,8 @@ enum News {
     View(Option<Box<ArtifactView>>, Option<Vec<DocumentComment>>, u64),
     #[cfg_attr(not(target_os = "macos"), expect(dead_code, reason = "only a web view sends some"))]
     Page(u64, Value),
+    /// There is no such artifact any more.
+    Deleted,
     Done(u64, Job, Outcome),
     /// The message that asks for a fix was sent, or not.
     Asked(u64, bool),
@@ -150,6 +152,8 @@ pub struct Frame {
     pub slot: NativeView,
     /// The page as the Api has it. The inner `None`: it could not load.
     pub view: Option<Option<Box<ArtifactView>>>,
+    /// It could not load because it is deleted.
+    pub gone: bool,
     asked_at: f64,
     /// The theme the panel was drawn in last.
     pub dark: Cell<bool>,
@@ -409,10 +413,10 @@ pub fn tell<T>(sender: &Sender<T>, waker: Option<&Waker>, news: T) {
     }
 }
 
-fn read_page(client: &Client, project_id: &str, artifact_id: &str) -> Option<Box<ArtifactView>> {
+fn read_page(client: &Client, project_id: &str, artifact_id: &str) -> Result<Box<ArtifactView>, RpcError> {
     let payload =
         GetArtifactPayload { project_id: project_id.to_owned(), artifact_id: artifact_id.to_owned(), version: None };
-    client.call::<GetArtifact>(&payload).ok().map(Box::new)
+    client.call::<GetArtifact>(&payload).map(Box::new)
 }
 
 fn comments_of(client: &Client, view: &ArtifactView) -> Option<Vec<DocumentComment>> {
@@ -428,6 +432,7 @@ impl Frame {
             artifact_id,
             slot: NativeView::new(),
             view: None,
+            gone: false,
             asked_at: 0.0,
             dark: Cell::new(false),
             #[cfg(target_os = "macos")]
@@ -457,7 +462,10 @@ impl Frame {
         let changes = self.document.changes;
         crate::config::spawn(move || {
             let client = client();
-            let view = read_page(&client, &project_id, &artifact_id);
+            let view = match read_page(&client, &project_id, &artifact_id) {
+                Err(RpcError::Api(ApiFailure::NotFound { .. })) => return tell(&sender, waker.as_ref(), News::Deleted),
+                read => read.ok(),
+            };
             let comments = view.as_ref().and_then(|view| comments_of(&client, view));
             tell(&sender, waker.as_ref(), News::View(view, comments, changes));
         });
@@ -478,6 +486,11 @@ impl Frame {
         while let Ok(news) = self.inbox.try_recv() {
             match news {
                 // A page that is on show stays when the Api can't be reached.
+                News::Deleted => {
+                    self.view = Some(None);
+                    self.gone = true;
+                    changed = true;
+                }
                 News::View(None, ..) if matches!(self.view, Some(Some(_))) => {}
                 News::View(view, comments, changes) => {
                     // What was read before a change of the person is old.
@@ -742,6 +755,8 @@ pub fn show_now(s: &mut State, client: &Client, artifact_id: &str, fault: Option
     let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
     let mut frame = Frame::new(project_id.clone(), artifact_id.to_owned(), None);
     let view = read_page(client, &project_id, artifact_id);
+    frame.gone = matches!(view, Err(RpcError::Api(ApiFailure::NotFound { .. })));
+    let view = view.ok();
     frame.document.comments = view.as_ref().and_then(|view| comments_of(client, view));
     if let Some(view) = &view {
         frame.document.show(view);
@@ -749,6 +764,14 @@ pub fn show_now(s: &mut State, client: &Client, artifact_id: &str, fault: Option
     frame.view = Some(view);
     frame.fault = fault.map(str::to_owned);
     s.page.frame = Some(frame);
+}
+
+/// Loads the artifact on show again after it did not load.
+pub fn try_again(s: &mut State) {
+    if let Some(frame) = &mut s.page.frame {
+        frame.view = None;
+        frame.load();
+    }
 }
 
 /// Gives a page a tab, or takes it away (`SetArtifactTab`).

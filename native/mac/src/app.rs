@@ -17,17 +17,19 @@ use rune::Waker;
 use crate::beside::on_side;
 use crate::files::Staged;
 
-use crate::generated::contract::{AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision};
+use crate::generated::contract::{
+    AnswerApproval, AnswerApprovalPayload, EntryApprovalDoneDecision, EntryMessageDirection,
+};
 use crate::generated::contract::{ApiFailure, GetMe, NoteTimeZone, NoteTimeZonePayload, Repository, ThreadKind};
 use crate::generated::contract::{
     Attachment, ResolveThread, ResolveThreadPayload, ResumeThread, ResumeThreadPayload, ThreadState,
 };
 use crate::generated::contract::{
     CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
-    ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, ListThreads,
-    ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider, PullRequestCheck,
-    ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
-    ThreadEventBeatReplay, ThreadSummary, WatchThread, WatchThreadPayload,
+    ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, MemoryFile, ModelChoice,
+    PendingMemory, Project, ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload,
+    SendMessage, SendMessagePayload, ThreadEvent, ThreadEventBeatReplay, ThreadSummary, WatchThread,
+    WatchThreadPayload,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -164,6 +166,8 @@ pub struct Data {
     /// The server does not take this Mac's sign-in, or there is none.
     pub denied: bool,
     pub project: Option<Project>,
+    /// The server says that there is no such project or chat.
+    pub project_gone: bool,
     /// The owner's name, for the greeting of a project with no threads yet.
     pub person: Option<String>,
     /// Their id: which reactions of a shared project are theirs.
@@ -330,11 +334,11 @@ pub struct State {
     /// Files from another app are dragged over the window, and over this side of it.
     pub files_near: bool,
     pub files_over: bool,
-    /// Decodes attachment images; made with the app's waker.
+    /// Decodes site icons; made with the app's waker.
     pub images: Option<rune::ImageCache>,
-    /// Decoded thumbnails, by attachment path (or `staged:<id>`), and those on their way.
-    pub thumbs: HashMap<String, rune::Image>,
-    pub thumbs_asked: HashSet<String>,
+    /// The small pictures, by attachment path (or `staged:<id>`).
+    pub pictures: crate::pictures::Pictures,
+    pub copying: Option<crate::pictures::Copying>,
     /// Site icons for the sources of web steps, by host, and the hosts already asked for.
     pub favicons: HashMap<String, rune::Image>,
     pub favicons_asked: HashSet<String>,
@@ -467,6 +471,8 @@ pub struct State {
     pub link: Link,
     /// Since when the thread on show loads, or has no connection.
     pub link_since: f64,
+    /// A copy of the thread on show is on its way (`go_on_in_copy`).
+    pub copying_chat: bool,
     /// What was copied last, by name, and when: its button says so for a moment.
     pub copied: Option<(String, f64)>,
     /// The owner message that is edited in its place, and its text.
@@ -715,8 +721,8 @@ impl Default for State {
             files_near: false,
             files_over: false,
             images: None,
-            thumbs: HashMap::new(),
-            thumbs_asked: HashSet::new(),
+            pictures: crate::pictures::Pictures::default(),
+            copying: None,
             favicons: HashMap::new(),
             favicons_asked: HashSet::new(),
             cards: HashMap::new(),
@@ -753,6 +759,7 @@ impl Default for State {
             settings_text: rune::TextEdit::default(),
             skills_notice: None,
             confirm_delete: None,
+            copying_chat: false,
             copied: None,
             editing: None,
             edit_keeps_files: false,
@@ -874,12 +881,14 @@ pub enum Update {
     /// The connection of the thread on show works, or not.
     Link(Link),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
+    Rows(Vec<Project>, Option<ThreadRows>),
     /// The threads of every project, for search.
     /// `None`: they could not be read.
     AllThreads(Option<Vec<ThreadSummary>>),
     /// Open this page, or read it again.
     Open(Route),
+    /// The copy of a thread is there. The text is the message that it did not get.
+    Copied(Route, Option<String>),
     /// What became of a new conversation, by its id.
     First(String, crate::first::News),
     /// What the person said into the microphone, or why it could not be written out.
@@ -888,10 +897,8 @@ pub enum Update {
     SendFailed(String, String, Vec<Staged>),
     /// What became of a message that this app sends, by its request id.
     Sending(String, crate::sending::News),
-    /// An attachment's bytes arrived, for the thumbnail with this key.
-    Thumb(String, Vec<u8>),
-    /// A small picture for a list: its key, size and RGBA pixels.
-    Small(String, u32, u32, Vec<u8>),
+    /// The small picture with this key came, or did not.
+    Picture(String, Result<rune::Image, crate::pictures::Lost>),
     /// What a job of the open file of a message brought back, by its path.
     Preview(String, crate::preview::News),
     /// What a job of this project's Context tab brought back.
@@ -1036,6 +1043,18 @@ impl Live {
         self.waker.clone()
     }
 
+    /// Sends news that counts on any screen (generation 0), from a job off the UI thread.
+    pub fn teller(&self) -> impl Fn(Update) + Send + use<> + 'static {
+        let (sender, waker) = (self.sender.clone(), self.waker.clone());
+        move |update| {
+            if sender.send((0, update)).is_ok()
+                && let Some(wake) = &waker
+            {
+                wake();
+            }
+        }
+    }
+
     /// Gives the loaders the waker of a new window.
     pub fn wake_with(&mut self, waker: Waker) {
         self.waker = Some(waker);
@@ -1121,6 +1140,7 @@ pub fn open_now(s: &mut State, route: Route) {
     s.data = load(&client(), &route, true);
     s.data.plan_usage = s.data.plan_usage.take().or_else(|| glance_plan_usage(&client()));
     s.inbox.now = crate::inbox::read(&client());
+    s.inbox.unread = s.inbox.now.is_none();
     s.route = route;
     s.read = true;
     s.settled = true;
@@ -1129,7 +1149,7 @@ pub fn open_now(s: &mut State, route: Route) {
         crate::cost::read_now(s, &client());
     }
     fill_forms(s);
-    ask_thumbs(s, true);
+    crate::pictures::ask_now(s);
     ask_favicons(s, true);
     s.now = now_ms();
 }
@@ -1161,6 +1181,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.voice = Voice::Idle;
         close_skills_editor(s);
         s.chat_name = None;
+        s.copying_chat = false;
         s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
@@ -1381,6 +1402,8 @@ pub enum Link {
     Lost,
     /// The server says no, and is not asked again.
     Refused,
+    /// There is no such thread any more.
+    Gone,
 }
 
 /// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
@@ -1425,7 +1448,8 @@ fn follow_thread(
         if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
             *last(heard) = None;
             if on_show() {
-                send(Update::Link(Link::Refused));
+                let gone = matches!(ended, Err(RpcError::Api(ApiFailure::NotFound { .. })));
+                send(Update::Link(if gone { Link::Gone } else { Link::Refused }));
             }
             return;
         }
@@ -1457,6 +1481,16 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.model_efforts = data.model_efforts.take().or(kept.model_efforts);
     data.plan_usage = data.plan_usage.take().or(kept.plan_usage);
     data.usage = data.usage.take().or(kept.usage);
+}
+
+/// The threads of a project, with the checks and the reviews of their changes.
+pub type ThreadRows = (Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>);
+
+pub fn thread_rows(client: &Client, project_id: &str) -> Option<ThreadRows> {
+    let threads = client.threads(project_id).ok()?;
+    let checks = crate::issues::change_checks(client, project_id, &threads);
+    let reviews = crate::reviews::of_project(client, project_id, &threads);
+    Some((threads, checks, reviews))
 }
 
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
@@ -1512,13 +1546,7 @@ fn follow_rows(
                 let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
                 Some(chat.orchestrator_id.clone())
             });
-            let threads = project_id.as_ref().and_then(|project_id| {
-                let threads =
-                    client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.clone() }).ok()?;
-                let checks = crate::issues::change_checks(&client, project_id, &threads);
-                let reviews = crate::reviews::of_project(&client, project_id, &threads);
-                Some((threads, checks, reviews))
-            });
+            let threads = project_id.as_ref().and_then(|project_id| thread_rows(&client, project_id));
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
@@ -1874,16 +1902,9 @@ pub fn send_as_person(client: &Client, thread_id: String, text: String) -> bool 
 /// Adds files to the composer, within the attachment limits.
 pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     let (kept, error) = crate::files::stage(paths, s.staged.len(), now_ms());
-    for file in &kept {
-        if file.is_image()
-            && let Ok(bytes) = std::fs::read(&file.path)
-        {
-            let image = image_cache(s).load(bytes);
-            s.thumbs.insert(crate::preview::staged_key(file), image);
-        }
-    }
     s.staged.extend(kept);
     s.send_error = error;
+    crate::pictures::ask(s);
 }
 
 /// Takes a long pasted text as a file (`filesOfPaste`). False: the text goes in the box, because it
@@ -1916,48 +1937,6 @@ pub fn pick_files(s: &mut State, tx: &mut rune::Tx) {
 fn image_cache(s: &mut State) -> &rune::ImageCache {
     let waker = s.live.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     s.images.get_or_insert_with(|| rune::ImageCache::new(waker))
-}
-
-/// Fetches the image attachments on show that have no thumbnail yet.
-fn ask_thumbs(s: &mut State, wait: bool) {
-    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
-    let wanted: Vec<String> = s
-        .data
-        .entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::User { attachments: Some(list), .. }
-            | Entry::Assistant { attachments: Some(list), .. }
-            | Entry::Report { attachments: Some(list), .. } => Some(list),
-            _ => None,
-        })
-        .flatten()
-        .chain(s.data.reviews.iter().flat_map(crate::reviews::proof_of).flat_map(|item| &item.shots))
-        .filter(|item| crate::files::IMAGE_TYPES.contains(&item.content_type.as_str()))
-        .map(|item| item.path.clone())
-        .filter(|path| !s.thumbs_asked.contains(path))
-        .collect();
-    for path in wanted {
-        s.thumbs_asked.insert(path.clone());
-        if wait {
-            // Headless scenes draw once: fetch and decode now.
-            if let Some(bytes) = crate::files::download(&project_id, &path) {
-                let image = image_cache(s).load(bytes);
-                let _ = image.wait();
-                s.thumbs.insert(path, image);
-            }
-            continue;
-        }
-        let (sender, waker, project_id) = (s.live.sender.clone(), s.live.waker.clone(), project_id.clone());
-        crate::config::spawn(move || {
-            if let Some(bytes) = crate::files::download(&project_id, &path)
-                && sender.send((0, Update::Thumb(path, bytes))).is_ok()
-                && let Some(wake) = &waker
-            {
-                wake();
-            }
-        });
-    }
 }
 
 /// Where a site's icon comes from: Google's favicon service, by host name only, as in the
@@ -2130,15 +2109,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = crate::sending::poll_left(s);
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
-        if let Update::Thumb(path, bytes) = update {
-            let image = image_cache(s).load(bytes);
-            s.thumbs.insert(path, image);
-            changed = true;
-            continue;
-        }
-        if let Update::Small(key, width, height, pixels) = update {
-            let image = image_cache(s).rgba(width, height, pixels);
-            s.thumbs.insert(key, image);
+        if let Update::Picture(key, result) = update {
+            crate::pictures::take(s, key, result);
             changed = true;
             continue;
         }
@@ -2280,6 +2252,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                         s.data.thread = before.thread.or(s.data.thread.take());
                     }
                 }
+                crate::merging::mark(&mut s.data);
                 crate::window::tell_page(s);
                 fill_forms(s);
                 crate::review::open_asked(s);
@@ -2312,10 +2285,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     open.icon = now.icon;
                 }
                 s.data.projects = projects;
-                if let Some((threads, checks, reviews)) = threads {
-                    s.data.threads = threads;
-                    s.data.change_checks = checks;
-                    s.data.change_reviews = reviews;
+                if let Some(rows) = threads {
+                    crate::merging::show_threads(&mut s.data, rows);
                 }
             }
             Update::AllThreads(threads) => {
@@ -2346,10 +2317,16 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.data.credentials = credentials;
                 s.data.model_settings = settings.or(s.data.model_settings.take());
             }
+            Update::Copied(route, unsent) => {
+                s.copying_chat = false;
+                if let Some(text) = unsent {
+                    crate::drafts::keep(s, &route, text, Vec::new(), None);
+                }
+                if s.right { s.goes = Some(route) } else { navigate(s, route) }
+            }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..)
-            | Update::Small(..)
+            Update::Picture(..)
             | Update::Favicon(..)
             | Update::Card(..)
             | Update::InputFailed(..)
@@ -2490,7 +2467,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 crate::forms::fill_skills(s);
                 s.skills_notice = None;
             }
-            Update::SendFailed(reason, text, files) => put_back(s, reason, text, files, None),
+            Update::SendFailed(reason, text, files) => {
+                s.copying_chat = false;
+                put_back(s, reason, text, files, None);
+            }
             Update::Preview(path, news) => crate::preview::take(s, tx, &path, news),
             Update::Suggested(after, text) => s.suggestion = Some((after, text)),
             Update::Catalog(catalog) => crate::slash::got_catalog(s, catalog),
@@ -2556,9 +2536,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     if changed {
         s.now = now_ms();
         crate::secrets::meet(s, tx);
-        ask_thumbs(s, false);
+        crate::pictures::ask(s);
         ask_favicons(s, false);
     }
+    crate::pictures::track(s, tx);
     let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
     let (opened, open_next) = s.opening.track(s.read && !crate::first::unsent(s), clock);
@@ -2590,7 +2571,8 @@ fn loading_text(s: &State) -> Option<&'static str> {
     }
     Some(match s.link {
         Link::Lost => "No connection. Trying again",
-        Link::Refused => "This thread could not be loaded.",
+        // A box says it (`ui/failed.rs`).
+        Link::Refused | Link::Gone => return None,
         Link::Up if s.data.entries.is_empty() => "Loading thread",
         Link::Up => "Loading new messages",
     })
@@ -2691,6 +2673,7 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
                 *known = thread.clone();
             }
             data.thread = Some(thread);
+            crate::merging::mark(data);
         }
         ThreadEvent::Appended { entry } => {
             // An entry that is here already comes again in a replay, or when its reactions changed.
@@ -2773,15 +2756,15 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         let projects = beside(scope, || client.call::<ListProjects>(&()));
         let pending = beside(scope, || client.call::<ListPendingMemory>(&Default::default()));
         let project = beside(scope, || {
-            let project = of_project().and_then(|payload| client.call::<GetProject>(&payload).ok());
+            let project = of_project().map(|payload| client.call::<GetProject>(&payload));
+            let gone = matches!(project, Some(Err(RpcError::Api(ApiFailure::NotFound { .. }))));
+            let project = project.and_then(Result::ok);
             let controls = controls_payload(route, project.as_ref());
-            (project, controls.and_then(|payload| client.call::<GetControls>(&payload).ok()))
+            (project, gone, controls.and_then(|payload| client.call::<GetControls>(&payload).ok()))
         });
         let threads = beside(scope, || {
             let Some(project_id) = project_id else { return Default::default() };
-            let threads = client
-                .call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() })
-                .unwrap_or_default();
+            let threads = client.threads(project_id).unwrap_or_default();
             let shows_changes = chat.or(thread.map(|(id, _)| id.as_str()));
             let change_checks =
                 shows_changes.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();
@@ -2840,7 +2823,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         let projects = done(projects).inspect_err(|e| eprintln!("Farstep: could not list projects: {e}"));
         // A new Mac with no server to reach has no deployment yet: it signs in first.
         let none_yet = matches!(projects, Err(RpcError::Transport(_))) && crate::config::nothing_saved();
-        let (project, controls) = done(project);
+        let (project, project_gone, controls) = done(project);
         let (threads, change_checks, change_reviews, checks) = done(threads);
         let project_memory = done(project_memory).unwrap_or_default();
         let me = done(me);
@@ -2851,6 +2834,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             pending_memory: done(pending).map(|items| items.len()).unwrap_or(0),
             loaded: true,
             project,
+            project_gone,
             controls,
             threads,
             change_checks,
@@ -3241,6 +3225,58 @@ pub fn fork(s: &mut State, up_to: Option<String>) {
             wake();
         }
     });
+}
+
+/// The text of a message, and its files.
+type Said = (String, Option<Vec<Attachment>>);
+
+/// What a copy takes when a turn cannot start: all before the message of that turn, which goes to the
+/// copy as a new one. When the message is not from a person, or is the first, the copy takes it too.
+fn copy_of(entries: &[Entry]) -> (Option<String>, Option<Said>) {
+    let incoming = |entry: &Entry| {
+        matches!(entry, Entry::User { .. } | Entry::Message { direction: EntryMessageDirection::In, .. })
+    };
+    let at = entries.iter().rposition(incoming).filter(|at| *at > 0);
+    match at.map(|at| (&entries[at - 1], &entries[at])) {
+        Some((before, Entry::User { text, attachments, .. })) => {
+            (Some(entry_id(before).to_owned()), Some((text.clone(), attachments.clone())))
+        }
+        _ => {
+            let last = entries.iter().rev().find(|entry| !matches!(entry, Entry::Notice { .. }));
+            (last.map(|entry| entry_id(entry).to_owned()), None)
+        }
+    }
+}
+
+/// Goes on in a copy of the thread on show, for a turn that can only fail here.
+pub fn go_on_in_copy(s: &mut State) {
+    let Some(thread_id) = thread_on_show(s).filter(|_| !s.copying_chat) else { return };
+    let (up_to, again) = copy_of(&s.data.entries);
+    let here = s.route.project_id().map(str::to_owned);
+    s.copying_chat = true;
+    report(s, "Could not make the copy. Check the connection.", move |client| {
+        let payload = ForkThreadPayload { thread_id, up_to, attempts: None };
+        let copy = client.call::<ForkThread>(&payload).map_err(|_| ())?;
+        let unsent = again.and_then(|(text, files)| {
+            let sent = hand_over(client, &message(copy.thread_id.clone(), text.clone(), files));
+            sent.err().map(|_| text)
+        });
+        // A fork of a chat is a new chat, which opens as its own page.
+        let route = if Some(&copy.project_id) == here.as_ref() {
+            Route::Thread(copy.project_id, copy.thread_id)
+        } else {
+            Route::Project(copy.project_id)
+        };
+        Ok(Some(Update::Copied(route, unsent)))
+    });
+}
+
+/// Reads all of the screen on show again, after a part of it did not load.
+pub fn load_again(s: &mut State) {
+    s.data.loaded = false;
+    s.inbox.unread = false;
+    s.cost.cost = None;
+    navigate(s, s.route.clone());
 }
 
 /// The thread whose transcript is on show: a worker thread, or a project's own chat.

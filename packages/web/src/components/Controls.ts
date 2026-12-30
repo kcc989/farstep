@@ -45,6 +45,7 @@ import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { clockOf } from "./Merging.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { pictureLinks } from "./Picture.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /* ---------- Words ---------- */
 
@@ -287,9 +288,9 @@ export const ControlsEditor = Html.component({
       Saved: ($, { ok }) => $.evolve({ error: ok ? null : "Could not save. Try again." }),
     },
     view: (h, model) =>
-      AsyncResult.match(h.queries.view, {
+      AsyncResult.match(lastGood(h.queries.view), {
         onInitial: () => h.p.class("muted").children("Loading controls"),
-        onFailure: () => h.p.class("bad").children("Controls could not be loaded."),
+        onFailure: (failure) => loadFailed(h, failure, "The controls did not load"),
         onSuccess: ({ value: view }) => {
           const props = h.props;
           const own = view.chat ?? {};

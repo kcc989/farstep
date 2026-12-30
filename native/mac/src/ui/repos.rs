@@ -2,6 +2,7 @@
 
 use rune::{El, Key, ScrollSpec, Tx, col, el, row, text_input};
 
+use super::failed;
 use super::parts::{TEXT_BOX, button, icon, label, link, spinner, underlined};
 use crate::app::{Route, State, ago};
 use crate::generated::contract::{GitHubRepositories, GitHubRepository, GitHubStatus, Repository};
@@ -195,7 +196,10 @@ pub fn repo_picker(p: &Palette, picker: &Picker, taken: &[Repository], now: f64)
         col().w_full().radius(tokens::RADIUS_CARD).fill(p.sheet.c()).border(1.0, p.line.c()).child(search(p, picker));
     match (&picker.github, status) {
         (None, _) => body = body.child(note("Loading", p.ink2.c())),
-        (_, None) => body = body.child(note("The GitHub connection could not be read.", p.ink2.c())),
+        (_, None) => {
+            body =
+                body.child(col().w_full().padding(10.0).child(failed::part(p, "GitHub did not load", repos::try_again)))
+        }
         (_, Some(status)) if !connected && !typed => body = body.child(connect(p, status, &picker.start)),
         _ => {}
     }
@@ -204,7 +208,11 @@ pub fn repo_picker(p: &Palette, picker: &Picker, taken: &[Repository], now: f64)
         body = body.child(note("Loading your repositories", p.ink2.c()));
     }
     if matches!(picker.repos, Some(Err(()))) {
-        body = body.child(note("Your repositories could not be loaded.", p.danger.c()));
+        body = body.child(col().w_full().padding(10.0).child(failed::part(
+            p,
+            "Your repositories did not load",
+            repos::try_again,
+        )));
     }
     if rows.count() > 0 {
         let lines = rows.repos.iter().enumerate().map(|(at, repo)| {
@@ -235,7 +243,12 @@ pub fn repo_picker(p: &Palette, picker: &Picker, taken: &[Repository], now: f64)
     }
     match picker.lookup() {
         Some((_, Lookup::Looking)) => body = body.child(note("Looking on GitHub", p.ink2.c())),
-        Some((_, Lookup::Failed(reason))) => body = body.child(note(reason, p.danger.c())),
+        Some((slug, Lookup::Failed(reason))) => {
+            let slug = slug.to_owned();
+            let again = failed::again_button(p, "repo-find-again", move |s: &mut State| repos::find(s, slug.clone()));
+            body = body
+                .child(row().w_full().pr(10.0).items_center().child(note(reason, p.danger.c()).grow(1.0)).child(again));
+        }
         Some((slug, Lookup::Said(None))) => body = body.child(not_found(p, slug, status)),
         _ => {}
     }

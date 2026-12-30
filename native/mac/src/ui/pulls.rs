@@ -359,7 +359,7 @@ fn details(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange
             let rest = (hidden > 0).then(|| more(s, p, format!("Show {hidden} more files"), list));
             list_box(p, shown.map(|file| file_row(s, p, thread, file, repository)).chain(rest))
         }
-        (Some(Err(())), _) => quiet(p, "Farstep could not read this change."),
+        (Some(Err(())), _) => super::failed::part(p, "This change did not load", crate::pulls::try_again),
         _ => quiet(p, known.and_then(|known| known.problem.as_deref()).unwrap_or("No files changed")),
     };
     let cut_off = diff.is_some_and(|diff| diff.truncated).then(|| quiet(p, "Only a part of the files is here."));

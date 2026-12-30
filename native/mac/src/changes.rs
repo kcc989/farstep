@@ -196,6 +196,33 @@ pub fn record_of<'a>(
     })
 }
 
+/// Marks each change as merged that has a record of its merge (`withMerged`). The threads and the
+/// merges are read at different times: without this, a change that left the queue because it merged
+/// is ready to merge again until the next read of the threads. Returns whether the threads were old.
+pub fn mark_merged(threads: &mut [ThreadSummary], records: &[MergeRecord]) -> bool {
+    let mut old = false;
+    for thread in threads {
+        let own: Vec<_> = records.iter().filter(|record| record.thread_id == thread.id).collect();
+        let is_in = |change: &ThreadChange| {
+            let key = key(change);
+            let its = |record: &&MergeRecord| {
+                record.change.as_ref() == Some(&key) && record.repository.eq_ignore_ascii_case(&change.repository)
+            };
+            is_open(change) && !key.is_empty() && own.iter().any(its)
+        };
+        if own.is_empty() || !of(thread).iter().any(is_in) {
+            continue;
+        }
+        let mut changes = of(thread).into_owned();
+        for change in changes.iter_mut().filter(|change| is_in(change)) {
+            change.state = ChangeRequestState::Merged;
+        }
+        thread.changes = Some(changes);
+        old = true;
+    }
+    old
+}
+
 /// The reviews of a thread's open changes.
 fn reviews_of<'a>(thread: &'a ThreadSummary, reviews: &'a [Review]) -> impl Iterator<Item = &'a Review> {
     reviews.iter().filter(move |review| {
@@ -488,6 +515,41 @@ mod tests {
 
         let both = thread(serde_json::json!({ "changes": [closed, change("notes", serde_json::json!({}))] }));
         assert_eq!(main_of(&both).unwrap().repository, "notes");
+    }
+
+    /// The same case as in `ChangeStatus.test.ts`.
+    #[test]
+    fn a_change_with_a_record_of_its_merge_is_not_open() {
+        let url = "https://github.com/acme/notes/pull/3";
+        let record: MergeRecord = serde_json::from_value(serde_json::json!({
+            "id": "m", "threadId": "t", "title": "t", "repository": "acme/notes", "change": url, "commit": "def",
+            "allowed": { "_tag": "Person", "by": null }, "at": 1, "after": "pending", "problem": null,
+            "revertThreadId": null, "dismissed": false,
+        }))
+        .unwrap();
+        let ready = |url: &str| {
+            let pull = change("acme/notes", serde_json::json!({ "url": url }));
+            vec![thread(serde_json::json!({ "state": "ReadyForReview", "changes": [pull] }))]
+        };
+        let mut merged = ready(url);
+        assert!(mark_merged(&mut merged, std::slice::from_ref(&record)));
+        assert!(!has_open(&merged[0]));
+        // The next change of the same thread is still to merge.
+        let mut next = ready("https://github.com/acme/notes/pull/4");
+        assert!(!mark_merged(&mut next, std::slice::from_ref(&record)));
+        assert!(has_open(&next[0]));
+        // The thread on show has its own copy, and the server can send an old one again.
+        let merges = serde_json::from_value(serde_json::json!({
+            "rules": {
+                "project": { "mode": "ask", "needsChecks": true, "needsProof": false, "maxLines": null, "askPaths": [] },
+                "repositories": {},
+            },
+            "grant": null, "queue": [], "held": [], "records": [record],
+        }));
+        let mut data = crate::app::Data { merges: Some(merges.unwrap()), ..Default::default() };
+        let old = crate::generated::contract::ThreadEvent::Summary { thread: ready(url).remove(0) };
+        crate::app::apply(&mut data, old);
+        assert!(!has_open(data.thread.as_ref().unwrap()));
     }
 
     #[test]

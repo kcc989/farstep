@@ -1,7 +1,7 @@
 //! Merging (`Merging.ts`): the merge rule in the project's settings, and the queue in the
 //! Threads panel. What they hold, and the calls that change it. The server checks all of it.
 
-use crate::app::{State, Update, run_jobs};
+use crate::app::{Data, State, ThreadRows, Update, run_jobs, thread_rows};
 use crate::generated::contract::{
     AnswerBrokenMerge, AnswerBrokenMergePayload, AnswerBrokenMergePayloadAnswer, GetMerges, GetProjectPayload,
     LandThread, LandThreadPayload, MergeRecord, MergeRecordAfter, MergeRule, MergeRuleMode, MergeRules, Merges,
@@ -23,6 +23,8 @@ pub struct Panel {
 pub enum News {
     Listed(Merges),
     Changed(Result<Merges, String>),
+    /// The threads, read again because the ones on show were older than the merges.
+    Threads(ThreadRows),
 }
 
 pub fn list(client: &Client, project_id: &str) -> Option<Merges> {
@@ -44,8 +46,38 @@ pub fn refresh(s: &mut State) {
 fn show(s: &mut State, project_id: &str, now: Merges) {
     if let Some(other) = s.beside.as_mut().filter(|other| other.route.project_id() == Some(project_id)) {
         other.data.merges = Some(now.clone());
+        mark(&mut other.data);
     }
     s.data.merges = Some(now);
+    if mark(&mut s.data) {
+        read_threads(s);
+    }
+}
+
+/// Marks what merged since the threads were read, in the list and in the thread on show. Returns
+/// whether the list had such a change.
+pub fn mark(data: &mut Data) -> bool {
+    let Some(merges) = &data.merges else { return false };
+    crate::changes::mark_merged(data.thread.as_mut_slice(), &merges.records);
+    crate::changes::mark_merged(&mut data.threads, &merges.records)
+}
+
+/// Puts a new list of threads on show.
+pub fn show_threads(data: &mut Data, (threads, checks, reviews): ThreadRows) {
+    data.threads = threads;
+    data.change_checks = checks;
+    data.change_reviews = reviews;
+    mark(data);
+}
+
+/// Reads the threads again now, and not only with the next round of the rows.
+fn read_threads(s: &mut State) {
+    let Some(id) = s.route.project_id().map(str::to_owned) else { return };
+    run_jobs(s, move |client, send| {
+        if let Some(rows) = thread_rows(client, &id) {
+            send(Update::Merges(id, News::Threads(rows)));
+        }
+    });
 }
 
 /// Applies what a job brought back, when its project is still on show.
@@ -55,12 +87,15 @@ pub fn take(s: &mut State, project_id: &str, news: News) {
     }
     match news {
         News::Listed(now) => show(s, project_id, now),
+        News::Threads(rows) => show_threads(&mut s.data, rows),
         News::Changed(result) => {
             s.merging.busy = false;
             match result {
                 Ok(now) => show(s, project_id, now),
                 Err(reason) => s.merging.notice = Some(reason),
             }
+            // The row that the person pressed can be old: the change merged or closed elsewhere.
+            read_threads(s);
         }
     }
 }

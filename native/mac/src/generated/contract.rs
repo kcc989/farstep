@@ -453,6 +453,14 @@ pub struct SetProjectSharingPayload {
     pub replies: Option<Option<SharedReplies>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListThreadsPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub known: Option<Option<String>>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ThreadKind {
     #[serde(rename = "orchestrator")]
@@ -960,6 +968,20 @@ pub struct ThreadSummary {
     pub stopped: Option<bool>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadsNews {
+    pub mark: String,
+    #[serde(default)]
+    pub threads: Option<Vec<ThreadSummary>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum ListThreadsSuccess {
+    V0(Vec<ThreadSummary>),
+    V1(ThreadsNews),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum InboxGroup {
     #[serde(rename = "waiting")]
@@ -1209,6 +1231,8 @@ pub struct Fault {
     pub resets_at: Option<Num>,
     #[serde(rename = "otherModel", default, skip_serializing_if = "Option::is_none")]
     pub other_model: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -5813,15 +5837,13 @@ impl Rpc for SetProjectSharing {
     type Success = Project;
 }
 
-pub type ListThreadsPayload = GetProjectPayload;
-
 /// The `ListThreads` RPC.
 pub struct ListThreads;
 
 impl Rpc for ListThreads {
     const TAG: &'static str = "ListThreads";
     type Payload = ListThreadsPayload;
-    type Success = Vec<ThreadSummary>;
+    type Success = ListThreadsSuccess;
 }
 
 /// The `ListAllThreads` RPC.

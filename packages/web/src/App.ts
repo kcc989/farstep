@@ -827,7 +827,7 @@ export const App = Html.component({
       const projectPage = (projectId: string) =>
         ProjectPage(h, {
           key: `p-${projectId}`,
-          props: { projectId, split: beside?.threadId ?? null },
+          props: { projectId, split: beside?.threadId ?? null, chat: false },
           onEmit: {
             Panel: () => AppMessage.ClosedThread(),
             Deleted: ({ threadId }) => AppMessage.DeletedThread({ threadId }),

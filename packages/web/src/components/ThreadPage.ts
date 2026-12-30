@@ -37,6 +37,7 @@ import {
   type QueuedMerge,
   recordLabel,
   recordOf,
+  withMerged,
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { Inspector } from "./Inspector.ts";
@@ -152,6 +153,7 @@ import {
   filesOfPaste,
   SendWithFiles,
   StagedFile,
+  GoOnInCopy,
   stagedAgain,
   StageFiles,
   UnstageFile,
@@ -171,6 +173,7 @@ import { backgroundChip } from "./Background.ts";
 import { taskList } from "./Tasks.ts";
 import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
+import { CHAT_GONE, failedScreen, failureOf, PROJECT_GONE, threadGone } from "./LoadFailed.ts";
 import {
   activityLine,
   chatTitle,
@@ -476,6 +479,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedExport: { name: Schema.String, text: Schema.String, type: Schema.String },
   ClickedFork: { upTo: Schema.NullOr(Schema.String) },
   Forked: { projectId: Schema.String, threadId: Schema.String, chat: Schema.Boolean },
+  /** Go on in a copy, because the last turn cannot start here. */
+  ClickedGoOnInCopy: {},
   /** Edit an earlier message in its place; sending it drops what came after. */
   StartedEdit: { entryId: Schema.String, text: Schema.String },
   ChangedEdit: { text: Schema.String },
@@ -1325,12 +1330,18 @@ const faultCard = (
   again: boolean,
   others: ReadonlyArray<ModelOption>,
 ) => {
+  const copies = fault.copy === true;
+
   const tryAgain = again
     ? h.button
         .class("button button-small")
         .attr("type", "button")
-        .on("click", ThreadPageMessage.ClickedTryAgain())
-        .children("Try again")
+        .disabled(copies && h.isRunning(GoOnInCopy))
+        .on(
+          "click",
+          copies ? ThreadPageMessage.ClickedGoOnInCopy() : ThreadPageMessage.ClickedTryAgain(),
+        )
+        .children(copies ? "Go on in a copy" : "Try again")
     : null;
 
   const offers = again && fault.otherModel === true && others.length > 0;
@@ -1411,14 +1422,34 @@ const noticeLine = (
         .children(
           ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
         )
-    : faultCard(h, entry.fault, times, last && entry.fault.retry, others);
+    : faultCard(h, entry.fault, times, last && hasButton(entry.fault), others);
 };
 
-/** Whether the chat ends with an error that it can try again. */
+const hasButton = (fault: Fault | undefined) => fault?.retry === true || fault?.copy === true;
+
+/** Whether the chat ends with an error that has a button. */
 const endsWithFault = (entries: ReadonlyArray<Entry>) => {
   const last = entries.findLast((entry) => !Entry.guards.StateChanged(entry));
 
-  return last !== undefined && Entry.guards.Notice(last) && last.fault?.retry === true;
+  return last !== undefined && Entry.guards.Notice(last) && hasButton(last.fault);
+};
+
+/**
+ * What a copy takes when a turn cannot start: all before the message of that turn, which goes to the
+ * copy as a new one. When the message is not from a person, or is the first, the copy takes it too.
+ */
+const copyOf = (entries: ReadonlyArray<Entry>) => {
+  const at = entries.findLastIndex(
+    (entry) =>
+      Entry.guards.User(entry) || (Entry.guards.Message(entry) && entry.direction === "in"),
+  );
+
+  const last = entries[at];
+  const before = entries[at - 1];
+
+  return last !== undefined && before !== undefined && Entry.guards.User(last)
+    ? { upTo: before.id, again: last }
+    : { upTo: entries.findLast((entry) => !Entry.guards.Notice(entry))?.id ?? null, again: null };
 };
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
@@ -5120,11 +5151,9 @@ const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
   const text =
     fault === "lost"
       ? "No connection. Trying again"
-      : fault === "missing"
-        ? "This thread could not be loaded."
-        : entries.length === 0
-          ? "Loading thread"
-          : "Loading new messages";
+      : entries.length === 0
+        ? "Loading thread"
+        : "Loading new messages";
 
   return h.div
     .key("loading-line")
@@ -6115,6 +6144,25 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    ClickedGoOnInCopy: ($) => {
+      const { again, upTo } = copyOf(viewOf($.queries.feed)?.entries ?? []);
+
+      return $.evolve({ notice: null }).run(
+        GoOnInCopy.make({
+          threadId: $.props.threadId,
+          upTo,
+          text: again?.text ?? null,
+          files: stagedAgain(again?.attachments ?? []),
+        }).pipe(
+          Command.match({
+            onSuccess: (fork) =>
+              ThreadPageMessage.Forked({ ...fork, chat: fork.projectId !== $.props.projectId }),
+            onFailure: () =>
+              ThreadPageMessage.Failed({ reason: "Could not make a copy. Try again." }),
+          }),
+        ),
+      );
+    },
     Forked: ($, { projectId, threadId, chat }) =>
       $.run(
         (chat
@@ -6354,12 +6402,13 @@ export const ThreadPageNoDeps = Html.component({
   view: (h, model) => {
     const project = AsyncResult.getOrElse(h.queries.project, () => null);
 
-    const threads = AsyncResult.getOrElse(
-      h.queries.threads,
-      (): ReadonlyArray<ThreadSummary> => [],
+    const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
+
+    const threads = withMerged(
+      AsyncResult.getOrElse(h.queries.threads, (): ReadonlyArray<ThreadSummary> => []),
+      merges.records,
     );
 
-    const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
     const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
 
     // A shared project runs on the organization's keys only.
@@ -6452,6 +6501,15 @@ export const ThreadPageNoDeps = Html.component({
                         : null,
       });
 
+    const gone =
+      project?.orchestratorId !== h.props.threadId
+        ? threadGone(h.props.projectId)
+        : project.kind === "conversation"
+          ? CHAT_GONE
+          : PROJECT_GONE;
+
+    const back = gone.way;
+
     return AsyncResult.match(h.queries.feed, {
       onInitial: () =>
         // From one tab to the next, only the chat has to load.
@@ -6504,14 +6562,26 @@ export const ThreadPageNoDeps = Html.component({
           : h.props.pending === undefined || h.props.pending === null
             ? h.div.class("page-loading").children("Loading thread")
             : pendingThread(h, h.props.pending, null),
-      onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
+      onFailure: (failure) =>
+        failedScreen(
+          h,
+          { ...failureOf(failure, "This thread did not load"), again: "reload" },
+          back,
+        ),
       onSuccess: ({ value }) => {
+        // The server may not know a chat that this page makes right now.
+        if (value.fault === "missing" && (h.props.pending ?? null) === null)
+          return failedScreen(h, gone, back);
+
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
 
         const sending = notBack(model.sending, value);
 
-        const summary = value.summary;
+        // As in the Threads tab: a change that merged is not offered for a merge again.
+        const summary =
+          value.summary && (withMerged([value.summary], merges.records)[0] ?? value.summary);
+
         const starting = h.props.pending ?? null;
 
         // A new chat's page is a conversation, titled from its message, before its project loads.
@@ -7439,6 +7509,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ReadPagesAgain.layer,
     GetThreadShare.layer,
     ForkThread.layer,
+    GoOnInCopy.layer,
     RewindThread.layer,
     GetProject.layer,
     ListThreads.layer,

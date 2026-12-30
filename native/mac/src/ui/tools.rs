@@ -23,13 +23,19 @@ pub fn service_logo(service: Service) -> &'static Icon {
     }
 }
 
+const AGAIN: &str = "Try again";
+
+fn did_not_load(name: &str) -> String {
+    format!("{name} did not load. {}", super::failed::CHECK_CONNECTION)
+}
+
 /// How a service stands, in one line, and the word on its button. No button until its status is read.
 fn standing(s: &State, service: Service) -> (String, Option<&'static str>) {
     const LOADING: &str = "Loading";
     match service {
         Service::GitHub => match &s.data.github {
             None => (LOADING.into(), None),
-            Some(Err(())) => ("Could not load GitHub.".into(), None),
+            Some(Err(())) => (did_not_load("GitHub"), Some(AGAIN)),
             Some(Ok(status)) if status.app.is_none() => {
                 ("Agents open pull requests and answer reviews.".into(), Some("Connect"))
             }
@@ -48,7 +54,7 @@ fn standing(s: &State, service: Service) -> (String, Option<&'static str>) {
         },
         Service::Linear => match &s.data.linear {
             None => (LOADING.into(), None),
-            Some(Err(())) => ("Could not load Linear.".into(), None),
+            Some(Err(())) => (did_not_load("Linear"), Some(AGAIN)),
             Some(Ok(status)) => match &status.workspace {
                 _ if status.client_id.is_none() => {
                     ("Give an issue to Farstep, and a thread starts on it.".into(), Some("Connect"))
@@ -62,7 +68,7 @@ fn standing(s: &State, service: Service) -> (String, Option<&'static str>) {
         },
         Service::Cloudflare => match &s.data.cloudflare {
             None => (LOADING.into(), None),
-            Some(Err(())) => ("Could not load the Cloudflare account.".into(), None),
+            Some(Err(())) => (did_not_load("Cloudflare"), Some(AGAIN)),
             Some(Ok(status)) => match &status.account {
                 None => ("Projects deploy to your own account.".into(), Some("Connect")),
                 Some(account) => (format!("Projects deploy to {}.", account.name), Some("Manage")),
@@ -76,6 +82,9 @@ pub fn view(s: &State, p: &Palette) -> El {
         |(service, name)| {
             let (sub, word) = standing(s, service);
             let open = word.map(|word| {
+                if word == AGAIN {
+                    return super::failed::again_button(p, format!("service-{name}-again"), crate::app::load_again);
+                }
                 let button = if word == "Manage" { soft_button(p, word) } else { primary(p, word) };
                 button.key(format!("service-{name}")).on_press(move |s: &mut State| s.integrations.open = Some(service))
             });

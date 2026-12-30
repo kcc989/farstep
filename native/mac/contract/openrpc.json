@@ -5500,634 +5500,118 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "known",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
         "name": "result",
         "schema": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "projectId": {
-                "type": "string"
-              },
-              "kind": {
-                "type": "string",
-                "enum": [
-                  "orchestrator",
-                  "worker",
-                  "reviewer"
-                ]
-              },
-              "title": {
-                "type": "string"
-              },
-              "state": {
-                "type": "string",
-                "enum": [
-                  "Working",
-                  "WaitingOnYou",
-                  "ReadyForReview",
-                  "Landing",
-                  "Idle",
-                  "Resolved"
-                ]
-              },
-              "waitingReason": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "reauthUrl": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "branch": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "prUrl": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "prHead": {
-                "type": "string"
-              },
-              "change": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
                 "type": "object",
                 "properties": {
-                  "repository": {
+                  "id": {
                     "type": "string"
                   },
-                  "branch": {
+                  "projectId": {
                     "type": "string"
                   },
-                  "base": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "orchestrator",
+                      "worker",
+                      "reviewer"
+                    ]
+                  },
+                  "title": {
                     "type": "string"
-                  },
-                  "head": {
-                    "type": "string"
-                  },
-                  "commits": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "files": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "insertions": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "deletions": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
                   },
                   "state": {
                     "type": "string",
                     "enum": [
-                      "open",
-                      "merged"
+                      "Working",
+                      "WaitingOnYou",
+                      "ReadyForReview",
+                      "Landing",
+                      "Idle",
+                      "Resolved"
                     ]
                   },
-                  "baseState": {
-                    "type": "string",
-                    "enum": [
-                      "current",
-                      "behind",
-                      "conflict"
-                    ]
-                  },
-                  "patch": {
-                    "type": "string"
-                  },
-                  "number": {
+                  "waitingReason": {
                     "anyOf": [
                       {
-                        "type": "number"
+                        "type": "string"
                       },
                       {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
+                        "type": "null"
                       }
                     ]
-                  }
-                },
-                "required": [
-                  "repository",
-                  "branch",
-                  "base",
-                  "commits",
-                  "files",
-                  "insertions",
-                  "deletions",
-                  "state"
-                ],
-                "additionalProperties": false
-              },
-              "changes": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "repository": {
-                      "type": "string"
-                    },
-                    "branch": {
-                      "type": "string"
-                    },
-                    "base": {
-                      "type": "string"
-                    },
-                    "head": {
-                      "type": "string"
-                    },
-                    "commits": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "files": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "insertions": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "deletions": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "open",
-                        "merged"
-                      ]
-                    },
-                    "baseState": {
-                      "type": "string",
-                      "enum": [
-                        "current",
-                        "behind",
-                        "conflict"
-                      ]
-                    },
-                    "patch": {
-                      "type": "string"
-                    },
-                    "number": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "url": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "closed": {
-                      "type": "boolean"
-                    },
-                    "mergedBy": {
-                      "type": "string"
-                    },
-                    "checks": {
-                      "type": "object",
-                      "properties": {
-                        "sha": {
-                          "type": "string"
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": [
-                            "none",
-                            "pending",
-                            "success",
-                            "failure"
-                          ]
-                        },
-                        "waits": {
-                          "type": "boolean"
-                        },
-                        "at": {
-                          "anyOf": [
-                            {
-                              "type": "number"
-                            },
-                            {
-                              "type": "string",
-                              "enum": [
-                                "Infinity",
-                                "-Infinity",
-                                "NaN"
-                              ]
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "sha",
-                        "state",
-                        "at"
-                      ],
-                      "additionalProperties": false
-                    }
                   },
-                  "required": [
-                    "repository",
-                    "branch",
-                    "base",
-                    "commits",
-                    "files",
-                    "insertions",
-                    "deletions",
-                    "state",
-                    "url"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "earlier": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "repository": {
-                      "type": "string"
-                    },
-                    "branch": {
-                      "type": "string"
-                    },
-                    "base": {
-                      "type": "string"
-                    },
-                    "head": {
-                      "type": "string"
-                    },
-                    "commits": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "files": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "insertions": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "deletions": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "state": {
-                      "type": "string",
-                      "enum": [
-                        "open",
-                        "merged"
-                      ]
-                    },
-                    "baseState": {
-                      "type": "string",
-                      "enum": [
-                        "current",
-                        "behind",
-                        "conflict"
-                      ]
-                    },
-                    "patch": {
-                      "type": "string"
-                    },
-                    "number": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    },
-                    "url": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "closed": {
-                      "type": "boolean"
-                    },
-                    "mergedBy": {
-                      "type": "string"
-                    },
-                    "checks": {
-                      "type": "object",
-                      "properties": {
-                        "sha": {
-                          "type": "string"
-                        },
-                        "state": {
-                          "type": "string",
-                          "enum": [
-                            "none",
-                            "pending",
-                            "success",
-                            "failure"
-                          ]
-                        },
-                        "waits": {
-                          "type": "boolean"
-                        },
-                        "at": {
-                          "anyOf": [
-                            {
-                              "type": "number"
-                            },
-                            {
-                              "type": "string",
-                              "enum": [
-                                "Infinity",
-                                "-Infinity",
-                                "NaN"
-                              ]
-                            }
-                          ]
-                        }
-                      },
-                      "required": [
-                        "sha",
-                        "state",
-                        "at"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "repository",
-                    "branch",
-                    "base",
-                    "commits",
-                    "files",
-                    "insertions",
-                    "deletions",
-                    "state",
-                    "url"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "model": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "credentialId": {
+                  "reauthUrl": {
+                    "anyOf": [
+                      {
                         "type": "string"
                       },
-                      "model": {
-                        "type": "string"
+                      {
+                        "type": "null"
                       }
-                    },
-                    "required": [
-                      "credentialId",
-                      "model"
-                    ],
-                    "additionalProperties": false
+                    ]
                   },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "report": {
-                "anyOf": [
-                  {
-                    "type": "object",
-                    "properties": {
-                      "outcome": {
-                        "type": "string",
-                        "enum": [
-                          "done",
-                          "blocked",
-                          "failed"
-                        ]
-                      },
-                      "missing": {
-                        "type": "boolean"
-                      },
-                      "summary": {
+                  "branch": {
+                    "anyOf": [
+                      {
                         "type": "string"
                       },
-                      "prUrl": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prUrl": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "prHead": {
+                    "type": "string"
+                  },
+                  "change": {
+                    "type": "object",
+                    "properties": {
+                      "repository": {
+                        "type": "string"
                       },
                       "branch": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
+                        "type": "string"
                       },
-                      "testsPassed": {
+                      "base": {
+                        "type": "string"
+                      },
+                      "head": {
+                        "type": "string"
+                      },
+                      "commits": {
                         "anyOf": [
                           {
                             "type": "number"
@@ -6139,55 +5623,245 @@
                               "-Infinity",
                               "NaN"
                             ]
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "testsFailed": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "string",
-                            "enum": [
-                              "Infinity",
-                              "-Infinity",
-                              "NaN"
-                            ]
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "failureCause": {
-                        "anyOf": [
-                          {
-                            "type": "string"
-                          },
-                          {
-                            "type": "null"
                           }
                         ]
                       },
                       "files": {
-                        "type": "array",
-                        "items": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "insertions": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "deletions": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "open",
+                          "merged"
+                        ]
+                      },
+                      "baseState": {
+                        "type": "string",
+                        "enum": [
+                          "current",
+                          "behind",
+                          "conflict"
+                        ]
+                      },
+                      "patch": {
+                        "type": "string"
+                      },
+                      "number": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "repository",
+                      "branch",
+                      "base",
+                      "commits",
+                      "files",
+                      "insertions",
+                      "deletions",
+                      "state"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "changes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "repository": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "base": {
+                          "type": "string"
+                        },
+                        "head": {
+                          "type": "string"
+                        },
+                        "commits": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "files": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "insertions": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "deletions": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "merged"
+                          ]
+                        },
+                        "baseState": {
+                          "type": "string",
+                          "enum": [
+                            "current",
+                            "behind",
+                            "conflict"
+                          ]
+                        },
+                        "patch": {
+                          "type": "string"
+                        },
+                        "number": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "url": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "closed": {
+                          "type": "boolean"
+                        },
+                        "mergedBy": {
+                          "type": "string"
+                        },
+                        "checks": {
                           "type": "object",
                           "properties": {
-                            "path": {
+                            "sha": {
                               "type": "string"
                             },
-                            "name": {
-                              "type": "string"
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "pending",
+                                "success",
+                                "failure"
+                              ]
                             },
-                            "contentType": {
-                              "type": "string"
+                            "waits": {
+                              "type": "boolean"
                             },
-                            "size": {
+                            "at": {
                               "anyOf": [
                                 {
                                   "type": "number"
@@ -6204,302 +5878,357 @@
                             }
                           },
                           "required": [
-                            "path",
-                            "name",
-                            "contentType",
-                            "size"
+                            "sha",
+                            "state",
+                            "at"
                           ],
                           "additionalProperties": false
                         }
                       },
-                      "morePictures": {
-                        "anyOf": [
-                          {
-                            "type": "number"
-                          },
-                          {
-                            "type": "string",
-                            "enum": [
-                              "Infinity",
-                              "-Infinity",
-                              "NaN"
-                            ]
-                          }
-                        ]
-                      },
-                      "reply": {
-                        "type": "string"
-                      }
-                    },
-                    "required": [
-                      "outcome",
-                      "summary",
-                      "prUrl",
-                      "branch",
-                      "testsPassed",
-                      "testsFailed",
-                      "failureCause"
-                    ],
-                    "additionalProperties": false
-                  },
-                  {
-                    "type": "null"
-                  }
-                ]
-              },
-              "since": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
-                    },
-                    "question": {
-                      "anyOf": [
-                        {
-                          "type": "string"
-                        },
-                        {
-                          "type": "null"
-                        }
-                      ]
-                    },
-                    "text": {
-                      "type": "string"
+                      "required": [
+                        "repository",
+                        "branch",
+                        "base",
+                        "commits",
+                        "files",
+                        "insertions",
+                        "deletions",
+                        "state",
+                        "url"
+                      ],
+                      "additionalProperties": false
                     }
                   },
-                  "required": [
-                    "id",
-                    "question",
-                    "text"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "context": {
-                "type": "object",
-                "properties": {
-                  "usedTokens": {
-                    "anyOf": [
-                      {
-                        "type": "number"
+                  "earlier": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "repository": {
+                          "type": "string"
+                        },
+                        "branch": {
+                          "type": "string"
+                        },
+                        "base": {
+                          "type": "string"
+                        },
+                        "head": {
+                          "type": "string"
+                        },
+                        "commits": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "files": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "insertions": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "deletions": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "open",
+                            "merged"
+                          ]
+                        },
+                        "baseState": {
+                          "type": "string",
+                          "enum": [
+                            "current",
+                            "behind",
+                            "conflict"
+                          ]
+                        },
+                        "patch": {
+                          "type": "string"
+                        },
+                        "number": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
+                        },
+                        "url": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "closed": {
+                          "type": "boolean"
+                        },
+                        "mergedBy": {
+                          "type": "string"
+                        },
+                        "checks": {
+                          "type": "object",
+                          "properties": {
+                            "sha": {
+                              "type": "string"
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "none",
+                                "pending",
+                                "success",
+                                "failure"
+                              ]
+                            },
+                            "waits": {
+                              "type": "boolean"
+                            },
+                            "at": {
+                              "anyOf": [
+                                {
+                                  "type": "number"
+                                },
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "Infinity",
+                                    "-Infinity",
+                                    "NaN"
+                                  ]
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "sha",
+                            "state",
+                            "at"
+                          ],
+                          "additionalProperties": false
+                        }
                       },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
+                      "required": [
+                        "repository",
+                        "branch",
+                        "base",
+                        "commits",
+                        "files",
+                        "insertions",
+                        "deletions",
+                        "state",
+                        "url"
+                      ],
+                      "additionalProperties": false
+                    }
                   },
-                  "windowTokens": {
+                  "model": {
                     "anyOf": [
                       {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
+                        "type": "object",
+                        "properties": {
+                          "credentialId": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "credentialId",
+                          "model"
+                        ],
+                        "additionalProperties": false
                       },
                       {
                         "type": "null"
                       }
                     ]
-                  }
-                },
-                "required": [
-                  "usedTokens",
-                  "windowTokens"
-                ],
-                "additionalProperties": false
-              },
-              "spend": {
-                "type": "object",
-                "properties": {
-                  "costUsd": {
+                  },
+                  "report": {
                     "anyOf": [
                       {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "inputTokens": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "outputTokens": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "runs": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "containerUsd": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  }
-                },
-                "required": [
-                  "costUsd",
-                  "inputTokens",
-                  "outputTokens",
-                  "runs"
-                ],
-                "additionalProperties": false
-              },
-              "updatedAt": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "Infinity",
-                      "-Infinity",
-                      "NaN"
-                    ]
-                  }
-                ]
-              },
-              "autoFix": {
-                "type": "boolean"
-              },
-              "starred": {
-                "type": "boolean"
-              },
-              "reminder": {
-                "type": "object",
-                "properties": {
-                  "at": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "due": {
-                    "type": "boolean"
-                  }
-                },
-                "required": [
-                  "at",
-                  "due"
-                ],
-                "additionalProperties": false
-              },
-              "unread": {
-                "anyOf": [
-                  {
-                    "type": "number"
-                  },
-                  {
-                    "type": "string",
-                    "enum": [
-                      "Infinity",
-                      "-Infinity",
-                      "NaN"
-                    ]
-                  }
-                ]
-              },
-              "attachmentsHidden": {
-                "type": "boolean"
-              },
-              "waiting": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "requestId": {
-                      "type": "string"
-                    },
-                    "text": {
-                      "type": "string"
-                    },
-                    "attachments": {
-                      "type": "array",
-                      "items": {
                         "type": "object",
                         "properties": {
-                          "path": {
+                          "outcome": {
+                            "type": "string",
+                            "enum": [
+                              "done",
+                              "blocked",
+                              "failed"
+                            ]
+                          },
+                          "missing": {
+                            "type": "boolean"
+                          },
+                          "summary": {
                             "type": "string"
                           },
-                          "name": {
-                            "type": "string"
+                          "prUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
-                          "contentType": {
-                            "type": "string"
+                          "branch": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
-                          "size": {
+                          "testsPassed": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "testsFailed": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "failureCause": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "path": {
+                                  "type": "string"
+                                },
+                                "name": {
+                                  "type": "string"
+                                },
+                                "contentType": {
+                                  "type": "string"
+                                },
+                                "size": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "path",
+                                "name",
+                                "contentType",
+                                "size"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "morePictures": {
                             "anyOf": [
                               {
                                 "type": "number"
@@ -6513,121 +6242,280 @@
                                 ]
                               }
                             ]
+                          },
+                          "reply": {
+                            "type": "string"
                           }
                         },
                         "required": [
-                          "path",
-                          "name",
-                          "contentType",
-                          "size"
+                          "outcome",
+                          "summary",
+                          "prUrl",
+                          "branch",
+                          "testsPassed",
+                          "testsFailed",
+                          "failureCause"
                         ],
                         "additionalProperties": false
-                      }
-                    },
-                    "author": {
-                      "type": "object",
-                      "properties": {
-                        "userId": {
-                          "type": "string"
-                        },
-                        "name": {
-                          "type": "string"
-                        }
                       },
-                      "required": [
-                        "userId",
-                        "name"
-                      ],
-                      "additionalProperties": false
-                    },
-                    "replyTo": {
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "since": {
+                    "type": "array",
+                    "items": {
                       "type": "object",
                       "properties": {
                         "id": {
                           "type": "string"
                         },
-                        "from": {
-                          "type": "string",
-                          "enum": [
-                            "agent",
-                            "person",
-                            "thread"
+                        "question": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
                           ]
-                        },
-                        "threadId": {
-                          "type": "string"
-                        },
-                        "aside": {
-                          "type": "boolean"
                         },
                         "text": {
                           "type": "string"
                         }
                       },
                       "required": [
-                        "from",
+                        "id",
+                        "question",
                         "text"
                       ],
                       "additionalProperties": false
+                    }
+                  },
+                  "context": {
+                    "type": "object",
+                    "properties": {
+                      "usedTokens": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "windowTokens": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
                     },
-                    "comments": {
+                    "required": [
+                      "usedTokens",
+                      "windowTokens"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "spend": {
+                    "type": "object",
+                    "properties": {
+                      "costUsd": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "inputTokens": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "outputTokens": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "runs": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "containerUsd": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "costUsd",
+                      "inputTokens",
+                      "outputTokens",
+                      "runs"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "updatedAt": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "autoFix": {
+                    "type": "boolean"
+                  },
+                  "starred": {
+                    "type": "boolean"
+                  },
+                  "reminder": {
+                    "type": "object",
+                    "properties": {
+                      "at": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "due": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "at",
+                      "due"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "unread": {
+                    "anyOf": [
+                      {
+                        "type": "number"
+                      },
+                      {
+                        "type": "string",
+                        "enum": [
+                          "Infinity",
+                          "-Infinity",
+                          "NaN"
+                        ]
+                      }
+                    ]
+                  },
+                  "attachmentsHidden": {
+                    "type": "boolean"
+                  },
+                  "waiting": {
+                    "type": "array",
+                    "items": {
                       "type": "object",
                       "properties": {
-                        "on": {
-                          "type": "string",
-                          "enum": [
-                            "document",
-                            "change",
-                            "app"
-                          ]
-                        },
-                        "document": {
-                          "type": "object",
-                          "properties": {
-                            "id": {
-                              "type": "string"
-                            },
-                            "title": {
-                              "type": "string"
-                            },
-                            "version": {
-                              "anyOf": [
-                                {
-                                  "type": "number"
-                                },
-                                {
-                                  "type": "string",
-                                  "enum": [
-                                    "Infinity",
-                                    "-Infinity",
-                                    "NaN"
-                                  ]
-                                }
-                              ]
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "title",
-                            "version"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "note": {
+                        "requestId": {
                           "type": "string"
                         },
-                        "items": {
+                        "text": {
+                          "type": "string"
+                        },
+                        "attachments": {
                           "type": "array",
                           "items": {
                             "type": "object",
                             "properties": {
-                              "place": {
+                              "path": {
                                 "type": "string"
                               },
-                              "quote": {
+                              "name": {
                                 "type": "string"
                               },
-                              "nth": {
+                              "contentType": {
+                                "type": "string"
+                              },
+                              "size": {
                                 "anyOf": [
                                   {
                                     "type": "number"
@@ -6641,255 +6529,207 @@
                                     ]
                                   }
                                 ]
-                              },
-                              "text": {
-                                "type": "string"
-                              },
-                              "replies": {
-                                "type": "array",
-                                "items": {
-                                  "type": "object",
-                                  "properties": {
-                                    "fromAgent": {
-                                      "type": "boolean"
-                                    },
-                                    "text": {
-                                      "type": "string"
-                                    }
-                                  },
-                                  "required": [
-                                    "fromAgent",
-                                    "text"
-                                  ],
-                                  "additionalProperties": false
-                                }
                               }
                             },
                             "required": [
-                              "place",
-                              "quote",
-                              "text"
+                              "path",
+                              "name",
+                              "contentType",
+                              "size"
                             ],
                             "additionalProperties": false
-                          }
-                        }
-                      },
-                      "required": [
-                        "on",
-                        "note",
-                        "items"
-                      ],
-                      "additionalProperties": false
-                    }
-                  },
-                  "required": [
-                    "requestId",
-                    "text",
-                    "attachments"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "ask": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "question",
-                      "approval",
-                      "input"
-                    ]
-                  },
-                  "id": {
-                    "type": "string"
-                  },
-                  "text": {
-                    "type": "string"
-                  },
-                  "options": {
-                    "type": "array",
-                    "items": {
-                      "type": "string"
-                    }
-                  },
-                  "detail": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "reason": {
-                    "anyOf": [
-                      {
-                        "type": "string"
-                      },
-                      {
-                        "type": "null"
-                      }
-                    ]
-                  },
-                  "whole": {
-                    "type": "boolean"
-                  },
-                  "opens": {
-                    "type": "string"
-                  },
-                  "card": {
-                    "type": "object",
-                    "properties": {
-                      "question": {
-                        "type": "string"
-                      },
-                      "link": {
-                        "anyOf": [
-                          {
-                            "type": "object",
-                            "properties": {
-                              "label": {
-                                "type": "string"
-                              },
-                              "url": {
-                                "type": "string"
-                              }
-                            },
-                            "required": [
-                              "label",
-                              "url"
-                            ],
-                            "additionalProperties": false
-                          },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "thread": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "title": {
-                            "type": "string"
                           }
                         },
-                        "required": [
-                          "id",
-                          "title"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "threads": {
-                        "type": "array",
-                        "items": {
+                        "author": {
+                          "type": "object",
+                          "properties": {
+                            "userId": {
+                              "type": "string"
+                            },
+                            "name": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "userId",
+                            "name"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "replyTo": {
                           "type": "object",
                           "properties": {
                             "id": {
                               "type": "string"
                             },
-                            "title": {
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "id",
-                            "title"
-                          ],
-                          "additionalProperties": false
-                        }
-                      },
-                      "project": {
-                        "type": "object",
-                        "properties": {
-                          "id": {
-                            "type": "string"
-                          },
-                          "name": {
-                            "type": "string"
-                          },
-                          "icon": {
-                            "type": "string",
-                            "enum": [
-                              "folder",
-                              "terminal",
-                              "keyboard",
-                              "database",
-                              "globe",
-                              "chart",
-                              "briefcase",
-                              "cart",
-                              "home",
-                              "heart",
-                              "book",
-                              "flask",
-                              "rocket",
-                              "camera",
-                              "music",
-                              "star"
-                            ]
-                          },
-                          "hue": {
-                            "type": "string",
-                            "enum": [
-                              "violet",
-                              "blue",
-                              "teal",
-                              "green",
-                              "orange",
-                              "pink",
-                              "gray"
-                            ]
-                          }
-                        },
-                        "required": [
-                          "id",
-                          "name",
-                          "icon",
-                          "hue"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "facts": {
-                        "type": "array",
-                        "items": {
-                          "type": "object",
-                          "properties": {
-                            "label": {
-                              "anyOf": [
-                                {
-                                  "type": "string"
-                                },
-                                {
-                                  "type": "null"
-                                }
+                            "from": {
+                              "type": "string",
+                              "enum": [
+                                "agent",
+                                "person",
+                                "thread"
                               ]
+                            },
+                            "threadId": {
+                              "type": "string"
+                            },
+                            "aside": {
+                              "type": "boolean"
                             },
                             "text": {
                               "type": "string"
-                            },
-                            "tone": {
-                              "type": "string",
-                              "enum": [
-                                "plain",
-                                "good",
-                                "bad"
-                              ]
                             }
                           },
                           "required": [
-                            "label",
-                            "text",
-                            "tone"
+                            "from",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "comments": {
+                          "type": "object",
+                          "properties": {
+                            "on": {
+                              "type": "string",
+                              "enum": [
+                                "document",
+                                "change",
+                                "app"
+                              ]
+                            },
+                            "document": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "version": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title",
+                                "version"
+                              ],
+                              "additionalProperties": false
+                            },
+                            "note": {
+                              "type": "string"
+                            },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "place": {
+                                    "type": "string"
+                                  },
+                                  "quote": {
+                                    "type": "string"
+                                  },
+                                  "nth": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "text": {
+                                    "type": "string"
+                                  },
+                                  "replies": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "fromAgent": {
+                                          "type": "boolean"
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "fromAgent",
+                                        "text"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "place",
+                                  "quote",
+                                  "text"
+                                ],
+                                "additionalProperties": false
+                              }
+                            }
+                          },
+                          "required": [
+                            "on",
+                            "note",
+                            "items"
                           ],
                           "additionalProperties": false
                         }
                       },
-                      "code": {
+                      "required": [
+                        "requestId",
+                        "text",
+                        "attachments"
+                      ],
+                      "additionalProperties": false
+                    }
+                  },
+                  "ask": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "question",
+                          "approval",
+                          "input"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      },
+                      "options": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "detail": {
                         "anyOf": [
                           {
                             "type": "string"
@@ -6899,34 +6739,186 @@
                           }
                         ]
                       },
-                      "covered": {
-                        "type": "boolean"
-                      },
-                      "once": {
-                        "type": "object",
-                        "properties": {
-                          "label": {
-                            "type": "string"
-                          },
-                          "says": {
-                            "type": "string"
-                          },
-                          "recommended": {
-                            "type": "boolean"
-                          },
-                          "said": {
-                            "type": "string"
-                          }
-                        },
-                        "required": [
-                          "label",
-                          "says"
-                        ],
-                        "additionalProperties": false
-                      },
-                      "always": {
+                      "reason": {
                         "anyOf": [
                           {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "whole": {
+                        "type": "boolean"
+                      },
+                      "opens": {
+                        "type": "string"
+                      },
+                      "card": {
+                        "type": "object",
+                        "properties": {
+                          "question": {
+                            "type": "string"
+                          },
+                          "link": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "url": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "url"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "thread": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "title": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "title"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "threads": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "title": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "title"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "project": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "icon": {
+                                "type": "string",
+                                "enum": [
+                                  "folder",
+                                  "terminal",
+                                  "keyboard",
+                                  "database",
+                                  "globe",
+                                  "chart",
+                                  "briefcase",
+                                  "cart",
+                                  "home",
+                                  "heart",
+                                  "book",
+                                  "flask",
+                                  "rocket",
+                                  "camera",
+                                  "music",
+                                  "star"
+                                ]
+                              },
+                              "hue": {
+                                "type": "string",
+                                "enum": [
+                                  "violet",
+                                  "blue",
+                                  "teal",
+                                  "green",
+                                  "orange",
+                                  "pink",
+                                  "gray"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "icon",
+                              "hue"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "facts": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "label": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "text": {
+                                  "type": "string"
+                                },
+                                "tone": {
+                                  "type": "string",
+                                  "enum": [
+                                    "plain",
+                                    "good",
+                                    "bad"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "label",
+                                "text",
+                                "tone"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "code": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "covered": {
+                            "type": "boolean"
+                          },
+                          "once": {
                             "type": "object",
                             "properties": {
                               "label": {
@@ -6948,287 +6940,2059 @@
                             ],
                             "additionalProperties": false
                           },
-                          {
-                            "type": "null"
-                          }
-                        ]
-                      },
-                      "deny": {
-                        "type": "object",
-                        "properties": {
-                          "label": {
-                            "type": "string"
+                          "always": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "label": {
+                                    "type": "string"
+                                  },
+                                  "says": {
+                                    "type": "string"
+                                  },
+                                  "recommended": {
+                                    "type": "boolean"
+                                  },
+                                  "said": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "label",
+                                  "says"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
                           },
-                          "says": {
-                            "type": "string"
-                          },
-                          "recommended": {
-                            "type": "boolean"
-                          },
-                          "said": {
-                            "type": "string"
+                          "deny": {
+                            "type": "object",
+                            "properties": {
+                              "label": {
+                                "type": "string"
+                              },
+                              "says": {
+                                "type": "string"
+                              },
+                              "recommended": {
+                                "type": "boolean"
+                              },
+                              "said": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "label",
+                              "says"
+                            ],
+                            "additionalProperties": false
                           }
                         },
                         "required": [
-                          "label",
-                          "says"
+                          "question",
+                          "link",
+                          "facts",
+                          "code",
+                          "covered",
+                          "once",
+                          "always",
+                          "deny"
                         ],
                         "additionalProperties": false
+                      },
+                      "choices": {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "label": {
+                              "type": "string"
+                            },
+                            "says": {
+                              "type": "string"
+                            },
+                            "recommended": {
+                              "type": "boolean"
+                            },
+                            "said": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "label",
+                            "says"
+                          ],
+                          "additionalProperties": false
+                        }
                       }
                     },
                     "required": [
-                      "question",
-                      "link",
-                      "facts",
-                      "code",
-                      "covered",
-                      "once",
-                      "always",
-                      "deny"
+                      "kind",
+                      "id",
+                      "text",
+                      "options",
+                      "detail",
+                      "reason",
+                      "whole"
                     ],
                     "additionalProperties": false
                   },
-                  "choices": {
+                  "retry": {
+                    "type": "boolean"
+                  },
+                  "doing": {
+                    "type": "string"
+                  },
+                  "now": {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "task",
+                          "command",
+                          "checks",
+                          "deploy",
+                          "thread"
+                        ]
+                      },
+                      "title": {
+                        "type": "string"
+                      },
+                      "startedAt": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "usualMs": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "title",
+                      "startedAt"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "background": {
                     "type": "array",
                     "items": {
                       "type": "object",
                       "properties": {
-                        "label": {
+                        "id": {
                           "type": "string"
                         },
-                        "says": {
+                        "callId": {
                           "type": "string"
                         },
-                        "recommended": {
-                          "type": "boolean"
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "command",
+                            "subagent",
+                            "other"
+                          ]
                         },
-                        "said": {
+                        "title": {
                           "type": "string"
+                        },
+                        "startedAt": {
+                          "anyOf": [
+                            {
+                              "type": "number"
+                            },
+                            {
+                              "type": "string",
+                              "enum": [
+                                "Infinity",
+                                "-Infinity",
+                                "NaN"
+                              ]
+                            }
+                          ]
                         }
                       },
                       "required": [
-                        "label",
-                        "says"
+                        "id",
+                        "kind",
+                        "title",
+                        "startedAt"
                       ],
                       "additionalProperties": false
                     }
-                  }
-                },
-                "required": [
-                  "kind",
-                  "id",
-                  "text",
-                  "options",
-                  "detail",
-                  "reason",
-                  "whole"
-                ],
-                "additionalProperties": false
-              },
-              "retry": {
-                "type": "boolean"
-              },
-              "doing": {
-                "type": "string"
-              },
-              "now": {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "task",
-                      "command",
-                      "checks",
-                      "deploy",
-                      "thread"
-                    ]
                   },
-                  "title": {
-                    "type": "string"
-                  },
-                  "startedAt": {
-                    "anyOf": [
-                      {
-                        "type": "number"
+                  "folder": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
                       },
-                      {
+                      "name": {
+                        "type": "string"
+                      },
+                      "path": {
+                        "type": "string"
+                      },
+                      "mac": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "name",
+                      "path",
+                      "mac"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "attempt": {
+                    "type": "object",
+                    "properties": {
+                      "group": {
+                        "type": "string"
+                      },
+                      "number": {
+                        "anyOf": [
+                          {
+                            "type": "number"
+                          },
+                          {
+                            "type": "string",
+                            "enum": [
+                              "Infinity",
+                              "-Infinity",
+                              "NaN"
+                            ]
+                          }
+                        ]
+                      },
+                      "kept": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "group",
+                      "number"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "status": {
+                    "type": "object",
+                    "properties": {
+                      "group": {
                         "type": "string",
                         "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
+                          "waiting",
+                          "working",
+                          "idle",
+                          "resolved"
                         ]
-                      }
-                    ]
-                  },
-                  "usualMs": {
-                    "anyOf": [
-                      {
-                        "type": "number"
                       },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
+                      "text": {
+                        "type": "string"
                       }
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "title",
-                  "startedAt"
-                ],
-                "additionalProperties": false
-              },
-              "background": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "properties": {
-                    "id": {
-                      "type": "string"
                     },
-                    "callId": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "command",
-                        "subagent",
-                        "other"
-                      ]
-                    },
-                    "title": {
-                      "type": "string"
-                    },
-                    "startedAt": {
-                      "anyOf": [
-                        {
-                          "type": "number"
-                        },
-                        {
-                          "type": "string",
-                          "enum": [
-                            "Infinity",
-                            "-Infinity",
-                            "NaN"
-                          ]
-                        }
-                      ]
-                    }
+                    "required": [
+                      "group",
+                      "text"
+                    ],
+                    "additionalProperties": false
                   },
-                  "required": [
-                    "id",
-                    "kind",
-                    "title",
-                    "startedAt"
-                  ],
-                  "additionalProperties": false
-                }
-              },
-              "folder": {
-                "type": "object",
-                "properties": {
-                  "id": {
-                    "type": "string"
-                  },
-                  "name": {
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  },
-                  "mac": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "id",
-                  "name",
-                  "path",
-                  "mac"
-                ],
-                "additionalProperties": false
-              },
-              "attempt": {
-                "type": "object",
-                "properties": {
-                  "group": {
-                    "type": "string"
-                  },
-                  "number": {
-                    "anyOf": [
-                      {
-                        "type": "number"
-                      },
-                      {
-                        "type": "string",
-                        "enum": [
-                          "Infinity",
-                          "-Infinity",
-                          "NaN"
-                        ]
-                      }
-                    ]
-                  },
-                  "kept": {
+                  "stopped": {
                     "type": "boolean"
                   }
                 },
                 "required": [
-                  "group",
-                  "number"
+                  "id",
+                  "projectId",
+                  "kind",
+                  "title",
+                  "state",
+                  "waitingReason",
+                  "reauthUrl",
+                  "branch",
+                  "prUrl",
+                  "model",
+                  "report",
+                  "updatedAt"
                 ],
                 "additionalProperties": false
-              },
-              "status": {
-                "type": "object",
-                "properties": {
-                  "group": {
-                    "type": "string",
-                    "enum": [
-                      "waiting",
-                      "working",
-                      "idle",
-                      "resolved"
-                    ]
-                  },
-                  "text": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "group",
-                  "text"
-                ],
-                "additionalProperties": false
-              },
-              "stopped": {
-                "type": "boolean"
               }
             },
-            "required": [
-              "id",
-              "projectId",
-              "kind",
-              "title",
-              "state",
-              "waitingReason",
-              "reauthUrl",
-              "branch",
-              "prUrl",
-              "model",
-              "report",
-              "updatedAt"
-            ],
-            "additionalProperties": false
-          }
+            {
+              "type": "object",
+              "properties": {
+                "mark": {
+                  "type": "string"
+                },
+                "threads": {
+                  "anyOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "projectId": {
+                            "type": "string"
+                          },
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "orchestrator",
+                              "worker",
+                              "reviewer"
+                            ]
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "Working",
+                              "WaitingOnYou",
+                              "ReadyForReview",
+                              "Landing",
+                              "Idle",
+                              "Resolved"
+                            ]
+                          },
+                          "waitingReason": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "reauthUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "branch": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "prUrl": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "prHead": {
+                            "type": "string"
+                          },
+                          "change": {
+                            "type": "object",
+                            "properties": {
+                              "repository": {
+                                "type": "string"
+                              },
+                              "branch": {
+                                "type": "string"
+                              },
+                              "base": {
+                                "type": "string"
+                              },
+                              "head": {
+                                "type": "string"
+                              },
+                              "commits": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "files": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "insertions": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "deletions": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "open",
+                                  "merged"
+                                ]
+                              },
+                              "baseState": {
+                                "type": "string",
+                                "enum": [
+                                  "current",
+                                  "behind",
+                                  "conflict"
+                                ]
+                              },
+                              "patch": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "repository",
+                              "branch",
+                              "base",
+                              "commits",
+                              "files",
+                              "insertions",
+                              "deletions",
+                              "state"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "changes": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repository": {
+                                  "type": "string"
+                                },
+                                "branch": {
+                                  "type": "string"
+                                },
+                                "base": {
+                                  "type": "string"
+                                },
+                                "head": {
+                                  "type": "string"
+                                },
+                                "commits": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "files": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "insertions": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "deletions": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "merged"
+                                  ]
+                                },
+                                "baseState": {
+                                  "type": "string",
+                                  "enum": [
+                                    "current",
+                                    "behind",
+                                    "conflict"
+                                  ]
+                                },
+                                "patch": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "url": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "closed": {
+                                  "type": "boolean"
+                                },
+                                "mergedBy": {
+                                  "type": "string"
+                                },
+                                "checks": {
+                                  "type": "object",
+                                  "properties": {
+                                    "sha": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "pending",
+                                        "success",
+                                        "failure"
+                                      ]
+                                    },
+                                    "waits": {
+                                      "type": "boolean"
+                                    },
+                                    "at": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "Infinity",
+                                            "-Infinity",
+                                            "NaN"
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "sha",
+                                    "state",
+                                    "at"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "repository",
+                                "branch",
+                                "base",
+                                "commits",
+                                "files",
+                                "insertions",
+                                "deletions",
+                                "state",
+                                "url"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "earlier": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "repository": {
+                                  "type": "string"
+                                },
+                                "branch": {
+                                  "type": "string"
+                                },
+                                "base": {
+                                  "type": "string"
+                                },
+                                "head": {
+                                  "type": "string"
+                                },
+                                "commits": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "files": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "insertions": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "deletions": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "state": {
+                                  "type": "string",
+                                  "enum": [
+                                    "open",
+                                    "merged"
+                                  ]
+                                },
+                                "baseState": {
+                                  "type": "string",
+                                  "enum": [
+                                    "current",
+                                    "behind",
+                                    "conflict"
+                                  ]
+                                },
+                                "patch": {
+                                  "type": "string"
+                                },
+                                "number": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                },
+                                "url": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "closed": {
+                                  "type": "boolean"
+                                },
+                                "mergedBy": {
+                                  "type": "string"
+                                },
+                                "checks": {
+                                  "type": "object",
+                                  "properties": {
+                                    "sha": {
+                                      "type": "string"
+                                    },
+                                    "state": {
+                                      "type": "string",
+                                      "enum": [
+                                        "none",
+                                        "pending",
+                                        "success",
+                                        "failure"
+                                      ]
+                                    },
+                                    "waits": {
+                                      "type": "boolean"
+                                    },
+                                    "at": {
+                                      "anyOf": [
+                                        {
+                                          "type": "number"
+                                        },
+                                        {
+                                          "type": "string",
+                                          "enum": [
+                                            "Infinity",
+                                            "-Infinity",
+                                            "NaN"
+                                          ]
+                                        }
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "sha",
+                                    "state",
+                                    "at"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "repository",
+                                "branch",
+                                "base",
+                                "commits",
+                                "files",
+                                "insertions",
+                                "deletions",
+                                "state",
+                                "url"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "model": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "credentialId": {
+                                    "type": "string"
+                                  },
+                                  "model": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "credentialId",
+                                  "model"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "report": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "outcome": {
+                                    "type": "string",
+                                    "enum": [
+                                      "done",
+                                      "blocked",
+                                      "failed"
+                                    ]
+                                  },
+                                  "missing": {
+                                    "type": "boolean"
+                                  },
+                                  "summary": {
+                                    "type": "string"
+                                  },
+                                  "prUrl": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "branch": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "testsPassed": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "testsFailed": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "failureCause": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "files": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "path": {
+                                          "type": "string"
+                                        },
+                                        "name": {
+                                          "type": "string"
+                                        },
+                                        "contentType": {
+                                          "type": "string"
+                                        },
+                                        "size": {
+                                          "anyOf": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "Infinity",
+                                                "-Infinity",
+                                                "NaN"
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "path",
+                                        "name",
+                                        "contentType",
+                                        "size"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "morePictures": {
+                                    "anyOf": [
+                                      {
+                                        "type": "number"
+                                      },
+                                      {
+                                        "type": "string",
+                                        "enum": [
+                                          "Infinity",
+                                          "-Infinity",
+                                          "NaN"
+                                        ]
+                                      }
+                                    ]
+                                  },
+                                  "reply": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "outcome",
+                                  "summary",
+                                  "prUrl",
+                                  "branch",
+                                  "testsPassed",
+                                  "testsFailed",
+                                  "failureCause"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          },
+                          "since": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "question": {
+                                  "anyOf": [
+                                    {
+                                      "type": "string"
+                                    },
+                                    {
+                                      "type": "null"
+                                    }
+                                  ]
+                                },
+                                "text": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "question",
+                                "text"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "context": {
+                            "type": "object",
+                            "properties": {
+                              "usedTokens": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "windowTokens": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "usedTokens",
+                              "windowTokens"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "spend": {
+                            "type": "object",
+                            "properties": {
+                              "costUsd": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "inputTokens": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "outputTokens": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "runs": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "containerUsd": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "costUsd",
+                              "inputTokens",
+                              "outputTokens",
+                              "runs"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "updatedAt": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "autoFix": {
+                            "type": "boolean"
+                          },
+                          "starred": {
+                            "type": "boolean"
+                          },
+                          "reminder": {
+                            "type": "object",
+                            "properties": {
+                              "at": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "due": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "at",
+                              "due"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "unread": {
+                            "anyOf": [
+                              {
+                                "type": "number"
+                              },
+                              {
+                                "type": "string",
+                                "enum": [
+                                  "Infinity",
+                                  "-Infinity",
+                                  "NaN"
+                                ]
+                              }
+                            ]
+                          },
+                          "attachmentsHidden": {
+                            "type": "boolean"
+                          },
+                          "waiting": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "requestId": {
+                                  "type": "string"
+                                },
+                                "text": {
+                                  "type": "string"
+                                },
+                                "attachments": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "object",
+                                    "properties": {
+                                      "path": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "contentType": {
+                                        "type": "string"
+                                      },
+                                      "size": {
+                                        "anyOf": [
+                                          {
+                                            "type": "number"
+                                          },
+                                          {
+                                            "type": "string",
+                                            "enum": [
+                                              "Infinity",
+                                              "-Infinity",
+                                              "NaN"
+                                            ]
+                                          }
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "path",
+                                      "name",
+                                      "contentType",
+                                      "size"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "author": {
+                                  "type": "object",
+                                  "properties": {
+                                    "userId": {
+                                      "type": "string"
+                                    },
+                                    "name": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "userId",
+                                    "name"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "replyTo": {
+                                  "type": "object",
+                                  "properties": {
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "from": {
+                                      "type": "string",
+                                      "enum": [
+                                        "agent",
+                                        "person",
+                                        "thread"
+                                      ]
+                                    },
+                                    "threadId": {
+                                      "type": "string"
+                                    },
+                                    "aside": {
+                                      "type": "boolean"
+                                    },
+                                    "text": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "from",
+                                    "text"
+                                  ],
+                                  "additionalProperties": false
+                                },
+                                "comments": {
+                                  "type": "object",
+                                  "properties": {
+                                    "on": {
+                                      "type": "string",
+                                      "enum": [
+                                        "document",
+                                        "change",
+                                        "app"
+                                      ]
+                                    },
+                                    "document": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        },
+                                        "version": {
+                                          "anyOf": [
+                                            {
+                                              "type": "number"
+                                            },
+                                            {
+                                              "type": "string",
+                                              "enum": [
+                                                "Infinity",
+                                                "-Infinity",
+                                                "NaN"
+                                              ]
+                                            }
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "title",
+                                        "version"
+                                      ],
+                                      "additionalProperties": false
+                                    },
+                                    "note": {
+                                      "type": "string"
+                                    },
+                                    "items": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "object",
+                                        "properties": {
+                                          "place": {
+                                            "type": "string"
+                                          },
+                                          "quote": {
+                                            "type": "string"
+                                          },
+                                          "nth": {
+                                            "anyOf": [
+                                              {
+                                                "type": "number"
+                                              },
+                                              {
+                                                "type": "string",
+                                                "enum": [
+                                                  "Infinity",
+                                                  "-Infinity",
+                                                  "NaN"
+                                                ]
+                                              }
+                                            ]
+                                          },
+                                          "text": {
+                                            "type": "string"
+                                          },
+                                          "replies": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "object",
+                                              "properties": {
+                                                "fromAgent": {
+                                                  "type": "boolean"
+                                                },
+                                                "text": {
+                                                  "type": "string"
+                                                }
+                                              },
+                                              "required": [
+                                                "fromAgent",
+                                                "text"
+                                              ],
+                                              "additionalProperties": false
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "place",
+                                          "quote",
+                                          "text"
+                                        ],
+                                        "additionalProperties": false
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "on",
+                                    "note",
+                                    "items"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              },
+                              "required": [
+                                "requestId",
+                                "text",
+                                "attachments"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "ask": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "question",
+                                  "approval",
+                                  "input"
+                                ]
+                              },
+                              "id": {
+                                "type": "string"
+                              },
+                              "text": {
+                                "type": "string"
+                              },
+                              "options": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "detail": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "reason": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "whole": {
+                                "type": "boolean"
+                              },
+                              "opens": {
+                                "type": "string"
+                              },
+                              "card": {
+                                "type": "object",
+                                "properties": {
+                                  "question": {
+                                    "type": "string"
+                                  },
+                                  "link": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "url": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "label",
+                                          "url"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "thread": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "title": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "title"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "threads": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "id": {
+                                          "type": "string"
+                                        },
+                                        "title": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "id",
+                                        "title"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "project": {
+                                    "type": "object",
+                                    "properties": {
+                                      "id": {
+                                        "type": "string"
+                                      },
+                                      "name": {
+                                        "type": "string"
+                                      },
+                                      "icon": {
+                                        "type": "string",
+                                        "enum": [
+                                          "folder",
+                                          "terminal",
+                                          "keyboard",
+                                          "database",
+                                          "globe",
+                                          "chart",
+                                          "briefcase",
+                                          "cart",
+                                          "home",
+                                          "heart",
+                                          "book",
+                                          "flask",
+                                          "rocket",
+                                          "camera",
+                                          "music",
+                                          "star"
+                                        ]
+                                      },
+                                      "hue": {
+                                        "type": "string",
+                                        "enum": [
+                                          "violet",
+                                          "blue",
+                                          "teal",
+                                          "green",
+                                          "orange",
+                                          "pink",
+                                          "gray"
+                                        ]
+                                      }
+                                    },
+                                    "required": [
+                                      "id",
+                                      "name",
+                                      "icon",
+                                      "hue"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "facts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "label": {
+                                          "anyOf": [
+                                            {
+                                              "type": "string"
+                                            },
+                                            {
+                                              "type": "null"
+                                            }
+                                          ]
+                                        },
+                                        "text": {
+                                          "type": "string"
+                                        },
+                                        "tone": {
+                                          "type": "string",
+                                          "enum": [
+                                            "plain",
+                                            "good",
+                                            "bad"
+                                          ]
+                                        }
+                                      },
+                                      "required": [
+                                        "label",
+                                        "text",
+                                        "tone"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  },
+                                  "code": {
+                                    "anyOf": [
+                                      {
+                                        "type": "string"
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "covered": {
+                                    "type": "boolean"
+                                  },
+                                  "once": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "type": "string"
+                                      },
+                                      "says": {
+                                        "type": "string"
+                                      },
+                                      "recommended": {
+                                        "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "label",
+                                      "says"
+                                    ],
+                                    "additionalProperties": false
+                                  },
+                                  "always": {
+                                    "anyOf": [
+                                      {
+                                        "type": "object",
+                                        "properties": {
+                                          "label": {
+                                            "type": "string"
+                                          },
+                                          "says": {
+                                            "type": "string"
+                                          },
+                                          "recommended": {
+                                            "type": "boolean"
+                                          },
+                                          "said": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "label",
+                                          "says"
+                                        ],
+                                        "additionalProperties": false
+                                      },
+                                      {
+                                        "type": "null"
+                                      }
+                                    ]
+                                  },
+                                  "deny": {
+                                    "type": "object",
+                                    "properties": {
+                                      "label": {
+                                        "type": "string"
+                                      },
+                                      "says": {
+                                        "type": "string"
+                                      },
+                                      "recommended": {
+                                        "type": "boolean"
+                                      },
+                                      "said": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "label",
+                                      "says"
+                                    ],
+                                    "additionalProperties": false
+                                  }
+                                },
+                                "required": [
+                                  "question",
+                                  "link",
+                                  "facts",
+                                  "code",
+                                  "covered",
+                                  "once",
+                                  "always",
+                                  "deny"
+                                ],
+                                "additionalProperties": false
+                              },
+                              "choices": {
+                                "type": "array",
+                                "items": {
+                                  "type": "object",
+                                  "properties": {
+                                    "label": {
+                                      "type": "string"
+                                    },
+                                    "says": {
+                                      "type": "string"
+                                    },
+                                    "recommended": {
+                                      "type": "boolean"
+                                    },
+                                    "said": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "label",
+                                    "says"
+                                  ],
+                                  "additionalProperties": false
+                                }
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "id",
+                              "text",
+                              "options",
+                              "detail",
+                              "reason",
+                              "whole"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "retry": {
+                            "type": "boolean"
+                          },
+                          "doing": {
+                            "type": "string"
+                          },
+                          "now": {
+                            "type": "object",
+                            "properties": {
+                              "kind": {
+                                "type": "string",
+                                "enum": [
+                                  "task",
+                                  "command",
+                                  "checks",
+                                  "deploy",
+                                  "thread"
+                                ]
+                              },
+                              "title": {
+                                "type": "string"
+                              },
+                              "startedAt": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "usualMs": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              }
+                            },
+                            "required": [
+                              "kind",
+                              "title",
+                              "startedAt"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "background": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string"
+                                },
+                                "callId": {
+                                  "type": "string"
+                                },
+                                "kind": {
+                                  "type": "string",
+                                  "enum": [
+                                    "command",
+                                    "subagent",
+                                    "other"
+                                  ]
+                                },
+                                "title": {
+                                  "type": "string"
+                                },
+                                "startedAt": {
+                                  "anyOf": [
+                                    {
+                                      "type": "number"
+                                    },
+                                    {
+                                      "type": "string",
+                                      "enum": [
+                                        "Infinity",
+                                        "-Infinity",
+                                        "NaN"
+                                      ]
+                                    }
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "id",
+                                "kind",
+                                "title",
+                                "startedAt"
+                              ],
+                              "additionalProperties": false
+                            }
+                          },
+                          "folder": {
+                            "type": "object",
+                            "properties": {
+                              "id": {
+                                "type": "string"
+                              },
+                              "name": {
+                                "type": "string"
+                              },
+                              "path": {
+                                "type": "string"
+                              },
+                              "mac": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "id",
+                              "name",
+                              "path",
+                              "mac"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "attempt": {
+                            "type": "object",
+                            "properties": {
+                              "group": {
+                                "type": "string"
+                              },
+                              "number": {
+                                "anyOf": [
+                                  {
+                                    "type": "number"
+                                  },
+                                  {
+                                    "type": "string",
+                                    "enum": [
+                                      "Infinity",
+                                      "-Infinity",
+                                      "NaN"
+                                    ]
+                                  }
+                                ]
+                              },
+                              "kept": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "group",
+                              "number"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "status": {
+                            "type": "object",
+                            "properties": {
+                              "group": {
+                                "type": "string",
+                                "enum": [
+                                  "waiting",
+                                  "working",
+                                  "idle",
+                                  "resolved"
+                                ]
+                              },
+                              "text": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "group",
+                              "text"
+                            ],
+                            "additionalProperties": false
+                          },
+                          "stopped": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "projectId",
+                          "kind",
+                          "title",
+                          "state",
+                          "waitingReason",
+                          "reauthUrl",
+                          "branch",
+                          "prUrl",
+                          "model",
+                          "report",
+                          "updatedAt"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "mark",
+                "threads"
+              ],
+              "additionalProperties": false
+            }
+          ]
         }
       },
       "x-effect-params-schema": {
@@ -7236,6 +9000,16 @@
         "properties": {
           "projectId": {
             "type": "string"
+          },
+          "known": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -11862,6 +13636,9 @@
                             },
                             "otherModel": {
                               "type": "boolean"
+                            },
+                            "copy": {
+                              "type": "boolean"
                             }
                           },
                           "required": [
@@ -15630,6 +17407,9 @@
                                 },
                                 "otherModel": {
                                   "type": "boolean"
+                                },
+                                "copy": {
+                                  "type": "boolean"
                                 }
                               },
                               "required": [
@@ -19394,6 +21174,9 @@
                                 ]
                               },
                               "otherModel": {
+                                "type": "boolean"
+                              },
+                              "copy": {
                                 "type": "boolean"
                               }
                             },

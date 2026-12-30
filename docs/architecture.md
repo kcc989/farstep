@@ -248,6 +248,10 @@ Picking a model for the thread forgets the limits. `goOn` off turns this off too
 When the model or its plan failed (`otherModel` of the fault), the card has **Continue with another
 model**: it sets the thread's model (`SetThreadModel`) and then runs the failed turn (`ResumeThread`).
 
+When the conversation is too long to start the agent, the same turn fails each time, so the fault has
+`copy` in place of `retry`. The card has **Go on in a copy**: the app forks the thread from before the
+last message (`ForkThread`) and sends that message to the copy.
+
 Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script
 would still be too long; `chat-turn --stdin` takes a prompt of any length.
@@ -361,6 +365,10 @@ agent answers. It shares the workspace with the agent of the thread, so it only 
   background (`guardFiles`, `lib/Restart.ts`). Cloudflare sends SIGTERM up to 15 minutes before it moves a
   container. `Box.entrypoint` notes it, and the thread then saves at once and every 2 minutes. After 12
   minutes it moves by itself, right after a save. The chat gives the reason and the age of the files.
+- An object runs one alarm job at a time, so a job that can take long would hold up the turn of a new
+  message. The save after a turn (`snap`), the look at an unused workspace (`idle`) and the early start
+  (`warm`) run beside the turns (`apart` in `Thread.ts`). `saveLock` keeps two saves apart, and a stop
+  after a save looks first if a message or a person came.
 - A save is used on another image only when a turn or a background command was cut off. A thread at
   rest has its work in git and takes the new image, with a notice.
 - `ThreadSummary.now` is the step that a thread is at, or what it waits for: a task of the agent's list,

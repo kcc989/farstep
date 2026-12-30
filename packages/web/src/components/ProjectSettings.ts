@@ -54,6 +54,7 @@ import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
+import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
 import { LayerFocus } from "./LayerFocus.ts";
 
 /**
@@ -843,12 +844,12 @@ export const ProjectSettingsPage = Html.component({
         .children(h.p.class("page-loading").children("Loading project"));
 
       // The form takes its fields from the project once, so it opens only when all of them are here.
-      return AsyncResult.match(h.queries.project, {
+      return AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => loading,
-        onFailure: () =>
+        onFailure: (failure) =>
           h.section
             .class("page settings-page")
-            .children(h.p.class("bad").children("This project could not be loaded.")),
+            .children(loadFailed(h, failure, "This project did not load", PROJECT_GONE)),
         onSuccess: ({ value }) => {
           // A shared project runs on the organization's keys only.
           const credentials =

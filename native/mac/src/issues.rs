@@ -30,6 +30,8 @@ pub struct Panel {
     pub show_closed: bool,
     pub form: Option<Form>,
     pub notice: Option<String>,
+    /// The issues did not load.
+    pub unread: bool,
     /// A change runs: the buttons wait.
     pub busy: bool,
 }
@@ -115,6 +117,7 @@ pub fn show(s: &mut State) {
     s.workflows.open = false;
     s.issues.open = true;
     s.page.open = None;
+    s.issues.unread = false;
     let Some(id) = project(s) else { return };
     run_jobs(s, move |client, send| {
         let now = list(client, &id);
@@ -127,6 +130,7 @@ pub fn show_now(s: &mut State, client: &Client, expanded: Option<&str>) {
     s.issues.open = true;
     let Some(id) = project(s) else { return };
     s.issues.issues = list(client, &id);
+    s.issues.unread = s.issues.issues.is_none();
     s.issues.expanded = expanded.map(str::to_owned);
 }
 
@@ -136,11 +140,12 @@ pub fn take(s: &mut State, project_id: &str, news: News) {
         return;
     }
     match news {
-        News::Listed(Some(now)) => s.issues.issues = Some(now),
+        News::Listed(Some(now)) => {
+            s.issues.issues = Some(now);
+            s.issues.unread = false;
+        }
         News::Listed(None) => {
-            if s.issues.issues.is_none() {
-                s.issues.notice = Some("The issues could not be read. Open the tab again.".into());
-            }
+            s.issues.unread = s.issues.issues.is_none();
         }
         News::Changed(result, now, form) => {
             s.issues.busy = false;

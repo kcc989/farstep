@@ -565,6 +565,14 @@ pub fn take(s: &mut State, news: News) {
     }
 }
 
+/// Reads the diff again after it did not load.
+pub fn try_again(s: &mut State) {
+    if let Some(pane) = &mut s.review {
+        pane.shown = Shown::Reading;
+        read(s);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

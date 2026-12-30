@@ -13,7 +13,7 @@
  *   farstep connect <claude|chatgpt|antigravity> [credentialId]
  *                                               sign in with the provider's CLI in this machine's browser
  */
-import { Api } from "@farstep/contract/Api";
+import { Api, threadsIn } from "@farstep/contract/Api";
 import { AuthStep } from "@farstep/contract/Credential";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { Entry, ThreadEvent } from "@farstep/contract/Thread";
@@ -90,7 +90,9 @@ const program = Effect.gen(function* () {
     }
 
     case "threads": {
-      const threads = yield* client.ListThreads({ projectId: ProjectId.make(args[0] ?? "") });
+      const threads = threadsIn(
+        yield* client.ListThreads({ projectId: ProjectId.make(args[0] ?? "") }),
+      );
 
       for (const thread of threads)
         yield* line(`${thread.id}  ${thread.state.padEnd(14)} ${thread.title}`);

@@ -4,7 +4,13 @@ import { openChangeOf, storedCommits, threadStatus } from "@farstep/contract/Cha
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { isUnread } from "@farstep/contract/Inbox";
 import { hasOpenChange } from "@farstep/contract/Issue";
-import { EMPTY_MERGES, isBroken, type MergeRecord, type Merges } from "@farstep/contract/Merge";
+import {
+  EMPTY_MERGES,
+  isBroken,
+  type MergeRecord,
+  type Merges,
+  withMerged,
+} from "@farstep/contract/Merge";
 import type { Review } from "@farstep/contract/ReviewAgent";
 import {
   changeKey,
@@ -143,8 +149,9 @@ const isTheirs = (thread: ThreadSummary, progress: Progress) =>
  * counts once.
  */
 export const forPerson = (threads: ReadonlyArray<ThreadSummary>, progress: Progress) =>
-  threads.filter((thread) => thread.kind === "worker" && isTheirs(thread, progress)).length +
-  brokenOf(progress.merges).length;
+  withMerged(threads, progress.merges.records).filter(
+    (thread) => thread.kind === "worker" && isTheirs(thread, progress),
+  ).length + brokenOf(progress.merges).length;
 
 const saved = Command.match({
   onSuccess: () => PanelMessage.Saved({ error: null }),
@@ -748,12 +755,12 @@ export const ThreadsPanel = Html.component({
     view: (h, model) => {
       const { now, projectId } = h.props;
 
-      const threads = AsyncResult.getOrElse(
-        h.queries.threads,
-        (): ReadonlyArray<ThreadSummary> => [],
-      ).filter((thread) => thread.kind === "worker");
-
       const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
+
+      const threads = withMerged(
+        AsyncResult.getOrElse(h.queries.threads, (): ReadonlyArray<ThreadSummary> => []),
+        merges.records,
+      ).filter((thread) => thread.kind === "worker");
 
       const settled =
         !AsyncResult.isInitial(h.queries.merges) &&
