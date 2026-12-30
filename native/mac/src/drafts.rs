@@ -103,7 +103,11 @@ fn put(s: &mut State, key: String, (text, files, answering): Kept) {
 /// Keeps a message that was not sent for its chat, which is no longer on show.
 pub fn keep(s: &mut State, route: &Route, text: String, files: Vec<Staged>, answering: Option<Answering>) {
     let Some(key) = key_of(route) else { return };
-    let typed = s.drafts.0.remove(&key);
+    let mut typed = s.drafts.0.remove(&key);
+    // What was typed in the thread's own window is newer.
+    if let Some(text) = SHARED.with_borrow_mut(|shared| shared.remove(&key)) {
+        typed.get_or_insert_default().0 = TextEdit::new(text);
+    }
     let (text, mut files, answering) = match typed {
         Some((later, more, newer)) if !later.text.trim().is_empty() => {
             (format!("{text}\n\n{}", later.text), files.into_iter().chain(more).collect(), newer.or(answering))
@@ -140,6 +144,7 @@ pub fn put_away(s: &mut State, side: &mut State) {
 
 /// Reads what the last run left. Files are not kept: they may have moved.
 pub fn restore(s: &mut State) {
+    crate::forms::restore(s);
     let texts = crate::config::read_drafts();
     s.drafts = Drafts(texts.into_iter().map(|(key, text)| (key, (TextEdit::new(text), Vec::new(), None))).collect());
     if let Some((text, ..)) = key_of(&s.route).and_then(|key| s.drafts.0.remove(&key)) {
@@ -151,6 +156,9 @@ pub fn restore(s: &mut State) {
 pub fn save(s: &State) {
     crate::review::keep(s);
     crate::document::keep_all(s);
+    if s.alone.is_none() {
+        crate::forms::save(s);
+    }
     write(s, key_of(&s.route));
 }
 

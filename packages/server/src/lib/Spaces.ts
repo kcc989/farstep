@@ -1,5 +1,6 @@
 /* oxlint-disable anti-slop/no-unknown-returns, anti-slop/no-chained-type-assertions, anti-slop/no-runtime-typeof -- spaceStub forwards any Owner method by name to the right stub; the Proxy keeps the stub's own types (S) for callers. */
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
+import { mayOpen, type ProjectSharing } from "@farstep/contract/Project";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
@@ -12,6 +13,16 @@ import { type Caller, FIRST_SPACE } from "./Auth.ts";
  * here when it is shared, and never moves back.
  */
 export const TEAM_SPACE = "team";
+
+/** A person's own list of projects, or the one of the organization. */
+export type ProjectList = "own" | "team";
+
+/** Whether a person has a project of this list. */
+export const isListed = (sharing: ProjectSharing | undefined, userId: string, list: ProjectList) =>
+  list === "own"
+    ? // One that was shared a moment ago can still be on its sharer's list.
+      sharing === undefined
+    : sharing !== undefined && mayOpen(sharing, userId);
 
 /** Where the projects of a removed person say they are. Nobody has it, and nothing is in it. */
 export const CLOSED_SPACE = "closed";

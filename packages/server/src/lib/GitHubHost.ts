@@ -66,6 +66,7 @@ const EndedRow = Schema.Struct({
 });
 
 const Review = Schema.Struct({
+  id: Schema.Number,
   user: Person,
   author_association: Schema.optional(Schema.String),
   body: Schema.NullOr(Schema.String),
@@ -83,6 +84,7 @@ const Comment = Schema.Struct({
 
 const LineComment = Schema.Struct({
   ...Comment.fields,
+  pull_request_review_id: Schema.optional(Schema.NullOr(Schema.Number)),
   path: Schema.String,
   line: Schema.optional(Schema.NullOr(Schema.Number)),
 });
@@ -182,6 +184,11 @@ export const make = (
       ),
     );
 
+  const all = <S extends Schema.Top>(schema: S, path: string) =>
+    GitHubCi.pages((page) =>
+      GitHubWork.ask(call, Schema.Array(schema), "GET", `${path}per_page=100&page=${page}`),
+    );
+
   /** Null when GitHub did it. A string is why it did not. */
   const mutate = (query: string, variables: Schema.JsonObject) =>
     Effect.gen(function* () {
@@ -270,32 +277,41 @@ export const make = (
     remarks: (slug, number, since) =>
       Effect.gen(function* () {
         const pull = `${root(slug)}/pulls/${number}`;
-        const page = `per_page=100${since === null ? "" : `&since=${encodeURIComponent(since)}`}`;
 
-        const [reviews, lines, talk] = yield* Effect.all(
-          [
-            GitHubWork.ask(call, Schema.Array(Review), "GET", `${pull}/reviews?per_page=100`),
-            GitHubWork.ask(call, Schema.Array(LineComment), "GET", `${pull}/comments?${page}`),
-            GitHubWork.ask(
-              call,
-              Schema.Array(Comment),
-              "GET",
-              `${root(slug)}/issues/${number}/comments?${page}`,
-            ),
-          ],
-          { concurrency: 3 },
+        // One after the other: a review that ends between two of these requests is then left for
+        // the next look as a whole, and nothing newer than it is in this answer.
+        const talk = yield* all(
+          Comment,
+          `${root(slug)}/issues/${number}/comments?${since === null ? "" : `since=${encodeURIComponent(since)}&`}`,
         );
+
+        const reviews = yield* all(Review, `${pull}/reviews?`);
+
+        // With no `since`: GitHub compares it with the last update, which can be before the review ended.
+        const lines = yield* all(LineComment, `${pull}/comments?`);
+
+        const sentAt = new Map(reviews.map((review) => [review.id, review.submitted_at ?? null]));
 
         return [
           ...reviews.map((item) => ({
             ...remarkOf("review", item, item.body ?? "", item.submitted_at ?? ""),
             result: item.state.toLowerCase(),
           })),
-          ...lines.map((item) => ({
-            ...remarkOf("line", item, item.body, item.created_at),
-            path: item.path,
-            line: item.line ?? null,
-          })),
+          ...lines.flatMap((item) => {
+            const review = item.pull_request_review_id ?? null;
+            const at = review === null ? item.created_at : (sentAt.get(review) ?? null);
+
+            return at === null
+              ? []
+              : [
+                  {
+                    ...remarkOf("line", item, item.body, at),
+                    draftedAt: item.created_at,
+                    path: item.path,
+                    line: item.line ?? null,
+                  },
+                ];
+          }),
           ...talk.map((item) => remarkOf("talk", item, item.body, item.created_at)),
         ];
       }),

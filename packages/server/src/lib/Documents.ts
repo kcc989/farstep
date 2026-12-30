@@ -11,6 +11,7 @@ import type { Author } from "@farstep/contract/Thread";
 import { ARTIFACT_STYLE_LINK } from "@farstep/design/Artifact";
 import * as Effect from "effect/Effect";
 import type * as Kv from "./Kv.ts";
+import { textKey } from "./TextKey.ts";
 
 /**
  * The comments of documents, in the project's Durable Object storage: one record per comment
@@ -72,7 +73,10 @@ const textProblem = (text: string) => {
     : null;
 };
 
-/** What a person does with the comments. */
+/**
+ * What a person does with the comments. The same words again, while the first ones still wait, are
+ * a second try after an answer that was lost.
+ */
 export const changeComments = (
   comments: Comments,
   change: CommentChange,
@@ -91,13 +95,34 @@ export const changeComments = (
   if (problem !== null) return { error: problem };
 
   const text = change.text.trim();
+  const isMine = (other: Author | undefined) => other?.userId === author?.userId;
 
   if (change.op === "reply")
     return changeOne(comments, change.id, (comment) => {
+      const last = comment.replies.at(-1);
+
+      if (comment.waiting && last?.by === "person" && last.text === text && isMine(last.author))
+        return comment;
+
       const next = withReply(comment, { by: "person", ...by, text, at });
 
       return "error" in next ? next : { ...next, waiting: true, resolved: false };
     });
+
+  const quote = quoteOf(change.quote);
+
+  const isThere = comments.some(
+    (comment) =>
+      comment.waiting &&
+      !comment.resolved &&
+      comment.replies.length === 0 &&
+      comment.quote === quote &&
+      comment.nth === change.nth &&
+      comment.text === text &&
+      isMine(comment.author),
+  );
+
+  if (isThere) return { comments };
 
   if (comments.length >= COMMENT_COUNT_LIMIT)
     return { error: `A document has at most ${COMMENT_COUNT_LIMIT} comments. Delete some first.` };
@@ -107,7 +132,7 @@ export const changeComments = (
       ...comments,
       {
         id,
-        quote: quoteOf(change.quote),
+        quote,
         nth: change.nth,
         text,
         version: change.version,
@@ -151,6 +176,16 @@ export const markSent = (comments: Comments, sent: Comments): Comments =>
       ? { ...comment, waiting: false }
       : comment;
   });
+
+/**
+ * The request id of the message with these comments. It comes from them and not from the app: a
+ * second try then sends the same comments once, and never drops one that was added in between.
+ */
+export const sendId = (documentId: string, waiting: Comments) => {
+  const all = waiting.map(({ id, replies }) => `${id}.${replies.length}`);
+
+  return `document:${documentId}:${all.at(-1) ?? ""}:${textKey(all.join())}`;
+};
 
 /** The open comments that the agent has got, as it reads them ahead of the text. */
 export const commentsText = (comments: Comments) => {

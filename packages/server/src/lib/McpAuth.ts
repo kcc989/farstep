@@ -14,6 +14,8 @@ import * as Schema from "effect/Schema";
 
 export class McpAuthError extends Schema.TaggedError<McpAuthError>()("McpAuthError", {
   message: Schema.String,
+  /** The provider refused the sign-in itself: only a new one helps. After other failures, try again. */
+  refused: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 const ResourceMetadata = Schema.Struct({
@@ -47,6 +49,17 @@ const TokenResponse = Schema.Struct({
   refresh_token: Schema.optional(Schema.String),
   expires_in: Schema.optional(Schema.Number),
 });
+
+const TokenRefusal = Schema.fromJsonString(Schema.Struct({ error: Schema.String }));
+
+/** Errors of OAuth that no later try changes, whatever status they come with. */
+const REFUSALS = new Set(["invalid_grant", "invalid_client", "unauthorized_client"]);
+
+/** Errors that pass, also when they come with a status that says otherwise. */
+const PASSING = new Set(["temporarily_unavailable", "server_error", "internal_error", "slow_down"]);
+
+/** Also for reading the body. A provider that hangs must not hold up the other connections. */
+const TOKEN_MS = 10_000;
 
 /** What the token endpoint needs to refresh, kept with the tokens. */
 export const OAuthClient = Schema.Struct({
@@ -448,6 +461,20 @@ export const fromIssuer = (pending: PendingSignIn, iss: string | null) =>
     ? pending.issRequired !== true
     : pending.client.issuer === undefined || iss === pending.client.issuer;
 
+/**
+ * Whether a token endpoint refused, and is not only out of order. OAuth answers 400 or 401 with
+ * an error code. Some providers send the code with 200, and a busy server or a proxy sends the rest.
+ */
+const isRefusal = (response: Response, body: string) => {
+  const code = Option.getOrNull(Schema.decodeUnknownOption(TokenRefusal)(body))?.error;
+
+  if (code !== undefined && REFUSALS.has(code)) return true;
+
+  if (code !== undefined && PASSING.has(code)) return false;
+
+  return response.status === 400 || response.status === 401 || (response.ok && code !== undefined);
+};
+
 const formEncode = (text: string) => new URLSearchParams({ v: text }).toString().slice(2);
 
 const tokenRequest = (client: OAuthClient, fields: Record<string, string>) =>
@@ -475,11 +502,27 @@ const tokenRequest = (client: OAuthClient, fields: Record<string, string>) =>
       method: "POST",
       headers,
       body: body.toString(),
+      signal: AbortSignal.timeout(TOKEN_MS),
     });
+
+    const { host } = new URL(client.tokenEndpoint);
+
+    const answer = yield* Effect.tryPromise({
+      try: () => response.text(),
+      catch: () => fail(`could not reach ${host}`),
+    });
+
+    if (isRefusal(response, answer))
+      return yield* new McpAuthError({
+        message: `token endpoint refused (${response.status})`,
+        refused: true,
+      });
 
     if (!response.ok) return yield* fail(`token endpoint answered ${response.status}`);
 
-    const tokens = yield* json(TokenResponse, response);
+    const tokens = yield* Schema.decodeUnknownEffect(Schema.fromJsonString(TokenResponse))(
+      answer,
+    ).pipe(Effect.mapError(() => fail(`unexpected answer from ${host}`)));
 
     return {
       access: tokens.access_token,

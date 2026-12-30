@@ -400,17 +400,26 @@ const program = Effect.gen(function* () {
     provider: "openrouter-key" | "anthropic-key",
     label: string,
     key: string,
+    /** Sign in again on this one. */
+    credentialId?: CredentialId,
   ) {
-    const last = yield* client.StartAuth({ provider, label, method: "token" }).pipe(
-      Stream.tap((step) =>
-        AuthStep.guards.NeedInput(step)
-          ? client.AuthInput({ sessionId: step.sessionId, text: key })
-          : Effect.void,
-      ),
-      Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
-      Stream.runLast,
-      Effect.timeout(MINUTE),
-    );
+    const last = yield* client
+      .StartAuth({
+        provider,
+        label,
+        method: "token",
+        ...(credentialId !== undefined && { credentialId }),
+      })
+      .pipe(
+        Stream.tap((step) =>
+          AuthStep.guards.NeedInput(step)
+            ? client.AuthInput({ sessionId: step.sessionId, text: key })
+            : Effect.void,
+        ),
+        Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+        Stream.runLast,
+        Effect.timeout(MINUTE),
+      );
 
     if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
       return yield* Effect.fail(new Error("key: the key was not stored"));
@@ -1842,6 +1851,66 @@ const program = Effect.gen(function* () {
       return;
     }
 
+    case "signed-out": {
+      // The provider refuses the sign-in in a turn. After a new one the turn runs again, once. Needs the
+      // stand-in model, which refuses the second key.
+      const model = (process.env["FARSTEP_MODELS"] ?? "").split(",")[0] ?? "";
+      const key = process.env["FARSTEP_MODEL_KEY"] ?? "";
+
+      if (model === "" || key === "")
+        return yield* Effect.fail(new Error("signed-out: run `key` first"));
+
+      const refused = yield* storeKey("openrouter-key", "Refused", `${key}-refused`);
+
+      const project = yield* client.CreateProject({
+        name: "Sign-in check",
+        instructions: "",
+        repositories: [],
+      });
+
+      const threadId = project.orchestratorId;
+
+      yield* client.SetThreadModel({ threadId, model: { credentialId: refused.id, model } });
+      yield* send(threadId, exactly("SIGNED-IN"));
+
+      const statusOf = client
+        .ListCredentials()
+        .pipe(Effect.map((all) => all.find(({ id }) => id === refused.id)?.status));
+
+      yield* statusOf.pipe(
+        Effect.repeat({
+          until: (status) => status === "failed",
+          schedule: Schedule.spaced("200 millis"),
+        }),
+        Effect.timeout(MINUTE),
+      );
+      yield* storeKey("openrouter-key", "Refused", key, refused.id);
+      yield* client.ResumeThread({ threadId });
+      yield* nextEntry(
+        threadId,
+        0,
+        MINUTE,
+        (entry) => Entry.guards.Assistant(entry) && entry.text.includes("SIGNED-IN"),
+      );
+
+      const said = yield* transcript(threadId);
+
+      if (
+        said.filter((entry) => Entry.guards.User(entry)).length !== 1 ||
+        said.filter((entry) => Entry.guards.Assistant(entry)).length !== 1 ||
+        (yield* statusOf) === "failed"
+      )
+        return yield* Effect.fail(
+          new Error(`signed-out: the turn did not run again once: ${JSON.stringify(said)}`),
+        );
+
+      yield* client.DeleteProject({ projectId: project.id });
+      yield* client.DeleteCredential({ credentialId: refused.id });
+      console.log("signed-out: after a new sign-in, the turn that was refused runs again");
+
+      return;
+    }
+
     case "secret": {
       // An agent asks for a key and a person gives it (scripts/local-server.ts, which then looks for the
       // key in the log and the storage). Needs the stand-in model.
@@ -2000,7 +2069,13 @@ const program = Effect.gen(function* () {
           }
 
           const threads = client.ListThreads({ projectId: project.id });
-          const reviews = client.ListReviews({ projectId: project.id, threadId: null });
+
+          // Of each thread: the list of the whole project leaves out those of finished changes.
+          const reviews = Effect.flatMap(threads, (all) =>
+            Effect.forEach(all, ({ id }) =>
+              client.ListReviews({ projectId: project.id, threadId: id }),
+            ),
+          ).pipe(Effect.map((lists) => lists.flat()));
 
           for (const message of task.messages) {
             yield* send(project.orchestratorId, message);
@@ -4103,7 +4178,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, resolved, fallback, workflow, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, resolved, fallback, signed-out, workflow, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

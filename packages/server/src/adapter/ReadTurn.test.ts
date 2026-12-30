@@ -18,7 +18,7 @@ import { eventsOfLine, exitMessage, parseTurnRead } from "./Cli.ts";
 /* `read-turn` and `stop-turn` on a real shell, with a turn whose CLI hangs. */
 const dir = mkdtempSync(join(tmpdir(), "farstep-read-"));
 
-for (const name of ["read-turn", "stop-turn"]) {
+for (const name of ["read-turn", "stop-turn", "agy-mail"]) {
   copyFileSync(new URL(`../../workspace/bin/${name}`, import.meta.url), join(dir, name));
   chmodSync(join(dir, name), 0o755);
 }
@@ -97,6 +97,23 @@ it("ends a turn at once when its process is gone", () => {
   const got = read("gone");
 
   expect(eventsOfLine(got.exit ?? "")).toMatchObject([{ error: KILLED_TEXT }]);
+});
+
+it("says at the end which messages the agent did not read", () => {
+  writeFileSync(join(dir, "turn-held.jsonl"), "");
+  writeFileSync(join(dir, "turn-held.exit"), "137\n");
+  writeFileSync(join(dir, "turn-held.held"), '["m1"]');
+  expect(eventsOfLine(read("held").exit ?? "")).toMatchObject([
+    { error: KILLED_TEXT, unread: ["m1"] },
+  ]);
+
+  // As `agy-mail` has them.
+  for (const kind of ["mail", "given"]) mkdirSync(join(dir, `turn-mail.${kind}`));
+
+  writeFileSync(join(dir, "turn-mail.exit"), "137\n");
+  writeFileSync(join(dir, "turn-mail.mail", "000000000000001-abc"), "hello");
+  writeFileSync(join(dir, "turn-mail.given", "abc.id"), "m2");
+  expect(eventsOfLine(read("mail").exit ?? "")).toMatchObject([{ unread: ["m2"] }]);
 });
 
 it("ends a turn whose log did not change for the idle time, with all it started", async () => {

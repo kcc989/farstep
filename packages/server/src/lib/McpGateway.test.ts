@@ -6,7 +6,7 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vitest";
 import * as Crypto from "./Crypto.ts";
-import { entriesOf, reach, refusedTool, withOwn } from "./McpGateway.ts";
+import { entriesOf, reach, refusedTool, upstreamOf, withOwn } from "./McpGateway.ts";
 import * as McpConnections from "./McpConnections.ts";
 
 const connection = (id: string, name: string): McpConnection => ({
@@ -69,6 +69,15 @@ describe("a project's gateway", () => {
     expect(refusedTool(["read"], '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')).toBeNull();
     expect(refusedTool(null, call("write"))).toBeNull();
   });
+});
+
+it("calls a server at its whole saved address", () => {
+  const saved = "https://host.example/mcp?project_ref=x&read_only=true";
+
+  expect(upstreamOf(saved, []).href).toBe(saved);
+  expect(upstreamOf(saved, ["more"]).href).toBe(
+    "https://host.example/mcp/more?project_ref=x&read_only=true",
+  );
 });
 
 /** The storage of one Durable Object: raw values, and typed ones as JSON. */
