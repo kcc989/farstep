@@ -1,6 +1,11 @@
 import { Effort } from "@farstep/contract/Controls";
 import { type Issue, issueProblem, issueStatus } from "@farstep/contract/Issue";
-import { changesOf, THREAD_TITLE_LIMIT, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  changesOf,
+  isWait,
+  THREAD_TITLE_LIMIT,
+  type ThreadSummary,
+} from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -695,6 +700,7 @@ export const threadText = (
     `${thread.id} "${thread.title}"${mark}`,
     `Kind: ${thread.kind === "orchestrator" ? "project chat" : "worker"}`,
     `State: ${thread.state}${thread.waitingReason === null ? "" : ` (${thread.waitingReason})`}`,
+    ...(thread.now !== undefined && isWait(thread.now) ? [thread.now.title] : []),
     ...(thread.branch === null ? [] : [`Branch: ${thread.branch}`]),
     ...changesOf(thread).map((change) =>
       change.url === null

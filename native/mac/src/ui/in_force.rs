@@ -108,6 +108,12 @@ pub fn parts(s: &State, p: &Palette) -> Vec<El> {
     if !automations.is_empty() {
         out.push(part(p, "Automations", automations));
     }
+    if let Some(text) = in_force::limit_text(project) {
+        let back = waits_while(s.in_force.busy, button(p, &format!("Use {}", in_force::USUAL_LIMIT), false, 36.0))
+            .key("usual-limit")
+            .on_press(in_force::use_usual_limit);
+        out.push(part(p, "Threads at the same time", [line(p, None, text, [back])]));
+    }
     if in_force::deploys(project) {
         out.push(part(p, "Deploys", [deploys(s, p)]));
     }

@@ -43,6 +43,7 @@ import {
   repositoryHost,
   serverOf,
   tabOf,
+  threadLimitOf,
 } from "@farstep/contract/Project";
 import {
   type ArtifactDataRequest,
@@ -158,6 +159,7 @@ import * as ModelRoute from "./lib/ModelRoute.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as Places from "./lib/Places.ts";
 import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
@@ -430,6 +432,7 @@ export type ProjectPatch = {
       | "deploys"
       | "mergeMethod"
       | "projectMessages"
+      | "threadLimit"
   ]?: ProjectInfo[K];
 };
 
@@ -2286,6 +2289,39 @@ This project is shared, so it has no general memory: use only the project scope,
 
       mergeRunner.run = merges.advance;
 
+      /* ---------- places: how many threads work at the same time ---------- */
+
+      // The callback is made before the places that it looks at, so it reads them here.
+      const placeRunner: MergeRunner = { run: Effect.void };
+
+      const placeTick = yield* Alchemy.makeCallback(
+        "places",
+        Effect.fn(function* () {
+          yield* placeRunner.run;
+        }),
+      );
+
+      const places = yield* Places.make({
+        kv,
+        now: () => Date.now(),
+        limit: Effect.map(info, threadLimitOf),
+        offer: (threadId) =>
+          threads
+            .getByName(threadId)
+            .placeFree()
+            .pipe(Effect.catchCause(() => Effect.succeed(null))),
+        works: (threadId) =>
+          threads
+            .getByName(threadId)
+            .worksNow()
+            .pipe(Effect.catchCause(() => Effect.succeed(true))),
+        later: placeTick
+          .schedule("look", { after: Places.LOOK_MS, payload: null, progress: Date.now() })
+          .pipe(Effect.orDie),
+      });
+
+      placeRunner.run = places.look;
+
       /** The queue takes nothing from a resolved thread, and its change can still be open. */
       const reopenForMerge = (threadId: ThreadId) =>
         Effect.gen(function* () {
@@ -2399,6 +2435,7 @@ This project is shared, so it has no general memory: use only the project scope,
             project: {
               rules,
               mergeMethod,
+              threadLimit: threadLimitOf(project),
               reviewAgents: yield* reviews.agents,
               runNotes: yield* reviews.runNotes,
               learning: yield* learning,
@@ -3799,6 +3836,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
+            if (patch.threadLimit !== undefined) {
+              yield* steered(SUBJECTS.threadLimit);
+              yield* places.settle;
+            }
+
             if (patch.deploys !== undefined) yield* steered(topics.deploys);
 
             if (
@@ -4186,6 +4228,12 @@ This project is shared, so it has no general memory: use only the project scope,
             return next;
           }),
 
+        /** A thread wants to start a turn. The limit when it must wait for a place, else null. */
+        takePlace: (threadId: string, atOnce: boolean, begun: boolean) =>
+          places.take(threadId, atOnce, begun),
+
+        leavePlace: (threadId: string) => places.leave(threadId),
+
         /** Drop a deleted thread from the list. */
         forgetThread: (threadId: ThreadId) =>
           Effect.gen(function* () {
@@ -4195,6 +4243,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* merges.forget(threadId);
             yield* news.threadGone(threadId);
+            yield* places.leave(threadId);
 
             if (gone !== undefined) yield* handBack({ ...gone, state: "Resolved" });
 

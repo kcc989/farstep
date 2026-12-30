@@ -152,6 +152,7 @@ const ownerDeps = (world: World): OwnerTools.Deps => ({
     Effect.sync(() => {
       if (repository === null && rule !== null) world.rules = { ...world.rules, project: rule };
     }),
+  saveThreadLimit: () => Effect.void,
   saveMergeMethod: () => Effect.void,
   reviewAgents: Effect.sync(() => world.reviewers),
   saveReviewAgent: (next) =>
