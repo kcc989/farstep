@@ -252,19 +252,29 @@ fn project_row(app: &State, s: &State, p: &Palette, project: &Project) -> El {
     col().w_full().key(format!("row-{}", project.id)).hover_group().child(link(line, open)).child(more)
 }
 
-/// What needs the person or is there to read, of all projects: the one blue mark in the navigation (`.side-count`).
-/// An older deployment has no inbox, and then no row.
-fn inbox_row(s: &State, p: &Palette) -> Option<El> {
-    s.inbox.now.as_ref()?;
-    let count = crate::inbox::count(s);
-    let count = (count > 0).then(|| {
+/// The number of things that need the person; nothing for none.
+pub fn waiting_count(p: &Palette, count: usize) -> Option<El> {
+    (count > 0).then(|| {
         row().h(18.0).min_w(18.0).px(5.0).center().radius(tokens::RADIUS_PILL).fill(p.notice.c()).child(label(
             count.to_string(),
             sans(tokens::TYPE_MICRO, 18.0, 600.0),
             p.on_notice.c(),
         ))
-    });
-    let line = side_row(p, Some(icon(&icons::INBOX, 18.0, p.ink.c())), "Inbox", s.route == Route::Inbox, count);
+    })
+}
+
+/// What needs the person or is there to read, of all projects: the one blue mark in the navigation (`.side-count`).
+/// An older deployment has no inbox, and then no row.
+fn inbox_row(s: &State, p: &Palette) -> Option<El> {
+    s.inbox.now.as_ref()?;
+    let count = crate::inbox::count(s);
+    let line = side_row(
+        p,
+        Some(icon(&icons::INBOX, 18.0, p.ink.c())),
+        "Inbox",
+        s.route == Route::Inbox,
+        waiting_count(p, count),
+    );
     Some(link(line, Route::Inbox).key("side-inbox"))
 }
 

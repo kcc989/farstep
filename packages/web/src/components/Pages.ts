@@ -11,8 +11,9 @@ import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, Mount, Router, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   filesOfPaste,
@@ -37,8 +38,10 @@ import {
   UpdateProject,
 } from "../client/Rpc.ts";
 import { FilesNear } from "../client/FilesNear.ts";
+import { joinDrafts } from "../client/Drafts.ts";
+import { NEW_CHAT, wordsFor } from "../client/Words.ts";
 import { dropHint, stagedFiles } from "./Attachments.ts";
-import { ComposerFocus, PlusMenu, slashMenu } from "./Composer.ts";
+import { ComposerFocus, FocusNewChat, PlusMenu, slashMenu } from "./Composer.ts";
 import { newChatRows, replaceToken, SlashItem, tokenOf } from "../ui/Slash.ts";
 import { holdChat, newProjectId, sentChat, takeChat } from "../client/PendingChat.ts";
 import {
@@ -57,6 +60,7 @@ import {
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
+import { greeting } from "../ui/Greeting.ts";
 import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
@@ -123,6 +127,8 @@ export const newChatOptions = (
 };
 
 const NewChatMessage = UiSchema.TaggedEnum({
+  /** Words from search, for the message box. */
+  GotWords: { text: Schema.String },
   ChangedDraft: { text: Schema.String },
   MovedSlash: { delta: Schema.Number },
   PickedSlash: { item: SlashItem },
@@ -148,6 +154,8 @@ const NewChatMessage = UiSchema.TaggedEnum({
 export const NewChatPage = Html.component({
   name: "NewChatPage",
   model: Schema.Struct({
+    /** When the page opened: its greeting stays the same while it is open. */
+    openedAt: Schema.Number,
     draft: Schema.String,
     slashIndex: Schema.Number,
     slashClosed: Schema.Boolean,
@@ -204,6 +212,7 @@ export const NewChatPage = Html.component({
 })
   .make({
     init: () => ({
+      openedAt: Date.now(),
       draft: "",
       slashIndex: 0,
       slashClosed: false,
@@ -216,6 +225,13 @@ export const NewChatPage = Html.component({
     }),
     update: {
       ChangedDraft: ($, { text }) => $.evolve({ draft: text, slashIndex: 0, slashClosed: false }),
+      // What was typed in the box stays.
+      GotWords: ($, { text }) =>
+        $.evolve({
+          draft: (draft) => joinDrafts(draft, text),
+          slashIndex: 0,
+          slashClosed: false,
+        }).run(FocusNewChat.make().pipe(Command.asNoop)),
       MovedSlash: ($, { delta }) => $.evolve({ slashIndex: (index) => Math.max(0, index + delta) }),
       PickedSlash: ($, { item }) =>
         SlashItem.guards.Insert(item)
@@ -305,6 +321,11 @@ export const NewChatPage = Html.component({
           MarkOnboarding.make({ mark: "done" }).pipe(Command.asNoop),
         ),
     },
+    subscriptions: () => [
+      Subscription.make("words", NEW_CHAT, (to) =>
+        wordsFor(to).pipe(Stream.map((text) => NewChatMessage.GotWords({ text }))),
+      ),
+    ],
     view: (h, model) => {
       const credentials = AsyncResult.getOrElse(
         h.queries.credentials,
@@ -354,7 +375,17 @@ export const NewChatPage = Html.component({
             })
           : null,
         h.div.class("new-chat-mark").children(mark(h, 52)),
-        h.h1.class("new-chat-title").children("What can I help with?"),
+        // An empty line of the same height until the name is known, so the name never pops in.
+        h.h1
+          .class("new-chat-title")
+          .children(
+            AsyncResult.isInitial(h.queries.me)
+              ? "\u00a0"
+              : greeting(
+                  model.openedAt,
+                  AsyncResult.getOrElse(h.queries.me, () => null)?.member.name ?? "",
+                ),
+          ),
         h.form
           .class("new-chat-form")
           .on("submit", submit, { preventDefault: true })

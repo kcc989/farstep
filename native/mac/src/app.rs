@@ -177,8 +177,8 @@ pub struct Data {
     pub change_checks: Vec<CheckSummary>,
     /// What the review agents found in the project's changes.
     pub change_reviews: Vec<crate::generated::contract::Review>,
-    /// The threads of every project, read when search opens.
-    pub all_threads: Vec<ThreadSummary>,
+    /// The threads of every project, read when search opens. `None`: they still load.
+    pub all_threads: Option<Vec<ThreadSummary>>,
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
     /// The transcript of the thread on show (the project chat on a project screen).
@@ -244,6 +244,8 @@ pub struct Data {
     /// Where an outside agent connects. None from an older deployment.
     pub agent_address: Option<String>,
     pub passkeys: Vec<crate::generated::contract::Passkey>,
+    /// The Cloudflare Access login as a way to sign in. None when it could not be read.
+    pub access_login: Option<crate::rpc::AccessLogin>,
     /// The people of this Farstep, on Team: `None` when they could not be read.
     pub members: Option<Vec<crate::generated::contract::Member>>,
     /// The keys that shared projects run on, and what these projects cost this month.
@@ -293,6 +295,8 @@ pub struct State {
     pub data: Data,
     /// Milliseconds since the epoch, for "3m ago" text.
     pub now: f64,
+    /// When the screen on show opened: Home's greeting stays the same while it is open.
+    pub opened_at: f64,
     pub live: Live,
     /// The answer that is being written, and how much of it shows.
     pub answer: Option<crate::reveal::Answer>,
@@ -303,6 +307,10 @@ pub struct State {
     pub warmed: Option<(String, std::time::Instant)>,
     /// The drafts of the chats that are not on show.
     pub drafts: crate::drafts::Drafts,
+    /// What is typed in the forms of the windows and not saved.
+    pub forms: crate::forms::Forms,
+    /// The page of a project's settings whose fields show its data.
+    pub filled: Option<Route>,
     /// New conversations whose first message the server has not sent back yet (`first.rs`).
     pub first: Vec<crate::first::First>,
     /// Messages that the server has not sent back yet (`sending.rs`).
@@ -692,12 +700,15 @@ impl Default for State {
             route: Route::Home,
             data: Data::default(),
             now: now_ms(),
+            opened_at: now_ms(),
             live: Live::default(),
             answer: None,
             opening: crate::reveal::Opening::default(),
             draft: rune::TextEdit::default(),
             warmed: None,
             drafts: crate::drafts::Drafts::default(),
+            forms: crate::forms::Forms::default(),
+            filled: None,
             voice: Voice::Idle,
             send_error: None,
             staged: Vec::new(),
@@ -866,7 +877,8 @@ pub enum Update {
     /// The sidebar's projects, and the threads of the project on show, read again.
     Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
     /// The threads of every project, for search.
-    AllThreads(Vec<ThreadSummary>),
+    /// `None`: they could not be read.
+    AllThreads(Option<Vec<ThreadSummary>>),
     /// Open this page, or read it again.
     Open(Route),
     /// The copy of a thread is there. The text is the message that it did not get.
@@ -1085,6 +1097,7 @@ impl FormSave {
 pub fn discard_form(s: &mut State) {
     s.form_save = FormSave::Idle;
     s.form_refused = None;
+    crate::forms::discard_page(s);
     fill_forms(s);
 }
 
@@ -1110,6 +1123,7 @@ pub fn open_now(s: &mut State, route: Route) {
 
 /// Shows `route` at once with what is cached, and loads it in the background.
 pub fn navigate(s: &mut State, route: Route) {
+    crate::forms::follow(s);
     crate::window::make_way(s, &route);
     if s.route == Route::Preferences {
         save_preferences(s);
@@ -1129,6 +1143,7 @@ pub fn navigate(s: &mut State, route: Route) {
     s.slash = crate::slash::Menu::default();
     let opened = route != s.route;
     if opened {
+        crate::forms::leaves(s);
         // The words would go to another chat's message box.
         s.voice = Voice::Idle;
         close_skills_editor(s);
@@ -1188,6 +1203,7 @@ pub fn navigate(s: &mut State, route: Route) {
     s.link = Link::Up;
     if opened {
         s.link_since = now_ms();
+        s.opened_at = now_ms();
     }
     // The same screen again has the answers already.
     s.settled = s.settled && !opened;
@@ -1603,8 +1619,6 @@ pub fn inherited_model(s: &State) -> Option<&ModelChoice> {
 /// Puts what the Api holds into the form fields of the screen on show (and Discard).
 pub fn fill_forms(s: &mut State) {
     if let (Route::ProjectSettings(_), Some(project)) = (&s.route, &s.data.project) {
-        s.project_name = rune::TextEdit::new(project.name.clone());
-        s.project_instructions = rune::TextEdit::new(project.instructions.clone());
         s.project_model = project.model.clone();
         s.project_effort = project.thread_effort.flatten();
         s.chat_model = project_model(project, Role::Orchestrator).cloned();
@@ -1625,6 +1639,7 @@ pub fn fill_forms(s: &mut State) {
     if let Route::Environment(_) = &s.route {
         s.environment = crate::environment::Form::of(s.data.environment.as_ref());
     }
+    crate::forms::fill(s);
 }
 
 /// Whether the form has another model than the project, for its threads or its chat.
@@ -2009,6 +2024,7 @@ static NEXT_REQUEST: AtomicU64 = AtomicU64::new(1);
 
 /// `AppSpec::poll`: the page under a window goes on like the one on show.
 pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
+    crate::forms::follow(s);
     let signed_in = crate::deployments::poll(s);
     crate::update::when_idle(s, tx);
     crate::update::when_pressed(s, tx);
@@ -2020,7 +2036,9 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
-    note_read(s) || sides || viewer || under || signed_in || version || backups
+    let read = note_read(s);
+    crate::dock::show(s);
+    read || sides || viewer || under || signed_in || version || backups
 }
 
 /// `App::on_focus`. The next `poll` marks what is on show as read.
@@ -2112,6 +2130,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             match result {
                 Ok(()) => {
                     s.form_save = FormSave::Reading;
+                    // Saved, and not in what the server gives back.
+                    s.environment.values.clear();
+                    s.environment.back.clear();
                     let route = s.route.clone();
                     navigate(s, route);
                 }
@@ -2263,7 +2284,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.data.change_reviews = reviews;
                 }
             }
-            Update::AllThreads(threads) => s.data.all_threads = threads,
+            Update::AllThreads(threads) => {
+                s.data.all_threads = threads.or(s.data.all_threads.take()).or(Some(Vec::new()));
+            }
             Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
             Update::PageDeleted(id, result) => crate::page::deleted(s, &id, result),
@@ -2381,6 +2404,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
             }
             Update::SkillsDone(Ok(())) => {
+                crate::forms::sent(s, true);
                 s.page_is_old = true;
                 s.skills_uploading = false;
                 close_skills_editor(s);
@@ -2388,6 +2412,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 navigate(s, route);
             }
             Update::SkillsDone(Err(reason)) | Update::SettingsText(Err(reason)) => {
+                crate::forms::sent(s, false);
                 s.skills_uploading = false;
                 s.skills_notice = Some(reason);
             }
@@ -2432,8 +2457,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::ControlsSaved(None) => s.controls_error = Some("Could not save. Try again.".into()),
             Update::SettingsText(Ok(text)) => {
+                crate::forms::read_settings(s, &text);
                 s.settings_text = rune::TextEdit::new(text);
                 s.skills_editor = SkillsEditor::Settings;
+                crate::forms::fill_skills(s);
                 s.skills_notice = None;
             }
             Update::SendFailed(reason, text, files) => {

@@ -1,5 +1,7 @@
-import { ListProjects, NoteTimeZone } from "./client/Rpc.ts";
+import { GetInbox, ListProjects, NoteTimeZone } from "./client/Rpc.ts";
 import { ThreadId } from "@farstep/contract/Ids";
+import { type Inbox, inboxCount } from "@farstep/contract/Inbox";
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import * as Stream from "effect/Stream";
@@ -22,6 +24,7 @@ import { AuthConfig, OAuthProvider } from "@farstep/contract/User";
 import { ChatPage, NewChatPage, ProjectPage, ProjectsPage } from "./components/Pages.ts";
 import { InboxPage } from "./components/Inbox.ts";
 import { SearchPalette } from "./components/Search.ts";
+import { showWaiting } from "./client/Waiting.ts";
 import { Press, Pressed } from "./client/Shortcuts.ts";
 import { Trail, Travel, Way, readTrail, trails } from "./client/Trail.ts";
 import {
@@ -45,7 +48,7 @@ import { SignInOnPage } from "./components/SignInOn.ts";
 import { accountSettingsOf, AppRoute, focusOf, pluginsOf, projectSettingsOf } from "./routes.ts";
 import { arrows } from "./ui/Arrows.ts";
 import { resizer } from "./ui/Resizer.ts";
-import { icon, mark } from "./ui/Icons.ts";
+import { icon, mark, scene } from "./ui/Icons.ts";
 
 const Session = Schema.Union([Schema.Literal("checking"), SessionState]);
 
@@ -127,6 +130,11 @@ const pressed = (
   key: Omit<HtmlKeyboard.Shortcut<never>, "message" | "whileTyping">,
 ) => ({ ...key, whileTyping: true, message: AppMessage.PressedKey({ what }) });
 
+/** A page that nobody looks at asks for the inbox this often. A query rests while its page is hidden. */
+const HIDDEN_EVERY = "1 minute";
+
+const readInbox = Stream.fromEffectDrain(GetInbox.invalidate());
+
 const Navigation = Router.navigable(AppRoute);
 
 const isNewProject = (route: AppRoute) => AppRoute.guards.NewProject(route);
@@ -148,6 +156,26 @@ const pageUnder = (route: AppRoute): AppRoute => {
 
 /** A shared link is for visitors: it never checks, claims or asks for the owner token. */
 const isShared = (route: AppRoute) => AppRoute.guards.Shared(route);
+
+const showCount = (count: number, at: number) =>
+  Subscription.make("waiting", [count, at], ([shown]) =>
+    Stream.fromEffectDrain(Effect.sync(() => showWaiting(shown))),
+  );
+
+/**
+ * Shows the inbox's number outside the page. While it is not known, such as on a reload, what is
+ * there stays. The time of the answer is a part of it, because another page can have changed the
+ * number on the app's icon since.
+ */
+const waiting = (session: typeof Session.Type, inbox: AsyncResult.AsyncResult<Inbox, unknown>) => {
+  if (session === "needs-token" || session === "unclaimed") return showCount(0, 0);
+
+  return (
+    session === "ready" &&
+    AsyncResult.isSuccess(inbox) &&
+    showCount(inboxCount(inbox.value), inbox.timestamp)
+  );
+};
 
 /** The web client: session gate, then the sidebar and the routed page. */
 export const App = Html.component({
@@ -188,6 +216,11 @@ export const App = Html.component({
     // On a phone the sidebar is closed, so its button says that something waits.
     projects: {
       query: ListProjects,
+      args: ({ model }) => (model.session === "ready" ? {} : undefined),
+    },
+    // The number of the sidebar, for the icon of the tab and of the installed app.
+    inbox: {
+      query: GetInbox,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
     },
   },
@@ -380,7 +413,23 @@ export const App = Html.component({
       Head.title("Farstep"),
       Head.titleTemplate((title) => (title === "Farstep" ? title : `${title} · Farstep`)),
     ],
-    subscriptions: ({ model }) => [
+    subscriptions: ({ model, queries }) => [
+      waiting(model.session, queries.inbox),
+      model.session === "ready" &&
+        Subscription.make(
+          "hidden-inbox",
+          Stream.tick(HIDDEN_EVERY).pipe(
+            Stream.filter(() => document.hidden),
+            Stream.flatMap(() => readInbox),
+          ),
+        ),
+      // A notification says that something waits now.
+      model.session === "ready" &&
+        Subscription.make(
+          "notified",
+          AsyncResult.getOrElse(queries.notifications, () => 0),
+          (count) => (count === 0 ? Stream.empty : readInbox),
+        ),
       Subscription.make(
         "restoring",
         Stream.fromEventListener(globalThis, RESTORING).pipe(Stream.as(AppMessage.Restoring())),
@@ -797,10 +846,14 @@ export const App = Html.component({
         Shared: () => null,
         NotFound: () =>
           h.section
-            .class("page narrow")
+            .class("inbox-none not-found")
             .children(
-              h.h1.class("page-title").children("Page not found"),
-              h.a.attr("href", AppRoute.Home.href()).children("Go home"),
+              scene(h),
+              h.h1.children("Page not found"),
+              h.p.children(
+                "There is nothing at this address. The link can be old or mistyped. Pick a project in the sidebar, or start again from Home.",
+              ),
+              h.a.class("button").attr("href", AppRoute.Home.href()).children("Go to Home"),
             ),
       });
 
@@ -934,5 +987,6 @@ export const App = Html.component({
       NotificationFeed.layer,
       NoteTimeZone.layer,
       ListProjects.layer,
+      GetInbox.layer,
     ]),
   );

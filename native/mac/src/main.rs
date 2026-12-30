@@ -24,6 +24,7 @@ mod cron;
 mod customize;
 mod deployments;
 mod doc_text;
+mod dock;
 mod document;
 mod drafts;
 mod edits;
@@ -35,6 +36,7 @@ mod first;
 mod folder_sandbox;
 mod folder_tools;
 mod folders;
+mod forms;
 mod generated;
 mod in_force;
 mod inbox;
@@ -541,6 +543,7 @@ fn main() -> std::process::ExitCode {
     // While its windows are closed the app stays in the Dock, so that it can still notify.
     let app = app.keep_running();
     notices::listen(app.handle());
+    dock::follow(app.handle());
     match update::first_place() {
         Some(place) => app.window_placement(place),
         None => app,

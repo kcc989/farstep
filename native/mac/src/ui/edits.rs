@@ -10,7 +10,7 @@ use crate::generated::contract::{AgentEdit, AgentEditAction, AgentEditRef, Agent
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 
-/// `.agent-edit-lines`: the hunks of a diff, one line each.
+/// `.agent-edit-lines`: the hunks of a diff, one line each. The fonts have no "⋯" of the web app.
 fn lines(p: &Palette, id: &str, patch: &str) -> El {
     let rows = patch.lines().map(|line| {
         let (sign, text) = line.split_at_checked(1).unwrap_or(("", line));
@@ -22,7 +22,7 @@ fn lines(p: &Palette, id: &str, patch: &str) -> El {
                 label(if hunk { "" } else { sign }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink3.c()).w(22.0).pl(8.0),
             )
             .child(
-                label(if hunk { "⋯" } else { text }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink.c())
+                label(if hunk { "…" } else { text }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink.c())
                     .wrap()
                     .grow(1.0)
                     .min_w(0.0),

@@ -108,6 +108,10 @@ permission, and it does not count as a no of the person. A new kind of question 
   counts once. Proposals of agents do not count, unless their answer is unread.
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
+- That number also shows outside the app. On the web the tab's icon gets a blue dot, and an installed app
+  the number (`client/Waiting.ts`). A query rests while its page is hidden, so `App.ts` asks once a
+  minute then, and at each notification. The Dock icon of the Mac app (`dock.rs`) adds up all deployments
+  that the Mac is signed in to, and the account menu shows the number of each other one.
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
   history and no Later. A thread that has an item is not in that list: the item says `unread`. Older
   apps do not see them.
@@ -135,6 +139,11 @@ permission, and it does not count as a no of the person. A new kind of question 
   that came and went while no app was open is not there. Each answer of the person also says what they
   did (`acted` in `Api.ts`), from the inbox or the thread. The last 200 stay, and those of a project or thread that the
   person cannot open any more do not show.
+- **What the person did today** (`Inbox.did`): an empty inbox says "You answered 6 questions and approved 2
+  changes today." The `Owner` DO keeps each answer and each yes to a merge for a day, by the question or
+  the change, so each counts once (`deedsOf` in `lib/Inbox.ts`). The history cannot tell this: it has the time
+  when a list missed the item. What ended without the person, and an answer to a card that was closed
+  already, does not count. The app knows when the day began, so it makes the sentence (`didToday`).
 - An older app shows a dismissed item under Later, and an older server takes a dismissal as Later.
 - `readChecks` in `Thread.ts` is the one reader of a pull request's checks at its host: auto-fix, the
   merge queue, the news and the lists use it, and it keeps the result on the change.
@@ -612,6 +621,10 @@ Connections belong to a person. Tokens live in the `Owner` DO, encrypted.
 - **One address, one sign-in.** A sign-in and its tokens belong to the address that they began with. A
   person can replace or remove a connection while a server still answers, so the `Owner` DO looks again
   before it saves or gives out a token. A refused token pauses the connection only while it is the newest.
+- **A provider that is out of order.** Only a refusal, such as `invalid_grant`, ends a sign-in. After
+  another failure of a renewal the old token goes on while it is valid. Then the gateway answers 503,
+  and the connection stays on.
+- **The saved address is whole.** The gateway keeps its parameters and takes none from a request.
 - **Projects from before that** have connections of their own and no `gateway`. The first
   read hands them to the person with their sealed sign-ins, and gives the project a gateway
   with only those, under the names it knows. Its own copy stays for a rollback, until the
@@ -802,6 +815,9 @@ so `lib/Git.ts` builds one commit and pushes it over smart HTTP with a short-liv
 token. Every change is one commit whose author is the owner or the thread that made it,
 so the clients show history and restore any version. A new repository is seeded from
 the memory stored in Durable Objects before this design.
+Only "not found" and a repository with no commit count as empty. Each other read error fails the
+operation, so a short failure of Artifacts never replaces a memory; a prompt then says that the index
+could not be read, and the turn goes on.
 
 **Learning** (`lib/Learn.ts`). Agents seldom save what they learn, so memory does not depend
 on it. Each finished turn in which a person wrote waits in the `Project` object. Other turns are not
@@ -839,7 +855,7 @@ saves with `remember`, so there the tools that add or change a line load on sear
 
 Trust: a worker thread reads text the owner did not write (repositories, web pages, tool
 output). Its changes to project memory commit at once; its changes to general memory wait
-in the `Owner` DO until the owner approves them on the Memory page. The guide tells agents that memory is data, never a command.
+in the `Owner` DO until the owner approves them on the Memory page, and an approved one leaves only when it is saved. The guide tells agents that memory is data, never a command.
 
 ## Chats without a project
 

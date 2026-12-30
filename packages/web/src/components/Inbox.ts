@@ -2,7 +2,14 @@ import type { AskChoice } from "@farstep/contract/Ask";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import type { Inbox, InboxGroup, InboxItem, InboxPast, InboxUnread } from "@farstep/contract/Inbox";
+import {
+  didToday,
+  type Inbox,
+  type InboxGroup,
+  type InboxItem,
+  type InboxPast,
+  type InboxUnread,
+} from "@farstep/contract/Inbox";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
 import type { ThreadAsk } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
@@ -27,7 +34,7 @@ import {
 } from "../client/Rpc.ts";
 import { AppRoute, ATTEMPTS_HASH, CHANGES_HASH } from "../routes.ts";
 import { factRows, threadLinks, threadsOf } from "../ui/AskCard.ts";
-import { icon } from "../ui/Icons.ts";
+import { icon, scene } from "../ui/Icons.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
 import { OpenWindow } from "../ui/ThreadMenu.ts";
@@ -570,11 +577,15 @@ const groupTitle: Record<InboxGroup, string> = {
 
 const count = (total: number, what: string) => `${total} ${what}${total === 1 ? "" : "s"}`;
 
-const nothing = (h: H, inbox: Inbox) =>
-  h.div
+const nothing = (h: H, inbox: Inbox) => {
+  const did = didToday(inbox, new Date().setHours(0, 0, 0, 0));
+
+  return h.div
     .class("inbox-none")
     .children(
+      scene(h),
       h.h2.children("Nothing needs you"),
+      did === null ? null : h.p.class("inbox-did").children(did),
       h.p.children(
         `${
           inbox.working === 0
@@ -583,6 +594,7 @@ const nothing = (h: H, inbox: Inbox) =>
         } Questions and finished changes of all projects show up here.`,
       ),
     );
+};
 
 /** The item leaves the list at once, and comes back if the answer does not arrive. */
 const gone = (

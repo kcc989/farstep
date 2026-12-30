@@ -9,10 +9,18 @@ import { Command } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
 import { keepDraft } from "./Drafts.ts";
 import { putFile } from "./Files.ts";
+import { discardForm } from "./Forms.ts";
 import { FilesTag, ProjectsTag, ThreadsTag } from "./Rpc.ts";
 
 const reasonOf = (error: ApiError | RpcClientError.RpcClientError) =>
   error instanceof Invalid ? error.message : "The project could not be created. Try again.";
+
+/** The form of the New project dialog (`Forms.ts`). */
+export const NEW_PROJECT = "new-project";
+
+export const DiscardNewProject = Command.make("farstep/DiscardNewProject", {}, () =>
+  discardForm(NEW_PROJECT),
+);
 
 /**
  * Make a project with all it starts with: new code in Farstep, repositories, a model, context files
@@ -96,6 +104,9 @@ export class SetUpProject extends Command.Service<SetUpProject>()("farstep/SetUp
                 .UpdateProject({ projectId: id, model, orchestratorModel: null })
                 .pipe(Effect.ignore);
           }
+
+          // Here and not in the dialog, which the person can close before the project is ready.
+          yield* discardForm(NEW_PROJECT);
 
           if (message === "") return null;
 

@@ -226,7 +226,7 @@ fn code(p: &Palette, form: &Form, now: f64) -> El {
         p,
         &icons::BOOK,
         "On GitHub",
-        "Work on repositories you already have there.",
+        "Work on repositories you have there. To add one from GitLab, use the web app.",
         picking || !form.repos.is_empty(),
     );
     let github = github.on_press(
@@ -367,7 +367,7 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
         .border_layout()
         .child(project_model_picker(s, p, form))
         .child(el().grow(1.0))
-        .child(button(p, "Cancel", false, 36.0).key("new-project-cancel").on_press(close))
+        .child(button(p, "Cancel", false, 36.0).key("new-project-cancel").on_press(projects::discard))
         .child(submit);
     elevate(col().w(560.0).radius(tokens::RADIUS_WINDOW).fill(p.sheet.c()), p.e2)
         .child(head)
@@ -412,7 +412,7 @@ fn starters(project: &Project) -> Vec<(&'static Icon, &'static str, String)> {
 
 /// The first screen of a project's chat: a greeting, and a few ways to begin (`projectStart`).
 pub fn start(s: &State, p: &Palette, project: &Project) -> El {
-    let person = s.data.person.as_deref().and_then(|name| name.split_whitespace().next());
+    let person = s.data.person.as_deref().and_then(super::home::first_name);
     let hi = person.map_or_else(|| "Hi".to_owned(), |name| format!("Hi {name}"));
     let text = format!("{hi}, {} is ready. Say what to work on, or begin with one of these.", project.name);
     let way = |glyph, text: &str| {

@@ -4,7 +4,7 @@ use rune::{El, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row}
 
 use super::ask;
 use super::look::project_icon;
-use super::parts::{button, icon, icon_button, label, segmented, unread_dot};
+use super::parts::{button, icon, icon_button, label, scene, segmented, unread_dot};
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
 use crate::beside::{self, go, on_side, open_attempts, open_changes};
@@ -431,7 +431,9 @@ fn history(s: &State, p: &Palette, items: &[&InboxItem], shown: Shown) -> El {
         Some(past) if past.is_empty() => none_away.then(|| {
             blank(
                 p,
+                None,
                 "No history yet",
+                None,
                 "What you answer, merge or dismiss shows up here, and what ends without you.".to_owned(),
             )
         }),
@@ -547,20 +549,25 @@ fn nothing(s: &State, p: &Palette) -> El {
     } else {
         format!("{} {does} in {}.", many(working, "thread"), many(projects, "project"))
     };
-    blank(p, "Nothing needs you", format!("{now} Questions and finished changes of all projects show up here."))
+    let did = s.inbox.now.as_ref().and_then(|now| inbox::did_today(now, s.now));
+    let about = format!("{now} Questions and finished changes of all projects show up here.");
+    blank(p, Some(scene(p)), "Nothing needs you", did, about)
 }
 
 /// `.inbox-none`
-fn blank(p: &Palette, title: &str, about: String) -> El {
+fn blank(p: &Palette, picture: Option<El>, title: &str, did: Option<String>, about: String) -> El {
+    let line = |words: String, color| {
+        label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap().align(rune::Align::Center).max_w(420.0)
+    };
     col()
         .w_full()
         .py(48.0)
         .gap(6.0)
         .items_center()
-        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 24.0, 600.0), p.ink.c()))
-        .child(
-            label(about, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).max_w(420.0),
-        )
+        .children(picture.map(|picture| row().pb(14.0).child(picture)))
+        .child(label(title, sans(tokens::TYPE_CARD_TITLE, 26.0, 600.0), p.ink.c()))
+        .children(did.map(|did| line(did, p.ink2.c())))
+        .child(line(about, p.ink3.c()))
 }
 
 /// The list is `width` wide.
