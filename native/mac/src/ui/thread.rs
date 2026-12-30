@@ -354,6 +354,7 @@ fn pulls_on_show(s: &State) -> bool {
 pub fn show_pulls(s: &mut State) {
     crate::review::close(s);
     crate::page::close(s);
+    s.inspector.open = false;
     s.pulls = true;
 }
 
@@ -395,7 +396,13 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
             .grow(1.0)
             .min_h(0.0)
             .children((!alone).then(|| {
-                if pulls { super::pulls::view(s, p, thread) } else { main(s, p, "Reply to this thread", split) }
+                if pulls {
+                    super::pulls::view(s, p, thread)
+                } else if crate::inspector::on_show(s) {
+                    super::inspector::view(s, p, if details && !over { room - tokens::RAIL_WIDTH } else { room })
+                } else {
+                    main(s, p, "Reply to this thread", split)
+                }
             }))
             .children(match (&s.review, &s.browser, page) {
                 (Some(pane), ..) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
@@ -439,12 +446,20 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
     let page = s.page.open.as_deref().filter(|_| s.browser.is_none());
     let alone = (page.is_some() || s.browser.is_some()) && (split || room <= 660.0);
-    col().w_full().h_full().child(head).child(
+    let inspecting = crate::inspector::on_show(s);
+    let tabs = inspecting.then(|| chat_tabs(s, p, room)).flatten();
+    col().w_full().h_full().child(head).children(tabs).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .children((!alone).then(|| main(s, p, "Reply", split)))
+            .children(
+                (!alone).then(
+                    || {
+                        if inspecting { super::inspector::view(s, p, room) } else { main(s, p, "Reply", split) }
+                    },
+                ),
+            )
             .children(
                 s.browser
                     .as_ref()
@@ -621,6 +636,13 @@ fn reviewers_of(s: &State) -> Vec<&Review> {
     reviews
 }
 
+/// The tabs of a chat with no other parts, which it has only while the session inspector is open.
+pub fn chat_tabs(s: &State, p: &Palette, room: f32) -> Option<El> {
+    let tabs = tabs(s, p, s.data.thread.as_ref()?, false, room)?;
+    let line = [0.0, 0.0, 1.0, 0.0];
+    Some(el().w_full().h(41.0).pt(6.0).border_sides(line, p.bar_line.c()).border_layout().child(tabs))
+}
+
 /// `.thread-tabs`: the one navigation of a thread, under its bar, or in it beside another chat. The
 /// bar and the panel are of the thread on every tab; a tab changes only what is between them. A new
 /// part of a thread gets a tab here, not a link of its own. All review agents share one, so the row
@@ -632,7 +654,8 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     let changes = s.review.is_some();
     let pulls = pulls_on_show(s);
     let browser = s.browser.is_some();
-    let chat_on = !changes && !page && !pulls && !browser;
+    let inspector = crate::inspector::on_show(s);
+    let chat_on = !changes && !page && !pulls && !browser && !inspector;
     let ink = p.ink.c();
     // The names need room: on a narrow thread only the tab on show keeps its own.
     let short = right && room < 760.0;
@@ -649,6 +672,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
                     crate::review::close(s);
                     crate::page::close(s);
                     s.pulls = false;
+                    s.inspector.open = false;
                 });
             })
         } else {
@@ -707,6 +731,12 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     });
     let open = page.then(|| tab("page", "Artifact", icon(&icons::REPORT, 15.0, ink), true));
     let open = open.or_else(|| browser.then(|| tab("browser", "Browser", icon(&icons::GLOBE, 15.0, ink), true)));
+    let open = open.or_else(|| {
+        inspector.then(|| {
+            tab("inspector", "Session", icon(&icons::CHART, 15.0, ink), true)
+                .help("The prompt, the context and the model calls")
+        })
+    });
     // One tab has nowhere to go.
     if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
         return None;
@@ -737,11 +767,13 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
     let resolved = thread.is_some_and(|thread| thread.state == ThreadState::Resolved);
     let right = s.right;
     let details = details_on_show(s, true, 0.0);
+    let inspecting = crate::inspector::on_show(s);
     let menu = PopupMenu::new()
         .items(right.then(|| PopupItem::new("details", if details { "Hide details" } else { "Show details" })))
         .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
         .items([
             PopupItem::new("browser", if s.browser.is_some() { "Close browser" } else { "Open browser" }),
+            PopupItem::new("inspector", if inspecting { "Close session inspector" } else { "Inspect session" }),
             PopupItem::new("fork", "Fork thread"),
         ])
         .items(right.then(|| PopupItem::new("share", "Share or export")))
@@ -755,6 +787,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         Some("details") => on_side(s, right, |s| set_details(s, !details)),
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
         Some("browser") => on_side(s, right, crate::workspace_browser::toggle),
+        Some("inspector") => on_side(s, right, crate::inspector::toggle),
         Some("fork") => on_side(s, right, |s| fork(s, None)),
         Some("share") => on_side(s, right, open_share),
         Some("pin") => on_side(s, right, |s| star_thread(s, !starred)),

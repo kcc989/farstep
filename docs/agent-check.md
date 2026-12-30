@@ -48,6 +48,8 @@ correct the docs and `not` together.
 | What a subagent does shows under its call, and its tokens count      | -      | yes     | -              | yes        |
 | The subagent that explores can search and changes nothing            | -      | yes     | -              | yes        |
 | The tokens of a turn are those of its model calls                    | yes    | yes     | yes            | yes        |
+| The session inspector has each model call                            | yes    | yes     | yes            | yes        |
+| The agent says what fills its context                                | yes    | yes     | no, as it says | yes        |
 | Each turn has its own cost in dollars                                | yes    | yes     | no, as it says | yes        |
 
 ## Limits

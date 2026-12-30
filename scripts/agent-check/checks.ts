@@ -594,9 +594,11 @@ export const CHECKS: ReadonlyArray<Check> = [
       const [task, step] = calls;
       const { cached, input, out } = sum(seen);
       const told = place.model.told.length;
+      const inside = ofKind(seen, AgentEvent.guards.ModelCall).filter(({ event }) => event.agent);
 
       return wrong(
         [told === 4, `the model was called ${told} times`],
+        [inside.length === 2, `${inside.length} of its 2 model calls are in the inspector`],
         [calls.length === 2 && step?.parent === task?.callId, "the step is not under its call"],
         [
           results[0]?.callId === step?.callId && results[0]?.output.includes("hello") === true,

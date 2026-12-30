@@ -1417,7 +1417,7 @@ const subagentExtension = (
             if (handle === undefined)
               return failedWhen(true, text("The subagent could not start."));
 
-            following.started(child, api.callId);
+            following.started(child, api.callId, args.subagent_type);
 
             try {
               const submission = await handle.submit(

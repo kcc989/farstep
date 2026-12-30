@@ -26,7 +26,7 @@ const CONTEXT_WARN: f64 = 0.8;
 const LIMIT_WARN: f64 = 90.0;
 
 /// "12k", "1.2M" (`tokenCount`).
-fn token_count(tokens: f64) -> String {
+pub fn token_count(tokens: f64) -> String {
     if tokens >= 1_000_000.0 {
         format!("{:.1}M", tokens / 1_000_000.0)
     } else if tokens >= 1000.0 {
@@ -262,6 +262,19 @@ pub fn usage_panel(s: &State, p: &Palette) -> Option<El> {
         .children(windows)
         .child(line("Context used".into(), used))
         .child(meter(share, p.ink3.c()))
+        .child(
+            row()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(label("What fills it", style, p.ink3.c()))
+                .child(icon(&icons::CHEVRON_RIGHT_W24, 12.0, p.ink3.c()))
+                .key("usage-inspect")
+                .on_press(|s: &mut State| {
+                    s.usage_open = false;
+                    crate::inspector::toggle(s);
+                }),
+        )
         .child(line("This chat".into(), money(thread.spend.as_ref().map_or(0.0, |spend| spend.cost_usd.0))))
         .children(container.map(|usd| line("Its container".into(), money(usd.0))))
         .children(balance)
