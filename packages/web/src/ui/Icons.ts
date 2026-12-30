@@ -241,7 +241,7 @@ export const iconPaths = {
 /**
  * The Farstep mark on the 24px grid: a ring that runs down three steps, and the base below them, with
  * an open groove between the two. In the app it stands alone, with no tile behind it.
- * `public/icon.svg` and `public/favicon.svg` hold the same mark drawn for other sizes. The mark
+ * `public/icon.svg`, `public/favicon.svg` and `public/favicon-waiting.svg` hold the same mark drawn for other sizes. The mark
  * before it, and how to go back to it, is in `packages/shell/icon/steps`.
  */
 export const markPaths = {

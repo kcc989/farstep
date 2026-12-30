@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { decide, Decision, fresh, MARKER, MAX_CI_ROUNDS, type Input } from "./AutoFix.ts";
+import {
+  afterChecks,
+  decide,
+  Decision,
+  fresh,
+  MARKER,
+  MAX_CI_ROUNDS,
+  type Input,
+} from "./AutoFix.ts";
 import type { Remark } from "./GitHost.ts";
 import type { Check } from "./GitHubCi.ts";
 
@@ -46,6 +54,22 @@ const remark = (kind: Remark["kind"], text: string, at: string, bot = false): Re
   line: 3,
 });
 
+const tries = (order: ReadonlyArray<"success" | "failure">) => {
+  let now = seen;
+
+  return ["a", "b", "c", "d", "e"].map((sha) =>
+    order
+      .map((state) => {
+        const { step, seen: next } = afterChecks(now, sha, state);
+
+        now = next;
+
+        return step;
+      })
+      .find((step) => step !== "wait"),
+  );
+};
+
 describe("AutoFix.decide", () => {
   it("fixes a failed run once per commit and gives up after the limit", () => {
     const first = decide(input({ checks: [run("failure")] }), seen, URL);
@@ -59,6 +83,14 @@ describe("AutoFix.decide", () => {
     expect(
       tagOf(decide(input({ checks: [run("failure")] }), { ...seen, rounds: MAX_CI_ROUNDS }, URL)),
     ).toBe("GiveUp");
+  });
+
+  it("stops after the limit when one source passes and another fails on each commit", () => {
+    const limited = ["fix", "fix", "fix", "giveUp", "giveUp"];
+
+    expect(tries(["success", "failure"])).toEqual(limited);
+    expect(tries(["failure", "success"])).toEqual(limited);
+    expect(tries(["success", "failure", "success"])).toEqual(limited);
   });
 
   it("takes new comments from the team, not its own, old ones or those of strangers", () => {

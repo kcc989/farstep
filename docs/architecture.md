@@ -36,7 +36,8 @@ file is silent, the Claude Code Projects design applies.
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. A question about one open
+  worker thread, route to an existing thread, or direct answer. A complaint about a feature that no
+  open thread works on, or a wish for better ways to do it, starts a thread. A question about one open
   thread's work, also a doubt or a wish for advice, goes to that thread, which answers in the
   project chat itself ([agent-tools.md](agent-tools.md#questions-to-a-thread)). A decision that the
   owner makes in the project chat goes at once to each open thread whose work it changes. The
@@ -107,6 +108,10 @@ permission, and it does not count as a no of the person. A new kind of question 
   counts once. Proposals of agents do not count, unless their answer is unread.
   The inbox leaves out a change whose checks or reviews still run, for up to an hour: there is nothing
   to decide yet. The Threads tab counts it.
+- That number also shows outside the app. On the web the tab's icon gets a blue dot, and an installed app
+  the number (`client/Waiting.ts`). A query rests while its page is hidden, so `App.ts` asks once a
+  minute then, and at each notification. The Dock icon of the Mac app (`dock.rs`) adds up all deployments
+  that the Mac is signed in to, and the account menu shows the number of each other one.
 - Unread answers are no items: they ask for nothing. They have their own list (`unread`), with no
   history and no Later. A thread that has an item is not in that list: the item says `unread`. Older
   apps do not see them.
@@ -308,7 +313,9 @@ A project chat on a Mode B model runs its CLI in the container and reads the che
 
 ### Side chat
 
-A person can ask about a thread while its agent works (`AskAside`, `aside` in `Thread.ts`). Another
+The side chat is off: neither app has a way to open it, until it has a new design (`SIDE_CHAT` in
+`client/SideChat.ts` of the web app, `ON` in `side_chat.rs` of the Mac app). The code stays, and the
+server still answers `AskAside` for a Mac app that is not updated yet. With the switches on, a person can ask about a thread while its agent works (`AskAside`, `aside` in `Thread.ts`). Another
 agent answers. It shares the workspace with the agent of the thread, so it only reads:
 
 - Its tools are `read`, `grep`, `glob`, `changes` and `web_search` (`lib/AsideTools.ts`). `changes` is the

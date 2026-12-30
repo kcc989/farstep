@@ -72,6 +72,8 @@ Tell the chat when you want less news, such as "only write when something needs 
 
 **Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, finished changes to merge, and unread messages. Something that needs you and is also unread counts once. An item goes away by itself when it is done.
 
+You also see it from outside Farstep. The icon of the browser tab has a blue dot while the number is not zero. The Dock icon of the Mac app shows the number, and so does the icon of the installed web app where the browser supports it.
+
 Under these is **Unread messages**: answers that you have not seen and that need no action. An item above that has an unread answer shows a gray dot. Open the thread or press **Mark as read** to take one away. **Mark all as read** at the top of the inbox does this for all threads of all projects. Your questions, approvals and changes stay in the list. In a shared project, this marks the answers as read for everyone.
 
 - Answer a question, allow a tool or merge a change with the buttons on the item. When there is more to read first, the button opens the thread.

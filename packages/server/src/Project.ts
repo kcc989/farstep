@@ -1754,39 +1754,6 @@ This project is shared, so it has no general memory: use only the project scope,
           yield* tell(notification);
         });
 
-      /** A worker finished a turn with a new report: the orchestrator reads it. */
-      const deliverReport = (previous: ThreadSummary | null, next: ThreadSummary) =>
-        Effect.gen(function* () {
-          if (next.kind !== "worker" || next.report === null) return;
-
-          if (previous !== null && previous.updatedAt >= next.updatedAt) return;
-
-          if (
-            previous?.report !== null &&
-            previous?.report !== undefined &&
-            JSON.stringify(previous.report) === JSON.stringify(next.report)
-          )
-            return;
-
-          const project = yield* info;
-
-          // A report without its pictures is better than none.
-          const shown = yield* threads
-            .getByName(next.id)
-            .sharedLately()
-            .pipe(Effect.catchCause(() => Effect.succeed([])));
-
-          yield* threads.getByName(project.orchestratorId).note(
-            Entry.cases.Report.make({
-              id: "",
-              at: 0,
-              threadId: next.id,
-              report: next.report,
-              attachments: shown,
-            }),
-          );
-        });
-
       /** Give a thread's result to the worker that waits for it. False when none does. */
       const handBack = (next: ThreadSummary) =>
         Effect.gen(function* () {
@@ -4148,6 +4115,20 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
         merging: merges.standing,
         authorOf,
+        show: (threadId, report, attachments) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            yield* threads.getByName(project.orchestratorId).note(
+              Entry.cases.Report.make({
+                id: "",
+                at: 0,
+                threadId,
+                report,
+                attachments: [...attachments],
+              }),
+            );
+          }),
         wake: (requestId, text, author) =>
           Effect.gen(function* () {
             const project = yield* info;
@@ -4566,14 +4547,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             // The queue can take the merge back by itself. Who hears of the failure must know that.
             const dealt =
-              decided &&
-              (yield* merges.mainEnded(
-                pipeline.repository,
-                pipeline.sha,
-                pipeline.state === "success",
-                Lifecycle.failureText(ended),
-                pipeline.createdAt,
-              ));
+              decided && (yield* merges.mainEnded(pipeline, Lifecycle.failureText(ended)));
 
             if (notice !== null)
               yield* threads
@@ -4991,7 +4965,6 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
             yield* replyToGithub(previous, next);
-            yield* deliverReport(previous, next);
 
             const isWorkflows = yield* workflows.threadChanged(next);
 

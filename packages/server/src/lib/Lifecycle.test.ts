@@ -55,10 +55,22 @@ describe("the end of a pipeline", () => {
     expect(forThread(ended({}), { head: SHA, seen: tired })).toEqual(
       Decision.GiveUp({ seen: { ...tired, failedSha: SHA } }),
     );
-    // The count of fixes starts again.
-    expect(forThread(ended({ state: "success" }), { head: SHA, seen: tired })).toEqual(
-      Decision.Wait({ seen }),
-    );
+
+    // After a commit on which nothing failed, the count of fixes starts again.
+    const passed = forThread(ended({ state: "success", sha: "b".repeat(40) }), {
+      head: "b".repeat(40),
+      seen: tired,
+    });
+
+    expect(Decision.$is("Wait")(passed)).toBe(true);
+
+    const next = forThread(ended({}), {
+      head: SHA,
+      seen: Decision.$is("Wait")(passed) ? passed.seen : tired,
+    });
+
+    expect(Decision.$is("Fix")(next)).toBe(true);
+    expect(next).toMatchObject({ seen: { failedSha: SHA, rounds: 1 } });
     expect(forThread(ended({ state: "cancelled" }), { head: SHA, seen: tired })).toEqual(
       Decision.Wait({ seen: tired }),
     );

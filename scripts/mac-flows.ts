@@ -97,8 +97,6 @@ const FLOWS = {
   // The diff of the pull request that was merged before this one.
   "changes-earlier": { scene: "verifier", shows: "This one has ended" },
   "review-pane": { scene: "chat", shows: "Small fix only" },
-  // The answer of a side chat goes to the main chat.
-  "side-chat": { scene: "conversation", shows: "The main chat has it" },
   threads: { scene: "chat", shows: "Write failure-mode table" },
   // One of the four unread answers, one of them in a chat, is marked in the inbox.
   unread: { scene: "home", shows: "Unread messages · 3" },
