@@ -3,6 +3,7 @@
 // Usage: chat-turn <turn-id> <prompt> <resume-id> <command...>
 //        chat-turn --stdin <turn-id> <resume-id> <command...>
 //        chat-turn --join <turn-id> <message-id> <prompt> [<patience>]
+//        chat-turn --context
 //        chat-turn --end
 // <resume-id> is the conversation a new process continues ("" for a new one). It is given
 // apart from the command, because it changes after the first turn and the process does not.
@@ -12,6 +13,7 @@
 // With `<patience>`, a command that still runs after so many milliseconds goes on in the background,
 // as with Ctrl+B in the CLI, so that the message does not wait for it.
 // A message is given once, also when it is asked again. It prints "taken", or fails when the turn is over or has another process: the caller keeps it.
+// `--context` prints what fills the context, as the CLI counts it, or fails when no process is open.
 // `--end` ends the open process, for a turn that must run in a process of its own.
 // The command is a CLI that reads one JSON user message a line on stdin and ends each turn
 // with a `result` line (Claude Code with `--input-format stream-json`). Starting the CLI and
@@ -68,6 +70,10 @@ const JOIN_WAIT_MS = 3000;
 const HELD_WAIT_MS = 15000;
 const TELL_AGAIN_MS = 60000;
 const ROOM_AGAIN_MS = 2000;
+// The CLI asks its service to count each part.
+const CONTEXT_WAIT_MS = 20000;
+const COUNT = "farstep-context-";
+const contextFile = (id) => `${DIR}/context-${id}`;
 const BACKGROUND = `${DIR}/background`;
 // What subagents did between two turns is kept for the next log, up to this many characters.
 const MISSED_LIMIT = 4000000;
@@ -266,6 +272,21 @@ const serve = (first, command) => {
     return true;
   };
 
+  /** The CLI counted its context. The grid is only for its own screen. */
+  const counted = (answer) => {
+    if (!String(answer?.request_id ?? "").startsWith(COUNT)) return;
+    const { gridRows, ...context } = answer.response ?? {};
+    const path = contextFile(answer.request_id.slice(COUNT.length));
+    fs.writeFileSync(`${path}.new`, JSON.stringify(context));
+    fs.renameSync(`${path}.new`, path);
+  };
+
+  /** The start and the end of a model call get the time: the thread can read the log much later. */
+  const timed = (line) =>
+    line.startsWith('{"type":"stream_event"') && /"type":"message_(start|delta)"/.test(line)
+      ? `${line.slice(0, -1)},"farstep_at":${Date.now()}}`
+      : line;
+
   /** A message came: what the CLI did by itself so far is the start of the message's turn. */
   const takeOver = (id) => {
     const from = turn;
@@ -277,9 +298,13 @@ const serve = (first, command) => {
     unasked = false;
   };
 
-  const onLine = (line) => {
-    // The answer to `makeRoom`. What it did shows in the call's own result.
-    if (line.includes('"type":"control_response"') && parse(line)?.type === "control_response") return;
+  const onLine = (raw) => {
+    // The answer to `makeRoom`, whose effect shows in the call's own result, or to `--context`.
+    if (raw.includes('"type":"control_response"')) {
+      const answer = parse(raw);
+      if (answer?.type === "control_response") return counted(answer.response);
+    }
+    const line = timed(raw);
     track(line);
     if (turn === null && !begins(line)) return;
     clearTimeout(late);
@@ -378,6 +403,11 @@ const serve = (first, command) => {
       if (typeof ask.patience === "number") setTimeout(() => makeRoom(ask.id), ask.patience);
       return;
     }
+    if (typeof ask?.context === "string") {
+      const request = { subtype: "get_context_usage" };
+      const id = `${COUNT}${ask.context}`;
+      return void child.stdin.write(`${JSON.stringify({ type: "control_request", request_id: id, request })}\n`);
+    }
     if (typeof ask?.turn !== "string" || typeof ask?.prompt !== "string") return;
     if (unasked) takeOver(ask.turn);
     else {
@@ -433,9 +463,27 @@ const join = (turn, message, prompt, patience) => {
   console.log("taken");
 };
 
+/** Print what fills the context. An open process from before this gives no answer. */
+const context = () => {
+  const pid = Number(read(`${DIR}/pid`).trim() || 0);
+  if (pid <= 0 || !alive(pid)) process.exit(1);
+  const id = crypto.randomUUID();
+  const out = fs.openSync(FIFO, "r+");
+  fs.writeSync(out, `${JSON.stringify({ context: id })}\n`);
+  fs.closeSync(out);
+  const until = Date.now() + CONTEXT_WAIT_MS;
+  while (!fs.existsSync(contextFile(id)) && Date.now() < until) execFileSync("sleep", ["0.1"]);
+  const answer = read(contextFile(id));
+  fs.rmSync(contextFile(id), { force: true });
+  if (!answer.includes('"categories"')) process.exit(1);
+  console.log(answer);
+};
+
 const main = () => {
   const args = process.argv.slice(2);
   if (args[0] === "--serve") return serve(args[1], args.slice(2));
+
+  if (args[0] === "--context") return context();
 
   if (args[0] === "--end") return end(Number(read(`${DIR}/pid`).trim() || 0));
 

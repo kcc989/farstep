@@ -117,6 +117,7 @@ import {
 } from "./Automation.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Principles, PrinciplesAnswer } from "./Principles.ts";
+import { ThreadInspection } from "./Inspect.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -1059,6 +1060,16 @@ const SetThreadModel = Rpc.make("SetThreadModel", {
 const ShareThread = Rpc.make("ShareThread", {
   payload: { threadId: ThreadId },
   success: ThreadShare,
+  error: ApiError,
+});
+
+/**
+ * The prompt, the context and the model calls of a thread. The prompt can hold private text, such
+ * as memory: only who can open the thread gets it, and no shared link has it.
+ */
+const InspectThread = Rpc.make("InspectThread", {
+  payload: { threadId: ThreadId },
+  success: ThreadInspection,
   error: ApiError,
 });
 
@@ -2372,6 +2383,7 @@ export const Api = RpcGroup.make(
   SetAutoFix,
   SetThreadModel,
   ShareThread,
+  InspectThread,
   GetThreadShare,
   UnshareThread,
   ForkThread,

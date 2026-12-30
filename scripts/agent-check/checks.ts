@@ -3,6 +3,8 @@ import { existsSync, readFileSync, rmSync } from "node:fs";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { AgentEvent, type AgentSession } from "../../packages/server/src/adapter/Adapter.ts";
+import type { RunCalls } from "../../packages/contract/src/Inspect.ts";
+import * as Inspect from "../../packages/server/src/lib/Inspect.ts";
 import { type AgentName, type chat, run, WORKSPACE } from "./agents.ts";
 import { type Model, USED } from "./model.ts";
 
@@ -35,6 +37,16 @@ const TURN_MS = 20_000;
 const STOP_MS = 10_000;
 
 let turns = 0;
+
+const NO_RUN = {
+  id: "",
+  prompt: "",
+  startedAt: 0,
+  endedAt: null,
+  costUsd: null,
+  calls: [],
+  dropped: 0,
+};
 
 /** Sends a message and reads the turn as Thread.ts does. */
 const send = async (session: AgentSession, text: string) => {
@@ -580,6 +592,76 @@ export const CHECKS: ReadonlyArray<Check> = [
         [calls === 2, `the agent called the model ${calls} times`],
         [got === want, `new / cached / written: ${got}, and the model said ${want}`],
       );
+    },
+  },
+  {
+    id: "model-calls",
+    feature: "Cost",
+    title: "The session inspector has each model call",
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ run: "echo hello" }, says("Ready."));
+
+      const turn = await send(session, "Run it.");
+
+      await turn.ended;
+
+      const events = ofKind(turn.seen, AgentEvent.guards.ModelCall);
+      const none: RunCalls = { ...NO_RUN, startedAt: turn.seen[0]?.at ?? 0 };
+      const { calls } = events.reduce((all, { event }) => Inspect.noted(all, event), none);
+      const [first] = calls;
+
+      return wrong(
+        [
+          calls.length === 2,
+          `the agent called the model 2 times, and the list has ${calls.length}`,
+        ],
+        [
+          calls.every(
+            (call) =>
+              call.inputTokens === USED.fresh &&
+              call.cacheReadTokens === USED.cached &&
+              call.outputTokens === USED.out,
+          ),
+          `other tokens than the model said: ${JSON.stringify(calls)}`,
+        ],
+        [
+          calls.every(
+            ({ endedAt, startedAt }) =>
+              endedAt !== null && (startedAt === null || startedAt <= endedAt),
+          ),
+          `wrong times: ${JSON.stringify(calls)}`,
+        ],
+        [
+          first?.startedAt === null || first?.tools.length === 1,
+          `the first call has not its tool: ${JSON.stringify(first)}`,
+        ],
+      );
+    },
+  },
+  {
+    id: "context-parts",
+    feature: "Cost",
+    title: "The agent says what fills its context",
+    not: ["antigravity"],
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says({ run: "echo hello" }, says("Ready."));
+
+      const turn = await send(session, "Run it.");
+
+      await turn.ended;
+
+      // Farstep's own agent says it with each turn. Claude Code is asked.
+      const own = ofKind(turn.seen, AgentEvent.guards.Filled).at(-1)?.event.parts;
+      const parts = own ?? (await place.chat.countContext()) ?? [];
+
+      return wrong([
+        parts.some(({ name }) => /tools$/i.test(name)) && parts.every(({ tokens }) => tokens > 0),
+        `the parts: ${JSON.stringify(parts)}`,
+      ]);
     },
   },
   {

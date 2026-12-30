@@ -29,6 +29,7 @@ import * as AgyHook from "../../packages/server/src/lib/AgyHook.ts";
 import * as Approvals from "../../packages/server/src/lib/Approvals.ts";
 import { MCP_HOST } from "../../packages/server/src/lib/Box.ts";
 import * as McpServer from "../../packages/server/src/lib/McpServer.ts";
+import { partsCounted } from "../../packages/server/src/lib/Inspect.ts";
 import * as PermitMcp from "../../packages/server/src/lib/PermitMcp.ts";
 import { AccessGrant } from "../../packages/server/src/lib/Secrets.ts";
 import type { Model } from "./model.ts";
@@ -381,7 +382,14 @@ export const chat = async (name: AgentName, cli: string) => {
       }),
     );
 
-  return { approvals, open, owner };
+  /** As Thread.ts, for whoever looks at the session inspector. */
+  const countContext = async () => {
+    const { exitCode, output } = await run(sh("/opt/farstep/bin/chat-turn --context"));
+
+    return exitCode === 0 ? partsCounted(output) : null;
+  };
+
+  return { approvals, countContext, open, owner };
 };
 
 /** Answers the CLIs' permission questions, and passes all else to the model. */

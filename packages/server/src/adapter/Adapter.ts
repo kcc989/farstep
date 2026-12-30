@@ -1,6 +1,7 @@
 import type { RuntimeContext } from "alchemy";
 import type { EffectiveControls } from "@farstep/contract/Controls";
 import type { Provider } from "@farstep/contract/Credential";
+import { CallTool, ContextPart } from "@farstep/contract/Inspect";
 import { type Attachment, BackgroundTask } from "@farstep/contract/Thread";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -46,6 +47,26 @@ export const AgentEvent = Schema.TaggedUnion({
     cacheWriteTokens: Schema.Number,
     costUsd: Schema.Number,
   },
+  /**
+   * One request to a model, for the session inspector (lib/Inspect.ts). It can come several times
+   * for one `id`, each time with what is known then. What a provider does not report stays out.
+   */
+  ModelCall: {
+    id: Schema.String,
+    model: Schema.optionalKey(Schema.String),
+    startedAt: Schema.optionalKey(Schema.Number),
+    endedAt: Schema.optionalKey(Schema.Number),
+    inputTokens: Schema.optionalKey(Schema.Number),
+    outputTokens: Schema.optionalKey(Schema.Number),
+    cacheReadTokens: Schema.optionalKey(Schema.Number),
+    cacheWriteTokens: Schema.optionalKey(Schema.Number),
+    costUsd: Schema.optionalKey(Schema.Number),
+    tools: Schema.optionalKey(Schema.Array(CallTool)),
+    /** The subagent that made it. */
+    agent: Schema.optionalKey(Schema.String),
+  },
+  /** What fills the context, from an agent whose requests Farstep makes itself. */
+  Filled: { parts: Schema.Array(ContextPart) },
   /**
    * How full the context window is after a model call. A null field is not known
    * from this event; the thread keeps its last value for it.

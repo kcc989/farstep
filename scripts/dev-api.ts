@@ -8,6 +8,7 @@
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
+import { inspectionOf } from "./dev-inspect.ts";
 import { agentOfFile, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -6233,6 +6234,10 @@ const handlers = Api.toLayer({
         )
         .slice(0, limit ?? 50),
     ),
+  InspectThread: ({ threadId }) =>
+    Effect.gen(function* () {
+      return inspectionOf((yield* threadOf(threadId)).summary);
+    }),
   ListThreadSpend: () =>
     Effect.sync(() =>
       threads

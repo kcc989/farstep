@@ -1,4 +1,5 @@
 import * as Customize from "../lib/Customize.ts";
+import * as Inspect from "../lib/Inspect.ts";
 import type { RuntimeContext } from "alchemy";
 import { BACKGROUND_CONTEXT, type Context as CallContext } from "@earendil-works/chord/context";
 import type {
@@ -405,6 +406,37 @@ const eventsOf = (record: EntryRecord, window: number | null): ReadonlyArray<Age
   return compacted !== null ? [compacted] : modelEventsOf(record, window);
 };
 
+/** The model call behind an answer. One with no tokens failed before it had an answer. */
+const callOf = ({
+  content,
+  durationMs,
+  model,
+  responseId,
+  timestamp,
+  usage,
+}: Extract<Message, { role: "assistant" }>) => {
+  const counted = usage.input + usage.cacheRead + usage.cacheWrite + usage.output > 0;
+
+  return AgentEvent.cases.ModelCall.make({
+    // The time too: not each service gives an answer an id of its own.
+    id: `${timestamp}:${responseId ?? ""}`,
+    model,
+    startedAt: timestamp,
+    ...(durationMs !== undefined && { endedAt: timestamp + durationMs }),
+    ...(counted && {
+      inputTokens: usage.input,
+      outputTokens: usage.output,
+      cacheReadTokens: usage.cacheRead,
+      cacheWriteTokens: usage.cacheWrite,
+      // Zero: the model has no price in Pi's list.
+      ...(usage.cost.total > 0 && { costUsd: usage.cost.total }),
+    }),
+    tools: content.flatMap((part) =>
+      part.type === "toolCall" ? [{ id: part.id, name: part.name }] : [],
+    ),
+  });
+};
+
 /** What one stored entry says to the thread. */
 export const modelEventsOf = (
   record: Pick<EntryRecord, "model">,
@@ -431,6 +463,7 @@ export const modelEventsOf = (
       });
 
       return [
+        callOf(message),
         ...message.content.map(
           Match.type<(typeof message.content)[number]>().pipe(
             Match.discriminatorsExhaustive("type")({
@@ -1979,6 +2012,23 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
               }),
       );
 
+      /** For the session inspector. A turn does not fail for it. */
+      const filled = Effect.tryPromise(async () => {
+        const view = await conversation.context(ctx);
+
+        const summaries = new Set(
+          view.entries.flatMap((entry, index) =>
+            entry.kind === COMPACTION_ENTRY ? (view.contributions[index] ?? []) : [],
+          ),
+        );
+
+        return [
+          AgentEvent.cases.Filled.make({
+            parts: Inspect.partsOfRequest(view.messages, summaries),
+          }),
+        ];
+      }).pipe(Effect.orElseSucceed((): ReadonlyArray<AgentEvent> => []));
+
       const polled: AgentSession["stream"] = Stream.fromEffectSchedule(
         Effect.zip(newEntries, settled),
         Schedule.spaced("100 millis"),
@@ -2034,6 +2084,12 @@ export const piAdapter = (provider: PiProvider, host: PiHost): Adapter => ({
 
           return Stream.fromIterable([...events, ...end]);
         }),
+        Stream.mapEffect((event) =>
+          AgentEvent.guards.TurnEnded(event)
+            ? Effect.map(filled, (all): ReadonlyArray<AgentEvent> => [...all, event])
+            : Effect.succeed([event]),
+        ),
+        Stream.flatMap((all) => Stream.fromIterable(all)),
         Stream.tap((event) =>
           Effect.sync(() => {
             if (AgentEvent.guards.Text(event)) lastText = event.text;

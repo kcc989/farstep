@@ -2253,6 +2253,17 @@ button.side-row {
   text-decoration: none;
 }
 
+.usage-inspect {
+  align-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.usage-inspect:hover,
 a.usage-line:hover {
   color: var(--ink);
 }
@@ -9886,6 +9897,188 @@ button.sent-comment-quote {
   margin-left: 8px;
   color: var(--ink-3);
   font-size: var(--text-meta);
+}
+
+/* The session inspector: gray only, because nothing here asks for an action. */
+.inspect {
+  container-type: inline-size;
+  gap: 36px;
+}
+
+.inspect-section {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inspect-note {
+  margin: 0;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.inspect-head .inspect-note {
+  margin-top: 3px;
+}
+
+.inspect-total {
+  margin: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inspect .plan-meter-fill.context {
+  background: var(--ink-3);
+}
+
+.inspect-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.run > .inspect-list {
+  padding: 0 14px 10px;
+}
+
+.inspect-row {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  color: var(--ink-2);
+  font-size: 13px;
+  gap: 12px;
+  list-style: none;
+}
+
+summary.inspect-row {
+  cursor: pointer;
+}
+
+summary.inspect-row:hover .inspect-name {
+  color: var(--ink);
+}
+
+.inspect-row::-webkit-details-marker {
+  display: none;
+}
+
+.inspect-row > svg,
+.inspect-no-arrow {
+  width: 12px;
+  flex: none;
+  color: var(--ink-3);
+}
+
+.inspect-part[open] > .inspect-row > svg {
+  transform: rotate(90deg);
+}
+
+.inspect-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inspect-bar {
+  position: relative;
+  height: 6px;
+  flex: 0 0 34%;
+  overflow: hidden;
+  border-radius: var(--pill);
+  background: var(--track);
+}
+
+.inspect-fill {
+  position: absolute;
+  inset-block: 0;
+  left: 0;
+  min-width: 2px;
+  border-radius: var(--pill);
+  background: var(--ink-3);
+}
+
+/* Only the end of the call is known. */
+.inspect-point {
+  min-width: 6px;
+  margin-left: -6px;
+}
+
+.inspect-number {
+  min-width: 52px;
+  flex: none;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.inspect-call .inspect-in,
+.inspect-call .inspect-out {
+  min-width: 64px;
+}
+
+.inspect-agent {
+  padding: 1px 7px;
+  margin-right: 8px;
+  border-radius: var(--pill);
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-size: var(--text-micro);
+}
+
+.inspect-change {
+  flex: none;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.inspect-items {
+  display: flex;
+  max-height: 320px;
+  flex-direction: column;
+  padding: 2px 24px 10px 16px;
+  overflow-y: auto;
+  gap: 6px;
+}
+
+.inspect-item {
+  display: flex;
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+  gap: 12px;
+}
+
+.inspect-facts {
+  padding: 4px 24px 12px 16px;
+}
+
+.inspect-text {
+  max-height: 420px;
+  padding: 12px 14px;
+  margin: 2px 0 12px;
+  overflow: auto;
+  border-radius: var(--radius-card);
+  background: var(--sunken);
+  color: var(--ink-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-meta);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+@container (width <= 620px) {
+  .inspect-bar {
+    flex-basis: 24%;
+  }
+
+  .inspect-call .inspect-in,
+  .inspect-call .inspect-out {
+    display: none;
+  }
 }
 
 .runs-back {
