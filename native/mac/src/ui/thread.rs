@@ -462,12 +462,12 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
         .children(s.data.thread.as_ref().and_then(|thread| super::folders::badge(s, p, thread, false)))
         .child(el().grow(1.0))
-        .child(
+        .children(crate::side_chat::ON.then(|| {
             icon_button(p, &icons::CHAT)
                 .help("Side chat: ask about this chat, and add nothing to it")
                 .key("open-side-chat")
-                .on_press(crate::side_chat::toggle),
-        )
+                .on_press(crate::side_chat::toggle)
+        }))
         .child(
             icon_button(p, &icons::GLOBE)
                 .help("Watch the agent's browser, or comment on your app")
@@ -831,9 +831,11 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items([
             PopupItem::new("browser", if s.browser.is_some() { "Close browser" } else { "Open browser" }),
             PopupItem::new("inspector", if inspecting { "Close session inspector" } else { "Inspect session" }),
-            PopupItem::new("side-chat", if s.side_chat.is_some() { "Close side chat" } else { "Open side chat" }),
-            PopupItem::new("fork", "Fork thread"),
         ])
+        .items(crate::side_chat::ON.then(|| {
+            PopupItem::new("side-chat", if s.side_chat.is_some() { "Close side chat" } else { "Open side chat" })
+        }))
+        .items([PopupItem::new("fork", "Fork thread")])
         .items(can_try.then(|| PopupItem::new("attempts", "Try several times")))
         .items(right.then(|| PopupItem::new("share", "Share or export")))
         .items([

@@ -10,6 +10,10 @@ use crate::app::{State, Update, hand_over, message, run_job, thread_on_show};
 use crate::generated::contract::{AsideTurn, AskAside, AskAsidePayload, SendMessagePayload};
 use crate::integrations::error_text;
 
+/// Off: nobody can open the side chat, and nothing in the app names it (`SIDE_CHAT` in the web app).
+/// The code stays for a new design. With it on, `mac-flows.ts` can play `parity/flows/side-chat.json`.
+pub const ON: bool = false;
+
 /// `ASIDE_QUESTION_LIMIT` of the server.
 pub const MAX_TEXT: usize = 2000;
 

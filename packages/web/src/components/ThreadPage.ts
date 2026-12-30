@@ -183,6 +183,7 @@ import { ChangePreview } from "./Preview.ts";
 import { ChangeDetails } from "./ChangeDetails.ts";
 import { ReviewerBar, ReviewFindings, runRows } from "./ReviewAgents.ts";
 import { BrowserPanel } from "./Browser.ts";
+import { SIDE_CHAT } from "../client/SideChat.ts";
 import { SideChat } from "./SideChat.ts";
 import { ContextPanel } from "./ContextPanel.ts";
 import type * as Scope from "effect/Scope";
@@ -2062,16 +2063,18 @@ const threadMenu = (
                       icon(h, "chart", 15),
                       shown.inspector ? "Close session inspector" : "Inspect session",
                     ),
-                  h.button
-                    .class("msg-menu-item")
-                    .attr("type", "button")
-                    .attr("role", "menuitem")
-                    .attr("title", "Ask about this thread and its code, beside its chat")
-                    .on("click", ThreadPageMessage.ToggledSide())
-                    .children(
-                      icon(h, "chat", 15),
-                      shown.side ? "Close side chat" : "Open side chat",
-                    ),
+                  SIDE_CHAT
+                    ? h.button
+                        .class("msg-menu-item")
+                        .attr("type", "button")
+                        .attr("role", "menuitem")
+                        .attr("title", "Ask about this thread and its code, beside its chat")
+                        .on("click", ThreadPageMessage.ToggledSide())
+                        .children(
+                          icon(h, "chat", 15),
+                          shown.side ? "Close side chat" : "Open side chat",
+                        )
+                    : null,
                   h.button
                     .class("msg-menu-item")
                     .attr("type", "button")
@@ -2192,9 +2195,9 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
   );
 };
 
-/** Side chat, Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
+/** Browser, Fork and Share in the header of a chat; a reviewer's thread has only Share. */
 const threadTools = (h: H, forkable: boolean) => [
-  forkable
+  SIDE_CHAT && forkable
     ? h.button
         .class("icon-button")
         .attr("type", "button")
@@ -6204,7 +6207,7 @@ export const ThreadPageNoDeps = Html.component({
     HtmlSubscription.shortcuts(
       [
         // With a thread beside a project's chat, the side chat is about that thread.
-        ...((props.split ?? null) === null
+        ...(SIDE_CHAT && (props.split ?? null) === null
           ? [{ key: ";", mod: true, whileTyping: true, message: ThreadPageMessage.ToggledSide() }]
           : []),
         ...(props.beside === true
