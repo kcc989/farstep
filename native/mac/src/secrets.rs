@@ -20,6 +20,7 @@ pub enum Kind {
 pub const KINDS: [(Kind, &str); 3] =
     [(Kind::Bearer, "Bearer"), (Kind::Basic, "User name and password"), (Kind::Custom, "Custom header")];
 
+#[derive(Clone)]
 pub struct Header {
     /// What its key ends with. Empty: the first one, whose key is the secret's name.
     pub id: String,
@@ -43,6 +44,7 @@ impl Header {
     }
 }
 
+#[derive(Clone)]
 pub struct SecretForm {
     /// The name of the secret that it changes. None: a new one.
     pub editing: Option<String>,

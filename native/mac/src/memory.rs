@@ -379,15 +379,23 @@ pub fn pick_change(s: &mut State, path: String, commit: String) {
 
 pub fn new_topic(s: &mut State) {
     s.memory.mode = Mode::New;
-    s.memory.title = TextEdit::default();
-    s.memory.draft = TextEdit::default();
+    let (title, text) = crate::forms::typed_topic(s).unwrap_or_default();
+    s.memory.title = TextEdit::new(title);
+    s.memory.draft = TextEdit::new(text);
     s.memory.notice = None;
 }
 
-pub fn edit(s: &mut State, content: String) {
+pub fn edit(s: &mut State, path: String, content: String) {
+    s.memory.selected = Some(path);
     s.memory.mode = Mode::Edit;
-    s.memory.draft = TextEdit::new(content);
+    s.memory.draft = TextEdit::new(crate::forms::typed_topic(s).map_or(content, |(_, text)| text));
     s.memory.notice = None;
+}
+
+/// Cancel in an editor: what is typed goes away.
+pub fn discard(s: &mut State) {
+    crate::forms::discard_editor(s);
+    cancel(s);
 }
 
 pub fn cancel(s: &mut State) {
@@ -467,6 +475,7 @@ pub fn submit(s: &mut State) {
     }
     if s.memory.mode == Mode::Edit {
         if let Some(path) = s.memory.selected.clone() {
+            crate::forms::sends(s);
             let content = s.memory.draft.text.clone();
             save(s, vec![(path, Some(content))]);
         }
@@ -485,6 +494,7 @@ pub fn submit(s: &mut State) {
     if let Some(index) = index_with(index_of(s).as_deref(), &path, &title) {
         changes.push((INDEX.into(), Some(index)));
     }
+    crate::forms::sends(s);
     s.memory.selected = Some(path);
     s.memory.mode = Mode::Read;
     save(s, changes);
@@ -517,6 +527,7 @@ pub fn undo(s: &mut State) {
 /// A save ended: the scope as it is now, or the save failed.
 pub fn saved(s: &mut State, result: Result<(Vec<MemoryFile>, Vec<MemoryVersion>), ()>) {
     s.memory.busy = false;
+    crate::forms::sent(s, result.is_ok());
     match result {
         Ok((files, activity)) => {
             store(s, files, activity);
