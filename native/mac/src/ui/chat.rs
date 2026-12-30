@@ -743,9 +743,11 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
 /// `morePicturesLabel`: the link from a report to the pictures that stay in the thread.
 fn more_pictures(report: &WorkerReport) -> Option<String> {
     let count = report.more_pictures.map_or(0.0, |count| count.0);
-    let shown = report.files.iter().flatten().any(|file| {
-        file.content_type.starts_with("image/") || file.content_type.starts_with("video/")
-    });
+    let shown = report
+        .files
+        .iter()
+        .flatten()
+        .any(|file| file.content_type.starts_with("image/") || file.content_type.starts_with("video/"));
     let more = if shown { "more " } else { "" };
     let noun = if count == 1.0 { "picture" } else { "pictures" };
     (count > 0.0).then(|| format!("{count} {more}{noun}"))
