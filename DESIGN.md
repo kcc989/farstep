@@ -302,6 +302,7 @@ Flat. Shade separates the areas, and a hairline draws the edge. A shadow is soft
 - Full rounds (999px) are for send, chips, pills, dots and switches.
 - Icons are outlines on a 24 unit grid, drawn at about 17px with a 1.8 stroke and round ends.
 - The logo is a ring that runs down three steps, and a base below them. An open groove separates the two and shows what is behind. In the app it has no tile behind it.
+- The logo is also the one picture for a place with nothing in it (`scene` in `Icons.ts`): a hill with a gray sky in the ring and small trees on the steps. It stands still, uses no other color, and shows only in an empty Inbox and on "Page not found".
 
 ## Components
 

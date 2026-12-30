@@ -124,7 +124,7 @@ opens Settings > General and asks before it saves anything. A server the app doe
 to the ones it is signed in to.
 
 Several deployments: the one in use is at the top of `config.json`, the others under `others`. Each
-keeps its drafts, cache and messages apart: the first one beside the config, the rest in
+keeps its drafts, unsaved forms, cache and messages apart: the first one beside the config, the rest in
 `deployments/<id>/`. A job off the UI thread must start with `config::spawn`, so that it stays with
 the deployment it was started for (`src/deployments.rs`). Updates come from the feed of the
 deployment in use, else the public one.

@@ -3431,6 +3431,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (target === null) return denied(`no MCP connection named ${name}`);
 
+        // Not a 401: the sign-in still stands, so nothing is paused.
+        if (target === "unavailable")
+          return HttpServerResponse.text(
+            `the sign-in provider of ${decodeURIComponent(name)} did not answer, try again later\n`,
+            { status: 503 },
+          );
+
         if (target.tools !== null && request.method === "POST") {
           const tool = Gateway.refusedTool(
             target.tools,
@@ -3441,12 +3448,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             return denied(`this project's gateway does not let ${tool} of ${name} through`);
         }
 
-        const upstream = new URL(target.url);
-
-        if (rest.length > 0)
-          upstream.pathname = `${upstream.pathname.replace(/\/$/, "")}/${rest.join("/")}`;
-
-        upstream.search = url.search;
+        const upstream = Gateway.upstreamOf(target.url, rest);
 
         const headers = new Headers(request.headers);
 
@@ -4880,6 +4882,15 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return yield* repoOf(projectId);
     });
 
+    /** One read of a memory. A failure is told: it must not look like an empty memory. */
+    const readMemory = <A>(
+      projectId: ProjectId | null,
+      read: (repo: MemoryRepo.Repo) => Effect.Effect<A, MemoryRepo.MemoryError, RuntimeContext>,
+    ) =>
+      Effect.flatMap(memoryOf(projectId), (repo) =>
+        read(repo).pipe(Effect.mapError((error) => new Invalid({ message: error.message }))),
+      );
+
     /** The owner writes one file: content null deletes it. */
     const ownerWrite = (
       projectId: ProjectId | null,
@@ -4890,7 +4901,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
     ) =>
       Effect.gen(function* () {
         const repo = yield* memoryOf(projectId);
-        const why = Memory.refusal(yield* repo.list, { path, content });
+
+        const all = yield* repo.list.pipe(
+          Effect.mapError((error) => new Invalid({ message: error.message })),
+        );
+
+        const why = Memory.refusal(all, { path, content });
 
         if (why !== null) return yield* new Invalid({ message: why });
 
@@ -5660,9 +5676,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
       const { own, shared } = yield* openProjects;
       const general = Spaces.generalScope(yield* Spaces.space);
 
-      const [put, edits, found] = yield* Effect.all(
+      const [put, did, edits, found] = yield* Effect.all(
         [
           owner().inboxLater(),
+          owner().inboxDeeds(),
           projects.getByName(general).agentEdits(),
           Effect.forEach(
             [...own, ...shared],
@@ -5702,7 +5719,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             { concurrency: 8 },
           ),
         ],
-        { concurrency: 3 },
+        { concurrency: 4 },
       );
 
       yield* exec.waitUntil(
@@ -5761,6 +5778,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         unread: Inbox.unreadOf(sources, items),
         working: busy.reduce((total, { working }) => total + working, 0),
         workingProjects: busy.length,
+        did: did.map(({ at, kind }) => ({ at, kind })),
       };
     });
 
@@ -6420,7 +6438,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 if (problem !== null) return yield* new Invalid({ message: problem });
 
                 yield* dealtWith(thread);
-                yield* acted({ id: `thread:${summary.id}`, how: "You chose to merge it." });
+                yield* acted({
+                  id: `thread:${summary.id}`,
+                  how: "You chose to merge it.",
+                  approved: Inbox.approvedOf(summary),
+                });
               } else {
                 const { sent } = yield* stub.leaveQueue(summary.id);
 
@@ -7432,11 +7454,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (refused.length > 0 && (reason ?? "").trim() === "")
                 yield* (yield* projectOf(summary.projectId)).refuseMerges(refused);
 
-              yield* acted(Inbox.approvalAct(threadId, approvalId, decision, lost));
+              // Something else can have closed the card before the person: then it is no answer.
+              yield* acted(
+                Inbox.approvalAct(threadId, approvalId, decision, lost, taken !== "gone"),
+              );
             }),
 
-          ListMemory: (payload) =>
-            memoryOf(payload.projectId).pipe(Effect.flatMap((repo) => repo.files)),
+          ListMemory: (payload) => readMemory(payload.projectId, (repo) => repo.files),
 
           WriteMemory: (payload) =>
             ownerWrite(
@@ -7619,9 +7643,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ownerWrite(payload.projectId, payload.path, null, "delete", MemoryRepo.OWNER),
 
           MemoryHistory: (payload) =>
-            memoryOf(payload.projectId).pipe(
-              Effect.flatMap((repo) => repo.history(payload.path, 50)),
-            ),
+            readMemory(payload.projectId, (repo) => repo.history(payload.path, 50)),
 
           GetMemoryLearning: (payload) =>
             payload.projectId === null
@@ -7636,9 +7658,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 ),
 
           ReadMemoryVersion: (payload) =>
-            memoryOf(payload.projectId).pipe(
-              Effect.flatMap((repo) => repo.readAt(payload.commit, payload.path)),
-            ),
+            readMemory(payload.projectId, (repo) => repo.readAt(payload.commit, payload.path)),
 
           ListPendingMemory: () => owner().pendingMemory(),
 
@@ -7779,11 +7799,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ResolvePendingMemory: (payload) =>
             Effect.gen(function* () {
-              const change = yield* owner().takePendingMemory(payload.id);
+              const waiting = yield* owner().pendingMemory();
+              const change = waiting.find(({ id }) => id === payload.id);
 
-              if (change === null) return yield* notFound("pending memory change", payload.id);
+              if (change === undefined) return yield* notFound("pending memory change", payload.id);
 
-              if (!payload.approve) return;
+              if (!payload.approve) return yield* owner().dropPendingMemory(payload.id);
 
               yield* ownerWrite(
                 null,
@@ -7795,6 +7816,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
                   change.threadId,
                 ),
               );
+
+              // Last: a write that failed leaves the change there to approve again.
+              yield* owner().dropPendingMemory(payload.id);
             }),
 
           ListAutomations: (payload, { headers }) =>
@@ -9406,6 +9430,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const theBackups = () => backups.getByName("backups");
 
+    /** Whether a restore that closed the deployment still goes on. */
+    const keepsClosed = Effect.suspend(() => theBackups().keepsClosed()).pipe(
+      Effect.catchCause((cause) => Effect.as(Effect.logWarning("restore: not known", cause), true)),
+    );
+
     const backupDownload = (ticket: string) =>
       Effect.gen(function* () {
         const file = yield* theBackups().file(ticket);
@@ -9525,7 +9554,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
       }
 
-      if (OUTSIDE.test(url.pathname) && (yield* people().restoring()))
+      if (OUTSIDE.test(url.pathname) && (yield* people().restoring()) && (yield* keepsClosed))
         return withCors(restoringAnswer);
 
       // A browser saves the file by its address, so its ticket is the only key. The file is sealed.
@@ -9713,13 +9742,31 @@ export default class Api extends Cloudflare.Worker<Api>()(
       if (url.pathname === BACKUP_PATH || url.pathname.startsWith(`${BACKUP_PATH}/`))
         return withCors(yield* backupRoute(request, url, caller));
 
-      if (caller.restoring === true) return withCors(restoringAnswer);
+      if (caller.restoring === true && (yield* keepsClosed)) return withCors(restoringAnswer);
+
+      if (request.headers[AccessSignIn.ACCESS_HEADER] !== undefined && !accessSeen.has(hash)) {
+        accessSeen.add(hash);
+        yield* exec.waitUntil(adoptAccess(request, caller.userId));
+      }
 
       return yield* signedIn(request, url).pipe(
         Effect.provideService(Spaces.CurrentCaller, caller),
         Effect.provideService(Spaces.CurrentSpace, caller.space),
       );
     });
+
+    /** The devices whose Access login this isolate looked at: once is enough. */
+    const accessSeen = new Set<string>();
+
+    /** Lets the Access login of a signed-in device sign its person in elsewhere (AccessSignIn.adopt). */
+    const adoptAccess = (request: HttpServerRequest.HttpServerRequest, userId: string) =>
+      Effect.gen(function* () {
+        if (!(yield* people().accessOpen(userId))) return;
+
+        const login = yield* accessLoginOf(request);
+
+        if (login !== null) yield* people().adoptAccess(userId, login);
+      }).pipe(Effect.catchCause((cause) => Effect.logWarning("Access login not linked", cause)));
 
     /** Routes for a signed-in device; the caller and their space are in context. */
     const signedIn = (request: HttpServerRequest.HttpServerRequest, url: URL) =>

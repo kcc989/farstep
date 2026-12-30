@@ -1,6 +1,13 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import type { MessageSource, RunOutcome } from "@farstep/contract/Run";
-import { type Author, changesOf, rivalsOf, type ThreadSummary } from "@farstep/contract/Thread";
+import {
+  type Attachment,
+  type Author,
+  changesOf,
+  rivalsOf,
+  type ThreadSummary,
+  type WorkerReport,
+} from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -9,12 +16,15 @@ import * as Attempts from "./Attempts.ts";
 import type * as Kv from "./Kv.ts";
 import type { After } from "./MergeQueue.ts";
 import { NO_CHECKS_MS } from "./MergeTicket.ts";
+import { waitsWithReport } from "./Report.ts";
 
 /**
  * How the project chat hears of its threads. When a thread finishes, stops or needs something,
  * the chat's agent gets a turn: it takes the next step that the owner asked for already, and
  * tells the owner what needs them. A finished change is news only when its checks and reviews
  * ended, because the owner can do nothing with it before. See docs/project-news.md.
+ *
+ * The chat shows the thread's report at the same moment, and only when it says something new.
  *
  * News can lead to work and work to news, so the turns are limited, and a message from a
  * person sets the count back.
@@ -64,6 +74,17 @@ const Turns = Schema.Struct({
 
 const NO_TURNS: typeof Turns.Type = { at: [], alone: 0 };
 
+/** The last report of a thread that the chat showed. */
+const Shown = Schema.Struct({
+  text: Schema.String,
+  /** The answer that stood in place of these words. */
+  reply: Schema.optionalKey(Schema.String),
+  /** The thread's changes by then. */
+  changes: Schema.Array(Schema.String),
+  /** The paths of its files. */
+  files: Schema.Array(Schema.String),
+});
+
 export interface Deps {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
   readonly now: () => number;
@@ -94,6 +115,12 @@ export interface Deps {
   >;
   /** Whose work the thread does, in a shared project. */
   readonly authorOf: (thread: ThreadId) => Effect.Effect<Author | undefined, never, RuntimeContext>;
+  /** Show a thread's report in the project chat, with these files. */
+  readonly show: (
+    thread: ThreadId,
+    report: WorkerReport,
+    files: ReadonlyArray<Attachment>,
+  ) => Effect.Effect<void, never, RuntimeContext>;
   /** Give the project chat a turn. */
   readonly wake: (
     requestId: string,
@@ -108,6 +135,11 @@ const pendingKey = (kind: Pending["kind"], id: string) => `news:${kind}:${id}`;
 const toldKey = (id: string) => `news-told:${id}`;
 const mergeKey = (id: string, merge: string) => `news-merge:${id}:${merge}`;
 const attendedKey = (id: string) => `news-attended:${id}`;
+const shownKey = (id: string) => `news-shown:${id}`;
+
+/** The thread's last turn came from the project chat, so its answer belongs there. */
+const askedKey = (id: string) => `news-asked:${id}`;
+
 const TURNS = "news-turns";
 
 const cut = (text: string) => {
@@ -147,6 +179,16 @@ const sameEnd = (a: ThreadSummary, b: ThreadSummary) =>
     a.report?.outcome === b.report?.outcome &&
     a.report?.summary === b.report?.summary);
 
+/** Whether the checks of an open change were read as ended now, and not before. */
+const checksEnded = (previous: ThreadSummary, next: ThreadSummary) =>
+  openChanges(next).some(({ checks, repository }) => {
+    if (checks?.state !== "success" && checks?.state !== "failure") return false;
+
+    const before = changesOf(previous).find((change) => change.repository === repository)?.checks;
+
+    return before?.sha !== checks.sha || before.state === "pending" || before.state === "none";
+  });
+
 /** What the chat hears of one thread, or that it is too soon. */
 type Look =
   | { readonly kind: "drop" }
@@ -161,10 +203,10 @@ const about = (thread: ThreadSummary, lines: ReadonlyArray<string>): Look => ({
 /** The turn that the project chat gets. */
 export const newsText = (items: ReadonlyArray<string>, compares = false) =>
   [
-    "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see each thread's report in this chat.",
+    "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see the thread's report in this chat, just ahead of what you write.",
     ...items,
     ...(compares ? [Attempts.COMPARE] : []),
-    "First take the next step that the owner's words in this chat ask for already, such as a merge or the second part, and start nothing else. Answer a thread that waits for something they said. No message of theirs goes with these calls, so `note` is the whole message. Then write only when something needs the owner (a question, a failure, a finished change that waits for their yes), or when they asked to hear of it: one or two sentences, with the thread's title and your question, such as 'Shall I merge it?'. Else end the turn with `stay_quiet` and no words. That a change merged, or that nothing needs them, is no news to them.",
+    "First take the next step that the owner's words in this chat ask for already, such as a merge or the second part, and start nothing else. Answer a thread that waits for something they said. No message of theirs goes with these calls, so `note` is the whole message. Then write only when something needs the owner (a question, a failure, a finished change that waits for their yes), or when they asked to hear of it: one or two sentences, with the thread's title and your question, such as 'Shall I merge it?'. Do not tell the report again in other words: add only what it does not say, such as a failed check, what a review found, or that you advise something else. Else end the turn with `stay_quiet` and no words. That a change merged, or that nothing needs them, is no news to them.",
   ].join("\n\n");
 
 export const make = (deps: Deps) => {
@@ -177,7 +219,76 @@ export const make = (deps: Deps) => {
   const save = (item: Pending) => kv.put(Pending, pendingKey(item.kind, item.threadId), item);
   const drop = (item: Pending) => kv.remove(pendingKey(item.kind, item.threadId));
 
+  /** Something happened since the look that runs now began. It can have read the state from before. */
+  let heard = false;
+
+  const lookSoon = Effect.suspend(() => {
+    heard = true;
+
+    return deps.later(GATHER_MS);
+  });
+
+  /** Look soon at a finished change that waits for its checks and reviews. */
+  const settled = (threadId: ThreadId) =>
+    Effect.gen(function* () {
+      if (Option.isSome(yield* kv.get(Pending, pendingKey("ended", threadId)))) yield* lookSoon;
+    });
+
   const turns = kv.get(Turns, TURNS).pipe(Effect.map(Option.getOrElse(() => NO_TURNS)));
+
+  /** Show the thread's report with its news, unless the owner has it already. */
+  const showReport = (item: Pending) =>
+    Effect.gen(function* () {
+      if (item.kind !== "ended" && item.kind !== "merged") return;
+
+      const thread = yield* deps.thread(item.threadId);
+      const report = thread?.report ?? null;
+
+      if (thread === null || report === null) return;
+
+      // A card or an error holds it: its report is from before that.
+      if (thread.state === "WaitingOnYou" && !waitsWithReport(thread)) return;
+
+      const last = Option.getOrNull(yield* kv.get(Shown, shownKey(thread.id)));
+      const text = report.failureCause ?? report.summary;
+
+      const asked = Option.isSome(yield* kv.get(Schema.Boolean, askedKey(thread.id)));
+      const reply = asked && report.reply !== last?.reply ? report.reply : undefined;
+
+      const files = (report.files ?? []).filter(
+        // An answer brings its picture, also one that the chat showed before.
+        ({ path }) => reply !== undefined || last?.files.includes(path) !== true,
+      );
+
+      yield* kv.remove(askedKey(thread.id));
+
+      if (last?.text === text && files.length === 0) return;
+
+      const changes = changesOf(thread).map(
+        (change) => change.url ?? `${change.repository}#${change.number ?? change.branch}`,
+      );
+
+      if (item.kind === "merged") {
+        // The person talks with this thread itself, and read it there.
+        if (Option.isSome(yield* kv.get(Schema.Boolean, attendedKey(thread.id)))) return;
+
+        // A repair on the way to the merge only says the same work in other words.
+        if (last !== null && changes.every((change) => last.changes.includes(change))) return;
+      }
+
+      const seen = {
+        text,
+        changes,
+        files: [...(last?.files ?? []), ...files.map(({ path }) => path)].slice(-50),
+      };
+
+      yield* deps.show(
+        thread.id,
+        reply === undefined ? report : { ...report, summary: reply, failureCause: null },
+        files,
+      );
+      yield* kv.put(Shown, shownKey(thread.id), reply === undefined ? seen : { ...seen, reply });
+    });
 
   const lookAtChange = (thread: ThreadSummary, item: Pending) =>
     Effect.gen(function* () {
@@ -296,7 +407,13 @@ export const make = (deps: Deps) => {
       const mark = markOf(thread);
       const told = Option.getOrNull(yield* kv.get(Schema.String, toldKey(thread.id)));
 
-      if (told === mark) return { kind: "drop" };
+      if (told === mark) {
+        // Nothing new to do, but the owner asked in the project chat and waits for the answer there.
+        if (Option.isSome(yield* kv.get(Schema.Boolean, askedKey(thread.id))))
+          yield* showReport(item);
+
+        return { kind: "drop" };
+      }
 
       if (finished) return yield* lookAtChange(thread, item);
 
@@ -336,10 +453,15 @@ export const make = (deps: Deps) => {
         }
 
         // A change that a person closed, or a branch brought up to date, is no end of a turn.
-        if (previous !== null && rests(previous) && sameEnd(previous, next)) return;
+        if (previous !== null && rests(previous) && sameEnd(previous, next)) {
+          // The checks of a pull request run on its Git host, and the thread reads them there.
+          if (checksEnded(previous, next)) yield* settled(next.id);
+
+          return;
+        }
 
         yield* save({ threadId: next.id, kind: "ended", since: deps.now(), failedAt: null });
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
 
     /**
@@ -354,21 +476,24 @@ export const make = (deps: Deps) => {
 
         yield* save({ threadId, kind: "merged", since: deps.now(), failedAt: null });
         yield* kv.put(Schema.Boolean, key, true);
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
 
     /** The merge queue stopped with a change that a person said yes to. */
     stopped: (threadId: ThreadId) =>
       Effect.gen(function* () {
         yield* save({ threadId, kind: "stopped", since: deps.now(), failedAt: null });
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
+
+    /** Checks or a review of a thread's change ended. The look each minute is for what this missed. */
+    settled,
 
     /** A review ended with a problem in a change that is merged. */
     found: (threadId: ThreadId) =>
       Effect.gen(function* () {
         yield* save({ threadId, kind: "found", since: deps.now(), failedAt: null });
-        yield* deps.later(GATHER_MS);
+        yield* lookSoon;
       }),
 
     /** A turn of a thread or of the project chat ended. */
@@ -386,10 +511,16 @@ export const make = (deps: Deps) => {
         if (byPerson || run.outcome === "stopped")
           yield* kv.put(Schema.Boolean, attendedKey(run.threadId), true);
         else yield* kv.remove(attendedKey(run.threadId));
+
+        if (run.source === "route" && run.outcome !== "stopped")
+          yield* kv.put(Schema.Boolean, askedKey(run.threadId), true);
+        else if (byPerson) yield* kv.remove(askedKey(run.threadId));
       }),
 
     /** Tell the project chat what is ready to tell. */
     look: Effect.gen(function* () {
+      heard = false;
+
       const items = yield* pending;
 
       let ready: Array<{
@@ -428,6 +559,9 @@ export const make = (deps: Deps) => {
 
       waits ||= together.length < ready.length;
       ready = together;
+
+      // Also when the turn has to wait for the limit below: the report asks nothing of the agent.
+      yield* Effect.forEach(ready, ({ item }) => showReport(item), { discard: true });
 
       // One turn for each person: it runs with their access.
       const groups = new Map<string, { author: Author | undefined; news: typeof ready }>();
@@ -473,7 +607,8 @@ export const make = (deps: Deps) => {
         }
       }
 
-      if (waits) yield* deps.later(MINUTE_MS);
+      // One job holds the next look, so a later time here would undo a sooner one.
+      if (waits) yield* deps.later(heard ? GATHER_MS : MINUTE_MS);
     }),
 
     /** A thread is deleted. */
@@ -490,6 +625,8 @@ export const make = (deps: Deps) => {
             pendingKey("found", id),
             toldKey(id),
             attendedKey(id),
+            shownKey(id),
+            askedKey(id),
           ],
           (key) => kv.remove(key),
           { discard: true },

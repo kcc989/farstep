@@ -1,9 +1,17 @@
 # Farstep
 
+**[farstep.dev](https://farstep.dev)**
+
 A cloud-agent platform on Cloudflare: one orchestrator thread per project, worker
 threads that each own a workspace, a branch and a PR, and five ways to connect a model:
 a Claude, ChatGPT or Google Antigravity plan, or an OpenRouter or Anthropic API key. The
 user docs are in `packages/docs`; see `docs/` for the design.
+
+![A project chat in the Mac app, with the project's threads beside it](docs/images/project-chat.png)
+
+![A thread open beside the project chat, with its change ready to merge](docs/images/thread.png)
+
+![The home screen, where a new chat starts](docs/images/home.png)
 
 ## Deploy your own
 

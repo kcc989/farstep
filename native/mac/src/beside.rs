@@ -18,6 +18,7 @@ pub const ROOM: f32 = 1100.0;
 /// After two states changed places: gives back to `s` what belongs to the app and not to a page.
 pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.drafts, &mut other.drafts);
+    std::mem::swap(&mut s.forms, &mut other.forms);
     std::mem::swap(&mut s.first, &mut other.first);
     std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
     std::mem::swap(&mut s.connect, &mut other.connect);
@@ -35,6 +36,7 @@ pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.alone, &mut other.alone);
     std::mem::swap(&mut s.spot, &mut other.spot);
     std::mem::swap(&mut s.trail, &mut other.trail);
+    std::mem::swap(&mut s.data.all_threads, &mut other.data.all_threads);
     (s.appearance, s.pointer, s.behind) = (other.appearance, other.pointer, other.behind);
     (s.all_steps, s.suggests) = (other.all_steps, other.suggests);
     (s.sidebar_hidden, s.widths) = (other.sidebar_hidden, other.widths);

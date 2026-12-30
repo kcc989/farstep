@@ -503,6 +503,7 @@ const restart = (id: string, title: string, broken: Break) =>
 
 const BROKEN = "a".repeat(40);
 const REPAIRED = "b".repeat(40);
+const LATER = "c".repeat(40);
 
 const STARTS = "the failed check starts one repair";
 const FRESH = "a passing check is for the repaired revision";
@@ -585,6 +586,9 @@ const repair = scenario<Ci>({
 
     const repaired = await read(REPAIRED, after);
     const last = look(REPAIRED, repaired.checks, first.seen);
+    // Another source can still fail on the same commit, so the count starts again at the next failure.
+    const later = await read(LATER, { [LATER]: "failure" });
+    const next = isWait(last) ? look(LATER, later.checks, last.seen) : last;
 
     return {
       checks: [
@@ -593,7 +597,7 @@ const repair = scenario<Ci>({
           ok: isWait(second) && played.launches.some((one) => one.includes("- test: failure")),
         },
         { name: FRESH, ok: repaired.state === "success" },
-        { name: RESET, ok: isWait(last) && last.seen.rounds === 0 },
+        { name: RESET, ok: isWait(last) && isFix(next) && next.seen.rounds === 1 },
       ],
       metrics: played.metrics,
     };
