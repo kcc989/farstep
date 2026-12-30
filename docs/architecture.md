@@ -175,6 +175,12 @@ Chat titles: after a chat's first message, a small model writes the title, in th
 on the owner's Codex subscription or OpenRouter key, else Claude Haiku 5.5 on an Anthropic key. Mode B credentials never
 write titles, by the rules above; with no Mode A credential the chat keeps its first line.
 
+Project icons: when a project is made, the same small models pick its icon from its name, in the background
+(`lib/ProjectIcons.ts`), and Workers AI does it when no credential can. The server saves it in `icon`, the field of the
+person's own choice, so each app shows it, also an older one. It is picked once: not again after a rename, not for a
+project from before, and never over a choice of the person. With no answer in 20 seconds the project keeps the folder.
+Both apps ask for the projects each 2 seconds in that time (`awaitsIcon`).
+
 Subscription sign-in has two paths, both through the provider's own unmodified CLI. In the
 cloud, the server signs in: `claude setup-token` and `agy login` run in a workspace and the
 owner pastes the code the provider's page shows; ChatGPT uses its device code. On the owner's

@@ -24,6 +24,7 @@ import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@fa
 import {
   CONTEXT_HOST,
   activityOf,
+  type ProjectIcon,
   type ProjectRef,
   hasGitHubComments,
   takesMessages,
@@ -4453,6 +4454,14 @@ This project is shared, so it has no general memory: use only the project scope,
           kv.get(Schema.Boolean, "title-done").pipe(Effect.map(Option.getOrElse(() => false))),
 
         markTitleDone: () => kv.put(Schema.Boolean, "title-done", true),
+
+        /** The icon that a small model picked. One that the person chose in the meantime stays. */
+        startIcon: (icon: ProjectIcon) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (project.icon === undefined) yield* saveInfo({ ...project, icon });
+          }),
 
         update: (patch: ProjectPatch) =>
           Effect.gen(function* () {
