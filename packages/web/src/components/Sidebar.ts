@@ -31,6 +31,7 @@ import { KEYS_KEYS, MOD, NEW_KEYS } from "../client/Shortcuts.ts";
 import { arrows } from "../ui/Arrows.ts";
 import { icon, mark, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { lookPicker } from "../ui/Look.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 export const SidebarMessage = UiSchema.TaggedEnum({
   ClickedLink: {},
@@ -305,6 +306,7 @@ const projectRow = (
       open
         ? h.div
             .class("msg-menu side-chat-menu")
+            .onMount(LayerFocus())
             .attr("role", "menu")
             .children(rowMenu(h, project, ui))
         : null,
@@ -339,6 +341,7 @@ const userMenuLink = (
 const userMenu = (h: H, email: string, renewals: number) =>
   h.div
     .class("msg-menu user-menu")
+    .onMount(LayerFocus())
     .attr("role", "menu")
     .children(
       email === "" ? null : h.div.class("user-menu-email").children(email),

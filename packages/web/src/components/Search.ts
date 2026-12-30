@@ -9,6 +9,7 @@ import { HandWords, NEW_CHAT } from "../client/Words.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
 import { stateLabel } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -295,8 +296,6 @@ export const SearchPalette = Html.component({
     update: {
       ChangedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
       PressedKey: ($, { key }) => {
-        if (key === "Escape") return $.emit(Events.Closed());
-
         const results = resultsOf($.model.query, $.props.projectId, $.queries);
 
         if (key === "ArrowDown")
@@ -327,6 +326,7 @@ export const SearchPalette = Html.component({
           .on("click", Message.ClickedScrim()),
         h.div
           .class("search-panel")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-label", "Search")
@@ -343,8 +343,7 @@ export const SearchPalette = Html.component({
                 .value(model.query)
                 .on("input", ({ value }) => Message.ChangedQuery({ value }))
                 .on("keydown", ({ composing, key }) =>
-                  !composing &&
-                  (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
+                  !composing && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter")
                     ? Message.PressedKey({ key })
                     : undefined,
                 ),
