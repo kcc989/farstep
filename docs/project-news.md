@@ -25,6 +25,13 @@ tell the other thread", and then no other turn would come to do it.
 
 "At once" is 10 seconds later, so that threads which end together make one turn.
 
+The end of a pipeline, of an action or of a review makes the chat look 10 seconds later too (`settled`).
+Before, it looked only each minute, and the question to merge came up to a minute late. The look each
+minute stays, for what an event missed. The checks of a pull request end on its Git host, which does not
+tell Farstep: the App does not ask for GitHub's `check_suite` event, and an App that exists gets a new
+event only by hand. So there the chat looks when the thread reads that they ended (someone has it open,
+auto-fix, `ci_wait`), and else at the next minute.
+
 No news: the same end of a thread again, a thread that a person talks with directly (unless its
 change gets ready), a thread that somebody stopped, and a thread that works again.
 
