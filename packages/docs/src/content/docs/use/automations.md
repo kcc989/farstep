@@ -30,6 +30,7 @@ Ask for work that a project needs again and again: remove dead code, fix flaky t
 | Checks pass or fail, a deploy finishes or fails | When Farstep runs them (see [Checks and deploys](/agents/checks/))   |
 | A preview is ready or fails                     | For a project with [deploys on](/connect/cloudflare/#previews)       |
 | A review finishes                               | A review agent is done with a change                                 |
+| A workflow ends                                 | It is done, it failed, or it was stopped                             |
 | Production reports an error                     | A service posts an error to the project's address                    |
 
 Events from GitHub need the [GitHub App](/connect/github/). To listen to less, say so, such as "only on the branch main" or "only titles with crash in them".

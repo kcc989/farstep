@@ -7,6 +7,7 @@ import {
 import { CI_FILE } from "@farstep/contract/Checks";
 import type { Repository } from "@farstep/contract/Project";
 import type { ReviewAgent } from "@farstep/contract/ReviewAgent";
+import { WORKFLOW_BYTES, WORKFLOW_DIR } from "@farstep/contract/Workflow";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -19,7 +20,8 @@ import type * as Kv from "./Kv.ts";
  * The agents that the files in `.farstep/agents` of a project's repositories make. The files are
  * read from the default branch only: a change must not write the check that it has to pass. The CI
  * file is read with them, for its actions on events (EventActions.ts). An installed extension has
- * the same files, at the commit that the owner said yes to (Extensions.ts).
+ * the same files, at the commit that the owner said yes to (Extensions.ts). The workflows in
+ * `.farstep/workflows` are read with them too (Workflows.ts), but not those of an extension.
  */
 
 export const AgentText = Schema.Struct({
@@ -49,12 +51,20 @@ export const isAgentFile = (path: string) =>
   /^[^/]+\.md$/.test(path.slice(AGENT_DIR.length + 1)) &&
   !path.endsWith("/README.md");
 
+const isWorkflowFile = (path: string) =>
+  path.startsWith(`${WORKFLOW_DIR}/`) && /^[^/]+\.js$/.test(path.slice(WORKFLOW_DIR.length + 1));
+
+const MAX_WORKFLOW_FILES = 20;
+
 /** The longest CI file whose actions hear of events. */
 const CODE_BYTES = 60_000;
 
+const limitOf = (path: string) =>
+  path === CI_FILE ? CODE_BYTES : isWorkflowFile(path) ? WORKFLOW_BYTES : AGENT_FILE_BYTES;
+
 type Place = Pick<AgentText, "path" | "hash">;
 
-/** The agent files and the CI file among `places`, with the text of those that are not in `known` as they are. */
+/** The agent files, the CI file and the workflows among `places`, with the text of those that are not in `known` as they are. */
 export const readAll = <E, R>(
   places: Effect.Effect<ReadonlyArray<Place>, E, R>,
   textOf: (place: Place) => Effect.Effect<string, E, R>,
@@ -70,6 +80,7 @@ export const readAll = <E, R>(
         // One more than may be there, so that the owner sees that there are too many.
         .slice(0, MAX_AGENT_FILES + 1),
       ...all.filter(({ path }) => path === CI_FILE),
+      ...all.filter(({ path }) => isWorkflowFile(path)).slice(0, MAX_WORKFLOW_FILES),
     ];
 
     return yield* Effect.forEach(files, ({ hash, path }) => {
@@ -80,11 +91,7 @@ export const readAll = <E, R>(
             Effect.map((text): AgentText => ({
               path,
               hash,
-              text:
-                new TextEncoder().encode(text).length >
-                (path === CI_FILE ? CODE_BYTES : AGENT_FILE_BYTES)
-                  ? null
-                  : text,
+              text: new TextEncoder().encode(text).length > limitOf(path) ? null : text,
             })),
           )
         : Effect.succeed(same);
@@ -97,12 +104,13 @@ export const readFrom = (
   slug: string,
   ref: string,
   known: ReadonlyArray<AgentText>,
+  others: ReadonlyArray<string> = [],
 ) =>
   readAll(
     Effect.forEach(
-      [AGENT_DIR, CI_FILE.slice(0, CI_FILE.lastIndexOf("/"))],
+      [AGENT_DIR, CI_FILE.slice(0, CI_FILE.lastIndexOf("/")), ...others],
       (path) => host.folder(slug, ref, path),
-      { concurrency: 2 },
+      { concurrency: 3 },
     ).pipe(Effect.map((folders) => folders.flat())),
     ({ path }) => host.text(slug, ref, path),
     known,
@@ -198,6 +206,21 @@ export const make = ({ extensions, kv, read, repositories }: Deps) => {
           file: codeIn(files),
         })),
       ];
+    }),
+
+    /** The programs of workflows as they were read last. */
+    workflows: Effect.gen(function* () {
+      const all = yield* Effect.forEach(yield* repositories, ({ slug }) =>
+        textsOf(slug).pipe(
+          Effect.map((texts) =>
+            texts.flatMap(({ path, text }) =>
+              isWorkflowFile(path) && text !== null ? [{ file: `${slug}/${path}`, text }] : [],
+            ),
+          ),
+        ),
+      );
+
+      return all.flat();
     }),
 
     /**

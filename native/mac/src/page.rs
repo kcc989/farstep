@@ -723,6 +723,7 @@ pub fn show(s: &mut State, artifact_id: String) {
     s.panel_hidden = false;
     s.context.open = false;
     s.issues.open = false;
+    s.workflows.open = false;
     s.page.open = Some(artifact_id);
     s.page.listed = false;
     s.page.sought = None;

@@ -2,7 +2,7 @@
  * The real Farstep server on this machine, with no cloud, no key and no cost (docs/local-server.md).
  *
  *   bun scripts/local-server.ts          start it, and leave it until Ctrl+C
- *   bun scripts/local-server.ts check    start it, run the checks `smoke`, `resolved`, `fallback` and `secret`, and stop it
+ *   bun scripts/local-server.ts check    start it, run the checks `smoke`, `resolved`, `fallback`, `workflow` and `secret`, and stop it
  *
  * The Workers, Durable Objects and the web app are the code of this folder, in Cloudflare's own
  * runtime (`alchemy dev`). A model with a script answers for OpenRouter. Each start is a new, empty
@@ -217,6 +217,7 @@ try {
     await run(api, ["smoke"]);
     await run(api, ["resolved"]);
     await run(api, ["fallback"]);
+    await run(api, ["workflow"]);
     await checkSecret(api);
     await stop(0);
   }

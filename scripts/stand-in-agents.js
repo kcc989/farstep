@@ -6,7 +6,8 @@
 //
 // "HOLD <seconds>" waits for a command. "SAY <word>" gets the answer ANSWER-<word>, and the
 // output of the command gets GOT-RESULT. "ASK-KEY <name> <host>" makes it call secret_request, and
-// KEY-IS-THERE is its answer to the news that the key is there. The message of the check `smoke`
+// KEY-IS-THERE is its answer to the news that the key is there. "START-WORKFLOW" makes it start one
+// (`WORKFLOW`), and an agent of it gives the result {"count": 3} when it has the tool. The message of the check `smoke`
 // gets the text it asks for.
 
 const PORT = 8787;
@@ -37,7 +38,30 @@ const lines = (events) => events.map((event) => `data: ${JSON.stringify(event)}\
 
 const SECRET = "secret_request";
 
-/** The call for "ASK-KEY", once for each message: first the search, when the tool is not loaded yet. */
+/** An agent with a result in JSON, two agents beside each other, and what became of them. */
+const WORKFLOW = `export const meta = { name: 'check-parts', description: 'For the check' }
+phase('Count')
+const { count } = await agent('How many?', { schema: { type: 'object', properties: { count: { type: 'number' } }, required: ['count'] } })
+phase('Look')
+const seen = await parallel(['one', 'two'].map((part) => () => agent('SAY ' + part + count)))
+return seen.join(' ') + ' ' + args`;
+
+const RUN = "workflow_run";
+
+const RESULT = "workflow_result";
+
+/** The call that the message asks for, or null: the name of the tool and what it gets. */
+const wantedIn = (said) => {
+  const [, name, host] = /ASK-KEY (\w+) ([\w.-]+)/.exec(said) ?? [];
+
+  if (name !== undefined) return [SECRET, { name, host, reason: "For the check." }];
+
+  if (said.includes("START-WORKFLOW")) return [RUN, { script: WORKFLOW, args: "GIVEN" }];
+
+  return said.includes("How many?") ? [RESULT, { result: { count: 3 } }] : null;
+};
+
+/** The call for "ASK-KEY" and the others, once for each message: first the search, when the tool is not loaded yet. */
 const askingFor = ({ messages, tools = [] }) => {
   const from = messages.findLastIndex((message) => message.role === "user");
 
@@ -46,26 +70,22 @@ const askingFor = ({ messages, tools = [] }) => {
     .split("</recent-turns>")
     .at(-1);
 
-  const wanted = /ASK-KEY (\w+) ([\w.-]+)/.exec(said);
+  const [tool, input] = wantedIn(said) ?? [];
 
   const called = messages
     .slice(from + 1)
     .flatMap((message) => message.tool_calls ?? [])
     .map((call) => call.function.name);
 
-  if (wanted === null || called.some((name) => name.endsWith(SECRET))) return null;
+  if (tool === undefined || called.some((name) => name.endsWith(tool))) return null;
 
-  const loaded = tools.map((tool) => tool.function?.name).find((name) => name?.endsWith(SECRET));
+  const loaded = tools.map((item) => item.function?.name).find((name) => name?.endsWith(tool));
 
-  if (loaded !== undefined)
-    return {
-      name: loaded,
-      arguments: JSON.stringify({ name: wanted[1], host: wanted[2], reason: "For the check." }),
-    };
+  if (loaded !== undefined) return { name: loaded, arguments: JSON.stringify(input) };
 
   return called.includes("tool_search")
     ? null
-    : { name: "tool_search", arguments: JSON.stringify({ query: SECRET }) };
+    : { name: "tool_search", arguments: JSON.stringify({ query: tool }) };
 };
 
 const openrouter = (asked) => {

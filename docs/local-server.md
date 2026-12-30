@@ -18,6 +18,9 @@ Then it runs `acceptance.ts resolved`: a message to a resolved thread must open 
 Then it runs `acceptance.ts fallback`. A second key says that its plan is used up. A thread on it must stop while
 no sign-in is in the order, and go on with the first key when that one is.
 
+Then it runs `acceptance.ts workflow`: the project chat starts a workflow ([workflows.md](workflows.md)), a person
+saves it and runs it again, and the chat gets both results.
+
 Then it runs `acceptance.ts secret`. The model asks for a key, and the check gives it as the apps do. After
 that it looks for the key in the chat, in the inbox and its history, in all that the model was sent (`MODEL-WAS-SENT` in the log), in
 the rest of the log and in each file of the storage. It must be in none of them. It does the same with a key

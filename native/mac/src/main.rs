@@ -79,6 +79,7 @@ mod version;
 mod web;
 mod web_view;
 mod window;
+mod workflows;
 mod workspace_browser;
 
 use app::{Route, State};
@@ -268,6 +269,15 @@ const SCENES: &[Scene] = &[
     ("issue-open", |s| {
         open(s, Route::Project("proj_farstep".into()));
         issues::show_now(s, &app::client(), Some("iss_dark"));
+    }),
+    // The project chat with its Workflows tab: a run that works, and one that is done.
+    ("workflows", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        workflows::show_now(s, &app::client(), None);
+    }),
+    ("workflow-done", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        workflows::show_now(s, &app::client(), Some(("wfr_before", "release-notes")));
     }),
     // The project chat with a page of an agent in the side panel.
     ("page", |s| {

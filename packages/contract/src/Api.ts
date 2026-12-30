@@ -115,6 +115,7 @@ import {
   Routine,
   ProjectEvent,
 } from "./Automation.ts";
+import { WorkflowList, WorkflowRun, WorkflowStart } from "./Workflow.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Principles, PrinciplesAnswer } from "./Principles.ts";
 import { Issue } from "./Issue.ts";
@@ -1428,6 +1429,41 @@ const ListAutomationRuns = Rpc.make("ListAutomationRuns", {
   error: ApiError,
 });
 
+// Workflows: a saved program that starts agents in steps.
+
+const ListWorkflows = Rpc.make("ListWorkflows", {
+  payload: { projectId: ProjectId },
+  success: WorkflowList,
+  error: ApiError,
+});
+
+/** A person starts a workflow. The project chat gets the result. */
+const RunWorkflow = Rpc.make("RunWorkflow", {
+  payload: { projectId: ProjectId, start: WorkflowStart },
+  success: WorkflowRun,
+  error: ApiError,
+});
+
+/** Stop a run and the agents that work for it. */
+const StopWorkflow = Rpc.make("StopWorkflow", {
+  payload: { projectId: ProjectId, runId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Keep the program of a run under its name. One with the same name is replaced. */
+const SaveWorkflow = Rpc.make("SaveWorkflow", {
+  payload: { projectId: ProjectId, runId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const DeleteWorkflow = Rpc.make("DeleteWorkflow", {
+  payload: { projectId: ProjectId, name: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
 /** What happened in the project lately, newest first. */
 const ListProjectEvents = Rpc.make("ListProjectEvents", {
   payload: { projectId: ProjectId },
@@ -2315,7 +2351,11 @@ const RemoveAuthOrigin = Rpc.make("RemoveAuthOrigin", {
 });
 
 /** No class: TypeScript reads the calls of a class one by one, and gives up at this many. */
-export const Api = RpcGroup.make(
+/**
+ * Most calls. TypeScript compares each handler with each call of its group and gives up a little
+ * above 235 (TS2589), so new calls go in a smaller group below, with a handler layer of its own.
+ */
+export const MainApi = RpcGroup.make(
   ListProjects,
   CreateProject,
   GetProject,
@@ -2553,3 +2593,14 @@ export const Api = RpcGroup.make(
   TakeFolderCall,
   AnswerFolderCall,
 );
+
+export const WorkflowApi = RpcGroup.make(
+  ListWorkflows,
+  RunWorkflow,
+  StopWorkflow,
+  SaveWorkflow,
+  DeleteWorkflow,
+);
+
+/** All calls between the server and the apps. */
+export const Api = MainApi.merge(WorkflowApi);

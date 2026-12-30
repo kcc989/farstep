@@ -111,7 +111,7 @@ export default {
 
 `e.event`, `e.title`, `e.text`, `e.url`, `e.thread`, `e.repository`, `e.defaultBranch` and `e.facts` say what happened. `e.facts` can have the branch, the commit and more.
 
-The events are `issue.opened`, `issue.closed`, `thread.started`, `thread.finished`, `thread.waiting`, `change.opened`, `change.updated`, `change.conflict`, `change.merged`, `change.closed`, `checks.passed`, `checks.failed`, `review.finished`, `deploy.finished`, `deploy.failed`, `preview.ready`, `preview.failed` and `production.error`. [Automations](/use/automations/#events) says when each one happens.
+The events are `issue.opened`, `issue.closed`, `thread.started`, `thread.finished`, `thread.waiting`, `change.opened`, `change.updated`, `change.conflict`, `change.merged`, `change.closed`, `checks.passed`, `checks.failed`, `review.finished`, `deploy.finished`, `deploy.failed`, `preview.ready`, `preview.failed`, `workflow.finished` and `production.error`. [Automations](/use/automations/#events) says when each one happens.
 
 - **Checks.** A failed or pending check holds a merge, and a failed one goes to the thread that made the change. A check stays until your code sets it again. A passed check never takes the place of your other checks.
 - **New commits.** When an action listens to `change.updated`, a change waits until the action ran for its newest commit. An action that throws an error counts as a failed check.
