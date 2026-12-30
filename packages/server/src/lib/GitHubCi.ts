@@ -70,7 +70,10 @@ const CheckRuns = Schema.Struct({ check_runs: Schema.Array(CheckRun) });
 const WorkflowRun = Schema.Struct({
   id: Schema.Number,
   workflow_id: Schema.Number,
+  event: Schema.String,
   status: Schema.NullOr(Schema.String),
+  /** "skipped" when none of its jobs ran. */
+  conclusion: Schema.NullOr(Schema.String),
   /** When its newest attempt began. */
   run_started_at: Schema.String,
 });
@@ -190,8 +193,9 @@ const isNewer = (one: WorkflowRun, other: WorkflowRun) => {
 /**
  * The check runs of a commit, without the cancelled ones that a newer run replaced: GitHub keeps
  * both. Two workflows can have a job of the same name, and only their runs tell them apart, so
- * without those a cancelled check still counts. A newer check that was skipped tested nothing and
- * replaces none. While the newer run goes on and does not have the check yet, the check is pending.
+ * without those a cancelled check still counts. A newer check that was skipped replaces one only
+ * when its run passed for the same event: the conditions of the workflow then left it out, while a
+ * run of another kind can skip what has to be tested. While the newer run goes on and does not have the check yet, the check is pending.
  */
 const withoutReplaced = (call: GitHubWork.Call, slug: string, checks: ReadonlyArray<CheckRun>) =>
   Effect.gen(function* () {
@@ -226,17 +230,18 @@ const withoutReplaced = (call: GitHubWork.Call, slug: string, checks: ReadonlyAr
           : runs.filter((other) => other.workflow_id === run.workflow_id && isNewer(other, run));
 
       const replaced = checks.some((other) => {
-        if (
-          other.name !== check.name ||
-          check.app == null ||
-          other.app?.id !== check.app.id ||
-          other.conclusion === "skipped"
-        )
+        if (other.name !== check.name || check.app == null || other.app?.id !== check.app.id)
           return false;
 
-        return runId === undefined
-          ? (other.id ?? 0) > (check.id ?? 0)
-          : newer.some(({ id }) => String(id) === runIdOf(other));
+        const skipped = other.conclusion === "skipped";
+
+        if (runId === undefined) return !skipped && (other.id ?? 0) > (check.id ?? 0);
+
+        const by = newer.find(({ id }) => String(id) === runIdOf(other));
+
+        return (
+          by !== undefined && (!skipped || (by.conclusion === "success" && by.event === run?.event))
+        );
       });
 
       if (replaced) return [];

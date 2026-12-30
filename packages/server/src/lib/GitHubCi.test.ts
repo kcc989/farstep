@@ -73,11 +73,14 @@ const job = (name: string, runId: number, conclusion: string | null) => ({
   details_url: `https://github.com/acme/app/actions/runs/${runId}/job/${runId * 10}`,
 });
 
-const workflowRun = (id: number, workflow_id: number, status = "completed") => ({
+const workflowRun = (id: number, workflow_id: number, more = {}) => ({
   id,
   workflow_id,
-  status,
+  event: "pull_request",
+  status: "completed",
+  conclusion: "success",
   run_started_at: `2026-12-28T14:38:0${id}Z`,
+  ...more,
 });
 
 const ciOf = async (jobs: ReadonlyArray<object>, runs: ReadonlyArray<object> | null) => {
@@ -98,21 +101,31 @@ it("drops a cancelled check only when a newer run of its own workflow has it", a
   expect(await ciOf(jobs, [workflowRun(2, 8), workflowRun(1, 7)])).toEqual(["failure", 2]);
   expect(await ciOf(jobs, null)).toEqual(["failure", 2]);
 
-  // The newest one was cancelled, or the newer one tested nothing.
+  // The newest one was cancelled.
   const both = [workflowRun(2, 7), workflowRun(1, 7)];
 
   expect(await ciOf([job("test", 1, "success"), job("test", 2, "cancelled")], both)).toEqual([
     "failure",
     2,
   ]);
-  expect(await ciOf([job("test", 2, "skipped"), job("test", 1, "cancelled")], both)).toEqual([
-    "failure",
-    2,
-  ]);
+
+  // The conditions of a run that passed left the job out, but a run that did nothing, or one for
+  // another event, says nothing about it.
+  const skipped = [job("test", 2, "skipped"), job("test", 1, "cancelled")];
+
+  const after = (more: Partial<ReturnType<typeof workflowRun>>) =>
+    ciOf(skipped, [workflowRun(2, 7, more), workflowRun(1, 7)]);
+
+  expect(await after({})).toEqual(["success", 1]);
+  expect(await after({ conclusion: "skipped" })).toEqual(["failure", 2]);
+  expect(await after({ event: "workflow_dispatch" })).toEqual(["failure", 2]);
 
   // The newer run has no jobs yet.
   expect(
-    await ciOf([job("test", 1, "cancelled")], [workflowRun(2, 7, "pending"), workflowRun(1, 7)]),
+    await ciOf(
+      [job("test", 1, "cancelled")],
+      [workflowRun(2, 7, { status: "pending", conclusion: null }), workflowRun(1, 7)],
+    ),
   ).toEqual(["pending", 1]);
 });
 
