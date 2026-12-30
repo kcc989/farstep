@@ -17,6 +17,7 @@ import {
 } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
 import { AddPasskey } from "../client/SignIn.ts";
+import { NO_NAME } from "../ui/Greeting.ts";
 import { icon, type IconName } from "../ui/Icons.ts";
 import { settingsRow, settingsSection } from "../ui/Settings.ts";
 import { ago } from "../ui/View.ts";
@@ -459,9 +460,6 @@ const SignInMessage = UiSchema.TaggedEnum({
   Added: { error: Schema.NullOr(Schema.String) },
   Saved: {},
 });
-
-/** The name of a person who has not given one (server: Auth.addMember). */
-const NO_NAME = "Owner";
 
 /**
  * A name and a passkey for the person who just claimed the deployment. Until there is a

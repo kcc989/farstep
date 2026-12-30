@@ -241,7 +241,7 @@ export const iconPaths = {
 /**
  * The Farstep mark on the 24px grid: a ring that runs down three steps, and the base below them, with
  * an open groove between the two. In the app it stands alone, with no tile behind it.
- * `public/icon.svg` and `public/favicon.svg` hold the same mark drawn for other sizes. The mark
+ * `public/icon.svg`, `public/favicon.svg` and `public/favicon-waiting.svg` hold the same mark drawn for other sizes. The mark
  * before it, and how to go back to it, is in `packages/shell/icon/steps`.
  */
 export const markPaths = {
@@ -260,6 +260,36 @@ export const mark = <Msg>(h: Html.H<Msg>, size = 24) =>
     .children(
       h.path.attrs({ d: markPaths.ring, fill: "var(--mark-ring)" }),
       h.path.attrs({ d: markPaths.base, fill: "var(--mark-base)" }),
+    );
+
+/** The part of the mark's grid that the scene fills. */
+export const SCENE = { x: -3, y: 1, width: 30, height: 24 };
+
+/**
+ * The picture of a place with nothing to do: the mark as a hill, with a sky in its ring and trees on
+ * its steps. Each part has one color, and the ring and the base are those of the mark.
+ */
+export const scenePaths = {
+  sky: "M5.61 17H8V14H12V11H16V8H18.59A0.35 0.35 0 0 0 18.89 7.46A8.25 8.25 0 0 0 5.33 16.86A0.35 0.35 0 0 0 5.61 17Z",
+  far: "M6.7 9.2a1.9 1.9 0 1 0 3.8 0a1.9 1.9 0 1 0 -3.8 0ZM-1.4 8.8a1 1 0 0 1 -0.1 -2a1.5 1.5 0 0 1 2.75 -0.5a1.25 1.25 0 0 1 0.75 2.5ZM22.6 17.2a1 1 0 0 1 -0.1 -2a1.5 1.5 0 0 1 2.75 -0.5a1.25 1.25 0 0 1 0.75 2.5ZM5 24H19a.2 .2 0 0 1 0 .4H5a.2 .2 0 0 1 0-.4Z",
+  ring: markPaths.ring,
+  base: `${markPaths.base}M13.56 11V9.54H13.84V11ZM12.75 8.4a0.95 1.19 0 1 0 1.9 0a0.95 1.19 0 1 0 -1.9 0ZM10.06 14V13.12H10.34V14ZM9.5 12.3a0.7 0.88 0 1 0 1.4 0a0.7 0.88 0 1 0 -1.4 0Z`,
+};
+
+export const scene = <Msg>(h: Html.H<Msg>) =>
+  h.svg
+    .class("scene")
+    .attrs({
+      width: "180",
+      height: "144",
+      viewBox: `${SCENE.x} ${SCENE.y} ${SCENE.width} ${SCENE.height}`,
+      "aria-hidden": "true",
+    })
+    .children(
+      h.path.attrs({ d: scenePaths.sky, fill: "var(--bubble)" }),
+      h.path.attrs({ d: scenePaths.far, fill: "var(--track)" }),
+      h.path.attrs({ d: scenePaths.ring, fill: "var(--mark-ring)" }),
+      h.path.attrs({ d: scenePaths.base, fill: "var(--mark-base)" }),
     );
 
 export type IconName = keyof typeof iconPaths;

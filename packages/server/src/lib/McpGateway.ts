@@ -88,6 +88,19 @@ export const withOwn = (
   ],
 });
 
+/**
+ * Where a request goes: the saved address, with the rest of the request's path. The parameters are
+ * those that the person saved, because they can hold limits. A request adds none and changes none.
+ */
+export const upstreamOf = (saved: string, rest: ReadonlyArray<string>) => {
+  const upstream = new URL(saved);
+
+  if (rest.length > 0)
+    upstream.pathname = `${upstream.pathname.replace(/\/$/, "")}/${rest.join("/")}`;
+
+  return upstream;
+};
+
 const Call = Schema.Struct({
   method: Schema.Literal("tools/call"),
   params: Schema.Struct({ name: Schema.String }),

@@ -111,9 +111,14 @@ export const formatCard = (card: Card, facts: string) =>
 
 /** The card in a tool's output, if it holds one. */
 export const cardOf = (output: string): Option.Option<Card> => {
-  const line = output.split("\n").find((item) => item.startsWith(PREFIX));
+  // The start of its line. An output can be long, so it is not split into all of its lines.
+  const start = output.startsWith(PREFIX) ? 0 : output.indexOf(`\n${PREFIX}`) + 1;
 
-  return line === undefined ? Option.none() : decodeCard(line.slice(PREFIX.length));
+  if (start === 0 && !output.startsWith(PREFIX)) return Option.none();
+
+  const end = output.indexOf("\n", start);
+
+  return decodeCard(output.slice(start + PREFIX.length, end === -1 ? undefined : end));
 };
 
 /** Whether a tool call (in any run mode's naming) asks the cards server. */

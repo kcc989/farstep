@@ -37,6 +37,13 @@ const inputOf = (hookEventName: string, more: HookFields = {}) =>
     ...more,
   });
 
+/** The messages that the turn took and its agent did not read. */
+const held = () =>
+  spawnSync(process.execPath, [script, "--held", "t1"], {
+    env: env(),
+    encoding: "utf8",
+  }).stdout.trim();
+
 const hook = (hookEventName: string, more?: HookFields) =>
   spawnSync(process.execPath, [script], {
     env: env(),
@@ -63,9 +70,12 @@ it("gives a message once, only to the main agent, and takes none after the end",
   expect(give("m1", "hello")).toBe(0);
   expect(hook("PreInvocation", { conversationId: "helper" })).toBe("{}");
 
+  expect(held()).toBe('["m1"]');
+
   // It came after the last look: the turn must not end without it.
   expect(hook("Stop", { fullyIdle: true })).toContain('"continue"');
   expect(hook("PreInvocation")).toBe(MESSAGE);
+  expect(held()).toBe("[]");
   expect(hook("PreInvocation")).toBe("{}");
   expect(give("m1", "hello")).toBe(0);
 

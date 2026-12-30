@@ -52,13 +52,17 @@ Others stay until a person removes them.
 
 1. **Check.** The whole file is read and opened. Nothing has changed yet when it is refused.
 2. **Before.** A backup of what is here now.
-3. **Clear.** From here on the deployment is closed: the Api answers 503 with the header
+3. **Clear.** First all objects are listed, then they are removed. From here on the deployment is closed: the Api answers 503 with the header
    `x-farstep-restoring` to all calls except `/backup`, and to webhooks. Agents and containers stop, and the storage of
    each object is removed.
 4. **Write.** The objects, then files and repositories. What the backup does not have is removed.
 5. **People** last, in one transaction, which also opens the deployment again.
 
-When it stops after step 3, the data is mixed. The page then has two ways out: **Try again**, or **Put back what
+When it stops before the first object is removed, nothing has changed, and the deployment opens again. **Try
+again** then starts at step 2, because people can have worked since. The Api also asks `Backups` at each call that
+finds the deployment closed, and `Backups` opens it when no restore needs it closed (`keepsClosed`).
+
+When it stops after that, the data is mixed. The page then has two ways out: **Try again**, or **Put back what
 was here**, which restores the backup of step 2.
 
 What is not simply put back:
@@ -68,8 +72,12 @@ What is not simply put back:
 - **Sign-ins to providers** that still work here stay. Their tokens change with use, so those of the
   backup can be dead.
 - **Agents do not go on by themselves.** A thread that worked is idle, and a message that waited is named in the chat. No merge,
-  deploy or workflow goes on by itself.
-- **On another deployment** automations are off, so that two copies do not do the same work, and the secrets are sealed again with the
+  deploy or workflow goes on by itself. What an agent waited for (checks, a deploy, another thread, a reminder, a usage
+  limit, a slow tool) is forgotten, and the chat says so. A deploy that still needs a person's merge is not.
+- **Timers** are not in a backup. These start again, from the time of the restore: automations and their subscriptions to
+  events of MCP servers, the reminders of people, lessons for the memory, the end of sign-ins, and auto-fix. Checks that failed
+  and comments that were written before the restore start no agent.
+- **On another deployment** automations are off, and so is auto-fix of threads with an open pull request, so that two copies do not do the same work, and the secrets are sealed again with the
   data key of that deployment.
 
 ## Who
