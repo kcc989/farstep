@@ -27,7 +27,8 @@ pub struct Tab {
 pub enum News {
     /// The attempts work, or why there are none.
     Started(Result<(), String>),
-    Kept(Result<(), String>),
+    /// The thread that the owner kept, or why it did not work.
+    Kept(Result<String, String>),
 }
 
 /// All attempts at the task of `thread`, in their order (`attemptsWith`).
@@ -98,8 +99,8 @@ pub fn keep(s: &mut State, thread_id: String) {
     s.attempts.asked = None;
     s.attempts.error = None;
     run_job(s, move |client| {
-        let payload = ResolveThreadPayload { thread_id, resolved: false, keep: Some(Some(true)) };
-        let done = client.call::<ResolveThread>(&payload);
+        let payload = ResolveThreadPayload { thread_id: thread_id.clone(), resolved: false, keep: Some(Some(true)) };
+        let done = client.call::<ResolveThread>(&payload).map(|()| thread_id);
         Update::Attempts(News::Kept(done.map_err(|error| error_text(error, "Could not save. Try again."))))
     });
 }
@@ -108,6 +109,22 @@ pub fn take(s: &mut State, news: News) {
     match news {
         News::Started(Ok(())) => crate::ui::show_attempts(s),
         News::Started(Err(reason)) => s.send_error = Some(reason),
-        News::Kept(done) => s.attempts.error = done.err(),
+        News::Kept(Ok(id)) => show_kept(s, &id),
+        News::Kept(Err(reason)) => s.attempts.error = Some(reason),
+    }
+}
+
+/// Shows the choice at once. The next read of the threads brings the rest.
+fn show_kept(s: &mut State, id: &str) {
+    let threads = &mut s.data.threads;
+    let Some(group) = threads.iter().find(|thread| thread.id == id).and_then(|thread| thread.attempt.clone()) else {
+        return;
+    };
+    for thread in threads.iter_mut().chain(&mut s.data.thread) {
+        let Some(attempt) = thread.attempt.as_mut().filter(|attempt| attempt.group == group.group) else { continue };
+        attempt.kept = Some(thread.id == id);
+        if thread.id != id {
+            thread.state = ThreadState::Resolved;
+        }
     }
 }
