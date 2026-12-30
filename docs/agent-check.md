@@ -45,11 +45,14 @@ correct the docs and `not` together.
 | A message sent just after Stop, while a command runs, gets an answer | yes    | yes     | yes            | yes        |
 | Ask, Off and Auto for a command                                      | yes    | yes     | yes            | yes        |
 | A subagent gets Farstep's rules                                      | yes    | yes     | yes            | yes        |
+| What a subagent does shows under its call, and its tokens count      | -      | yes     | -              | yes        |
+| The subagent that explores can search and changes nothing            | -      | yes     | -              | yes        |
 | The tokens of a turn are those of its model calls                    | yes    | yes     | yes            | yes        |
 | Each turn has its own cost in dollars                                | yes    | yes     | no, as it says | yes        |
 
 ## Limits
 
+- `-`: the check is for Farstep's own agent alone (`only` in `checks.ts`), because its subagents are ours.
 - The turn of Claude Code ends with its answer while the command goes on, so "Stop also ends a command
   that went on" has nothing to stop there. The check then ends early and says yes.
 - ChatGPT answers here over HTTP. Its WebSocket is not played.
