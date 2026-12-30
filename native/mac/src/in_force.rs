@@ -10,6 +10,7 @@ use crate::generated::contract::{
     Project, ReviewAgent, ReviewKind, SaveReviewAgent, SaveReviewAgentPayload, SetAutomationEnabled,
     SetAutomationEnabledPayload, SetControls, SetControlsPayload, Trigger, UpdateProject, UpdateProjectPayload,
 };
+use crate::generated::num::Num;
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
 
@@ -72,6 +73,21 @@ pub fn load(client: &Client, project_id: &str, data: &mut Data) {
 /// Whether the project may use the connected Cloudflare account.
 pub fn deploys(project: &Project) -> bool {
     project.deploys.flatten() == Some(true)
+}
+
+/// How many threads work at the same time in a new project (`DEFAULT_THREAD_LIMIT`).
+pub const USUAL_LIMIT: f64 = 10.0;
+
+/// The limit in words when a person changed it (`threadLimitText`).
+pub fn limit_text(project: &Project) -> Option<String> {
+    match project.thread_limit {
+        None | Some(Some(Num(USUAL_LIMIT))) => None,
+        Some(None) => Some("All threads work at the same time, with no limit.".to_owned()),
+        Some(Some(Num(limit))) => {
+            let who = if limit == 1.0 { "One thread works".to_owned() } else { format!("Up to {limit} threads work") };
+            Some(format!("{who} at the same time. The others wait for a place."))
+        }
+    }
 }
 
 /// Agents that run though a new project has them off, the Verifier when it is off, and all from files.
@@ -180,6 +196,33 @@ pub fn end_deploys(s: &mut State) {
             merge_method: None,
             project_messages: None,
             github_comments: None,
+            thread_limit: None,
+            project_id,
+            name: None,
+            instructions: None,
+            repositories: None,
+            environment_id: None,
+            model: None,
+            orchestrator_model: None,
+            orchestrator_effort: None,
+            thread_effort: None,
+            pinned: None,
+            icon: None,
+            hue: None,
+        };
+        client.call::<UpdateProject>(&payload).map(drop).map_err(failed)
+    });
+}
+
+/// Goes back to the usual limit on the threads that work at the same time.
+pub fn use_usual_limit(s: &mut State) {
+    change(s, |client, project_id| {
+        let payload = UpdateProjectPayload {
+            deploys: None,
+            merge_method: None,
+            project_messages: None,
+            github_comments: None,
+            thread_limit: Some(Some(Num(USUAL_LIMIT))),
             project_id,
             name: None,
             instructions: None,

@@ -23,6 +23,7 @@ import {
   isOnGitHub,
   repositoryHost,
   serverOf,
+  threadLimitText,
 } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -704,6 +705,7 @@ const ProjectEditor = Html.component({
           props: {
             projectId: h.props.project.id,
             deploys: h.props.project.deploys === true,
+            limit: threadLimitText(h.props.project),
           },
         }),
       );

@@ -1598,6 +1598,7 @@ pub fn save_project(s: &mut State) {
         merge_method: None,
         project_messages: None,
         github_comments: None,
+        thread_limit: None,
         project_id,
         name: Some(Some(if name.is_empty() { "Untitled".to_owned() } else { name })),
         instructions: Some(Some(s.project_instructions.text.clone())),

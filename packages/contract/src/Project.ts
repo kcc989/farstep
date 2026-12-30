@@ -368,6 +368,8 @@ export const Project = Schema.Struct({
    * there. Missing: only the account that made the GitHub App.
    */
   githubComments: Schema.optional(Schema.Boolean),
+  /** How many threads work at the same time (`threadLimitOf`). Null: no limit. */
+  threadLimit: Schema.optional(Schema.NullOr(Schema.Number)),
   /** Artifacts in the side panel, after the built-in tabs, in this order. Missing: none. */
   tabs: Schema.optional(Schema.Array(ProjectTab)),
   /** The screens of its extensions. Read with the project, never stored. Missing: none. */
@@ -383,6 +385,33 @@ export const Project = Schema.Struct({
 });
 
 export type Project = typeof Project.Type;
+
+/** Enough for the parts of one large request, and less than the threads that it can start. */
+export const DEFAULT_THREAD_LIMIT = 10;
+
+/** The most that a project can ask for. More is "no limit". */
+export const MAX_THREAD_LIMIT = 100;
+
+/** How many threads of the project work at the same time; null for no limit. */
+export const threadLimitOf = (project: Pick<Project, "threadLimit">) =>
+  project.threadLimit === undefined ? DEFAULT_THREAD_LIMIT : project.threadLimit;
+
+/** Why a project cannot have this limit, or null. */
+export const threadLimitProblem = (limit: number | null) =>
+  limit === null || (Number.isInteger(limit) && limit >= 1 && limit <= MAX_THREAD_LIMIT)
+    ? null
+    : `The limit is a whole number from 1 to ${MAX_THREAD_LIMIT}, or no limit.`;
+
+/** The limit in words, when a person changed it. Null: it is the usual one. */
+export const threadLimitText = (project: Pick<Project, "threadLimit">) => {
+  const limit = threadLimitOf(project);
+
+  if (limit === DEFAULT_THREAD_LIMIT) return null;
+
+  return limit === null
+    ? "All threads work at the same time, with no limit."
+    : `${limit === 1 ? "One thread works" : `Up to ${limit} threads work`} at the same time. The others wait for a place.`;
+};
 
 /** The model a project gives its orchestrator, or its other threads. */
 export const modelOf = (

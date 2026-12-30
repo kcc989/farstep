@@ -340,6 +340,8 @@ pub struct Project {
         with = "crate::rpc::tristate"
     )]
     pub github_comments: Option<Option<bool>>,
+    #[serde(rename = "threadLimit", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub thread_limit: Option<Option<Num>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub tabs: Option<Option<Vec<ProjectTab>>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
@@ -425,6 +427,8 @@ pub struct UpdateProjectPayload {
         with = "crate::rpc::tristate"
     )]
     pub github_comments: Option<Option<bool>>,
+    #[serde(rename = "threadLimit", default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub thread_limit: Option<Option<Num>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

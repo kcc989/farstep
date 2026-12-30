@@ -2,6 +2,7 @@ import { type Automation, describeTrigger, Trigger } from "@farstep/contract/Aut
 import { type Controls, type ControlsPatch } from "@farstep/contract/Controls";
 import { Invalid } from "@farstep/contract/Errors";
 import { AutomationId, ProjectId } from "@farstep/contract/Ids";
+import { DEFAULT_THREAD_LIMIT } from "@farstep/contract/Project";
 import { isVerifier, type ReviewAgent } from "@farstep/contract/ReviewAgent";
 import { nextRuns } from "@farstep/contract/Schedule";
 import * as Effect from "effect/Effect";
@@ -41,6 +42,7 @@ const Message = UiSchema.TaggedEnum({
   GotAddress: { url: Schema.String, kind: AddressKind },
   Copied: { kind: AddressKind },
   ClickedDeploysOff: {},
+  ClickedUsualLimit: {},
   ClickedDefaults: {},
   Saved: { problem: Schema.NullOr(Schema.String) },
 });
@@ -174,6 +176,8 @@ export const InForce = Html.component({
   props: Schema.Struct({
     projectId: Schema.String,
     deploys: Schema.Boolean,
+    /** The limit on threads in words. Null: it is the usual one. */
+    limit: Schema.NullOr(Schema.String),
   }),
   model: Schema.Struct({
     problem: Schema.NullOr(Schema.String),
@@ -250,6 +254,13 @@ export const InForce = Html.component({
           UpdateProject.make({
             projectId: ProjectId.make($.props.projectId),
             deploys: false,
+          }).pipe(saved),
+        ),
+      ClickedUsualLimit: ($) =>
+        $.run(
+          UpdateProject.make({
+            projectId: ProjectId.make($.props.projectId),
+            threadLimit: DEFAULT_THREAD_LIMIT,
           }).pipe(saved),
         ),
       ClickedDefaults: ($) => {
@@ -352,6 +363,17 @@ export const InForce = Html.component({
                     Message.SetAutomation({ id: automation.id, on: !automation.enabled }),
                   ),
                 ),
+              ),
+            ),
+        h.props.limit === null
+          ? null
+          : part(
+              h,
+              "Threads at the same time",
+              line(
+                h,
+                { key: "limit", label: null, text: h.props.limit },
+                button(`Use ${DEFAULT_THREAD_LIMIT}`, Message.ClickedUsualLimit()),
               ),
             ),
         !h.props.deploys
