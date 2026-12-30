@@ -29,7 +29,7 @@ If you use [Cloudflare Access](/deploy/access/), also add their email there.
 | Method               | To turn it on                                                                                                                                                         |
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Passkey**          | Always on. Each person adds one in **Settings > Account**.                                                                                                            |
-| **Cloudflare**       | With [Cloudflare Access](/deploy/access/) only. Each person turns on **Continue with Cloudflare** in **Settings > Account**.                                          |
+| **Cloudflare**       | With [Cloudflare Access](/deploy/access/) only. Press **Continue with Cloudflare** on the sign-in page.                                                               |
 | **Email link**       | Set [`FARSTEP_EMAIL_FROM`](/reference/settings/) and deploy.                                                                                                          |
 | **GitHub or Google** | Make an OAuth app with that provider. Paste its client ID and secret in **Settings > Team > Sign-in methods and addresses**, which shows the callback address to use. |
 | **Device token**     | Make one in **Settings > Account > Signed in on**, for an app or the command line.                                                                                    |

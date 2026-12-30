@@ -17,6 +17,9 @@ const SEEN = "inbox-seen:";
 /** The history, in the order of time. */
 const ENDED = "inbox-ended:";
 
+/** What the person did lately, by what it was about. */
+const DEED = "inbox-deed:";
+
 const endedKey = ({ endedAt, item }: Inbox.Ended) =>
   `${ENDED}${String(endedAt).padStart(15, "0")}:${item.id}`;
 
@@ -27,6 +30,10 @@ export const make = (kv: Store) => {
 
   return {
     inboxEnded,
+
+    /** What this person did in the last day. */
+    inboxDeeds: () =>
+      kv.list(Inbox.Deed, DEED).pipe(Effect.map((rows) => rows.map(([, deed]) => deed))),
 
     /** What this person put away in the inbox. */
     inboxLater: () =>
@@ -89,6 +96,16 @@ export const make = (kv: Store) => {
     /** The person did something that ends an item of their inbox, there or in its thread. */
     actedOnInbox: (act: Inbox.Act) =>
       Effect.gen(function* () {
+        const now = Date.now();
+        const deeds = Inbox.deedsOf(act, now);
+
+        if (deeds.length > 0)
+          for (const [old, { at }] of yield* kv.list(Inbox.Deed, DEED))
+            if (at < now - Inbox.KEEP_DEEDS_MS) yield* kv.remove(old);
+
+        for (const deed of deeds)
+          yield* kv.put(Inbox.Deed, `${DEED}${deed.kind}:${deed.about}`, deed);
+
         const key = `${SEEN}${act.id}`;
         const one = Option.getOrNull(yield* kv.get(Inbox.Seen, key));
         const how = one === null ? null : Inbox.howOf(one.item, act);

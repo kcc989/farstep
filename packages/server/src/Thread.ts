@@ -47,7 +47,6 @@ import {
   type BackgroundTask,
   BEAT_EVERY_MS,
   Forwarded,
-  MAX_ATTACHMENTS,
   Author,
   Entry,
   type Fault as FaultShown,
@@ -4523,6 +4522,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           yield* setState(next, reason);
         });
 
+      /** The files that the agent showed after this entry, from the newest part of the thread. */
+      const sharedAfter = (after: number) =>
+        Effect.gen(function* () {
+          const { seq } = yield* meta;
+
+          return Report.sharedIn(yield* entriesAfter(Math.max(after, seq - READ_PAGE), READ_PAGE));
+        });
+
       /** After a worker turn: push, build the typed report, set state from it. */
       const finishWorkerTurn = (session: AgentSession, turn: Turn) =>
         Effect.gen(function* () {
@@ -4563,6 +4570,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             ...extracted,
             branch: current.summary.branch,
             prUrl: mainChangeOf(pulls)?.url ?? extracted.prUrl,
+            ...Report.filesOf({
+              last: current.summary.report,
+              picture: submitted?.picture
+                ? Report.pictureAt(yield* sharedAfter(0), submitted.picture)
+                : undefined,
+              reply: submitted?.reply,
+              shared: yield* sharedAfter(turn.startSeq ?? 0),
+              source: turn.source,
+              summary: extracted.summary,
+            }),
           };
 
           yield* Effect.forEach(problems, noted, { discard: true });
@@ -8162,6 +8179,30 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       );
       autoFixArm.stop = autoFixJob.cancel("watch").pipe(Effect.ignore);
 
+      /** Auto-fix after a restore: from now on, and only here if no other Farstep does the same. */
+      const lookAgain = (elsewhere: boolean) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const open = changesOf(current.summary).filter(({ state: now }) => now === "open");
+
+          if (current.summary.kind !== "worker" || open.length === 0) return;
+
+          if (elsewhere && open.some(({ url }) => url !== null))
+            yield* setSummary({ autoFix: false });
+
+          const now = Date.now();
+
+          yield* saveMeta({
+            ...(yield* meta),
+            autoFix: AutoFix.fresh(now),
+            autoFixOf: open.map(({ head, repository, url }) => ({
+              repository,
+              seen: AutoFix.afterRestore(now, url === null ? (head ?? null) : null),
+            })),
+          });
+          yield* autoFixArm.run;
+        });
+
       /** The thread is at work again after it was resolved, with the messages that wait in it. */
       const openAgain = (next: ThreadState) =>
         Effect.gen(function* () {
@@ -8210,22 +8251,42 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /**
          * Its data came from a backup of the time `from`. The work of that time does not go on by
          * itself: the world is another one now, and it can cost money. The workspace starts from Git.
+         * `elsewhere`: the Farstep that made the backup can still run, and looks at the same pull requests.
          */
-        restored: (from: number) =>
+        restored: (from: number, elsewhere: boolean) =>
           Effect.gen(function* () {
             yield* state.storage.delete(SNAP_KEY).pipe(Effect.orDie);
 
-            const { queue, summary, turn } = yield* meta;
+            const { failedTurn, queue, summary, turn } = yield* meta;
             const unsent = queue.flatMap((item) => (item.waiting === true ? [item.text] : []));
+            const goingOn = Option.getOrNull(yield* kv.get(GoOn, GO_ON));
 
-            if (turn !== null || queue.length > 0 || atWork(summary.state)) {
-              yield* dropTurn(() => []);
+            const worked =
+              turn !== null ||
+              queue.length > 0 ||
+              atWork(summary.state) ||
+              // It waited for the reset of its usage limit, to go on by itself.
+              (failedTurn !== undefined && goingOn?.requestId === failedTurn.requestId) ||
+              (summary.state === "WaitingOnYou" && summary.waitingReason === DEPLOY_WAITS);
+
+            const left = Option.isSome(yield* kv.get(BackgroundWork.Left, LEFT));
+            const awaited = yield* selfWake.reset;
+            const called = yield* mcp.reset;
+            const waited = summary.state !== "Resolved" && (left || awaited || called);
+
+            yield* kv.remove(GO_ON);
+            yield* kv.remove(LEFT);
+            yield* setBackground([]);
+
+            if (worked) yield* dropTurn(() => []);
+
+            if (worked || waited)
               yield* append(
                 Entry.cases.Notice.make({
                   id: "",
                   at: 0,
                   text: [
-                    `This chat came back from a backup of ${new Date(from).toISOString().slice(0, 16).replace("T", " ")} UTC. What the agent did at that time was stopped. Send a message to go on.`,
+                    `This chat came back from a backup of ${new Date(from).toISOString().slice(0, 16).replace("T", " ")} UTC. What the agent did or waited for at that time was stopped. Send a message to go on.`,
                     ...(unsent.length === 0
                       ? []
                       : [
@@ -8235,8 +8296,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   ].join("\n\n"),
                 }),
               );
-              yield* setState("Idle");
-            }
+
+            if (worked) yield* setState("Idle");
+
+            yield* lookAgain(elsewhere);
 
             const { reminder } = summary;
 
@@ -8550,6 +8613,12 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const report = Report.complete(given, summary.report);
 
             if (report === null) return "Give a `reply` or a `summary`.";
+
+            if (
+              report.picture?.trim() &&
+              Report.pictureAt(yield* sharedAfter(0), report.picture) === undefined
+            )
+              return `This thread shows no picture ${report.picture}. Show it with \`share_files\` first, or leave \`picture\` out.`;
 
             yield* kv.put(Report.Kept, REPORTED, { requestId: turn.requestId, report });
 
@@ -10262,24 +10331,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             );
 
             return null;
-          }),
-
-        /** The files that the agent showed since the newest message to it. */
-        sharedLately: () =>
-          Effect.gen(function* () {
-            const { seq } = yield* meta;
-            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
-
-            const asked = recent.findLastIndex(
-              (entry) =>
-                Entry.guards.User(entry) ||
-                (Entry.guards.Message(entry) && entry.direction === "in"),
-            );
-
-            return recent
-              .slice(asked + 1)
-              .flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []))
-              .slice(-MAX_ATTACHMENTS);
           }),
 
         /** What an agent of a workflow did so far (Workflows.ts). */

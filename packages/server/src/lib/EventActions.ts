@@ -108,6 +108,14 @@ const openChange = (thread: ThreadSummary, repository: string) =>
 
 const doneKey = (line: string, action: string) => `action-done:${line}:${action}`;
 const checksKey = (line: string) => `action-check:${line}:`;
+
+/**
+ * What the code says of a commit that is not the newest one its thread knows. A webhook can tell of
+ * a commit before the thread has it, so this waits until the thread is there.
+ */
+const EARLY = "action-early:";
+const earlyDone = (line: string, sha = "") => `${EARLY}done:${line}:${sha}`;
+const earlyChecks = (line: string, sha = "") => `${EARLY}check:${line}:${sha}`;
 const syncedKey = (origin: string) => `action-file:${origin}`;
 
 const originOfCode = ({ extension, repository }: CodeFile) =>
@@ -238,9 +246,51 @@ export const make = (deps: Deps) => {
       ),
     );
 
+  /**
+   * Whether the change has the commit of an event as its newest one. An action that runs only when
+   * a change opens says something about the change, whatever its commit: nothing runs it again.
+   */
+  const isNow = (automation: Automation, event: ProjectEvent, change: ThreadChange) =>
+    Effect.gen(function* () {
+      const commit = event.facts["commit"] ?? "";
+
+      if (commit === "" || commit === change.head) return true;
+
+      if (event.name !== "change.opened" || (change.head ?? "") === "") return false;
+
+      return !(yield* actionsOn(change.repository)).some(
+        (item) => nameOf(item) === nameOf(automation) && eventOf(item) === "change.updated",
+      );
+    });
+
+  /** The thread knows its newest commit now: what came early for it counts. */
+  const takeEarly = (change: ThreadChange) =>
+    Effect.gen(function* () {
+      const line = lineOf(change);
+      const sha = change.head ?? "";
+
+      if (sha === "") return;
+
+      const checks = `${earlyChecks(line, sha)}:`;
+      const done = `${earlyDone(line, sha)}:`;
+
+      // The checks first: once an action is done, nobody waits for them.
+      for (const [key, check] of yield* kv.list(StoredCheck, checks)) {
+        yield* kv.put(StoredCheck, `${checksKey(line)}${key.slice(checks.length)}`, check);
+        yield* kv.remove(key);
+      }
+
+      for (const [key, value] of yield* kv.list(Done, done)) {
+        yield* kv.put(Done, doneKey(line, key.slice(done.length)), value);
+        yield* kv.remove(key);
+      }
+    });
+
   /** All that the code says about an open change now, with what still has to run. */
   const checksOn = (thread: ThreadSummary, change: ThreadChange) =>
     Effect.gen(function* () {
+      yield* takeEarly(change);
+
       const on = yield* actionsOn(change.repository);
       const line = lineOf(change);
       const names = new Set(on.map(nameOf));
@@ -297,18 +347,18 @@ export const make = (deps: Deps) => {
 
       if (change === undefined) return "Only an open change of a thread can have a check.";
 
-      const commit = event.facts["commit"] ?? "";
-
-      // News of an older commit. The newest one has its own.
-      if (commit !== "" && commit !== change.head) return null;
-
       const name = call.name.trim().slice(0, NAME_LIMIT);
 
       if (name === "") return "A check needs a name.";
 
       const { extension } = automation;
+      const line = lineOf(change);
 
-      yield* kv.put(StoredCheck, `${checksKey(lineOf(change))}${nameOf(automation)}:${name}`, {
+      const place = (yield* isNow(automation, event, change))
+        ? checksKey(line)
+        : `${earlyChecks(line, event.facts["commit"])}:`;
+
+      yield* kv.put(StoredCheck, `${place}${nameOf(automation)}:${name}`, {
         action: nameOf(automation),
         name: extension === undefined ? name : `${name} (${extension})`,
         state: call.state,
@@ -352,9 +402,14 @@ export const make = (deps: Deps) => {
         const key = forCommit ? doneKey(lineOf(change), nameOf(automation)) : "";
 
         if (forCommit) {
+          yield* takeEarly(change);
+
+          const commit = event.facts["commit"] ?? "";
+          const early = `${earlyDone(lineOf(change), commit)}:${nameOf(automation)}`;
           const done = Option.getOrNull(yield* kv.get(Done, key));
 
-          if (done !== null && done.sha === event.facts["commit"]) return null;
+          if ((done !== null && done.sha === commit) || Option.isSome(yield* kv.get(Done, early)))
+            return null;
         }
 
         const answer = yield* deps.run({
@@ -398,14 +453,19 @@ export const make = (deps: Deps) => {
         if (thread === undefined || change === undefined) return;
 
         const commit = event.facts["commit"] ?? "";
+        const line = lineOf(change);
+        const now = yield* isNow(automation, event, change);
 
         if (FOR_COMMITS.includes(event.name))
-          yield* kv.put(Done, doneKey(lineOf(change), nameOf(automation)), {
-            sha: commit || (change.head ?? ""),
-            error,
-          });
+          yield* kv.put(
+            Done,
+            now
+              ? doneKey(line, nameOf(automation))
+              : `${earlyDone(line, commit)}:${nameOf(automation)}`,
+            { sha: commit || (change.head ?? ""), error },
+          );
 
-        if (commit !== "" && commit !== change.head) return;
+        if (!now) return;
 
         const failed = (yield* checksOn(thread, change)).find((item) => item.state === "failure");
 
@@ -417,9 +477,11 @@ export const make = (deps: Deps) => {
       Effect.gen(function* () {
         const line = event.url ?? `${event.facts["repository"]}:${event.facts["branch"]}`;
 
-        for (const [key] of yield* kv.list(StoredCheck, checksKey(line))) yield* kv.remove(key);
+        for (const prefix of [checksKey(line), earlyChecks(line)])
+          for (const [key] of yield* kv.list(StoredCheck, prefix)) yield* kv.remove(key);
 
-        for (const [key] of yield* kv.list(Done, doneKey(line, ""))) yield* kv.remove(key);
+        for (const prefix of [doneKey(line, ""), earlyDone(line)])
+          for (const [key] of yield* kv.list(Done, prefix)) yield* kv.remove(key);
       }),
 
     /** What stands against a merge with no person. */

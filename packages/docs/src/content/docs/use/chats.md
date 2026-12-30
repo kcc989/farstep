@@ -1,9 +1,9 @@
 ---
 title: Chats
-description: Use a chat for questions and one-off work, with files, voice, commands and a side chat.
+description: Use a chat for questions and one-off work, with files, voice and commands.
 ---
 
-A chat is one conversation with an agent, with no project around it. Use it to ask a question, search the web, write a script or make an artifact. Press **New chat**, or ⇧⌘O.
+A chat is one conversation with an agent, with no project around it. Use it to ask a question, search the web, write a script or make an artifact. Press **New chat**, or ⇧⌘O. You can also type a question in search (⌘K) and pick **Ask Farstep**: a new chat opens with your words in the message box.
 
 A chat with an answer that you have not seen has a blue dot in the sidebar, and is under **Unread messages** in the **Inbox**. Open the chat to mark it as read.
 
@@ -68,14 +68,6 @@ Point at a message and press the smiley to put an emoji on it. Press the emoji u
 - When the agent's newest message asks a question, 👍 or ✅ means yes and 👎 or ❌ means no. The agent goes on at once.
 - The agent sees every other reaction to its messages with your next message. It does not start work for them.
 - The agent can react to your messages too. 👀 means that it has seen your message and the answer takes a while. The 👀 goes away when the answer is there. When no words are needed, an emoji can be the whole answer.
-
-## Ask on the side
-
-Press ⌘; to open the side chat, and ask something such as "Why did it change that file?" Another agent answers while the agent of the chat goes on with its work. It reads the chat, the code and the changes, and can search the web. It cannot change a file or run a command. In a thread, **Open side chat** is also in the menu at the top.
-
-Nothing goes into the main chat by itself. Press **Send to main chat** under an answer to give it to the agent there. That agent does not read it as your yes to a merge.
-
-The side chat uses the model of the chat where it can, and its cost counts with the chat. It stays until you press **Clear**, close the browser tab or quit the Mac app. With only Antigravity connected, or with Claude in a chat that has no files, it needs a ChatGPT sign-in, an OpenRouter key or an Anthropic key too.
 
 ## Change what you said
 

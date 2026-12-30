@@ -19,6 +19,8 @@ The Mac app is a native app for macOS 13 or later.
 
 To use more than one deployment, press **Open** in each one's **Settings > General > Mac app**, or press your name at the bottom left of the app and choose **Add a deployment**. The same menu switches between them and signs out of each one. Each deployment has its own sign-in, chats and drafts. **Settings > Account > Deployments** renames them.
 
+The number on the Dock icon is how much needs you in all deployments that the app is signed in to. The same menu shows the number of each deployment that you do not use now.
+
 When you close the window, Farstep stays in the Dock and still sends notifications. Press its icon to open the window again, or quit with **⌘Q**.
 
 The app updates itself. It installs a new version when you quit, or after 15 minutes with no use. To install it at once, press **Update Farstep** at the bottom of the sidebar, then **Update**.

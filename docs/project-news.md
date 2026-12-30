@@ -28,6 +28,29 @@ tell the other thread", and then no other turn would come to do it.
 No news: the same end of a thread again, a thread that a person talks with directly (unless its
 change gets ready), a thread that somebody stopped, and a thread that works again.
 
+## Reports in the chat
+
+The chat shows a thread's report when its news comes, just ahead of the agent's turn (`showReport`).
+Before, each turn of a thread put its report there word for word with all its pictures, so one piece of
+work came two or three times, and then the agent told it again. Now the chat shows a report once:
+
+- not while its checks run, or while the merge queue has it. Repairs on the way then give one report;
+- not when a person talks with the thread itself, unless its change gets ready;
+- not when it has the same words as the last one that the chat showed;
+- but always when the project chat sent the thread that message and its report has new words or a
+  file, also with no new commit. When only a `reply` came with the file, the chat shows the reply;
+- not when an error or a card holds the thread, because the report is from before that;
+- not when another thread or a workflow waited for the result and it needs nobody;
+- with a merge, only when the chat did not show a report on that change yet. A change that merges by
+  itself is told this way.
+
+Pictures stay in the thread, and the report has a link with their number (`morePictures`). The thread
+chooses one with `picture` in `work_report` when the owner must see it to decide, or asked for it. Other
+files go along, because the owner asked for them. The chat shows each file once. `Report.filesOf` keeps
+the choice when Farstep starts the next turn of the same work, such as a repair.
+
+The message to the agent asks it to add only what the report does not say.
+
 ## Silence
 
 When nothing needs the owner and they did not ask to hear of it, the agent ends such a turn with the

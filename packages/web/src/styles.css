@@ -5395,9 +5395,22 @@ input.search-input:focus {
   font: var(--text-micro) var(--font-mono);
 }
 
+.search-list {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .search-results {
   overflow: auto;
   padding: 6px;
+}
+
+/* Under the results, and in view also when they scroll. */
+.search-asks {
+  flex: none;
+  padding: 6px;
+  border-top: 1px solid var(--line);
 }
 
 .search-row {
@@ -8272,6 +8285,7 @@ a.workflow-agent:hover .issue-row-title {
   font-size: var(--text-title-overview);
   font-weight: 600;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
@@ -13725,6 +13739,11 @@ button.ask-choice:hover {
   text-align: center;
 }
 
+.scene {
+  display: block;
+  margin: 0 auto 20px;
+}
+
 .inbox-none h2 {
   margin: 0 0 6px;
   font-size: var(--text-card-title);
@@ -13736,6 +13755,26 @@ button.ask-choice:hover {
   margin: 0 auto;
   color: var(--ink-3);
   font-size: var(--text-ui);
+  text-wrap: balance;
+}
+
+.inbox-none .inbox-did {
+  margin-bottom: 6px;
+  color: var(--ink-2);
+}
+
+.not-found {
+  padding: 96px 24px 48px;
+}
+
+.not-found h1 {
+  margin: 0 0 6px;
+  font-size: var(--text-card-title);
+  font-weight: 600;
+}
+
+.not-found .button {
+  margin-top: 20px;
 }
 
 /* On a phone, and beside an open thread: the answers go under the question. */
