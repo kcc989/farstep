@@ -293,6 +293,9 @@ const FIX_RULES = `This repository is Farstep, the app that you run in. You fix 
 - Commit your work. End with three sentences at most: the cause, the fix, and what you checked.
 - Nobody is here to answer questions. Decide by yourself.`;
 
+/** The stand-in model answers this with the word. */
+const exactly = (word: string) => `Reply with this exact text and nothing else: ${word}`;
+
 const program = Effect.gen(function* () {
   const client = yield* RpcClient.make(Api);
   const [command = "help", repo = ""] = process.argv.slice(2);
@@ -389,6 +392,28 @@ const program = Effect.gen(function* () {
     );
 
     yield* client.SaveModelSettings({ settings: { ...settings, hidden, favorites } });
+  });
+
+  const storeKey = Effect.fn(function* (
+    provider: "openrouter-key" | "anthropic-key",
+    label: string,
+    key: string,
+  ) {
+    const last = yield* client.StartAuth({ provider, label, method: "token" }).pipe(
+      Stream.tap((step) =>
+        AuthStep.guards.NeedInput(step)
+          ? client.AuthInput({ sessionId: step.sessionId, text: key })
+          : Effect.void,
+      ),
+      Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
+      Stream.runLast,
+      Effect.timeout(MINUTE),
+    );
+
+    if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
+      return yield* Effect.fail(new Error("key: the key was not stored"));
+
+    return last.value.credential;
   });
 
   /** Stores a sign-in that no provider knows, for an agent whose model is a stand-in. */
@@ -1613,21 +1638,7 @@ const program = Effect.gen(function* () {
 
       if (key === "") return yield* Effect.fail(new Error("key: FARSTEP_MODEL_KEY is not set"));
 
-      const last = yield* client
-        .StartAuth({ provider, label: "Deploy check", method: "token" })
-        .pipe(
-          Stream.tap((step) =>
-            AuthStep.guards.NeedInput(step)
-              ? client.AuthInput({ sessionId: step.sessionId, text: key })
-              : Effect.void,
-          ),
-          Stream.takeUntil(AuthStep.isAnyOf(["Done", "Failed"])),
-          Stream.runLast,
-          Effect.timeout(MINUTE),
-        );
-
-      if (!(Option.isSome(last) && AuthStep.guards.Done(last.value)))
-        return yield* Effect.fail(new Error("key: the key was not stored"));
+      yield* storeKey(provider, "Deploy check", key);
 
       if (provider === "openrouter-key") yield* offerOnly(provider);
 
@@ -1675,6 +1686,98 @@ const program = Effect.gen(function* () {
 
       yield* client.DeleteProject({ projectId: project.id });
       console.log("resolved: a message opens a resolved thread, and the agent answers");
+
+      return;
+    }
+
+    case "fallback": {
+      // At a usage limit the thread goes on with a sign-in that the owner put in the order, and only
+      // with one of those. Needs the stand-in model, which says that the second key is used up.
+      const model = (process.env["FARSTEP_MODELS"] ?? "").split(",")[0] ?? "";
+      const key = process.env["FARSTEP_MODEL_KEY"] ?? "";
+      const good = (yield* client.ListCredentials())[0];
+
+      if (good === undefined || model === "" || key === "")
+        return yield* Effect.fail(new Error("fallback: run `key` first"));
+
+      const usedUp = yield* storeKey("openrouter-key", "Used up", `${key}-used-up`);
+
+      const project = yield* client.CreateProject({
+        name: "Fallback check",
+        instructions: "",
+        repositories: [],
+      });
+
+      const threadId = project.orchestratorId;
+      const onUsedUp = { credentialId: usedUp.id, model };
+
+      yield* client.SetThreadModel({ threadId, model: onUsedUp });
+
+      const answers = (word: string) =>
+        nextEntry(
+          threadId,
+          0,
+          MINUTE,
+          (entry) => Entry.guards.Assistant(entry) && entry.text.includes(word),
+        );
+
+      yield* send(threadId, exactly("WENT-ON"));
+      yield* nextEntry(
+        threadId,
+        0,
+        MINUTE,
+        (entry) => Entry.guards.Notice(entry) && entry.fault?.resetsAt !== undefined,
+      );
+      yield* Effect.sleep("2 seconds");
+
+      if ((yield* transcript(threadId)).some(Entry.guards.Assistant))
+        return yield* Effect.fail(
+          new Error("fallback: a sign-in that is not in the order got work"),
+        );
+
+      const settings = yield* client.GetModelSettings({});
+
+      yield* client.SaveModelSettings({ settings: { ...settings, fallbacks: [good.id] } });
+
+      // The message that failed, and then one that comes while the other sign-in stands in.
+      yield* client.ResumeThread({ threadId });
+      yield* answers("WENT-ON");
+      yield* send(threadId, exactly("STILL-ON"));
+      yield* answers("STILL-ON");
+
+      // A thread that finds the limit with the order there does not stop at all.
+      const second = yield* client.CreateProject({
+        name: "Fallback check 2",
+        instructions: "",
+        repositories: [],
+      });
+
+      yield* client.SetThreadModel({ threadId: second.orchestratorId, model: onUsedUp });
+
+      yield* send(second.orchestratorId, exactly("AT-ONCE"));
+      yield* nextEntry(
+        second.orchestratorId,
+        0,
+        MINUTE,
+        (entry) => Entry.guards.Assistant(entry) && entry.text.includes("AT-ONCE"),
+      );
+
+      const said = yield* transcript(second.orchestratorId);
+
+      if (
+        said.filter(Entry.guards.User).length !== 1 ||
+        said.filter(Entry.guards.Assistant).length !== 1 ||
+        said.some((entry) => Entry.guards.Notice(entry) && entry.fault !== undefined)
+      )
+        return yield* Effect.fail(
+          new Error(`fallback: the thread did not go on once: ${JSON.stringify(said)}`),
+        );
+
+      yield* client.SaveModelSettings({ settings: { ...settings, fallbacks: [] } });
+      yield* client.DeleteProject({ projectId: project.id });
+      yield* client.DeleteProject({ projectId: second.id });
+      yield* client.DeleteCredential({ credentialId: usedUp.id });
+      console.log("fallback: at a usage limit, only a sign-in of the order goes on with the work");
 
       return;
     }
@@ -3940,7 +4043,7 @@ process.exit(1);
 
     default:
       console.log(
-        "commands: smoke, key, resolved, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
+        "commands: smoke, key, resolved, fallback, secret, seed, orchestrator [owner/repo], matrix <owner/repo>, timing <owner/repo>, artifacts, rewind, background, busy, context, journey, threads, types, kill <owner/repo> [runs], chat, live, probe, pipeline, pipeline-speed, vault <stage>, preview <stage>, copies, flow, signin, signin-agy, fix, clear",
       );
   }
 }).pipe(Effect.scoped, Effect.provide(protocol));

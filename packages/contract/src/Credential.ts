@@ -86,6 +86,11 @@ export const ModelSettings = Schema.Struct({
   /** Missing is "key": it starts at once, and the subscription is left for work on code. */
   claudeChats: Schema.optional(ClaudeChats),
   defaults: Schema.optional(Schema.Array(ModelEntry)),
+  /**
+   * The sign-ins that take over when a plan is used up, in this order. Missing or empty: a thread
+   * waits for the reset.
+   */
+  fallbacks: Schema.optional(Schema.Array(CredentialId)),
 });
 
 export type ModelSettings = typeof ModelSettings.Type;
@@ -161,6 +166,40 @@ export const pickerModels = (
  */
 export const modelKey = (model: string): string =>
   (model.split("/").at(-1) ?? model).toLowerCase().replaceAll(".", "-");
+
+const brandWords = new Map([
+  ["gpt", "GPT"],
+  ["claude", ""],
+  ["openai", ""],
+  ["anthropic", ""],
+]);
+
+/**
+ * A model id as people read it: "claude-opus-5-5" is "Opus 5.5",
+ * "gpt-5-codex" is "GPT-5 Codex", "anthropic/claude-sonnet-5.5" is "Sonnet 5.5".
+ */
+export const modelName = (model: string) => {
+  const id = model.split("/").at(-1) ?? model;
+
+  const words = id
+    .split("-")
+    .map((word) => brandWords.get(word.toLowerCase()) ?? word)
+    .filter((word) => word !== "");
+
+  const parts: Array<string> = [];
+
+  for (const word of words) {
+    const last = parts.at(-1);
+
+    // Version digits join with a dot: "5", "5" is "5.5". GPT keeps its hyphen.
+    if (last !== undefined && /^\d+(\.\d+)?$/.test(word) && /\d$/.test(last))
+      parts[parts.length - 1] = `${last}.${word}`;
+    else if (last === "GPT" && /^\d/.test(word)) parts[parts.length - 1] = `GPT-${word}`;
+    else parts.push(/^\d/.test(word) ? word : `${word.charAt(0).toUpperCase()}${word.slice(1)}`);
+  }
+
+  return parts.join(" ");
+};
 
 /** Which provider runs a model that several can: plans already paid for, then keys. */
 export const RUN_ORDER: ReadonlyArray<Provider> = [

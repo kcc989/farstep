@@ -220,6 +220,7 @@ pub fn save(s: &mut State) {
             deploys: None,
             merge_method: None,
             project_messages: None,
+            github_comments: None,
             thread_limit: None,
         };
         client.call::<UpdateProject>(&link).map(drop)

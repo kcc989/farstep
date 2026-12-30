@@ -234,15 +234,18 @@ const change = {
 /** The JSON Schema of a tool's arguments, by name. */
 export interface Properties {
   readonly [name: string]: {
-    readonly type: string;
+    readonly type: string | ReadonlyArray<string>;
     readonly description?: string;
     readonly enum?: ReadonlyArray<string>;
     readonly items?: {
       readonly type: string;
       readonly properties?: Properties;
       readonly required?: ReadonlyArray<string>;
+      readonly additionalProperties?: boolean;
     };
-    readonly additionalProperties?: { readonly type: string };
+    readonly properties?: Properties;
+    readonly required?: ReadonlyArray<string>;
+    readonly additionalProperties?: boolean | { readonly type: string };
   };
 }
 

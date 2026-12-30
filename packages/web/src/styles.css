@@ -4582,6 +4582,7 @@ textarea:focus,
 }
 
 .model-row .logo-tile,
+.fallback-row .logo-tile,
 .models-browse-list .logo-tile {
   width: 28px;
   height: 28px;
@@ -4589,6 +4590,7 @@ textarea:focus,
 }
 
 .model-row .logo-tile img,
+.fallback-row .logo-tile img,
 .models-browse-list .logo-tile img {
   width: 16px;
   height: 16px;

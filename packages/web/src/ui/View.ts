@@ -1,8 +1,15 @@
-import type { Credential, ModelChoice, Provider } from "@farstep/contract/Credential";
+import {
+  type Credential,
+  type ModelChoice,
+  modelName,
+  type Provider,
+} from "@farstep/contract/Credential";
 import type { ThreadState } from "@farstep/contract/Thread";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { icon } from "./Icons.ts";
+
+export { modelName };
 
 /** Sentence-case labels for the six thread states. */
 export const stateLabel: Record<ThreadState, string> = {
@@ -55,40 +62,6 @@ export const providerLogo = <Msg>(h: Html.H<Msg>, provider: Provider, size: "sm"
     .class("logo-tile", size === "sm" && "logo-tile-sm")
     .attr("aria-hidden", "true")
     .children(h.img.attrs({ src: providerLogoFile[provider], alt: "", width: "22", height: "22" }));
-
-const brandWords = new Map([
-  ["gpt", "GPT"],
-  ["claude", ""],
-  ["openai", ""],
-  ["anthropic", ""],
-]);
-
-/**
- * A model id as people read it: "claude-opus-5-5" is "Opus 5.5",
- * "gpt-5-codex" is "GPT-5 Codex", "anthropic/claude-sonnet-5.5" is "Sonnet 5.5".
- */
-export const modelName = (model: string) => {
-  const id = model.split("/").at(-1) ?? model;
-
-  const words = id
-    .split("-")
-    .map((word) => brandWords.get(word.toLowerCase()) ?? word)
-    .filter((word) => word !== "");
-
-  const parts: Array<string> = [];
-
-  for (const word of words) {
-    const last = parts.at(-1);
-
-    // Version digits join with a dot: "5", "5" is "5.5". GPT keeps its hyphen.
-    if (last !== undefined && /^\d+(\.\d+)?$/.test(word) && /\d$/.test(last))
-      parts[parts.length - 1] = `${last}.${word}`;
-    else if (last === "GPT" && /^\d/.test(word)) parts[parts.length - 1] = `GPT-${word}`;
-    else parts.push(/^\d/.test(word) ? word : `${word.charAt(0).toUpperCase()}${word.slice(1)}`);
-  }
-
-  return parts.join(" ");
-};
 
 /** "sonnet on Claude", or the bare model when the credential is unknown. */
 export const modelLabel = (choice: ModelChoice, credentials: ReadonlyArray<Credential>) => {

@@ -16,6 +16,7 @@ import {
   withList,
 } from "@farstep/contract/Credential";
 import { Invalid } from "@farstep/contract/Errors";
+import { CredentialId } from "@farstep/contract/Ids";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -29,7 +30,7 @@ import {
   SaveModelSettings,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
-import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
+import { type Children, segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { modelName, providerLogo, providerName } from "../ui/View.ts";
 
 const Message = UiSchema.TaggedEnum({
@@ -43,6 +44,8 @@ const Message = UiSchema.TaggedEnum({
   Moved: { key: Schema.String, to: Schema.String },
   DraggedOver: { key: Schema.NullOr(Schema.String) },
   PickedClaudeChats: { chats: ClaudeChats },
+  /** The sign-ins that take over at a usage limit, in their order. */
+  ChangedFallbacks: { ids: Schema.Array(CredentialId) },
   ClickedRefresh: { providers: Schema.Array(Schema.String) },
   Refreshed: { error: Schema.NullOr(Schema.String) },
   Saved: { error: Schema.NullOr(Schema.String) },
@@ -162,6 +165,87 @@ const claudeChatsSetting = (h: H, chats: ClaudeChats, loaded: boolean) =>
       : null,
   );
 
+/** The sign-ins that take over when a plan is used up. With one sign-in there is nothing to choose. */
+const fallbackSetting = (
+  h: H,
+  own: ReadonlyArray<Credential>,
+  saved: ReadonlyArray<CredentialId>,
+) => {
+  const order = saved.flatMap((id) => own.find((item) => item.id === id) ?? []);
+  const others = own.filter((item) => !order.includes(item));
+  const ids = order.map(({ id }) => id);
+
+  const nameOf = ({ label, provider }: Credential) =>
+    own.filter((item) => item.provider === provider).length > 1
+      ? `${providerName[provider]}, ${label}`
+      : providerName[provider];
+
+  const swapped = (from: number, to: number) => {
+    const id = ids[from];
+
+    return id === undefined || ids[to] === undefined
+      ? null
+      : Message.ChangedFallbacks({ ids: ids.toSpliced(from, 1).toSpliced(to, 0, id) });
+  };
+
+  const row = (item: Credential, ...controls: Children<Msg, never>) =>
+    h.div
+      .key(item.id)
+      .class("set-row fallback-row")
+      .children(
+        providerLogo(h, item.provider, "sm"),
+        h.span.class("set-row-name").children(nameOf(item)),
+        item.status === "failed"
+          ? h.span.class("set-row-meta").children("Needs a new sign-in")
+          : item.provider.endsWith("-key")
+            ? h.span.class("set-row-meta").children("Costs API credits")
+            : null,
+        ...controls,
+      );
+
+  return settingsSection(
+    h,
+    "At a usage limit",
+    h.p
+      .class("setting-sub")
+      .children(
+        order.length === 0
+          ? "Work waits until the limit resets. Add a sign-in to go on with it at once."
+          : "Work goes on with the first of these that is not used up, and comes back when the limit resets. It keeps the same model if it can.",
+      ),
+    h.div.class("set-list").children(
+      ...order.map((item, index) =>
+        row(
+          item,
+          h.div
+            .class("model-moves")
+            .children(
+              iconButton(h, "chevronUp", `Move ${nameOf(item)} up`, swapped(index, index - 1)),
+              iconButton(h, "chevronDown", `Move ${nameOf(item)} down`, swapped(index, index + 1)),
+              iconButton(
+                h,
+                "close",
+                `Do not use ${nameOf(item)} at a usage limit`,
+                Message.ChangedFallbacks({ ids: ids.filter((id) => id !== item.id) }),
+              ),
+            ),
+        ),
+      ),
+      ...others.map((item) =>
+        row(
+          item,
+          h.button
+            .class("button button-small")
+            .attr("type", "button")
+            .attr("aria-label", `Use ${nameOf(item)} at a usage limit`)
+            .on("click", Message.ChangedFallbacks({ ids: [...ids, item.id] }))
+            .children("Add"),
+        ),
+      ),
+    ),
+  );
+};
+
 /** Settings > Models: the one list of models that every picker offers. */
 export const ModelsPage = Html.component({
   name: "ModelsPage",
@@ -215,6 +299,8 @@ export const ModelsPage = Html.component({
       DraggedOver: ($, { key }) => $.evolve({ over: key }),
       PickedClaudeChats: ($, { chats }) =>
         $.evolve({ notice: null }).run(save({ ...savedOf($.queries.saved), claudeChats: chats })),
+      ChangedFallbacks: ($, { ids }) =>
+        $.evolve({ notice: null }).run(save({ ...savedOf($.queries.saved), fallbacks: ids })),
       ClickedRefresh: ($, { providers }) =>
         $.evolve({ notice: null }).run(
           ...RUN_ORDER.filter((provider) => providers.includes(provider)).map((provider) =>
@@ -514,6 +600,7 @@ export const ModelsPage = Html.component({
               claudeChatsSetting(h, saved.claudeChats ?? "key", loaded),
             )
           : null,
+        loaded && own.length > 1 ? fallbackSetting(h, own, saved.fallbacks ?? []) : null,
       );
     },
   })

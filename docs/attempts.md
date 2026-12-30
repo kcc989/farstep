@@ -45,7 +45,8 @@ A press on "Keep this one" in the tab **Attempts**, `attempt_keep` by the projec
 named one or asked it to choose, or a person's yes to the merge of an attempt, also on its Git host.
 Then `Project.closeOthers` does this for each other attempt:
 
-1. Its issue, its Linear session and the thread that waits for it move to the kept one.
+1. Its issue, its Linear session, new comments on its GitHub issue and the thread that waits for it move
+   to the kept one.
 2. It leaves the merge queue, stops, and is resolved, which gives its workspace back.
 3. Its open pull requests are closed on the Git host. Changes stored in Farstep are marked as closed,
    and their previews end. The branches stay, so a person can open one again.

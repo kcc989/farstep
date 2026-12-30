@@ -31,6 +31,17 @@ If you connect both a Claude plan and an Anthropic API key, Farstep uses the key
 
 The model menu of a thread says which sign-in the thread runs on.
 
+## At a usage limit
+
+When a plan is used up, a thread waits until the limit resets. To go on at once, open **Settings > Models**, look for **At a usage limit**, and press **Add** for each sign-in that can take over. You see this with two or more sign-ins. The arrows change the order.
+
+- The thread goes on with the first of them that is not used up. The conversation and the files go along, and a line in the chat says which model works now.
+- It keeps the same model if the sign-in has it. If not, it uses the first model of your list that the sign-in has.
+- It comes back to its own model with its first turn after the reset. If the provider does not say when that is, it tries again after an hour.
+- An API key costs credits. Farstep never uses one here unless you add it.
+
+If all of them are used up, the thread waits for the first one that resets. A thread that waits already takes the new order when you press **Try again**. [Go on after a usage limit](/agents/controls/#after-a-usage-limit) turns this off for one chat.
+
 ## Sign in
 
 **Claude and Antigravity**: press **Connect**, approve the sign-in in the new tab, and paste the code that the page shows. A Claude sign-in lasts one year.

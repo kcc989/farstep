@@ -10,6 +10,7 @@ const PREFIXES: ReadonlyArray<readonly [string, MessageSource]> = [
   ["evt:", "event"],
   ["auto:", "event"],
   ["linear:", "linear"],
+  ["github:", "github"],
   ["autofix:", "auto-fix"],
   ["conflict:", "conflict"],
   ["review:", "review"],

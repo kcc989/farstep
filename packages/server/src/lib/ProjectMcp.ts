@@ -22,6 +22,7 @@ import { toolName } from "./Mcp.ts";
 import * as McpServer from "./McpServer.ts";
 import * as Memory from "./Memory.ts";
 import * as OwnerTools from "./OwnerTools.ts";
+import * as ReviewTestTools from "./ReviewTestTools.ts";
 import * as RareTools from "./RareTools.ts";
 import * as Report from "./Report.ts";
 import * as Acceptance from "./Acceptance.ts";
@@ -352,6 +353,7 @@ export interface Deps {
   readonly preview: PreviewTools.Deps;
   readonly deploy: DeployTools.Deps;
   readonly owner: OwnerTools.Deps;
+  readonly reviewTests: ReviewTestTools.Deps;
   readonly edits: AgentEdits.Deps;
   /** Take a reviewer's result. A string is why it was not taken. */
   readonly submitReview: (
@@ -629,6 +631,7 @@ export const isCallOf = (tool: string, called: string) =>
 /** Tools that change nothing, a review, and the agent's own report and answers: never asked about. */
 export const READ_TOOLS: ReadonlyArray<string> = [
   ...TOOLS.flatMap((tool) => (tool.annotations.readOnlyHint ? [nameOf(tool.name)] : [])),
+  nameOf(ReviewTestTools.READ_TOOL),
   nameOf(Report.REPORT_TOOL),
   // The project turned its review agents on: a run of them needs no other yes.
   nameOf(ChangeTools.REVIEW_TOOL),
@@ -658,7 +661,7 @@ export const toolsFor = (caller: Caller) => {
     caller.reviews === true ? TOOLS : TOOLS.filter((tool) => tool.name !== ChangeTools.REVIEW_TOOL);
 
   return caller.kind === "worker"
-    ? [...web, Report.TOOL, ANSWER_TOOL, ...tools]
+    ? [...web, Report.TOOL, ANSWER_TOOL, ...tools, ...ReviewTestTools.TOOLS]
     : [...web, ...tools, ...CHAT_ONLY_TOOLS].flatMap((tool) =>
         NOT_FOR_PROJECT_CHAT.includes(tool.name)
           ? []
@@ -1143,6 +1146,14 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
       return Option.isNone(given)
         ? fail(WRONG_ARGS)
         : yield* ChangeTools.call(deps.change, call.name, given.value);
+    }
+
+    if (isOneOf(ReviewTestTools.TOOLS, call.name)) {
+      const given = Schema.decodeUnknownOption(ReviewTestTools.Args)(call.arguments ?? {});
+
+      return Option.isNone(given)
+        ? fail(WRONG_ARGS)
+        : yield* ReviewTestTools.call(deps.reviewTests, call.name, given.value);
     }
 
     if (isOneOf(AgentEdits.TOOLS, call.name)) {

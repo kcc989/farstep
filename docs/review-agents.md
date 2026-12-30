@@ -57,6 +57,8 @@ agents that read are written in this format too. The keys are in the docs for us
 - **From another repository**: [extensions.md](extensions.md).
 - `on` takes only `change.opened` and `change.updated` together. Other events have automations.
 
+- **How good an agent is** on the project's own past bugs: [reviewer-tests.md](reviewer-tests.md).
+
 ## What the thread's agent knows and can do
 
 The prompt of the project chat and of each thread says which review agents are on

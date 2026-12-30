@@ -162,9 +162,11 @@ import * as GitServers from "./lib/GitServers.ts";
 import * as EventActions from "./lib/EventActions.ts";
 import * as Extensions from "./lib/Extensions.ts";
 import * as Explanations from "./lib/Explanations.ts";
+import * as Fallback from "./lib/Fallback.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as FolderMcp from "./lib/FolderMcp.ts";
 import type { CommitCi } from "./lib/GitHubCi.ts";
+import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -445,6 +447,24 @@ const Turn = Schema.Struct({
 
 type Turn = typeof Turn.Type;
 
+/**
+ * A turn for the queue again, with the messages that joined it. They are in the transcript
+ * already, so only the agent gets them again.
+ */
+const againOf = (turn: Turn, began: boolean): ReadonlyArray<Queued> => [
+  {
+    requestId: crypto.randomUUID(),
+    source: sourceOf(turn),
+    text: turn.text,
+    attachments: turn.attachments ?? [],
+    ...Runs.authored(turn.author),
+    ...passedOn(turn.forwarded),
+    ...Replies.kept(turn.replyTo),
+    again: { prefix: turn.prefix ?? "", began },
+  },
+  ...(turn.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
+];
+
 /** What the probe's workspace asks `customize` for: words, a hook and a button. */
 const PROBE_SKILL = "---\nname: probe\ndescription: For the probe.\n---\n\nDo nothing.\n";
 
@@ -457,6 +477,10 @@ const PROBE_BUTTONS = JSON.stringify([{ label: "Probe", message: "Do nothing." }
 const Meta = Schema.Struct({
   summary: ThreadSummary,
   override: Schema.NullOr(ModelChoice),
+  /** The sign-ins that this thread found used up (`Fallback.ts`). */
+  limits: Schema.optionalKey(Schema.Array(Fallback.Limit)),
+  /** What the thread runs on while its own sign-in is used up. */
+  standIn: Schema.optionalKey(ModelChoice),
   context: Schema.NullOr(TurnContext),
   /** Provider session ID (Mode B resume) and the credential+model it belongs to. */
   sessionId: Schema.NullOr(Schema.String),
@@ -856,6 +880,9 @@ const pointOf = (current: Meta): SessionPoints.Point | null =>
         at: current.sessionAt,
       };
 
+/** The meta of a thread whose own model was set: it runs on that, whatever was used up before. */
+const onItsOwn = ({ limits: _limits, standIn: _standIn, ...current }: Meta): Meta => current;
+
 /** The meta of a thread that starts a new session. What waits for its next turn stays. */
 const withoutSession = ({ copies: _copies, sessionAt: _at, ...current }: Meta) => ({
   ...current,
@@ -932,6 +959,12 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
 
   return waiting.length === 0 ? rest : { ...rest, waiting };
 };
+
+/** Comments on GitHub that came here as messages, the newest last. */
+const TAKEN_COMMENTS = "taken-comments";
+
+const commentKey = ({ who, at }: { readonly who: string; readonly at: string }) =>
+  `${who} ${Date.parse(at)}`;
 
 /** What the owner asked in a turn: its message, and the ones that joined it. */
 const askedIn = (turn: Turn) => ({
@@ -1349,6 +1382,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The turn that a used-up plan ended, and why the thread waits then. */
       let limited: { readonly requestId: string; readonly reason: string } | null = null;
+
+      /** The turn that a used-up plan ended, and what it goes on with. */
+      let moving: {
+        readonly requestId: string;
+        readonly to: ModelChoice;
+        readonly limits: ReadonlyArray<Fallback.Limit>;
+      } | null = null;
+
+      /** The turn that went on with another sign-in: its limit still counts (`GoOn.times`). */
+      let moved: string | null = null;
 
       // The callback is made after the events of a turn that it follows, so they read it here.
       const goOnArm: GoOnArm = { at: () => Effect.void };
@@ -2117,6 +2160,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return [...before, ...after];
         });
 
+      /** Whether the agent did anything in the turn. */
+      const hasBegun = (turn: Turn) =>
+        turn.startSeq === undefined
+          ? Effect.succeed(false)
+          : Effect.map(entriesAfter(turn.startSeq), (said) =>
+              said.some((entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry)),
+            );
+
       /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
       const repliedAfter = (seq: number) =>
         Effect.gen(function* () {
@@ -2160,8 +2211,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
         });
 
-      /** The effective credential and model: the thread override, else the project's. */
-      const choiceOf = (current: Meta) => current.override ?? current.context?.model ?? null;
+      /** The credential and model that were chosen: the thread override, else the project's. */
+      const chosenOf = (current: Meta) => current.override ?? current.context?.model ?? null;
+
+      /** The effective ones: another sign-in takes over while the chosen one is used up. */
+      const choiceOf = (current: Meta) => current.standIn ?? chosenOf(current);
 
       /** Whether the thread's space has this credential now: not another space's, not deleted. */
       const mayUse = (current: Meta, credentialId: string) => {
@@ -3377,6 +3431,164 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           TurnEnded: (value) => (value.error === null ? Effect.void : showEnded(value.error)),
         }).pipe(Effect.asVoid);
 
+      /**
+       * What the thread runs on with these sign-ins used up: its own, else the next one of the
+       * owner's order that works. Null: none, so it waits.
+       */
+      const signInWith = (current: Meta, limits: ReadonlyArray<Fallback.Limit>) =>
+        Effect.gen(function* () {
+          const chosen = chosenOf(current);
+          const now = Date.now();
+
+          if (chosen === null || !Fallback.isUsedUp(limits, chosen.credentialId, now))
+            return chosen;
+
+          const space = current.context?.space;
+
+          // Turned off, the person starts the work again.
+          if (space === undefined || !controlsOf(current).goOn) return null;
+
+          const owner = owners.getByName(space);
+          const settings = yield* owner.modelSettings();
+          const order = settings.fallbacks ?? [];
+
+          if (order.length === 0) return null;
+
+          const [ids, lists] = yield* Effect.all([owner.credentialIds(), owner.defaultLists()], {
+            concurrency: 2,
+          });
+
+          const infos = yield* Effect.forEach(
+            order.filter((id) => ids.includes(id) && !Fallback.isUsedUp(limits, id, now)),
+            (id) => credentials.getByName(id).info(),
+            { concurrency: 8 },
+          );
+
+          const ready = infos.flatMap((info) =>
+            info === null || info.status === "failed" ? [] : [info],
+          );
+
+          return Fallback.next(chosen.model, ready, settings, lists);
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: no other sign-in found", cause).pipe(Effect.as(null)),
+          ),
+        );
+
+      /** Say in the chat which sign-in the thread runs on from now. */
+      const tellSignIn = (current: Meta, to: ModelChoice) =>
+        Effect.gen(function* () {
+          const account = yield* credentials
+            .getByName(to.credentialId)
+            .info()
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+          const name =
+            account === null
+              ? "another sign-in"
+              : account.provider.endsWith("-key")
+                ? `your ${PROVIDER_CLI[account.provider]} API key`
+                : PROVIDER_CLI[account.provider];
+
+          const own = to.credentialId === chosenOf(current)?.credentialId;
+
+          yield* noted((own ? Fallback.backText : Fallback.movedText)(to.model, name));
+        });
+
+      /** The meta of a thread that runs on `to`, which can be its own choice. */
+      const runningOn = (
+        current: Meta,
+        to: ModelChoice | null,
+        limits: ReadonlyArray<Fallback.Limit>,
+      ): Meta => ({
+        ...onItsOwn(current),
+        ...(limits.length === 0 ? undefined : { limits: [...limits] }),
+        ...(to === null || to.credentialId === chosenOf(current)?.credentialId
+          ? undefined
+          : { standIn: to }),
+      });
+
+      /** Before a turn: back to the thread's own sign-in after its reset, or on to another one. */
+      const settleSignIn = Effect.gen(function* () {
+        const before = yield* meta;
+
+        if (before.limits === undefined || before.turn !== null || before.queue.length === 0)
+          return;
+
+        const limits = Fallback.standing(before.limits, Date.now());
+        const to = yield* signInWith(before, limits);
+        const now = yield* meta;
+
+        // Someone chose a model meanwhile, or took the message back.
+        if (now.limits === undefined || now.turn !== null) return;
+
+        const next = runningOn(now, to, limits);
+        const [was, runs] = [choiceOf(now), choiceOf(next)];
+
+        yield* saveMeta(next);
+
+        if (runs === null || was?.credentialId === runs.credentialId) return;
+
+        live = null;
+        yield* setSummary({ model: runs });
+
+        // With none left, it asks its own again, and the answer says what is wrong.
+        if (to !== null) yield* tellSignIn(next, to);
+      });
+
+      /** End the turn, and run it again at once with another sign-in. */
+      const moveTurn = (turn: Turn, to: ModelChoice, limits: ReadonlyArray<Fallback.Limit>) =>
+        Effect.gen(function* () {
+          const began = yield* hasBegun(turn);
+          const now = yield* meta;
+
+          if (now.turn?.requestId !== turn.requestId) return;
+
+          live = null;
+          moved = turn.requestId;
+
+          // In one step: a restart in between must not lose the turn or run it twice.
+          yield* saveMeta({
+            ...runningOn(now, to, limits),
+            turn: null,
+            queue: [...againOf(now.turn, began), ...now.queue],
+          });
+          yield* setSummary({ model: to });
+        });
+
+      /** No sign-in is left: say when the first one works again, and go on then. */
+      const waitForReset = (error: string, limits: ReadonlyArray<Fallback.Limit>, times: number) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const resetsAt = Fallback.firstReset(limits, Date.now());
+
+          const goesOn =
+            resetsAt !== null &&
+            current.turn !== null &&
+            // A review that ends without a result is started again by its own rules.
+            current.summary.kind !== "reviewer" &&
+            controlsOf(current).goOn &&
+            times <= UsageLimit.GO_ON_LIMIT;
+
+          const fault = Fault.limited(error, resetsAt, goesOn);
+
+          yield* saveMeta({ ...current, limits: [...limits] });
+          yield* showFault(fault);
+
+          if (current.turn === null) return;
+
+          limited = { requestId: current.turn.requestId, reason: Fault.textOf(fault) };
+
+          if (!goesOn) return;
+
+          yield* kv.put(GoOn, GO_ON, { requestId: current.turn.requestId, times });
+          yield* goOnArm.at(resetsAt);
+        });
+
+      const limitsInARow = kv
+        .get(GoOn, GO_ON)
+        .pipe(Effect.map((kept) => (Option.getOrNull(kept)?.times ?? 0) + 1));
+
       /** Say that the turn ended with an error. The turn is kept, to run again. */
       const showFault = (fault: FaultShown) =>
         Effect.gen(function* () {
@@ -3407,29 +3619,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   );
 
           const resetsAt = UsageLimit.resetOf(error, windows, choice?.model ?? "", Date.now());
-          const waits = Option.getOrNull(yield* kv.get(GoOn, GO_ON));
-          const times = (waits?.times ?? 0) + 1;
 
-          const goesOn =
-            resetsAt !== null &&
-            current.turn !== null &&
-            // A review that ends without a result is started again by its own rules.
-            current.summary.kind !== "reviewer" &&
-            controlsOf(current).goOn &&
-            times <= UsageLimit.GO_ON_LIMIT;
+          if (choice === null) return yield* showFault(Fault.ended(error));
 
-          const fault = Fault.limited(error, resetsAt, goesOn);
+          const times = yield* limitsInARow;
 
-          yield* showFault(fault);
+          const limits = Fallback.withLimit(
+            current.limits ?? [],
+            choice.credentialId,
+            resetsAt,
+            Date.now(),
+          );
 
-          if (current.turn === null) return;
+          const to =
+            current.turn === null ||
+            // It compacts the session that it leaves.
+            compactCommand(current.turn.text) !== null ||
+            times > UsageLimit.GO_ON_LIMIT
+              ? null
+              : yield* signInWith(current, limits);
 
-          limited = { requestId: current.turn.requestId, reason: Fault.textOf(fault) };
-
-          if (!goesOn) return;
+          if (current.turn === null || to === null)
+            return yield* waitForReset(error, limits, times);
 
           yield* kv.put(GoOn, GO_ON, { requestId: current.turn.requestId, times });
-          yield* goOnArm.at(resetsAt);
+          yield* tellSignIn(current, to);
+          moving = { requestId: current.turn.requestId, to, limits };
         });
 
       /** Show partial text to the watchers. Nothing is stored. */
@@ -4914,6 +5129,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
           }
 
+          const move = moving?.requestId === turn.requestId ? moving : null;
+
+          moving = null;
+
+          if (move !== null) {
+            const { limits, to } = move;
+
+            // An agent that gave its report has finished: only the next turn needs the other one.
+            if (current.summary.kind !== "worker" || handed === null)
+              return yield* moveTurn(turn, to, limits);
+
+            yield* saveMeta(runningOn(yield* meta, to, limits));
+            yield* setSummary({ model: to });
+          }
+
           const goOnId =
             why !== null &&
             current.summary.kind === "worker" &&
@@ -5513,6 +5743,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       const driveOnce = Effect.gen(function* () {
         yield* calm.await;
         yield* leaveFolder;
+        yield* settleSignIn;
 
         if ((yield* meta).summary.state === "Resolved") return false;
 
@@ -5744,6 +5975,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               if (!(yield* stands(turn))) return true;
 
+              // It stood in for a used-up one: the thread must not wait for this sign-in too.
+              if (failed.standIn !== undefined && failed.turn !== null) {
+                const limits = failed.limits ?? [];
+                const to = yield* signInWith(failed, limits);
+
+                if (to !== null) {
+                  yield* tellSignIn(failed, to);
+                  yield* moveTurn(turn, to, limits);
+
+                  return true;
+                }
+
+                yield* waitForReset(error.reason, limits, yield* limitsInARow);
+                yield* setState("WaitingOnYou", limited?.reason ?? error.reason);
+
+                return true;
+              }
+
               yield* setState(
                 "WaitingOnYou",
                 account === null
@@ -5795,7 +6044,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const over: Meta = { ...after, turn: null };
 
           // A turn that ended well: the next limit is a new one.
-          if (faulted !== turn.requestId) yield* kv.remove(GO_ON);
+          if (faulted !== turn.requestId && moved !== turn.requestId) yield* kv.remove(GO_ON);
 
           yield* saveMeta(
             faulted === turn.requestId && after.turn !== null
@@ -6072,29 +6321,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           current.queue.length === 0 &&
           current.summary.state !== "Resolved"
         ) {
-          const began = (yield* entriesAfter(failed.startSeq ?? current.seq)).some(
-            (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
-          );
+          const began = yield* hasBegun(failed);
 
-          const again: Queued = {
-            requestId: crypto.randomUUID(),
-            source: sourceOf(failed),
-            text: failed.text,
-            attachments: failed.attachments ?? [],
-            ...Runs.authored(failed.author),
-            ...passedOn(failed.forwarded),
-            ...Replies.kept(failed.replyTo),
-            again: { prefix: failed.prefix ?? "", began },
-          };
-
-          // Its messages are in the transcript already, so only the agent gets them again.
-          yield* saveMeta({
-            ...rest,
-            queue: [
-              again,
-              ...(failed.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
-            ],
-          });
+          yield* saveMeta({ ...rest, queue: againOf(failed, began) });
           yield* setState("Working");
 
           return yield* kick;
@@ -7543,6 +7772,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /** One look at one pull request for auto-fix. "stop": it is merged or closed. */
+      const takenComments = kv
+        .get(Schema.Array(Schema.String), TAKEN_COMMENTS)
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
+
       const autoFixPull = (current: Meta, change: ThreadChange, found: PullAt) =>
         Effect.gen(function* () {
           const { host } = found;
@@ -7558,7 +7791,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             { concurrency: 2 },
           );
 
-          const decision = AutoFix.decide({ pull, checks: ci.checks, remarks }, seen, pull.url);
+          const taken = yield* takenComments;
+
+          const decision = AutoFix.decide(
+            {
+              pull,
+              checks: ci.checks,
+              // A comment that called the agent is a message of its own.
+              remarks: remarks.filter((remark) => !taken.includes(commentKey(remark))),
+            },
+            seen,
+            pull.url,
+          );
 
           // The host took its time: the owner may have turned this off, resolved the thread or written.
           const now = yield* meta;
@@ -7809,7 +8053,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }
 
             const current = yield* meta;
-            const model = current.override ?? context.model;
 
             const {
               rewoundForward: _used,
@@ -7836,7 +8079,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 },
               ],
             });
-            yield* setSummary({ model });
+            yield* setSummary({ model: choiceOf({ ...current, context }) });
 
             if (before.context === null && current.summary.kind === "worker") yield* kickCopy;
 
@@ -8134,7 +8377,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* folderCalls.close;
             yield* saveMeta({
-              ...current,
+              ...onItsOwn(current),
               summary: withoutFolder,
               override: null,
               turn: null,
@@ -8563,6 +8806,27 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /** Wait for the result of a thread that this one's agent starts. A string is why not. */
         awaitThread: (threadId: string) => selfWake.awaitThread(threadId),
+
+        /**
+         * Say how far the thing is that this thread waits for with `awaitThread`. False when it waits
+         * for it no more, because a person stopped or resolved the thread.
+         */
+        showAwaited: (id: string, title: string) =>
+          Effect.gen(function* () {
+            const { queue, summary, turn } = yield* meta;
+
+            if (summary.state === "Resolved" || !(yield* selfWake.awaited).includes(id))
+              return false;
+
+            if (turn === null && queue.length === 0 && summary.state === "Working")
+              yield* setNow({
+                kind: "thread",
+                title,
+                startedAt: summary.now?.kind === "thread" ? summary.now.startedAt : Date.now(),
+              });
+
+            return true;
+          }),
 
         /** Whether nothing runs here and nothing is left to run. */
         atRest: () =>
@@ -9716,6 +9980,62 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return Report.lastWordsIn(recent);
           }),
 
+        /** A comment on GitHub comes here as a message, so auto-fix leaves it alone. */
+        takeComment: (who: string, at: string) =>
+          Effect.gen(function* () {
+            const key = commentKey({ who, at });
+            const taken = yield* takenComments;
+
+            if (!taken.includes(key))
+              yield* kv.put(Schema.Array(Schema.String), TAKEN_COMMENTS, [
+                ...taken.slice(-49),
+                key,
+              ]);
+          }),
+
+        /**
+         * For each of these messages: whether its turn began, and what the agent said last, when
+         * that can only be about the message.
+         */
+        saidTo: (requestIds: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { seq, queue } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            return requestIds.map((requestId) => ({
+              requestId,
+              begun: !queue.some((item) => item.requestId === requestId),
+              said: GitHubMention.saidIn(recent, requestId),
+            }));
+          }),
+
+        /** Answer a comment on GitHub as this thread's agent: its controls count. */
+        answerOnGithub: (place: GitHubMention.Place, reply: GitHubMention.Reply) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // As for the comment of a review: no card for each comment.
+            if (githubAccess(controlsOf(current)).write !== "allow") return;
+
+            const call = callAs("agent", GITHUB);
+
+            const open = yield* GitServers.hostOf(GITHUB, call)
+              .isPublic(place.slug)
+              .pipe(Effect.orElseSucceed(() => true));
+
+            const { status, text } = yield* GitHubMention.answer(
+              call,
+              place,
+              open ? reply.short : (reply.full ?? reply.short),
+            );
+
+            if (status >= 300)
+              yield* Effect.logWarning(
+                `comment on GitHub not written: ${status}`,
+                text.slice(0, 300),
+              );
+          }),
+
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
         approveCall: (
           tool: string,
@@ -10413,7 +10733,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* saveMeta({ ...current, override: choice });
+            yield* saveMeta({ ...onItsOwn(current), override: choice });
 
             return yield* setSummary({ model: choice ?? current.context?.model ?? null });
           }),
@@ -10429,7 +10749,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             live = null;
 
             yield* saveMeta({
-              ...current,
+              ...onItsOwn(current),
               override: null,
               context: current.context === null ? null : { ...current.context, model },
             });

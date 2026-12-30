@@ -391,6 +391,7 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
                 ...changes,
                 favorites: value.favorites ?? saved.favorites,
                 claudeChats: value.claudeChats ?? saved.claudeChats,
+                fallbacks: value.fallbacks ?? saved.fallbacks,
               });
             }),
           ),

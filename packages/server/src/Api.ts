@@ -245,6 +245,8 @@ import * as EventActions from "./lib/EventActions.ts";
 import * as Events from "./lib/Events.ts";
 import * as Explanations from "./lib/Explanations.ts";
 import * as GitHubApp from "./lib/GitHubApp.ts";
+import * as GitHubHost from "./lib/GitHubHost.ts";
+import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
@@ -443,6 +445,9 @@ const forward = (
   );
 
 /** With these, some hosts take a request for one with another method than the guard judged. */
+/** Most sign-ins that can take over at a usage limit. */
+const FALLBACK_LIMIT = 50;
+
 const METHOD_HEADERS = ["x-http-method-override", "x-http-method", "x-method-override"];
 
 /** Where MCP authorization servers redirect after an OAuth sign-in. */
@@ -3046,6 +3051,23 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 };
               }),
             },
+            reviewTests: {
+              now: () => Date.now(),
+              cases: project.reviewCases(),
+              tests: project.reviewTests(),
+              agents: project.reviewAgents(true),
+              saveCases: (cases) => project.saveReviewCases(cases),
+              removeCases: (commits) => project.removeReviewCases(commits),
+              plan: (asked) => project.planReviewTest(asked),
+              start: (asked, agreed) =>
+                project.startReviewTest(ThreadId.make(threadId), asked, agreed.cases),
+              stop: (test) => project.stopReviewTest(test),
+              result: (test) => project.reviewTestResult(test),
+              suggestion: (test) => project.reviewTestSuggestion(test),
+              saveAgent: (agent) => project.saveReviewAgent(agent),
+              approve,
+              said,
+            },
             remember: (asked) => project.remember(threadId, asked),
             history: (query, event, page) => stub.searchHistory(query, event, page),
             submitReview: (result) => project.submitReview(threadId, result),
@@ -3659,6 +3681,65 @@ export default class Api extends Cloudflare.Worker<Api>()(
       });
     });
 
+    /**
+     * A comment that calls the App. Only one by a person who may push to the repository does
+     * something: a stranger gets no answer, or anyone could make the App write.
+     */
+    const githubMention = (mention: GitHubMention.Mention, maker: string) =>
+      Effect.gen(function* () {
+        const token = yield* githubToken(mention.slug.split("/")[0] ?? "");
+
+        if (token === null) return;
+
+        const call = GitHubApp.callWith(token);
+
+        if (!(yield* GitHubMention.mayPush(call, mention)))
+          return yield* Effect.logInfo(`GitHub: ${mention.url} is not by someone who may push`);
+
+        // The account that made the App is the owner's own; the projects of others are not theirs.
+        const isMaker = mention.who.toLowerCase() === maker.toLowerCase();
+
+        const found = yield* Effect.forEach(
+          yield* owner().githubProjects(mention.slug),
+          (projectId) =>
+            Effect.gen(function* () {
+              const isOwner = isMaker && (yield* spaceOfProject(projectId)) === Auth.FIRST_SPACE;
+              const place = yield* projects.getByName(projectId).githubPlace(mention, isOwner);
+
+              return { projectId, place };
+            }),
+          { concurrency: 4 },
+        );
+
+        const at = (wanted: (typeof found)[number]["place"]) =>
+          found.find(({ place }) => place === wanted);
+
+        const own = at("thread");
+
+        if (own === undefined && at("fixes") !== undefined) return;
+
+        const target = own ?? at("new");
+
+        if (target === undefined)
+          return yield* GitHubMention.answer(
+            call,
+            mention,
+            at("off") === undefined ? GitHubMention.NO_PROJECT : GitHubMention.OFF,
+          );
+
+        yield* GitHubMention.see(call, mention);
+
+        const open = yield* GitHubHost.make(call)
+          .isPublic(mention.slug)
+          .pipe(Effect.orElseSucceed(() => true));
+
+        const problem = yield* projects.getByName(target.projectId).githubComment(mention, open);
+
+        if (problem !== null) yield* GitHubMention.answer(call, mention, problem);
+      }).pipe(
+        Effect.catchCause((cause) => Effect.logWarning("GitHub comment: no work started", cause)),
+      );
+
     /** POST /github/webhook: signed with the App's webhook secret. */
     const githubWebhook = (request: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function* () {
@@ -3690,6 +3771,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const pull = GitHubApp.pullEventOf(event, body);
 
         if (pull !== null) yield* previewPull(pull);
+
+        const mention = GitHubMention.mentionOf(event, body, record.info.slug);
+
+        // GitHub wants an answer within 10 seconds: the work goes on after it.
+        if (mention !== null) yield* exec.waitUntil(githubMention(mention, record.info.owner));
 
         const told = Events.ofGithub(event, body);
 
@@ -5796,6 +5882,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               if (payload.projectMessages !== undefined)
                 patch.projectMessages = payload.projectMessages;
 
+              if (payload.githubComments !== undefined)
+                patch.githubComments = payload.githubComments;
+
               if (payload.threadLimit !== undefined) {
                 const problem = threadLimitProblem(payload.threadLimit);
 
@@ -7554,6 +7643,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
             if (entries.some((entry) => entry.model.trim() === "" || entry.model.length > 200))
               return Effect.fail(new Invalid({ message: "Model ids are 1 to 200 characters." }));
+
+            if ((settings.fallbacks ?? []).length > FALLBACK_LIMIT)
+              return Effect.fail(
+                new Invalid({ message: `Keep the order under ${FALLBACK_LIMIT} sign-ins.` }),
+              );
 
             return owner().saveModelSettings(settings);
           },
