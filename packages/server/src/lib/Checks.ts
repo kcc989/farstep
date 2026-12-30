@@ -560,16 +560,52 @@ const LAST_WORDS = 4000;
 export const endedByRefusal = (log: string) =>
   keepLog(log).text.slice(-LAST_WORDS).includes(REFUSAL_MARK);
 
-/** Whether a pipeline deployed to production: null when it did not have to, or still runs. */
+/**
+ * Whether a pipeline deployed to production: null when it did not have to, or still runs. It can
+ * have several deploy steps, and one that failed is a failed deploy.
+ */
 export const deployed = (pipeline: Pipeline): boolean | null => {
-  const step = pipeline.steps.find((item) => item.kind === "deploy");
+  if (pipeline.state === "queued" || pipeline.state === "running") return null;
 
-  if (step?.state === "success") return true;
+  const steps = pipeline.steps.filter((item) => item.kind === "deploy");
+
+  // To cancel a pipeline also closes the step that ran as failed.
+  if (steps.some((item) => item.state === "failure"))
+    return pipeline.state === "failure" ? false : null;
+
+  if (steps.some((item) => item.state === "success")) return true;
 
   if (pipeline.state !== "failure") return null;
 
-  return step !== undefined || pipeline.action === DEPLOY_ACTION.name ? false : null;
+  return steps.length > 0 || pipeline.action === DEPLOY_ACTION.name ? false : null;
 };
+
+/** The action that a step is from. With no list of actions, the names of the steps do not say it. */
+const actionOf = ({ name, kind }: PipelineStep) => {
+  const at = name.indexOf(" / ");
+
+  return at !== -1
+    ? name.slice(0, at)
+    : kind === "deploy"
+      ? DEPLOY_ACTION.name
+      : CHECKS_ACTION.name;
+};
+
+/** The actions in which a pipeline failed. Empty: it failed outside of its steps. */
+export const failedActions = (pipeline: Pipeline): ReadonlyArray<string> => {
+  const failed = pipeline.steps.filter((step) => step.state === "failure").map(actionOf);
+
+  return failed.length === 0 && pipeline.action !== undefined
+    ? [pipeline.action]
+    : [...new Set(failed)];
+};
+
+/**
+ * Whether a run by hand ran only the action that was asked for. A repository with no list of actions
+ * runs all for a deploy by hand, its checks too, and then no step has the name of an action.
+ */
+export const ranOneAction = ({ action, steps }: Pipeline) =>
+  action !== undefined && steps.every((step) => step.name.startsWith(`${action} / `));
 
 /** A failed step fails the pipeline, also when the CI file caught the error. */
 export const endState = (

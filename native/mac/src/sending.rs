@@ -201,7 +201,7 @@ mod tests {
     fn a_sent_message_shows_once_and_is_never_lost() {
         let route = Route::Thread("p".into(), "t".into());
         let mut s = State { route: route.clone(), ..State::default() };
-        s.data.entries = vec![entry("1", "Go on", None)];
+        s.data.entries = vec![entry("1", "Go on", None)].into();
         let message = Sending::new(&s, "t".into(), "Go on".into());
         let id = message.request_id.clone();
         s.sending.push(message.clone());

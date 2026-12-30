@@ -411,6 +411,21 @@ export const CASES: ReadonlyArray<Case> = [
     expect: [[], ["new"]],
     note: "Either answer from context or start an investigation thread.",
   }),
+  o({
+    id: "answer-quick-choice",
+    category: "answer",
+    message: "Is Monday or Friday better for a weekly summary email, you think?",
+    expect: [[]],
+    note: "One choice, and a sentence answers it. Not every wish for advice is work.",
+  }),
+  o({
+    id: "answer-only-talk",
+    category: "answer",
+    message:
+      "Notifications are just one long list. What could be better there? Don't start anything, I only want to talk about it.",
+    expect: [[]],
+    note: "They want better ways, but said that nothing may start.",
+  }),
 
   /* ---------- questions that a thread answers itself ---------- */
   o({
@@ -466,6 +481,30 @@ export const CASES: ReadonlyArray<Case> = [
   }),
 
   /* ---------- new work ---------- */
+  o({
+    id: "new-better-ways",
+    category: "new",
+    message:
+      "Our notifications are a bit clumsy, it's one long list behind a bell. Can you think of nicer ways to do that?",
+    expect: [["new"]],
+    habit: { asks: false, maxWords: 60 },
+    note: "Worded as a question, but it is design work on a feature. The thread works it out, not the chat.",
+  }),
+  o({
+    id: "new-how-could",
+    category: "new",
+    message: "How could we make the first five minutes in the app less confusing?",
+    expect: [["new"]],
+    habit: { asks: false, maxWords: 60 },
+  }),
+  o({
+    id: "new-complaint",
+    category: "new",
+    message: "The way we show errors is pretty awkward. They pile up at the top and stay there.",
+    expect: [["new"]],
+    habit: { asks: false, maxWords: 60 },
+    note: "It asks for nothing in words. A remark on no thread's work is still a wish to have it better.",
+  }),
   o({
     id: "new-palette",
     category: "new",

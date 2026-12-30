@@ -214,6 +214,22 @@ With Opus 5.6, `ask-advice-working` was right in 0 of 3 runs before and 3 of 3 a
 were right in 3 of 3 after. Two of them also passed before, and `followup-idea-in-chat` did not run then,
 so they only guard. One run of the 118 cases that are not about merges, with Sonnet 5.6: all right.
 
+## A complaint about a feature starts a thread (2026-12-30)
+
+An owner said that a feature was awkward and asked for better ways to do it. The chat worked out the design
+itself, because the role told it to answer each wish for advice. Now such a message is new work when no
+open thread works on that part, and the thread makes the design. A choice that a few sentences settle still gets
+its answer in the chat. `new-better-ways`, `new-how-could` and `new-complaint` are for that, and
+`answer-quick-choice` and `answer-only-talk` guard the other side.
+
+With Opus 5.6, the old text answered `new-better-ways` and `new-how-could` with about 350 words of design
+and no thread. With the new text, all five cases were right in 3 of 3 runs. A first form without "that no open
+thread works on" sent `followup-ambiguous-search` to a new thread in 3 of 4 runs, and now it is 4 of 4 right.
+
+These cases fail often with Opus 5.6, before the change as after it: `ask-which-pr` (the chat looks it up itself),
+`followup-pagination` (the thread that uses the API hears of it too), `habit-unclear-offer` (a few words over
+the limit), `from-thread-needs-secret`, `habit-keep-and-finish` and `split-two-new`.
+
 ## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 
 | Categories       | Runs | Threads right | All right |

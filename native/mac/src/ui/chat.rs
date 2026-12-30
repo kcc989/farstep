@@ -1,10 +1,13 @@
 //! The project chat (`ThreadPage.ts` for the orchestrator, `Chat.ts`): replies with the
 //! threads they started hanging under them, the composer, and the Threads rail.
 
-use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
+use std::hash::{Hash, Hasher};
 
-use super::ask;
+use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row};
+
+use super::ask::{self, Asks};
 use super::composer::composer;
+use super::kept::{self, Seen};
 use super::look::{glyph, project_icon, project_link};
 use super::notice::Notice;
 use super::parts::{
@@ -15,82 +18,84 @@ use super::prose::{live_prose, message_prose};
 use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
+use super::threads::Listed;
 use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
-    AgentEditRef, ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Fault, ProjectButton,
-    ProjectRef, Reaction, ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
+    ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, ProjectButton, ProjectRef, Reaction,
+    ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{is_chat, is_pinned, pin};
 use crate::page;
 use crate::replies::{self, Answering};
-use crate::reveal::{shown, steady_id, writing};
+use crate::reveal::{Shown, shown, steady_id, writing};
 use crate::sizes::{self, Part};
 use crate::theme::sans;
 use crate::web::steps_live;
 
 /// A thread row under a message.
-struct Link {
-    thread_id: String,
-    title: String,
+struct Link<'a> {
+    thread_id: &'a str,
+    title: &'a str,
 }
 
 /// The project chat as people read it (`chatItemsOf`).
-enum Item {
+enum Item<'a> {
     /// The last part: the message that it answers.
-    User(At, String, Vec<Attachment>, Option<ReplyTo>, Option<Box<SentComments>>),
-    Agent(At, String, Vec<Attachment>, Vec<Link>),
+    User(At<'a>, &'a str, &'a [Attachment], Option<&'a ReplyTo>, Option<&'a SentComments>),
+    Agent(At<'a>, &'a str, &'a [Attachment], Vec<Link<'a>>),
     FromThread {
-        at: At,
-        thread_id: String,
-        title: String,
-        text: String,
+        at: At<'a>,
+        thread_id: &'a str,
+        title: &'a str,
+        text: &'a str,
         /// The other project that wrote it, in place of a thread of this one.
-        project: Option<ProjectRef>,
-        report: Option<WorkerReport>,
+        project: Option<&'a ProjectRef>,
+        report: Option<&'a WorkerReport>,
         /// What the thread showed in the turn it reports.
-        attachments: Vec<Attachment>,
+        attachments: &'a [Attachment],
     },
     /// A message that the agent sent to another project: the entry, the project and the text.
-    ToProject(String, ProjectRef, String),
-    Threads(Vec<Link>),
-    /// The entry it starts at, its text, what else it has, and how many times in a row it came.
-    Notice(String, String, Option<AgentEditRef>, Option<Fault>, usize),
+    ToProject(&'a str, &'a ProjectRef, &'a str),
+    Threads(Vec<Link<'a>>),
+    /// The entry it starts at, and what it says.
+    Notice(&'a str, Notice<'a>),
     /// A card that waits for the person, or did: its entry.
-    Ask(Box<Entry>),
+    Ask(&'a Entry),
     /// The person's answer to a card.
-    Said(String, String),
+    Said(&'a str, &'a str),
     /// A page got a tab in the side panel or lost it: the entry, the artifact and the change.
-    Tab(String, String, ArtifactTabChange),
+    Tab(&'a str, &'a str, &'a ArtifactTabChange),
     /// The agent saved a page or a document.
     Artifact {
-        id: String,
-        artifact_id: String,
-        title: String,
+        id: &'a str,
+        artifact_id: &'a str,
+        title: &'a str,
         version: f64,
         is_document: bool,
     },
 }
 
 /// The entry an item shows, and its time.
-struct At {
-    id: String,
+#[derive(Clone, Copy)]
+struct At<'a> {
+    id: &'a str,
     ms: f64,
 }
 
-fn add_link(links: &mut Vec<Link>, link: Link) {
+fn add_link<'a>(links: &mut Vec<Link<'a>>, link: Link<'a>) {
     if !links.iter().any(|known| known.thread_id == link.thread_id) {
         links.push(link);
     }
 }
 
-fn items_of(entries: &[Entry]) -> Vec<Item> {
-    let mut items: Vec<Item> = Vec::new();
+fn items_of<'a>(shown: Shown<'a>, asks: &Asks<'a>) -> Vec<Item<'a>> {
+    let mut items: Vec<Item<'a>> = Vec::new();
     // Where the items of the present turn start. A thread hangs under a reply of its own turn only.
     let mut turn_from = 0;
-    let hang = |items: &mut Vec<Item>, link: Link, turn_from: usize| {
+    let hang = |items: &mut Vec<Item<'a>>, link: Link<'a>, turn_from: usize| {
         let own = items.len() > turn_from;
         match items.last_mut() {
             Some(Item::Threads(links)) => add_link(links, link),
@@ -99,7 +104,7 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
         }
     };
     // What a thread says has its title over it, so its row just before goes.
-    let drop_row = |items: &mut Vec<Item>, thread_id: &str| {
+    let drop_row = |items: &mut Vec<Item<'a>>, thread_id: &str| {
         if let Some(Item::Threads(links)) = items.last_mut() {
             links.retain(|link| link.thread_id != thread_id);
             if links.is_empty() {
@@ -107,25 +112,26 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
             }
         }
     };
-    for entry in entries {
-        let at = At { id: steady_id(entry).to_owned(), ms: entry_at(entry) };
+    for entry in shown.entries {
+        let at = At { id: steady_id(entry), ms: entry_at(entry) };
         match entry {
             entry if ask::asks(entry) => {
-                if ask::answered(entries, entry).is_none() {
-                    items.push(Item::Ask(Box::new(entry.clone())));
+                if asks.answered(entry).is_none() {
+                    items.push(Item::Ask(entry));
                 }
             }
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
-                items.extend(ask::answer(entries, entry).map(|answer| match answer {
-                    ask::Answer::Card(card) => Item::Ask(Box::new(card.clone())),
-                    ask::Answer::Words(of, text) => Item::Said(of.to_owned(), text.to_owned()),
+                items.extend(asks.answer(entry).map(|answer| match answer {
+                    ask::Answer::Card(card) => Item::Ask(card),
+                    ask::Answer::Words(of, text) => Item::Said(of, text),
                 }))
             }
             Entry::User { text, attachments, reply_to, comments, .. } => {
-                let files = attachments.clone().unwrap_or_default();
-                items.push(Item::User(at, text.clone(), files, reply_to.clone(), comments.clone().map(Box::new)))
+                let files = attachments.as_deref().unwrap_or_default();
+                items.push(Item::User(at, text, files, reply_to.as_ref(), comments.as_ref()))
             }
             Entry::Assistant { text, attachments, .. } => {
+                let Some(text) = shown.text(entry, text) else { continue };
                 // A turn can start a thread with no words: its row stays when the next turn speaks.
                 let held = match items.last() {
                     Some(Item::Threads(_)) if items.len() > turn_from => match items.pop() {
@@ -134,21 +140,19 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     },
                     _ => Vec::new(),
                 };
-                items.push(Item::Agent(at, text.clone(), attachments.clone().unwrap_or_default(), held));
+                items.push(Item::Agent(at, text, attachments.as_deref().unwrap_or_default(), held));
             }
-            Entry::Routed { thread_id, title, .. } => {
-                hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() }, turn_from)
-            }
+            Entry::Routed { thread_id, title, .. } => hang(&mut items, Link { thread_id, title }, turn_from),
             Entry::Report { thread_id, report, attachments, .. } => {
                 drop_row(&mut items, thread_id);
                 items.push(Item::FromThread {
                     at,
-                    thread_id: thread_id.clone(),
-                    title: String::new(),
-                    text: report.failure_cause.clone().unwrap_or_else(|| report.summary.clone()),
+                    thread_id,
+                    title: "",
+                    text: report.failure_cause.as_ref().unwrap_or(&report.summary),
                     project: None,
-                    report: Some(report.clone()),
-                    attachments: attachments.clone().unwrap_or_default(),
+                    report: Some(report),
+                    attachments: attachments.as_deref().unwrap_or_default(),
                 });
             }
             Entry::Message { direction, thread_id, title, text, project, .. } => match direction {
@@ -156,37 +160,36 @@ fn items_of(entries: &[Entry]) -> Vec<Item> {
                     drop_row(&mut items, thread_id);
                     items.push(Item::FromThread {
                         at,
-                        thread_id: thread_id.clone(),
-                        title: title.clone(),
-                        text: text.clone(),
-                        project: project.clone(),
+                        thread_id,
+                        title,
+                        text,
+                        project: project.as_ref(),
                         report: None,
-                        attachments: Vec::new(),
+                        attachments: &[],
                     });
                 }
                 EntryMessageDirection::Out => match project {
-                    Some(project) => items.push(Item::ToProject(at.id, project.clone(), text.clone())),
-                    None => hang(&mut items, Link { thread_id: thread_id.clone(), title: title.clone() }, turn_from),
+                    Some(project) => items.push(Item::ToProject(at.id, project, text)),
+                    None => hang(&mut items, Link { thread_id, title }, turn_from),
                 },
             },
             Entry::Notice { text, edit, fault, .. } => {
-                if let Some(Item::Notice(_, said, was, wrong, times)) = items.last_mut() {
-                    let mut last = Notice { text: said, edit: was.as_ref(), fault: wrong.as_ref(), times: *times };
-                    if last.repeats(text, edit.as_ref(), fault.as_ref()) {
-                        *times = last.times;
-                        continue;
-                    }
+                let (edit, fault) = (edit.as_ref(), fault.as_ref());
+                if let Some(Item::Notice(_, last)) = items.last_mut()
+                    && last.repeats(text, edit, fault)
+                {
+                    continue;
                 }
-                items.push(Item::Notice(at.id, text.clone(), edit.clone(), fault.clone(), 1));
+                items.push(Item::Notice(at.id, Notice { text, edit, fault, times: 1 }));
             }
             Entry::StateChanged { state: ThreadState::Working, .. } => turn_from = items.len(),
             Entry::Artifact { id, artifact_id, tab: Some(change), .. } => {
-                items.push(Item::Tab(id.clone(), artifact_id.clone(), change.clone()));
+                items.push(Item::Tab(id, artifact_id, change));
             }
             Entry::Artifact { id, artifact_id, title, version, format, .. } => items.push(Item::Artifact {
-                id: id.clone(),
-                artifact_id: artifact_id.clone(),
-                title: title.clone(),
+                id,
+                artifact_id,
+                title,
                 version: version.0,
                 is_document: *format == Some(ArtifactFormat::Markdown),
             }),
@@ -221,6 +224,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
+        let listed = Listed::of(s);
         let body = if let Some(id) = page::on_show(s) {
             super::page::panel(s, p, width, id, None)
         } else if let Some(screen) = crate::screen::on_show(s) {
@@ -237,13 +241,13 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         } else if s.context.open {
             super::context::panel(s, p, width)
         } else {
-            super::threads::panel(s, p, width)
+            super::threads::panel(s, p, width, &listed)
         };
         let panel = col()
             .w(width)
             .h_full()
             // In full screen the button that shows the sidebar can stand before the tabs.
-            .child(panel_head(s, p, width, if full && s.sidebar_hidden { title_at } else { 12.0 }, None))
+            .child(panel_head(s, p, width, if full && s.sidebar_hidden { title_at } else { 12.0 }, None, &listed))
             .child(row().w_full().grow(1.0).min_h(0.0).child(body));
         if context_width(s, split, window).is_some() { super::context::takes_files(s, p, panel) } else { panel }
     });
@@ -297,7 +301,7 @@ pub fn has_panel(s: &State) -> bool {
 /// `.panel-head`: the side panel's own bar. The line at its left goes on down the panel. `over`: a
 /// thread has the panel's place under it, and a tab gives the place back; `Some(false)`: the window
 /// has no room for the chat beside it. The tabs start `lead` from the left.
-pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bool>) -> El {
+pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bool>, listed: &Listed) -> El {
     let chat_fits = over != Some(false);
     let over = over.is_some();
     // The pointer is on the thread's side, but the bar belongs to the page. With one side this does nothing.
@@ -343,17 +347,12 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .gap(2.0)
         .items_center()
         .child(
-            tab(
-                &icons::THREADS,
-                "Threads",
-                !context && !issues && !flows && added.is_none(),
-                super::threads::for_person(s),
-            )
-            .key("tab-threads")
-            .on_press(move |s: &mut State| {
-                back(s);
-                crate::context::show_threads(s);
-            }),
+            tab(&icons::THREADS, "Threads", !context && !issues && !flows && added.is_none(), listed.for_person())
+                .key("tab-threads")
+                .on_press(move |s: &mut State| {
+                    back(s);
+                    crate::context::show_threads(s);
+                }),
         )
         .child(tab(&icons::REPORT, "Issues", issues, 0).key("tab-issues").on_press(move |s: &mut State| {
             back(s);
@@ -420,7 +419,7 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
 /// or has something to read.
 fn panel_toggle(s: &State, p: &Palette) -> El {
     let hidden = s.panel_hidden;
-    let dot = hidden && super::threads::for_person(s) > 0;
+    let dot = hidden && Listed::of(s).for_person() > 0;
     icon_button(p, &icons::PANEL_RIGHT)
         .children(dot.then(|| {
             el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()).pin(None, Some(7.0), Some(6.0), None)
@@ -457,17 +456,19 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         let (project_id, thread_id) = (project_id.clone(), thread_id.to_owned());
         row.on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     };
-    let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(&link_to.thread_id)), &link_to.thread_id);
-    let entries = shown(&s.answer, &s.data.entries);
+    let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(link_to.thread_id)), link_to.thread_id);
+    let shown = shown(&s.answer, &s.data.entries);
+    let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries);
-    let reacted = reactions::by_id(&entries);
+    let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
-    let last = entries.iter().rposition(|entry| matches!(entry, Entry::Assistant { .. }));
+    let is_out = |entry: &Entry| matches!(entry, Entry::Assistant { text, .. } if shown.text(entry, text).is_some());
+    let last = entries.iter().rposition(is_out);
     // The answer that is being written is the last one there is.
     let live = live.is_some_and(|id| last.is_some_and(|index| steady_id(&entries[index]) == id));
-    let (waiting, mut items): (Vec<Item>, Vec<Item>) = items_of(&entries)
-        .into_iter()
-        .partition(|item| matches!(item, Item::Ask(entry) if ask::waits(&entries, entry)));
+    let asks = Asks::of(entries);
+    let (waiting, mut items): (Vec<Item>, Vec<Item>) =
+        items_of(shown, &asks).into_iter().partition(|item| matches!(item, Item::Ask(entry) if asks.waits(entry)));
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
         _ if s.data.making.is_some() => crate::web::MAKING,
@@ -484,66 +485,91 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let count = items.len();
     // Until all of the chat is here, a question that has an answer looks open.
     items.extend(waiting.into_iter().filter(|_| s.settled));
-    let transcript = items.into_iter().enumerate().map(|(index, item)| match item {
-        Item::User(at, text, attachments, reply_to, comments) => {
-            let body = user_message(s, p, &text, &attachments, reply_to.as_ref(), comments.as_deref());
-            let own = Some(Answering::again(reply_to.as_ref()));
-            message(s, p, &at, reactions_of(&at.id), &text, Some(Answering::to(&at.id, &text, &attachments)), own, body)
-        }
-        Item::Agent(at, text, attachments, links) => {
-            let written = live && newest == Some(index);
-            let mut body =
-                col().w_full().child(if written { live_prose(&text, p) } else { message_prose(s, &text, p) });
-            body = body.children(shared_files(s, p, &attachments));
-            if !links.is_empty() {
-                body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
-            }
-            // The server has no message to answer while the agent still writes it.
-            let answers = (!written).then(|| Answering::to(&at.id, &text, &attachments));
-            message(s, p, &at, reactions_of(&at.id), &text, answers, None, body)
-        }
-        Item::FromThread { at, thread_id, title, text, project, report, attachments } => {
-            let title = by_id(&thread_id).map(|thread| thread.title.clone()).unwrap_or(if title.is_empty() {
-                "A thread".into()
-            } else {
-                title
+    let look = kept::look(s, p);
+    let transcript = items.into_iter().enumerate().map(|(index, item)| {
+        let written = live && newest == Some(index);
+        let state_of = |thread_id: &str| by_id(thread_id).map(|thread| (thread.title.as_str(), Seen(thread.state)));
+        // Pictures come later, the answer in progress grows, and other items are few.
+        let version = |at: &At, parts: &dyn Fn(&mut dyn Hasher)| {
+            let version = kept::hash_of(|mut state| {
+                (look, at.id, ago(at.ms, s.now), Seen(reactions_of(at.id))).hash(&mut state);
+                parts(state);
             });
-            let head = match &project {
-                Some(project) => project_line(s, p, &at.id, "From", project),
-                None => opens(from_thread_head(p, &title), &thread_id),
-            };
-            let mut body = col()
-                .w_full()
-                .child(head)
-                .child(el().h(4.0))
-                .child(message_prose(s, &text, p))
-                .children(shared_files(s, p, &attachments));
-            if let Some(report) = report {
-                body = body.child(report_meta(p, &report));
+            Some((format!("msg-{}", at.id), version))
+        };
+        let version = match &item {
+            Item::User(at, text, [], reply_to, comments) => {
+                version(at, &|mut state| (1, text, Seen(reply_to), Seen(comments)).hash(&mut state))
             }
-            message(
-                s,
-                p,
-                &at,
-                reactions_of(&at.id),
-                &text,
-                Some(Answering::to(&at.id, &text, &attachments)),
-                None,
-                body,
-            )
-        }
-        Item::ToProject(id, project, text) => sent_to_project(s, p, &id, &project, &text),
-        Item::Threads(links) => col().children(links.iter().map(row_of)),
-        Item::Ask(entry) => ask::view(s, p, &entries, &entry),
-        Item::Said(of, text) => ask::said_view(s, p, &of, &text),
-        Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, &id, &artifact_id, &change, true),
-        Item::Artifact { id, artifact_id, title, version, is_document } => {
-            super::page::saved_card(p, &id, &title, version, is_document)
-                .on_press(move |s: &mut State| page::show_listed(s, artifact_id.clone()))
-        }
-        Item::Notice(id, text, edit, fault, times) => {
-            let notice = Notice { text: &text, edit: edit.as_ref(), fault: fault.as_ref(), times };
-            super::notice::view(s, p, &id, notice, index + 1 == count && !working)
+            Item::Agent(at, text, [], links) if !written => version(at, &|mut state| {
+                (2, text, links.len()).hash(&mut state);
+                links.iter().for_each(|link| (link.thread_id, link.title, state_of(link.thread_id)).hash(&mut state));
+            }),
+            Item::FromThread { at, thread_id, title, text, project, report, attachments: [] } => {
+                version(at, &|mut state| {
+                    let title = by_id(thread_id).map_or(*title, |thread| &thread.title);
+                    (3, thread_id, title, text, Seen(project), Seen(report)).hash(&mut state);
+                })
+            }
+            _ => None,
+        };
+        let build = || match item {
+            Item::User(at, text, attachments, reply_to, comments) => {
+                let body = user_message(s, p, text, attachments, reply_to, comments);
+                let own = Some(Answering::again(reply_to));
+                message(s, p, at, reactions_of(at.id), text, Some(Answering::to(at.id, text, attachments)), own, body)
+            }
+            Item::Agent(at, text, attachments, links) => {
+                let mut body =
+                    col().w_full().child(if written { live_prose(text, p) } else { message_prose(s, text, p) });
+                body = body.children(shared_files(s, p, attachments));
+                if !links.is_empty() {
+                    body = body.child(col().mt(10.0).children(links.iter().map(row_of)));
+                }
+                // The server has no message to answer while the agent still writes it.
+                let answers = (!written).then(|| Answering::to(at.id, text, attachments));
+                message(s, p, at, reactions_of(at.id), text, answers, None, body)
+            }
+            Item::FromThread { at, thread_id, title, text, project, report, attachments } => {
+                let title = match by_id(thread_id) {
+                    Some(thread) => &thread.title,
+                    None if title.is_empty() => "A thread",
+                    None => title,
+                };
+                let head = match project {
+                    Some(project) => project_line(s, p, at.id, "From", project),
+                    None => opens(from_thread_head(p, title), thread_id),
+                };
+                let mut body = col()
+                    .w_full()
+                    .child(head)
+                    .child(el().h(4.0))
+                    .child(message_prose(s, text, p))
+                    .children(shared_files(s, p, attachments));
+                if let Some(report) = report {
+                    let pictures = more_pictures(report)
+                        .map(|text| underlined(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()))
+                        .map(|link| opens(link, thread_id).key(s.at(&format!("pictures-{}", at.id))));
+                    body = body.child(report_meta(p, report).children(pictures));
+                }
+                let answers = Some(Answering::to(at.id, text, attachments));
+                message(s, p, at, reactions_of(at.id), text, answers, None, body)
+            }
+            Item::ToProject(id, project, text) => sent_to_project(s, p, id, project, text),
+            Item::Threads(links) => col().children(links.iter().map(row_of)),
+            Item::Ask(entry) => ask::view(s, p, &asks, entry),
+            Item::Said(of, text) => ask::said_view(s, p, of, text),
+            Item::Tab(id, artifact_id, change) => super::page::tab_card(s, p, id, artifact_id, change, true),
+            Item::Artifact { id, artifact_id, title, version, is_document } => {
+                let artifact_id = artifact_id.to_owned();
+                super::page::saved_card(p, id, title, version, is_document)
+                    .on_press(move |s: &mut State| page::show_listed(s, artifact_id.clone()))
+            }
+            Item::Notice(id, notice) => super::notice::view(s, p, id, notice, index + 1 == count && !working),
+        };
+        match version {
+            Some((key, version)) => memo(key, version, build),
+            None => build(),
         }
     });
 
@@ -609,7 +635,7 @@ fn project_buttons(s: &State, p: &Palette) -> Option<El> {
 fn message(
     s: &State,
     p: &Palette,
-    at: &At,
+    at: At<'_>,
     reactions: &[Reaction],
     text: &str,
     // What a reply to it answers; without one it has no Reply.
@@ -620,7 +646,7 @@ fn message(
 ) -> El {
     let when = ago(at.ms, s.now);
     let chips =
-        reactions::chips(s, p, &at.id, reactions).map(|chips| if own.is_some() { chips.self_end() } else { chips });
+        reactions::chips(s, p, at.id, reactions).map(|chips| if own.is_some() { chips.self_end() } else { chips });
     let when = if when == "now" { when } else { format!("{when} ago") };
     let reply = answers.map(|answers| {
         tool_button(p, &icons::REPLY, "Reply")
@@ -641,9 +667,9 @@ fn message(
         p.control,
     )
     .child(label(when, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).pl(6.0).pr(8.0))
-    .child(reactions::button(s, p, &at.id, reactions))
+    .child(reactions::button(s, p, at.id, reactions))
     .children(reply)
-    .child(copy_button(s, p, &at.id, text))
+    .child(copy_button(s, p, at.id, text))
     .children(again)
     .group_opacity(0.0, 1.0)
     .pin(None, Some(-33.0), Some(0.0), None);
@@ -670,7 +696,7 @@ fn curve(p: &Palette, up: bool) -> El {
 
 /// `.thread-row`: curve, bubble mark, title, and the thread's state (`threadStatus`).
 fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
-    let title = thread.map(|thread| thread.title.as_str()).unwrap_or(&link.title);
+    let title = thread.map(|thread| thread.title.as_str()).unwrap_or(link.title);
     let mut r = row()
         .h(32.0)
         .pl(2.0)
@@ -737,6 +763,19 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
     col().w_full().gap(4.0).child(head).children(words)
 }
 
+/// `morePicturesLabel`: the link from a report to the pictures that stay in the thread.
+fn more_pictures(report: &WorkerReport) -> Option<String> {
+    let count = report.more_pictures.map_or(0.0, |count| count.0);
+    let shown = report
+        .files
+        .iter()
+        .flatten()
+        .any(|file| file.content_type.starts_with("image/") || file.content_type.starts_with("video/"));
+    let more = if shown { "more " } else { "" };
+    let noun = if count == 1.0 { "picture" } else { "pictures" };
+    (count > 0.0).then(|| format!("{count} {more}{noun}"))
+}
+
 /// `.from-thread-meta`: the pull request link and the test count under a report.
 fn report_meta(p: &Palette, report: &WorkerReport) -> El {
     let style = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -763,7 +802,7 @@ mod tests {
 
     fn shape(entries: serde_json::Value) -> Vec<(&'static str, usize)> {
         let entries: Vec<Entry> = serde_json::from_value(entries).unwrap();
-        items_of(&entries)
+        items_of(Shown::all(&entries), &Asks::of(&entries))
             .iter()
             .map(|item| match item {
                 Item::Agent(_, _, _, links) => ("agent", links.len()),

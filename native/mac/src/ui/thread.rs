@@ -1,11 +1,14 @@
 //! One worker thread (`ThreadPage.ts` for a worker): its transcript as blocks, the reply
 //! composer, and the rail with the thread's facts.
 
-use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
+use std::hash::Hash;
 
-use super::ask;
+use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row, text_input};
+
+use super::ask::{self, Asks};
 use super::cards;
 use super::composer::composer;
+use super::kept::{self, Seen, hash_of};
 use super::look::{project_icon, project_link};
 use super::mcp_input;
 use super::notice::Notice;
@@ -23,6 +26,7 @@ use crate::app::{entry_at, open_share, resolve_thread, retry, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
 use crate::changes;
+use crate::entries::Facts;
 use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::{
@@ -34,7 +38,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::is_chat;
 use crate::menu::WARN;
-use crate::reveal::{shown, steady_id, writing};
+use crate::reveal::{Shown, shown, steady_id, writing};
 use crate::review::Place;
 use crate::reviews::{ChatRun, RunAt};
 use crate::sizes;
@@ -97,7 +101,8 @@ enum Block<'a> {
 }
 
 /// Each block with the id of the entry that starts it, which keys it in the view.
-fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
+fn blocks_of<'a>(shown: Shown<'a>, asks: &Asks<'a>) -> Vec<(&'a str, Block<'a>)> {
+    let entries = shown.entries;
     let mut blocks: Vec<(&str, Block<'_>)> = Vec::new();
     let answered: std::collections::HashMap<&str, EntryMcpInputDoneAction> = entries
         .iter()
@@ -134,12 +139,12 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
         }
         match entry {
             entry if ask::asks(entry) => {
-                if ask::answered(entries, entry).is_none() {
+                if asks.answered(entry).is_none() {
                     blocks.push((id, Block::Ask(entry)));
                 }
             }
             Entry::ApprovalDone { .. } | Entry::McpInputDone { .. } => {
-                blocks.extend(ask::answer(entries, entry).map(|answer| match answer {
+                blocks.extend(asks.answer(entry).map(|answer| match answer {
                     ask::Answer::Card(card) => (steady_id(card), Block::Ask(card)),
                     ask::Answer::Words(of, text) => (id, Block::Said(of, text)),
                 }))
@@ -156,7 +161,8 @@ fn blocks_of(entries: &[Entry]) -> Vec<(&str, Block<'_>)> {
                 ),
             )),
             Entry::Assistant { text, attachments, .. } => {
-                blocks.push((id, Block::Agent(text, attachments.as_deref().unwrap_or(&[]))))
+                let text = shown.text(entry, text);
+                blocks.extend(text.map(|text| (id, Block::Agent(text, attachments.as_deref().unwrap_or(&[])))))
             }
             Entry::Thinking { .. } | Entry::ToolCall { .. } => {
                 let call = match entry {
@@ -218,36 +224,44 @@ fn results_of(entries: &[Entry]) -> Results<'_> {
         .collect()
 }
 
-fn facts_of<'a>(s: &State, entries: &'a [Entry]) -> steps::Facts<'a> {
+fn step_facts<'a>(s: &State, entries: &'a [Entry]) -> steps::Facts<'a> {
     let background = s.data.thread.as_ref().and_then(|thread| thread.background.as_deref());
     steps::Facts::new(entries, results_of(entries), background)
 }
 
-/// The cards of the transcript on show: the id of each one's block, the card as the agent's
-/// tool read it, when, and the input of that call.
-pub fn cards_on_show(s: &State) -> Vec<(String, Card, f64, String)> {
-    if !matches!(s.route, Route::Thread(..) | Route::Project(_)) {
-        return Vec::new();
+/// The cards of the transcript on show (`Facts::cards`).
+pub fn cards_on_show(s: &State) -> &[(String, Card, f64, String)] {
+    match s.route {
+        Route::Thread(..) | Route::Project(_) => &s.data.entries.facts().cards,
+        _ => &[],
     }
-    blocks_of(&s.data.entries)
-        .into_iter()
+}
+
+/// What each poll asks of a transcript (`entries.rs`).
+pub fn facts_of(entries: &[Entry]) -> Facts {
+    let mut facts = Facts::default();
+    let results = results_of(entries);
+    for entry in entries {
+        match entry {
+            Entry::McpApp { app_id, .. } => facts.apps.push(app_id.clone()),
+            Entry::Artifact { id, .. } => facts.artifact = Some(id.clone()),
+            Entry::ToolCall { call_id, name, .. } if name == "mcp__artifacts__comment_reply" => {
+                facts.answers += usize::from(results.contains_key(call_id.as_str()));
+            }
+            Entry::Notice { edit: Some(edit), .. } => {
+                facts.edits.insert(edit.project_id.clone(), edit.edit_id.clone());
+            }
+            _ => {}
+        }
+    }
+    let blocks = blocks_of(Shown::all(entries), &Asks::of(entries));
+    facts.cards = (blocks.into_iter())
         .filter_map(|(id, block)| match block {
             Block::Card { card, at, input } => Some((id.to_owned(), *card, at, input.to_owned())),
             _ => None,
         })
-        .collect()
-}
-
-/// The MCP Apps of the transcript on show, by app id.
-pub fn apps_on_show(s: &State) -> Vec<String> {
-    s.data
-        .entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::McpApp { app_id, .. } => Some(app_id.clone()),
-            _ => None,
-        })
-        .collect()
+        .collect();
+    facts
 }
 
 /// `McpAppFrame`: the App's page under a line that says whose it is.
@@ -307,8 +321,8 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
 
 /// The hosts whose favicons the transcript shows now.
 pub fn favicon_hosts(s: &State) -> Vec<String> {
-    let facts = facts_of(s, &s.data.entries);
-    blocks_of(&s.data.entries)
+    let facts = step_facts(s, &s.data.entries);
+    blocks_of(Shown::all(&s.data.entries), &Asks::of(&s.data.entries))
         .iter()
         .filter_map(|(id, block)| match block {
             Block::Steps(calls) => Some(steps::hosts_on_show(s, id, calls, &facts)),
@@ -461,12 +475,12 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .child(label(name, sans(14.0, 21.0, 500.0), p.ink.c()).shrink().min_w(0.0).truncate())
         .children(s.data.thread.as_ref().and_then(|thread| super::folders::badge(s, p, thread, false)))
         .child(el().grow(1.0))
-        .child(
+        .children(crate::side_chat::ON.then(|| {
             icon_button(p, &icons::CHAT)
                 .help("Side chat: ask about this chat, and add nothing to it")
                 .key("open-side-chat")
-                .on_press(crate::side_chat::toggle),
-        )
+                .on_press(crate::side_chat::toggle)
+        }))
         .child(
             icon_button(p, &icons::GLOBE)
                 .help("Watch the agent's browser, or comment on your app")
@@ -819,9 +833,11 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items([
             PopupItem::new("browser", if s.browser.is_some() { "Close browser" } else { "Open browser" }),
             PopupItem::new("inspector", if inspecting { "Close session inspector" } else { "Inspect session" }),
-            PopupItem::new("side-chat", if s.side_chat.is_some() { "Close side chat" } else { "Open side chat" }),
-            PopupItem::new("fork", "Fork thread"),
         ])
+        .items(crate::side_chat::ON.then(|| {
+            PopupItem::new("side-chat", if s.side_chat.is_some() { "Close side chat" } else { "Open side chat" })
+        }))
+        .items([PopupItem::new("fork", "Fork thread")])
         .items(can_try.then(|| PopupItem::new("attempts", "Try several times")))
         .items(right.then(|| PopupItem::new("share", "Share or export")))
         .items([
@@ -948,21 +964,24 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let right = s.right;
     let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
-    let entries = shown(&s.answer, &s.data.entries);
+    let shown = shown(&s.answer, &s.data.entries);
     let runs = if read_only { runs_here(s) } else { Vec::new() };
     let (run, part) = crate::reviews::pick_run(&runs, s.data.entries.len(), s.run.as_ref());
     // The chat shows a run that ended, also while a newer one works.
     let past = run + 1 < runs.len();
     // The text that is written now can still be held back at the end.
-    let entries = &entries[part.start.min(entries.len())..part.end.min(entries.len())];
+    let shown = shown.part(part);
+    let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
     let results = results_of(entries);
-    let facts = facts_of(s, entries);
+    let facts = step_facts(s, entries);
+    let asks = Asks::of(entries);
     let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
     let open: std::collections::HashSet<&str> =
-        entries.iter().filter(|entry| ask::waits(entries, entry)).map(steady_id).collect();
-    let (waits, mut blocks): (Vec<_>, Vec<_>) = blocks_of(entries).into_iter().partition(|(id, _)| open.contains(id));
+        entries.iter().filter(|entry| asks.waits(entry)).map(steady_id).collect();
+    let (waits, mut blocks): (Vec<_>, Vec<_>) =
+        blocks_of(shown, &asks).into_iter().partition(|(id, _)| open.contains(id));
     let unsent = crate::first::unsent(s);
     let working = !past
         && (crate::first::waits(s)
@@ -995,15 +1014,47 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             // Text between two steps of one turn: its tools float, so they take no room in the turn.
             Block::Agent(..) => match blocks.get(index + 1) {
                 Some((_, Block::User(..) | Block::Said(..))) => Turn::Answer,
-                Some((_, Block::Ask(card))) if ask::answered(entries, card).is_some() => Turn::Answer,
+                Some((_, Block::Ask(card))) if asks.answered(card).is_some() => Turn::Answer,
                 _ if last_reply == Some(index) && !working => Turn::Answer,
                 _ => Turn::Text,
             },
             _ => Turn::Other,
         })
         .collect();
+    let look = kept::look(s, p);
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
-        let view = match block {
+        // Pictures come later, the answer in progress grows, and other blocks are few.
+        let keeps = match &block {
+            Block::User(_, files, ..) => files.is_empty() && s.editing.as_ref().is_none_or(|(edited, _)| edited != id),
+            Block::Agent(_, files) => files.is_empty() && live != Some(id),
+            Block::Steps(_) | Block::Message { .. } => true,
+            _ => false,
+        };
+        let newest = last_reply == Some(index) && !working;
+        let version = keeps.then(|| {
+            hash_of(|mut state| {
+                (look, read_only, id, at_of(id).to_bits(), Seen(reactions_of(id))).hash(&mut state);
+                match &block {
+                    Block::User(text, _, forwarded, relayed, reply_to, comments) => {
+                        let origin = origin_of(*relayed, text).and_then(|origin| origin.thread);
+                        let opens = [s.step_open(&format!("brief-{id}")), s.step_open(&format!("forwarded-{id}"))];
+                        (1, text, relayed, origin.map(|(id, _)| title_now(s, id)), opens, unsent).hash(&mut state);
+                        (Seen(forwarded), Seen(reply_to), Seen(comments)).hash(&mut state);
+                    }
+                    Block::Agent(text, _) => (2, text, newest, kinds[index] == Turn::Text).hash(&mut state),
+                    Block::Steps(calls) => {
+                        3.hash(&mut state);
+                        steps::version(s, id, calls, &facts, state);
+                    }
+                    Block::Message { incoming, thread_id, title, text, project } => {
+                        let title = title_of(thread_id).unwrap_or(title);
+                        (4, incoming, thread_id, title, text, Seen(project)).hash(&mut state);
+                    }
+                    _ => {}
+                }
+            })
+        });
+        let build = || match block {
             // Before reviewers were read only, a person could write to one: that is a message like any other.
             Block::User(text, _, _, Some(_), ..) if read_only => brief_card(s, p, id, text),
             Block::User(text, _, _, relayed, ..) if let Some(origin) = origin_of(relayed, text) => {
@@ -1058,7 +1109,6 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 }
             }
             Block::Agent(text, attachments) => {
-                let newest = last_reply == Some(index) && !working;
                 let again = (newest && !read_only)
                     .then(|| tool_button(p, &icons::RELOAD, "Retry").key("retry").on_press(retry));
                 let branch = tool_button(p, &icons::FORK, "Fork from here").key(format!("fork-{id}")).on_press({
@@ -1140,10 +1190,15 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Input(request) => mcp_input::view(s, p, request),
             Block::App { app_id, server, tool } => app_card(s, p, app_id, server, tool),
             Block::Notice(notice) => super::notice::view(s, p, id, notice, index + 1 == last && at_rest),
-            Block::Ask(entry) => ask::view(s, p, entries, entry),
+            Block::Ask(entry) => ask::view(s, p, &asks, entry),
             Block::Said(of, text) => ask::said_view(s, p, of, text),
         };
-        (id.to_owned(), view.key(id.to_owned()))
+        let key = s.at(id);
+        let view = match version {
+            Some(version) => memo(key, version, build),
+            None => build().key(key),
+        };
+        (id.to_owned(), view)
     });
 
     let activity = (working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity));

@@ -10,10 +10,10 @@ use crate::app::{Route, State, Update, now_ms, run_jobs};
 use crate::generated::contract::{
     AgentEditAction, AnswerApproval, AnswerApprovalPayload, AnswerBrokenMerge, AnswerBrokenMergePayload,
     AnswerBrokenMergePayloadAnswer, AnswerMcpInput, AnswerMcpInputPayload, DecideAgentEdit, DecideAgentEditPayload,
-    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxGroup, InboxItem, InboxItemDismissed,
-    InboxPast, InboxUnread, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num, QueueMerge,
-    QueueMergePayload, ReadAllThreads, RemindThread, RemindThreadPayload, ResumeThread, ResumeThreadPayload,
-    SetInboxLater, SetInboxLaterPayload, WarmThread, WarmThreadPayload,
+    EntryApprovalDoneDecision, EntryMcpInputDoneAction, GetInbox, Inbox, InboxDeedKind, InboxGroup, InboxItem,
+    InboxItemDismissed, InboxPast, InboxUnread, ListInboxHistory, McpInputAnswer, McpInputAnswerContent, Num,
+    QueueMerge, QueueMergePayload, ReadAllThreads, RemindThread, RemindThreadPayload, ResumeThread,
+    ResumeThreadPayload, SetInboxLater, SetInboxLaterPayload, WarmThread, WarmThreadPayload,
 };
 use crate::integrations::error_text;
 use crate::rpc::{Client, RpcError};
@@ -122,20 +122,45 @@ pub fn take(s: &mut State, news: News) {
 
 /// The items on show: without those that the person answered a moment ago.
 pub fn items(s: &State) -> Vec<&InboxItem> {
-    let gone = |item: &InboxItem| {
-        s.inbox
-            .answered
-            .iter()
-            .any(|done| done.id == item.id && done.version == item.version && s.now - done.at < ANSWER_MS)
-    };
+    let gone = |item: &InboxItem| was_answered(s, &item.id, &item.version);
     s.inbox.now.iter().flat_map(|now| &now.items).filter(|item| !gone(item)).collect()
+}
+
+/// "You answered 6 questions and approved 2 changes today." (`didToday`). `None`: nothing today.
+pub fn did_today(inbox: &Inbox, now: f64) -> Option<String> {
+    let zone = jiff::tz::TimeZone::system();
+    let day = |ms: f64| {
+        let at = jiff::Timestamp::from_millisecond(ms as i64).ok()?;
+        Some(at.to_zoned_datetime(zone.clone()).date())
+    };
+    let today = day(now)?;
+    let part = |kind: InboxDeedKind, verb: &str, what: &str| {
+        let all = inbox.did.iter().flatten();
+        let total = all.filter(|deed| deed.kind == kind && day(deed.at.0) == Some(today)).count();
+        (total > 0).then(|| format!("{verb} {total} {what}{}", if total == 1 { "" } else { "s" }))
+    };
+    let parts: Vec<_> =
+        [part(InboxDeedKind::Answered, "answered", "question"), part(InboxDeedKind::Approved, "approved", "change")]
+            .into_iter()
+            .flatten()
+            .collect();
+    (!parts.is_empty()).then(|| format!("You {} today.", parts.join(" and ")))
 }
 
 /// The number on the Inbox row: what waits for the person and what is there to read, each thing once
 /// (`inboxCount`). Suggestions can wait for ever, so one counts only while its answer is unread.
 pub fn count(s: &State) -> usize {
-    let counts = |item: &&InboxItem| !item.later && (item.group != InboxGroup::Suggested || is_new(s, item));
-    unread(s).len() + items(s).into_iter().filter(counts).count()
+    unread(s).len() + items(s).into_iter().filter(|item| counts(item, is_new(s, item))).count()
+}
+
+fn counts(item: &InboxItem, new: bool) -> bool {
+    !item.later && (item.group != InboxGroup::Suggested || new)
+}
+
+/// The same number for a deployment that is not in use.
+pub fn count_in(inbox: &Inbox) -> usize {
+    let items = inbox.items.iter().filter(|item| counts(item, item.unread == Some(true)));
+    inbox.unread.iter().flatten().count() + items.count()
 }
 
 /// The answers that nobody read yet, the newest first. They ask for nothing.
@@ -147,7 +172,14 @@ pub fn unread(s: &State) -> Vec<&InboxUnread> {
 /// The person marked this answer as read a moment ago.
 fn was_read(s: &State, thread_id: &str, at: Num) -> bool {
     let (id, version) = unread_key(thread_id, at);
-    s.inbox.answered.iter().any(|done| done.id == id && done.version == version && s.now - done.at < ANSWER_MS)
+    was_answered(s, &id, &version)
+}
+
+/// Whether the person answered `id` a moment ago. After that it shows again, if the server still has it.
+fn was_answered(s: &State, id: &str, version: &str) -> bool {
+    let is_it = |done: &&Answered| done.id == id && done.version == version && s.now - done.at < ANSWER_MS;
+    let done = s.inbox.answered.iter().find(is_it);
+    done.inspect(|done| crate::ages::until(done.at + ANSWER_MS)).is_some()
 }
 
 /// The unread answer of an item, if it has one. An older deployment does not say when it came.

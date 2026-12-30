@@ -1,6 +1,10 @@
+import type { MessageSource } from "@farstep/contract/Run";
 import {
+  type Attachment,
   Entry,
+  isPicture,
   type OwnerWord,
+  safeFileName,
   type ThreadAsk,
   type ThreadSummary,
   type WorkerReport,
@@ -27,6 +31,7 @@ export const Submitted = Schema.Struct({
   testsFailed: Schema.optional(Schema.NullOr(Schema.Number)),
   failureCause: Schema.optional(Schema.NullOr(Schema.String)),
   left: Schema.optional(Schema.NullOr(Schema.String)),
+  picture: Schema.optional(Schema.NullOr(Schema.String)),
 });
 
 export type Submitted = typeof Submitted.Type;
@@ -107,6 +112,11 @@ export const TOOL = {
       testsPassed: { type: "integer", description: "Omit when you ran no tests." },
       testsFailed: { type: "integer", description: "Omit when you ran no tests." },
       failureCause: { type: "string", description: "Only when blocked or failed: why." },
+      picture: {
+        type: "string",
+        description:
+          "The path of one picture that you showed with `share_files`, for the project chat. Only when the owner must see it there to decide, such as designs to choose from, or asked there to see it. Omit it for proof that the work is right: your pictures stay in this thread, and the project chat links to them.",
+      },
       left: {
         type: "string",
         description: "Only when Farstep says that your context is full: the work that is left.",
@@ -159,6 +169,79 @@ export const reportOf = (given: Complete | null, text: string): WorkerReport => 
     testsFailed: given.testsFailed ?? null,
     failureCause: given.failureCause ?? null,
   };
+};
+
+/** The files that the agent showed in these entries. */
+export const sharedIn = (entries: ReadonlyArray<Entry>) =>
+  entries.flatMap((entry) => (Entry.guards.Assistant(entry) ? (entry.attachments ?? []) : []));
+
+/** The picture that a report names by the path that `share_files` got. */
+export const pictureAt = (shared: ReadonlyArray<Attachment>, path: string) => {
+  const name = safeFileName(path.trim().split("/").at(-1) ?? "");
+
+  return shared.findLast(
+    (file) => isPicture(file) && (file.path === path.trim() || file.name === name),
+  );
+};
+
+/** Turns that Farstep starts to finish the same work. The owner did not see its report yet. */
+const SAME_WORK: ReadonlySet<MessageSource> = new Set([
+  "auto-fix",
+  "conflict",
+  "review",
+  "checks",
+  "tool-result",
+]);
+
+/**
+ * What of the turn's files goes to the project chat with the report. All pictures of all threads
+ * filled it, so one goes there only when the agent chose it.
+ */
+export const filesOf = ({
+  last,
+  picture,
+  reply,
+  shared,
+  source,
+  summary,
+}: {
+  readonly last: WorkerReport | null;
+  readonly picture: Attachment | undefined;
+  readonly reply: string | null | undefined;
+  /** What the agent showed in this turn. */
+  readonly shared: ReadonlyArray<Attachment>;
+  readonly source: MessageSource | undefined;
+  readonly summary: string;
+}): Pick<WorkerReport, "files" | "morePictures" | "reply"> => {
+  const goesOn =
+    last !== null && (last.summary === summary || (source !== undefined && SAME_WORK.has(source)));
+
+  const before = goesOn ? (last.files ?? []) : [];
+
+  const chosen = picture === undefined ? before.filter(isPicture) : [picture];
+
+  const files = [
+    ...chosen,
+    ...before.filter((file) => !isPicture(file)),
+    ...shared.filter((file) => !isPicture(file)),
+  ];
+
+  const pictures = shared.filter(
+    (file) => isPicture(file) && !chosen.some(({ path }) => path === file.path),
+  );
+
+  const more = pictures.length === 0 && goesOn ? (last.morePictures ?? 0) : pictures.length;
+
+  if (files.length === 0) return more === 0 ? {} : { morePictures: more };
+
+  const shown = more === 0 ? { files } : { files, morePictures: more };
+  const answer = textOf(reply);
+  const brings = picture !== undefined || shared.some((file) => !isPicture(file));
+
+  // The old summary says nothing about these files.
+  return answer !== null && brings && last?.summary === summary
+    ? { ...shown, reply: answer }
+    : shown;
 };
 
 /**

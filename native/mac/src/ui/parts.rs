@@ -67,6 +67,16 @@ pub fn mark(p: &Palette, size: f32) -> El {
         .child(icon(&icons::MARK_BASE, size, p.mark_base.c()).absolute(0.0, 0.0))
 }
 
+/// The picture of a place with nothing to do, as `scene` in the web app's `Icons.ts`.
+pub fn scene(p: &Palette) -> El {
+    let part = |source, color| icon(source, 180.0, color).absolute(0.0, 0.0);
+    el().size(180.0, 144.0)
+        .child(part(&icons::SCENE_SKY, p.bubble.c()))
+        .child(part(&icons::SCENE_FAR, p.track.c()))
+        .child(part(&icons::SCENE_RING, p.mark_ring.c()))
+        .child(part(&icons::SCENE_BASE, p.mark_base.c()))
+}
+
 /// One line of text in a style and color.
 pub fn label(content: impl Into<String>, style: TextStyle, color: Color) -> El {
     text(content.into()).font(style).color(color)

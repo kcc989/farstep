@@ -8,6 +8,7 @@ use rune::{TextEdit, Tx};
 use crate::app::{State, Update, thread_on_show};
 use crate::generated::contract::{ApiFailure, Entry, GiveSecret, GiveSecretPayload, NetworkSecret, SecretHeader};
 use crate::rpc::RpcError;
+use crate::ui::ask::Asks;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -19,6 +20,7 @@ pub enum Kind {
 pub const KINDS: [(Kind, &str); 3] =
     [(Kind::Bearer, "Bearer"), (Kind::Basic, "User name and password"), (Kind::Custom, "Custom header")];
 
+#[derive(Clone)]
 pub struct Header {
     /// What its key ends with. Empty: the first one, whose key is the secret's name.
     pub id: String,
@@ -42,6 +44,7 @@ impl Header {
     }
 }
 
+#[derive(Clone)]
 pub struct SecretForm {
     /// The name of the secret that it changes. None: a new one.
     pub editing: Option<String>,
@@ -364,10 +367,11 @@ pub fn meet(s: &mut State, tx: &mut Tx) {
     if !s.settled {
         return;
     }
+    let mut asks = None;
     let new = s.data.entries.iter().find_map(|entry| {
-        let (id, secret) = asked(entry)?;
-        let waits = !s.prompts.contains_key(id) && crate::ui::ask::waits(&s.data.entries, entry);
-        waits.then(|| (id.to_owned(), Prompt::of(secret)))
+        let (id, secret) = asked(entry).filter(|(id, _)| !s.prompts.contains_key(*id))?;
+        let asks = asks.get_or_insert_with(|| Asks::of(&s.data.entries));
+        asks.waits(entry).then(|| (id.to_owned(), Prompt::of(secret)))
     });
     let Some((id, prompt)) = new else { return };
     s.prompts.insert(id.clone(), prompt);

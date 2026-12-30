@@ -5,6 +5,7 @@ import { openProblems, type Review } from "@farstep/contract/ReviewAgent";
 import { changesOf, type ThreadChange, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { deployed } from "./Checks.ts";
 import { isTeam } from "./GitHubWork.ts";
 import type { Ended } from "./Lifecycle.ts";
 import { failureText, isPreviewFailure, nameOf } from "./Lifecycle.ts";
@@ -218,7 +219,6 @@ export const ofPipeline = (
   if (pipeline.state !== "success" && pipeline.state !== "failure") return [];
 
   const short = `${pipeline.repository} at ${pipeline.sha.slice(0, 7)}`;
-  const deploy = pipeline.steps.findLast((step) => step.kind === "deploy");
   const preview = pipeline.steps.findLast((step) => step.kind === "preview");
   const live = pipeline.addresses?.join(", ") ?? "";
 
@@ -243,7 +243,7 @@ export const ofPipeline = (
     if (isPreviewFailure(pipeline))
       return [event("preview.failed", `Preview of ${short} failed (${step})`, failureText(ended))];
 
-    return deploy?.state === "failure"
+    return pipeline.steps.some(({ kind, state }) => kind === "deploy" && state === "failure")
       ? [event("deploy.failed", `Deploy of ${short} failed (${step})`, failureText(ended))]
       : [event("checks.failed", `Checks of ${short} failed (${step})`, failureText(ended))];
   }
@@ -252,7 +252,7 @@ export const ofPipeline = (
     ...(pipeline.steps.some((step) => step.kind === "check")
       ? [event("checks.passed", `Checks of ${short} passed`, "")]
       : []),
-    ...(deploy?.state === "success"
+    ...(deployed(pipeline) === true
       ? [event("deploy.finished", `Deployed ${short}`, live === "" ? "" : `Live at ${live}`)]
       : []),
     ...(preview?.state === "success" && live !== ""

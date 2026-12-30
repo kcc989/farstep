@@ -12,7 +12,8 @@
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
@@ -96,9 +97,31 @@ fn path() -> Option<PathBuf> {
     path_in("farstep")
 }
 
+/// A file as it was read last, with what tells it from the one that a save puts in its place.
+struct Read {
+    path: PathBuf,
+    mark: (u64, i64, i64, u64),
+    config: Option<Config>,
+}
+
+/// Reads the file only when it is another one than last time: each poll asks for the deployment.
+fn load(path: &Path) -> Option<Config> {
+    use std::os::unix::fs::MetadataExt;
+    static LAST: Mutex<Option<Read>> = Mutex::new(None);
+    let about = std::fs::metadata(path).ok()?;
+    let mark = (about.ino(), about.mtime(), about.mtime_nsec(), about.size());
+    let mut last = LAST.lock().unwrap_or_else(|broken| broken.into_inner());
+    if let Some(known) = last.as_ref().filter(|known| known.path == path && known.mark == mark) {
+        return known.config.clone();
+    }
+    let config = std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    *last = Some(Read { path: path.to_owned(), mark, config: config.clone() });
+    config
+}
+
 /// The saved file (the legacy folder's when there is no new one yet), or nothing saved.
 pub fn read() -> Config {
-    let load = |path: PathBuf| std::fs::read(path).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let load = |path: PathBuf| load(&path);
     let legacy = LEGACY.filter(|name| !name.is_empty() && *name != "farstep");
     path().and_then(load).or_else(|| legacy.and_then(path_in).and_then(load)).unwrap_or_default()
 }
@@ -182,6 +205,25 @@ pub fn write_drafts(drafts: &BTreeMap<String, String>) -> std::io::Result<()> {
         return Ok(());
     }
     put(path, &serde_json::to_vec_pretty(drafts).map_err(std::io::Error::other)?)
+}
+
+/// `forms.json` in the deployment's folder: what is typed in a window and not saved, by form
+/// (`forms.rs`).
+fn forms_path() -> Option<PathBuf> {
+    Some(folder()?.join("forms.json"))
+}
+
+pub fn read_forms() -> BTreeMap<String, String> {
+    let bytes = forms_path().and_then(|path| std::fs::read(path).ok());
+    bytes.and_then(|bytes| serde_json::from_slice(&bytes).ok()).unwrap_or_default()
+}
+
+pub fn write_forms(forms: &BTreeMap<String, String>) -> std::io::Result<()> {
+    let path = forms_path();
+    if forms.is_empty() && !path.as_ref().is_some_and(|path| path.exists()) {
+        return Ok(());
+    }
+    put(path, &serde_json::to_vec_pretty(forms).map_err(std::io::Error::other)?)
 }
 
 /// `reviews.json` in the deployment's folder: the comments that wait to be sent, by change.
@@ -303,7 +345,7 @@ fn remove_cache() {
 /// Deletes all that is kept of this thread's deployment, the drafts too.
 pub fn remove_kept() {
     remove_cache();
-    for path in [drafts_path(), reviews_path(), documents_path()].into_iter().flatten() {
+    for path in [drafts_path(), forms_path(), reviews_path(), documents_path()].into_iter().flatten() {
         let _gone = std::fs::remove_file(path);
     }
     if here().id.is_some()

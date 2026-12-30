@@ -22,8 +22,8 @@ use crate::generated::contract::{
     ArtifactDataRequestV0Op, ArtifactDataRequestV1, ArtifactDataRequestV1Op, ArtifactDataRequestV2,
     ArtifactDataRequestV3, ArtifactDataRequestV3Op, ArtifactDataRequestV4, ArtifactDataRequestV4Op, ArtifactToolGrant,
     ArtifactToolReplyStatus, ArtifactView, CallArtifactTool, CallArtifactToolPayload,
-    CommentChangeV3Op as ArtifactDataRequestV2Op, DeleteArtifact, DeleteArtifactPayload, DocumentComment, Entry,
-    GetArtifact, GetArtifactPayload, GetProject, GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab,
+    CommentChangeV3Op as ArtifactDataRequestV2Op, DeleteArtifact, DeleteArtifactPayload, DocumentComment, GetArtifact,
+    GetArtifactPayload, GetProject, GetProjectPayload, Project, ProjectIcon, ProjectScreenTab, ProjectTab,
     SetArtifactTab, SetArtifactTabPayload,
 };
 use crate::generated::num::Num;
@@ -859,33 +859,19 @@ pub fn track(s: &mut State, tx: &mut Tx) -> bool {
     changed || leaves || goes
 }
 
-/// How many comments on documents the agents of the chat answered (`dataChanges`).
-fn answered_comments(entries: &[Entry]) -> usize {
-    let calls = entries.iter().filter_map(|entry| match entry {
-        Entry::ToolCall { call_id, name, .. } if name == "mcp__artifacts__comment_reply" => Some(call_id),
-        _ => None,
-    });
-    let has_result =
-        |id: &&String| entries.iter().any(|entry| matches!(entry, Entry::ToolResult { call_id, .. } if call_id == *id));
-    calls.filter(has_result).count()
-}
-
 /// A new card says that a thread just saved a page or changed a tab: read both again.
 fn see_cards(s: &mut State) {
-    let newest = s.data.entries.iter().rev().find_map(|entry| match entry {
-        Entry::Artifact { id, .. } => Some(id.clone()),
-        _ => None,
-    });
+    let facts = s.data.entries.facts();
     let first = s.page.seen.is_none();
-    let answers = answered_comments(&s.data.entries);
+    let answers = facts.answers;
     let has_answer = std::mem::replace(&mut s.page.answers, answers) != answers && !first;
-    if s.page.seen.as_ref() == Some(&newest) {
+    if s.page.seen.as_ref() == Some(&facts.artifact) {
         if has_answer {
             read_again(s);
         }
         return;
     }
-    s.page.seen = Some(newest);
+    s.page.seen = Some(facts.artifact.clone());
     if first {
         return;
     }

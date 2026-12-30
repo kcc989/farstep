@@ -1,6 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Command } from "effect/ui";
+import { SIDE_CHAT } from "./SideChat.ts";
 
 /** What a key does on the page. Each one presses the control that does it with a click. */
 export const Pressed = Schema.Literals([
@@ -54,7 +55,9 @@ export const KEY_GROUPS: ReadonlyArray<{
       { keys: "@", does: "Files, threads and connections" },
       { keys: `${MOD}.`, does: "Model" },
       { keys: `${MOD}\\`, does: "Review changes" },
-      { keys: `${MOD};`, does: "Side chat: ask about the work, and add nothing to it" },
+      ...(SIDE_CHAT
+        ? [{ keys: `${MOD};`, does: "Side chat: ask about the work, and add nothing to it" }]
+        : []),
       { keys: `${MOD}'`, does: "More or less detail of the agent's work" },
       { keys: "Tab", does: "Use the suggested message, in an empty box" },
       { keys: "1  2  3", does: "Pick an answer on a card that asks you" },
@@ -90,8 +93,16 @@ const closeTop = () => {
 
   const top = scrims.item(scrims.length - 1);
 
-  if (top !== null) top.click();
-  else if (!showChats() && !isTyping()) click(".stop-button");
+  if (top !== null) {
+    // A field that saves when the person leaves it saves now, as with a press on the close button.
+    if (top.matches(".sheet-scrim") && isTyping()) {
+      const { activeElement } = globalThis.document;
+
+      if (activeElement instanceof HTMLElement) activeElement.blur();
+    }
+
+    top.click();
+  } else if (!showChats() && !isTyping()) click(".stop-button");
 };
 
 const step = (by: number) => {

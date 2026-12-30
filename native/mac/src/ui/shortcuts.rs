@@ -43,7 +43,8 @@ pub fn view(p: &Palette) -> El {
     page(
         "shortcuts-page",
         KEY_GROUPS.iter().map(|(title, keys)| {
-            let rows = keys.iter().map(|(key, does)| {
+            let works = |key: &str| crate::side_chat::ON || key != "⌘;";
+            let rows = keys.iter().filter(move |(key, _)| works(key)).map(|(key, does)| {
                 row()
                     .w_full()
                     .min_h(32.0)

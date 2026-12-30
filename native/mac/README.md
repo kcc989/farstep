@@ -124,7 +124,7 @@ opens Settings > General and asks before it saves anything. A server the app doe
 to the ones it is signed in to.
 
 Several deployments: the one in use is at the top of `config.json`, the others under `others`. Each
-keeps its drafts, cache and messages apart: the first one beside the config, the rest in
+keeps its drafts, unsaved forms, cache and messages apart: the first one beside the config, the rest in
 `deployments/<id>/`. A job off the UI thread must start with `config::spawn`, so that it stays with
 the deployment it was started for (`src/deployments.rs`). Updates come from the feed of the
 deployment in use, else the public one.
@@ -269,6 +269,9 @@ cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png
 All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root (30 seconds,
 after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
 must hold at the end.
+
+The rows of a chat are kept until something that they draw changes (`ui/kept.rs`). After a change of a
+row, play the flows with `RUNE_VERIFY_MEMO=panic`: a row that shows something old ends its flow.
 
 ## Pixel parity
 
