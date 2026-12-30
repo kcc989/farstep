@@ -3132,6 +3132,8 @@ pub struct ModelSettings {
     pub claude_chats: Option<Option<ClaudeChats>>,
     #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
     pub defaults: Option<Option<Vec<ModelEntry>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub fallbacks: Option<Option<Vec<String>>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

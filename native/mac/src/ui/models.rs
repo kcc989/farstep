@@ -6,8 +6,8 @@ use rune::{El, col, el, row, text_input};
 use super::accounts::logo;
 use super::flat::{bad, line, note, page, rows, section, segments, soft_button};
 use super::parts::{icon_button, label, quiet_button};
-use crate::app::{State, model_name};
-use crate::generated::contract::{ClaudeChats, Provider};
+use crate::app::{State, model_name, provider_name};
+use crate::generated::contract::{ClaudeChats, Credential, CredentialStatus, Provider};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::models::{self, FRONT, Listed};
@@ -154,6 +154,66 @@ fn claude_chats(s: &State, p: &Palette) -> Option<El> {
     Some(section(p, "Claude in chats", None, [line(p, None, "Runs on", sub, [pick])]))
 }
 
+/// The sign-ins that take over when a plan is used up. With one sign-in there is nothing to choose.
+fn fallbacks(s: &State, p: &Palette) -> Option<El> {
+    let all = &s.data.credentials;
+    s.data.model_settings.as_ref().filter(|_| all.len() > 1)?;
+    let order = models::fallbacks(s);
+    let name_of = |item: &Credential| {
+        let name = provider_name(item.provider);
+        let several = all.iter().filter(|other| other.provider == item.provider).count() > 1;
+        if several { format!("{name}, {}", item.label) } else { name.to_owned() }
+    };
+    let shown = |item: &Credential| {
+        let is_key = matches!(item.provider, Provider::AnthropicKey | Provider::OpenrouterKey);
+        let meta = match item.status {
+            CredentialStatus::Failed => Some("Needs a new sign-in"),
+            _ => is_key.then_some("Costs API credits"),
+        };
+        model_line(p, item.provider, &name_of(item))
+            .children(meta.map(|text| label(text, sans(13.0, 19.5, 400.0), p.ink3.c())))
+    };
+    let mover = |glyph, word: &str, index: usize, to: Option<usize>| {
+        let control = icon_button(p, glyph).key(format!("fallback-{word}-{}", order[index].id));
+        match to.filter(|to| *to < order.len()) {
+            Some(to) => control
+                .help(format!("Move {} {word}", name_of(order[index])))
+                .on_press(move |s: &mut State| models::change_fallbacks(s, |ids| ids.swap(index, to))),
+            None => control.opacity(0.35),
+        }
+    };
+    let used = order.iter().enumerate().map(|(index, item)| {
+        let id = item.id.clone();
+        let controls = row()
+            .gap(2.0)
+            .child(mover(&icons::CHEVRON_UP, "up", index, index.checked_sub(1)))
+            .child(mover(&icons::CHEVRON_DOWN, "down", index, Some(index + 1)))
+            .child(
+                icon_button(p, &icons::CLOSE)
+                    .key(format!("fallback-remove-{id}"))
+                    .help(format!("Do not use {} at a usage limit", name_of(item)))
+                    .on_press(move |s: &mut State| models::change_fallbacks(s, |ids| ids.retain(|other| *other != id))),
+            );
+        shown(item).child(controls)
+    });
+    let others = all.iter().filter(|item| !order.iter().any(|used| used.id == item.id)).map(|item| {
+        let id = item.id.clone();
+        shown(item).child(
+            soft_button(p, "Add")
+                .key(format!("fallback-add-{id}"))
+                .help(format!("Use {} at a usage limit", name_of(item)))
+                .on_press(move |s: &mut State| models::change_fallbacks(s, |ids| ids.push(id.clone()))),
+        )
+    });
+    let said = if order.is_empty() {
+        "Work waits until the limit resets. Add a sign-in to go on with it at once."
+    } else {
+        "Work goes on with the first of these that is not used up, and comes back when the limit resets. It keeps the same model if it can."
+    };
+    let lines = rows(p, used.chain(others));
+    Some(section(p, "At a usage limit", None, [note(p, said), lines]))
+}
+
 fn model_list(s: &State, p: &Palette) -> El {
     let loaded = s.data.model_settings.is_some();
     let none = s.data.credentials.is_empty();
@@ -187,5 +247,8 @@ fn model_list(s: &State, p: &Palette) -> El {
 
 pub fn view(s: &State, p: &Palette) -> El {
     let first = [super::accounts::accounts(s, p), model_list(s, p)];
-    page("models-page", first.into_iter().chain(claude_chats(s, p)).chain([super::controls::thinking(s, p)]))
+    page(
+        "models-page",
+        first.into_iter().chain(claude_chats(s, p)).chain(fallbacks(s, p)).chain([super::controls::thinking(s, p)]),
+    )
 }

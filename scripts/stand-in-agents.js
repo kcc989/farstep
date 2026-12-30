@@ -71,7 +71,12 @@ const askingFor = ({ messages, tools = [] }) => {
 const openrouter = (asked) => {
   const hasShell = asked.tools?.some((tool) => tool.function?.name === "bash");
   const heard = heardIn(asked.messages, "assistant");
-  const exact = /Reply with this exact text and nothing else: ([\w-]+)/.exec(heard)?.[1];
+
+  // The last one: the project chat reads its earlier turns ahead of the new message.
+  const exact = [...heard.matchAll(/Reply with this exact text and nothing else: ([\w-]+)/g)].at(
+    -1,
+  )?.[1];
+
   const does = hasShell ? answer(heard) : { text: exact ?? "Stand-in" };
   const asks = askingFor(asked);
 
@@ -199,6 +204,9 @@ export const serveBeside = async () => {
 
 let here = false;
 
+/** The end of a key whose plan is used up, for the check `fallback`. */
+const USED_UP = "-used-up";
+
 const OPENROUTER = "https://openrouter.ai/api/v1/";
 
 /**
@@ -215,8 +223,16 @@ export const answerHere = (key = null) => {
   globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
 
-    if (key !== null && request.headers.get("authorization") !== `Bearer ${key}`)
-      return send(input, init);
+    const asks = request.headers.get("authorization");
+    const usedUp = key !== null && asks === `Bearer ${key}${USED_UP}`;
+
+    if (key !== null && !usedUp && asks !== `Bearer ${key}`) return send(input, init);
+
+    if (usedUp && request.url === `${OPENROUTER}chat/completions`)
+      return Response.json(
+        { error: { code: 400, message: "You have hit your usage limit. Try again in ~95 min." } },
+        { status: 400 },
+      );
 
     if (request.url === `${OPENROUTER}chat/completions`) {
       const asked = await request.json();
