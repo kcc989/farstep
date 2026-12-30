@@ -8,6 +8,8 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DecideAgentEdit, ListAgentEdits } from "../client/Rpc.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
+import { ago } from "../ui/View.ts";
 
 /**
  * What agents changed, or ask to change, in how agents work: as a card in a chat, and as the
@@ -51,13 +53,11 @@ const lines = (h: H, patch: string) =>
     ),
   );
 
-const day = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
+const when = (at: number) => {
+  const time = ago(at, Date.now());
+
+  return time === "now" ? time : `${time} ago`;
+};
 
 const press = (h: H, action: AgentEditAction, label: string, primary = false) =>
   h.button
@@ -138,7 +138,7 @@ export const AgentEditCard = Html.component({
                       : h.span.class(edit.state === "proposed" && "signal").children(state),
                     state === null ? "" : " · ",
                     h.props.projectId === GENERAL_SCOPE ? "All projects · " : "",
-                    `${edit.threadTitle}, ${day(edit.at)}`,
+                    `${edit.threadTitle}, ${when(edit.at)}`,
                   ),
               ),
             h.div.class("button-row").children(...actions(h, edit)),
@@ -185,13 +185,9 @@ export const AgentEdits = Html.component({
           .children(
             "Agents propose better skills, commands, instructions and buttons as they learn how you work, and hosts that their work needs. Each one waits for you. Controls, keys, people and spending limits are only yours to change.",
           ),
-        AsyncResult.match(h.queries.edits, {
+        AsyncResult.match(lastGood(h.queries.edits), {
           onInitial: () => null,
-          onFailure: () =>
-            h.p
-              .class("mcp-error bad")
-              .attr("role", "alert")
-              .children("Could not load the changes."),
+          onFailure: (failure) => loadFailed(h, failure, "The changes did not load"),
           onSuccess: ({ value }) =>
             value.length === 0
               ? h.p.class("st-none").children("No changes by agents yet.")

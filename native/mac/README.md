@@ -68,6 +68,7 @@ A merge to `main` that changes the app builds it (`native-mac.yml`). To start a 
 Actions > Native Mac app > Run workflow on `main`. Builds on `main` run one at a time, and the
 newest waiting one goes next. In a private copy of the repository, where macOS minutes cost
 money, builds start only by hand. The run's `farstep-mac` artifact holds `mac.zip`; unzip it and move `Farstep.app` to Applications.
+The build runs beside the checks, so a run that failed can have this artifact too: look at the run first.
 On first launch, **Sign in with browser** connects the app to a deployment. Without a browser,
 Connection details takes the server URL, a token and, behind
 Cloudflare Access, the service token's client ID and secret. They live in
@@ -87,7 +88,7 @@ signs ad hoc, and the first launch needs right-click > Open (or System Settings 
 | `APPLE_NOTARY_KEY_ID` | That key's ID                                                          |
 | `APPLE_NOTARY_ISSUER` | The issuer ID shown above the keys                                     |
 
-Updates: a notarized build from `main` is also uploaded, with the repository's
+Updates: when the checks passed too, a notarized build from `main` is also uploaded, with the repository's
 `CLOUDFLARE_API_TOKEN`, to the MacReleases R2 bucket as `farstep-mac-<build>.zip` plus
 `latest.json`. On launch and every half hour while it is open, the app reads
 `/mac/latest.json` from the Api (owner token and Access headers, as for RPC). When the
@@ -124,7 +125,7 @@ opens Settings > General and asks before it saves anything. A server the app doe
 to the ones it is signed in to.
 
 Several deployments: the one in use is at the top of `config.json`, the others under `others`. Each
-keeps its drafts, cache and messages apart: the first one beside the config, the rest in
+keeps its drafts, unsaved forms, cache and messages apart: the first one beside the config, the rest in
 `deployments/<id>/`. A job off the UI thread must start with `config::spawn`, so that it stays with
 the deployment it was started for (`src/deployments.rs`). Updates come from the feed of the
 deployment in use, else the public one.
@@ -163,8 +164,10 @@ chat, also under an open menu (10 files, 30 MB each). The Context panel takes a 
 project's files, and so does the New project dialog. A pasted text of more than 4,000 characters
 becomes a file too. On send they are uploaded with `PUT {api}/files/...` into
 `attachments/<threadId>/`, then sent with the message. Messages show images as 120px
-thumbnails (fetched with the owner token) and other files as chips. A right click on a picture
-copies it (`El::image_menu` of Rune, drawn by `src/ui/menu.rs`). Try it headless:
+thumbnails (fetched with the owner token) and other files as chips. `src/pictures.rs` loads the
+pictures, four at a time, keeps each one only as large as it shows, and drops the ones that were on
+screen the longest time ago when they take more than 96 MB. A failed one is tried again. The large
+view, and a right click that copies a picture, read the full one. Try it headless:
 `farstep-mac --scene chat --script parity/flows/attach.json --snap out.png` (it attaches
 `/tmp/shot.png` and `/tmp/notes.md`, so create those first).
 

@@ -30,6 +30,13 @@ export const Seen = Schema.Struct({
   failedSha: Schema.NullOr(Schema.String),
   /** CI fix turns in a row without a commit on which all passed. */
   rounds: Schema.Number,
+  /**
+   * `since` is a time when a comment was sent. Without this, an older version wrote it, which
+   * took the time when the comment was drafted.
+   */
+  bySent: Schema.optionalKey(Schema.Boolean),
+  /** After a restore: checks that failed already at the first look start no turn. */
+  restored: Schema.optionalKey(Schema.Literal(true)),
   /** The last commit on which something passed and nothing failed so far. */
   passedSha: Schema.optionalKey(Schema.String),
 });
@@ -40,7 +47,18 @@ export const fresh = (now: number): Seen => ({
   since: new Date(now).toISOString(),
   failedSha: null,
   rounds: 0,
+  bySent: true,
 });
+
+const newest = (times: ReadonlyArray<string>, first: string) =>
+  times.reduce((last, at) => (Date.parse(at) > Date.parse(last) ? at : last), first);
+
+/**
+ * After a restore the thread looks again, from now on: no agent starts for what is there already.
+ * `head`: the commit of a change that Farstep stores. The host of a pull request can have a newer one.
+ */
+export const afterRestore = (now: number, head: string | null): Seen =>
+  head === null ? { ...fresh(now), restored: true } : { ...fresh(now), failedSha: head };
 
 export type Input = {
   readonly pull: Pick<Pull, "state" | "head">;
@@ -115,13 +133,32 @@ const describe = (remark: Remark) => {
 };
 
 /** Decide what to do after one look at the PR. */
-export const decide = (input: Input, seen: Seen, url: string): Decision => {
+export const decide = (input: Input, before: Seen, url: string): Decision => {
   if (input.pull.state === "merged" || input.pull.state === "closed")
     return Decision.Stop({ reason: input.pull.state });
+
+  // What an older version handled must not come again with its later time: this look compares as
+  // that version did, and all that is there now is then behind it.
+  const current: Seen =
+    before.bySent === true
+      ? before
+      : {
+          ...before,
+          bySent: true,
+          since: newest(
+            input.remarks.map(({ at }) => at),
+            before.since,
+          ),
+        };
+
+  const timeOf = ({ at, draftedAt }: Remark) =>
+    Date.parse(before.bySent === true ? at : (draftedAt ?? at));
 
   const sha = input.pull.head;
 
   const failed = input.checks.filter((check) => check.state === "failure");
+  const { restored, ...known } = current;
+  const seen = restored === true && failed.length > 0 ? { ...known, failedSha: sha } : known;
 
   const ci = afterChecks(
     seen,
@@ -135,12 +172,12 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
         : "success",
   );
 
-  const since = Date.parse(seen.since);
+  const since = Date.parse(before.since);
 
   const comments = input.remarks
     .filter(
       (remark) =>
-        Date.parse(remark.at) > since &&
+        timeOf(remark) > since &&
         remark.text.trim() !== "" &&
         !remark.text.includes(MARKER) &&
         // Anyone can write on a public repository, and what they write must not steer an agent.
@@ -160,7 +197,10 @@ export const decide = (input: Input, seen: Seen, url: string): Decision => {
   const next: Seen = {
     // The comments get their turn first. The next look then gives up on the checks.
     ...(ci.step === "giveUp" ? seen : ci.seen),
-    since: comments.at(-1)?.at ?? seen.since,
+    since: newest(
+      comments.map(({ at }) => at),
+      seen.since,
+    ),
   };
 
   const parts = [`Auto-fix for your pull request ${url}.`];

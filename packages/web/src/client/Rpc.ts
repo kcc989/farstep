@@ -1,10 +1,16 @@
 import { Api } from "@farstep/contract/Api";
+import { BrowserComment } from "@farstep/contract/Browser";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import { awaitsIcon, type Project } from "@farstep/contract/Project";
+import { ReviewComment } from "@farstep/contract/Review";
+import { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Command, Query, UiRpc } from "effect/ui";
 import { ApiClient } from "./ApiClient.ts";
+import { sendOnce } from "./SendOnce.ts";
 
 /** Invalidation tags: a Command invalidates a tag and every query carrying it refetches. */
 export const ProjectsTag = Query.Tag("projects");
@@ -28,42 +34,74 @@ const MergesTag = Query.Tag("merges");
 
 const InboxTag = Query.Tag("inbox");
 
+/** What a screen can show that it did not load, so "Try again" asks for it (`LoadFailed.ts`). */
+export const ShownTag = Query.Tag("shown");
+
 /*
  * Queries and stream queries: fetched and cached by the runtime, never copied into a Model.
  * A `persist` query shows its last answer after a reload, while it is asked again (Kept.ts).
  */
 
+/** Often only while a new project still gets its icon. */
+const projectsEvery = (projects: ReadonlyArray<Project>) =>
+  projects.some((project) => awaitsIcon(project, Date.now())) ? "2 seconds" : "20 seconds";
+
 export class ListProjects extends UiRpc.QueryService<ListProjects>()("farstep/ListProjects", {
   group: Api,
   client: ApiClient,
   tag: "ListProjects",
-  tags: [ProjectsTag],
+  tags: [ProjectsTag, ShownTag],
   staleTime: "10 seconds",
   persist: true,
   // The sidebar shows which chats work or need the owner.
-  refetchInterval: "20 seconds",
+  refetchInterval: (list) => projectsEvery(AsyncResult.getOrElse(list, () => [])),
 }) {}
 
 export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetProject", {
   group: Api,
   client: ApiClient,
   tag: "GetProject",
-  tags: [ProjectsTag],
+  tags: [ProjectsTag, ShownTag],
   staleTime: "10 seconds",
   persist: true,
   // An agent or another person can add a tab to it.
-  refetchInterval: "20 seconds",
+  refetchInterval: (project) =>
+    projectsEvery(AsyncResult.isSuccess(project) ? [project.value] : []),
 }) {}
 
-export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/ListThreads", {
-  group: Api,
-  client: ApiClient,
-  tag: "ListThreads",
+export class ListThreads extends Query.Service<ListThreads>()("farstep/ListThreads", {
+  args: { projectId: ProjectId },
+  success: Schema.Array(ThreadSummary),
+  error: UiRpc.schemas({ group: Api, tag: "ListThreads" }).error,
   tags: [ThreadsTag],
   staleTime: "3 seconds",
   persist: true,
   refetchInterval: "4 seconds",
-}) {}
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+      const lists = new Map<ProjectId, { mark: string; threads: ReadonlyArray<ThreadSummary> }>();
+
+      return ({ projectId }) =>
+        Effect.gen(function* () {
+          // The list of the mark that goes out: another request can bring a newer one meanwhile.
+          const had = lists.get(projectId);
+          const known = had?.mark ?? "";
+          const answer = yield* UiRpc.wrap(client.ListThreads({ projectId, known }));
+
+          // An older server sends the plain list.
+          if (!("mark" in answer)) return answer;
+
+          if (answer.threads === null) return had?.threads ?? [];
+
+          lists.set(projectId, { mark: answer.mark, threads: answer.threads });
+
+          return answer.threads;
+        });
+    }),
+  );
+}
 
 /** For search: read when it opens, and not kept or asked again. */
 export class ListAllThreads extends UiRpc.QueryService<ListAllThreads>()("farstep/ListAllThreads", {
@@ -79,7 +117,7 @@ export class GetInbox extends UiRpc.QueryService<GetInbox>()("farstep/GetInbox",
   group: Api,
   client: ApiClient,
   tag: "GetInbox",
-  tags: [InboxTag, ThreadsTag, MergesTag],
+  tags: [InboxTag, ThreadsTag, MergesTag, ShownTag],
   staleTime: "5 seconds",
   // Not kept in the browser: what was answered elsewhere since would still ask.
   refetchInterval: "20 seconds",
@@ -92,7 +130,7 @@ export class ListInboxHistory extends UiRpc.QueryService<ListInboxHistory>()(
     group: Api,
     client: ApiClient,
     tag: "ListInboxHistory",
-    tags: [InboxTag, ThreadsTag, MergesTag],
+    tags: [InboxTag, ThreadsTag, MergesTag, ShownTag],
     staleTime: "5 seconds",
     refetchInterval: "20 seconds",
   },
@@ -152,7 +190,7 @@ export class ListEnvironments extends UiRpc.QueryService<ListEnvironments>()(
     group: Api,
     client: ApiClient,
     tag: "ListEnvironments",
-    tags: [EnvironmentsTag],
+    tags: [EnvironmentsTag, ShownTag],
     staleTime: "30 seconds",
   },
 ) {}
@@ -177,7 +215,7 @@ export class GetArtifact extends UiRpc.QueryService<GetArtifact>()("farstep/GetA
   group: Api,
   client: ApiClient,
   tag: "GetArtifact",
-  tags: [ArtifactsTag],
+  tags: [ArtifactsTag, ShownTag],
   staleTime: "10 seconds",
   // A page in the side panel stays open while threads save new versions of it.
   refetchInterval: "60 seconds",
@@ -188,6 +226,7 @@ export class GetScreen extends UiRpc.QueryService<GetScreen>()("farstep/GetScree
   group: Api,
   client: ApiClient,
   tag: "GetScreen",
+  tags: [ShownTag],
   staleTime: "10 seconds",
 }) {}
 
@@ -547,7 +586,7 @@ export class GetMerges extends UiRpc.QueryService<GetMerges>()("farstep/GetMerge
   group: Api,
   client: ApiClient,
   tag: "GetMerges",
-  tags: [MergesTag],
+  tags: [MergesTag, ShownTag],
   staleTime: "3 seconds",
   refetchInterval: "6 seconds",
 }) {}
@@ -745,11 +784,22 @@ export class ReadPagesAgain extends Command.Service<ReadPagesAgain>()("farstep/R
 }
 
 /** Asks the thread that made a page to correct it. */
-export class AskForFix extends UiRpc.CommandService<AskForFix>()("farstep/AskForFix", {
-  group: Api,
-  client: ApiClient,
-  tag: "SendMessage",
-}) {}
+export class AskForFix extends Command.Service<AskForFix>()("farstep/AskForFix", {
+  args: { threadId: ThreadId, text: Schema.String },
+  success: Schema.Void,
+  error: Schema.String,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return (message) =>
+        sendOnce(JSON.stringify(message), (requestId) =>
+          client.SendMessage({ ...message, requestId }),
+        ).pipe(Effect.mapError(() => "The message was not sent."));
+    }),
+  );
+}
 
 export class ForgetArtifactTool extends UiRpc.CommandService<ForgetArtifactTool>()(
   "farstep/ForgetArtifactTool",
@@ -817,7 +867,7 @@ export class ListAutomations extends UiRpc.QueryService<ListAutomations>()(
     group: Api,
     client: ApiClient,
     tag: "ListAutomations",
-    tags: [AutomationsTag],
+    tags: [AutomationsTag, ShownTag],
     staleTime: "10 seconds",
     refetchInterval: "30 seconds",
   },
@@ -986,7 +1036,7 @@ export class ListPlanUsage extends UiRpc.QueryService<ListPlanUsage>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "ListPlanUsage",
-  tags: [PlanUsageTag],
+  tags: [PlanUsageTag, ShownTag],
   staleTime: "1 minute",
   persist: true,
   refetchInterval: "5 minutes",
@@ -1076,7 +1126,7 @@ export class ListUsage extends UiRpc.QueryService<ListUsage>()("farstep/ListUsag
   group: Api,
   client: ApiClient,
   tag: "ListUsage",
-  tags: [],
+  tags: [ShownTag],
   staleTime: "1 minute",
   persist: true,
 }) {}
@@ -1095,7 +1145,7 @@ export class InspectThread extends UiRpc.QueryService<InspectThread>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "InspectThread",
-  tags: [],
+  tags: [ShownTag],
   staleTime: "5 seconds",
   refetchInterval: "10 seconds",
 }) {}
@@ -1132,7 +1182,7 @@ export class ListAgentEdits extends UiRpc.QueryService<ListAgentEdits>()("farste
   group: Api,
   client: ApiClient,
   tag: "ListAgentEdits",
-  tags: [CustomizationsTag],
+  tags: [CustomizationsTag, ShownTag],
   staleTime: "5 seconds",
   refetchInterval: "20 seconds",
 }) {}
@@ -1178,7 +1228,7 @@ export class GetMcpApp extends UiRpc.QueryService<GetMcpApp>()("farstep/GetMcpAp
   group: Api,
   client: ApiClient,
   tag: "GetMcpApp",
-  tags: [],
+  tags: [ShownTag],
   staleTime: "1 hour",
 }) {}
 
@@ -1208,7 +1258,7 @@ export class GetControls extends UiRpc.QueryService<GetControls>()("farstep/GetC
   group: Api,
   client: ApiClient,
   tag: "GetControls",
-  tags: [ControlsTag],
+  tags: [ControlsTag, ShownTag],
   staleTime: "10 seconds",
   // The project chat can change what a thread beside it runs at.
   refetchInterval: "20 seconds",
@@ -1255,7 +1305,7 @@ export class GetGitHub extends UiRpc.QueryService<GetGitHub>()("farstep/GetGitHu
   group: Api,
   client: ApiClient,
   tag: "GetGitHub",
-  tags: [GitHubTag],
+  tags: [GitHubTag, ShownTag],
   staleTime: "5 seconds",
   // The owner comes back from GitHub to this page: show the new App and installs.
   refetchInterval: "10 seconds",
@@ -1280,7 +1330,7 @@ export class ListGitHubRepos extends UiRpc.QueryService<ListGitHubRepos>()(
     group: Api,
     client: ApiClient,
     tag: "ListGitHubRepos",
-    tags: [GitHubTag],
+    tags: [GitHubTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}
@@ -1289,7 +1339,7 @@ export class FindGitHubRepo extends UiRpc.QueryService<FindGitHubRepo>()("farste
   group: Api,
   client: ApiClient,
   tag: "FindGitHubRepo",
-  tags: [GitHubTag],
+  tags: [GitHubTag, ShownTag],
   staleTime: "10 seconds",
 }) {}
 
@@ -1328,7 +1378,7 @@ export class ListGitHostRepos extends UiRpc.QueryService<ListGitHostRepos>()(
     group: Api,
     client: ApiClient,
     tag: "ListGitHostRepos",
-    tags: [GitHostsTag],
+    tags: [GitHostsTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}
@@ -1339,7 +1389,7 @@ export class FindGitHostRepo extends UiRpc.QueryService<FindGitHostRepo>()(
     group: Api,
     client: ApiClient,
     tag: "FindGitHostRepo",
-    tags: [GitHostsTag],
+    tags: [GitHostsTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}
@@ -1352,7 +1402,7 @@ export class GetLinear extends UiRpc.QueryService<GetLinear>()("farstep/GetLinea
   group: Api,
   client: ApiClient,
   tag: "GetLinear",
-  tags: [LinearTag],
+  tags: [LinearTag, ShownTag],
   staleTime: "5 seconds",
   // The owner comes back from Linear's consent page to this one: show the workspace.
   refetchInterval: "10 seconds",
@@ -1395,7 +1445,7 @@ export class GetCloudflare extends UiRpc.QueryService<GetCloudflare>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "GetCloudflare",
-  tags: [CloudflareTag],
+  tags: [CloudflareTag, ShownTag],
   staleTime: "10 seconds",
 }) {}
 
@@ -1427,7 +1477,7 @@ export class GetCloudflareCost extends UiRpc.QueryService<GetCloudflareCost>()(
     group: Api,
     client: ApiClient,
     tag: "GetCloudflareCost",
-    tags: [CloudflareCostTag],
+    tags: [CloudflareCostTag, ShownTag],
     staleTime: "5 minutes",
   },
 ) {}
@@ -1531,7 +1581,7 @@ export class GetThreadDiff extends UiRpc.QueryService<GetThreadDiff>()("farstep/
   group: Api,
   client: ApiClient,
   tag: "GetThreadDiff",
-  tags: [DiffTag],
+  tags: [DiffTag, ShownTag],
   staleTime: "30 seconds",
 }) {}
 
@@ -1540,17 +1590,35 @@ export class GetChangeAbout extends UiRpc.QueryService<GetChangeAbout>()("farste
   group: Api,
   client: ApiClient,
   tag: "GetThreadDiff",
-  tags: [DiffTag],
+  tags: [DiffTag, ShownTag],
   staleTime: "20 seconds",
   refetchInterval: "60 seconds",
 }) {}
 
-export class SendReview extends UiRpc.CommandService<SendReview>()("farstep/SendReview", {
-  group: Api,
-  client: ApiClient,
-  tag: "SendReview",
+export class SendReview extends Command.Service<SendReview>()("farstep/SendReview", {
+  args: {
+    threadId: ThreadId,
+    comments: Schema.Array(ReviewComment),
+    note: Schema.String,
+    repository: Schema.optional(Schema.String),
+    change: Schema.optional(Schema.String),
+    page: Schema.optional(Schema.Array(BrowserComment)),
+  },
+  success: Schema.Void,
+  error: Schema.String,
   invalidates: () => [ThreadsTag],
-}) {}
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return (review) =>
+        sendOnce(JSON.stringify(review), (requestId) =>
+          client.SendReview({ ...review, requestId }),
+        ).pipe(Effect.mapError(() => "The review was not sent."));
+    }),
+  );
+}
 
 /* ---------- review agents ---------- */
 
@@ -1570,7 +1638,7 @@ export class ListReviewAgents extends UiRpc.QueryService<ListReviewAgents>()(
     group: Api,
     client: ApiClient,
     tag: "ListReviewAgents",
-    tags: [ReviewsTag],
+    tags: [ReviewsTag, ShownTag],
     staleTime: "10 seconds",
   },
 ) {}

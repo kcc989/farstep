@@ -14,6 +14,7 @@ import { ForgetGitHubApp, GetGitHub, RefreshGitHub, StartGitHubApp } from "../cl
 import { CloudflareSection } from "./Cloudflare.ts";
 import { GitHostsSection } from "./GitHosts.ts";
 import { LinearSection } from "./Linear.ts";
+import { CHECK_CONNECTION, TryAgain, lastGood } from "./LoadFailed.ts";
 import { icon } from "../ui/Icons.ts";
 import {
   serviceButton,
@@ -339,7 +340,8 @@ export const IntegrationsPage = Html.component({
       const app = status?.app ?? null;
 
       const sub = () => {
-        if (AsyncResult.isFailure(h.queries.github)) return "Could not load GitHub.";
+        if (AsyncResult.isFailure(lastGood(h.queries.github)))
+          return `GitHub did not load. ${CHECK_CONNECTION}`;
 
         if (status === null) return "Loading";
 
@@ -363,7 +365,9 @@ export const IntegrationsPage = Html.component({
             h,
             { label: "GitHub", sub: sub(), lead: serviceLogo(h, "github") },
             status === null
-              ? null
+              ? AsyncResult.isFailure(lastGood(h.queries.github))
+                ? TryAgain(h, { key: "again", props: {} })
+                : null
               : serviceButton(
                   h,
                   "GitHub",

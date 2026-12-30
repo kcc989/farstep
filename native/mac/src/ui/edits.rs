@@ -10,7 +10,7 @@ use crate::generated::contract::{AgentEdit, AgentEditAction, AgentEditRef, Agent
 use crate::generated::tokens::{self, Palette};
 use crate::theme::{mono, sans};
 
-/// `.agent-edit-lines`: the hunks of a diff, one line each.
+/// `.agent-edit-lines`: the hunks of a diff, one line each. The fonts have no "⋯" of the web app.
 fn lines(p: &Palette, id: &str, patch: &str) -> El {
     let rows = patch.lines().map(|line| {
         let (sign, text) = line.split_at_checked(1).unwrap_or(("", line));
@@ -22,7 +22,7 @@ fn lines(p: &Palette, id: &str, patch: &str) -> El {
                 label(if hunk { "" } else { sign }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink3.c()).w(22.0).pl(8.0),
             )
             .child(
-                label(if hunk { "⋯" } else { text }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink.c())
+                label(if hunk { "…" } else { text }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink.c())
                     .wrap()
                     .grow(1.0)
                     .min_w(0.0),
@@ -127,7 +127,9 @@ pub fn view(s: &State, p: &Palette, project_id: Option<&str>) -> Vec<El> {
     let mut parts = vec![label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()];
     match s.edits.scopes.get(scope) {
         None => parts.push(muted("Loading")),
-        Some(Err(())) => parts.push(muted("Could not load the changes.")),
+        Some(Err(())) => {
+            parts.push(super::failed::part(p, "The changes did not load", crate::edits::try_again));
+        }
         Some(Ok(edits)) if edits.is_empty() => parts.push(muted("No changes by agents yet.")),
         Some(Ok(edits)) => parts.extend(edits.iter().map(|edit| {
             let at = AgentEditRef { project_id: scope.to_owned(), edit_id: edit.id.clone() };

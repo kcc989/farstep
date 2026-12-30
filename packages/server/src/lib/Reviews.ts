@@ -1066,7 +1066,7 @@ export const make = (deps: Deps) => {
       }),
 
     /**
-     * The reviews of a thread's changes, or of the project. For a reviewer's thread: those of the
+     * The reviews of a thread's changes, or all of the project. For a reviewer's thread: those of the
      * change that it reads, its own among them, which say whose change it is.
      */
     list: (thread: ThreadId | null) =>
@@ -1076,6 +1076,17 @@ export const make = (deps: Deps) => {
 
         return all.map(publicOf).toSorted((a, b) => a.startedAt - b.startedAt);
       }),
+
+    /** The reviews of the changes of these threads. */
+    ofThreads: (ids: ReadonlyArray<ThreadId>) =>
+      Effect.forEach(ids, storedOf, { concurrency: 8 }).pipe(
+        Effect.map((all) =>
+          all
+            .flat()
+            .map(publicOf)
+            .toSorted((a, b) => a.startedAt - b.startedAt),
+        ),
+      ),
 
     advance,
 

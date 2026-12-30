@@ -101,7 +101,7 @@ import {
   transcriptJson,
   transcriptMarkdown,
 } from "@farstep/contract/Export";
-import { type Card, cardOf } from "@farstep/contract/Card";
+import type { Card } from "@farstep/contract/Card";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
 import {
   apart,
@@ -152,6 +152,7 @@ import {
   SendInstead,
   SendWithFiles,
   StagedFile,
+  GoOnInCopy,
   stagedAgain,
   StageFiles,
   UnstageFile,
@@ -162,6 +163,7 @@ import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { isLoading } from "../client/Loading.ts";
 import { firstRow, NearOldest } from "../client/Older.ts";
+import { once } from "../client/Once.ts";
 import { bubble } from "./Bubble.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
@@ -170,6 +172,7 @@ import { backgroundChip } from "./Background.ts";
 import { taskList } from "./Tasks.ts";
 import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
+import { CHAT_GONE, failedScreen, failureOf, PROJECT_GONE, threadGone } from "./LoadFailed.ts";
 import {
   activityLine,
   chatTitle,
@@ -274,6 +277,7 @@ import {
   type InputDone,
   type ThreadLink,
   asksOf,
+  cardIn,
   chatItemsOf,
   endOf,
   isAnswered,
@@ -307,6 +311,7 @@ import {
   statePill,
   tokenCount,
 } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /** The side panel's own tabs in the project chat. */
 const OwnTab = Schema.Literals(["threads", "issues", "context"]);
@@ -475,6 +480,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedExport: { name: Schema.String, text: Schema.String, type: Schema.String },
   ClickedFork: { upTo: Schema.NullOr(Schema.String) },
   Forked: { projectId: Schema.String, threadId: Schema.String, chat: Schema.Boolean },
+  /** Go on in a copy, because the last turn cannot start here. */
+  ClickedGoOnInCopy: {},
   /** Edit an earlier message in its place; sending it drops what came after. */
   StartedEdit: { entryId: Schema.String, text: Schema.String },
   ChangedEdit: { text: Schema.String },
@@ -564,7 +571,7 @@ type Block =
       readonly done: ApprovalDone | null;
     };
 
-const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
+const blocksOf = once((entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   const blocks: Array<Block> = [];
 
   const pushStep = (id: string, at: number, call: ToolCall | null, thought: string) => {
@@ -615,7 +622,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
         if (nested.has(item.callId)) return;
 
         const last = blocks.at(-1);
-        const card = item.isError ? Option.none() : cardOf(item.output);
+        const card = cardIn(item);
 
         if (Option.isNone(card)) {
           if (last !== undefined && last.kind === "steps")
@@ -667,7 +674,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   }
 
   return blocks;
-};
+});
 
 const blockKey = (block: Block) => {
   if (block.kind === "steps" || block.kind === "started" || block.kind === "said") return block.id;
@@ -885,7 +892,7 @@ const diffView = (h: H, text: string, language: string | null) =>
 
 /** Every source the block's search steps found, in order, once each. */
 const blockSources = (
-  block: Extract<Block, { kind: "steps" }>,
+  block: Pick<Extract<Block, { kind: "steps" }>, "calls">,
   results: ReadonlyMap<string, ToolResult>,
 ) => {
   const seen = new Set<string>();
@@ -1151,7 +1158,10 @@ const stepRows = (
   });
 };
 
-const stepsView = (h: H, block: Extract<Block, { kind: "steps" }>, facts: StepFacts) => {
+/** What a block of steps shows. */
+type Steps = Pick<Extract<Block, { kind: "steps" }>, "id" | "calls" | "thoughts">;
+
+const stepsView = (h: H, block: Steps, facts: StepFacts) => {
   const { level, results } = facts;
   const names = block.calls.map(stepNameOf);
 
@@ -1182,6 +1192,47 @@ const stepsView = (h: H, block: Extract<Block, { kind: "steps" }>, facts: StepFa
         ),
         steps,
       );
+};
+
+/** The calls with their results, also those of subagents: all that a block of steps shows. */
+const withResults = (
+  calls: ReadonlyArray<ToolCall>,
+  facts: StepFacts,
+): ReadonlyArray<ToolCall | ToolResult> =>
+  calls.flatMap((call) => {
+    const result = facts.results.get(call.callId);
+
+    return [
+      call,
+      ...(result === undefined ? [] : [result]),
+      ...withResults(facts.inside.get(call.callId) ?? [], facts),
+    ];
+  });
+
+const partsOf = (block: Extract<Block, { kind: "steps" }>, facts: StepFacts) => [
+  ...block.thoughts,
+  ...withResults(block.calls, facts),
+];
+
+/** A block of steps from its parts, so that `h.lazy` builds it again only when one of them changed. */
+const storedSteps = (
+  h: H,
+  id: string,
+  level: Detail,
+  ...parts: ReadonlyArray<string | ToolCall | ToolResult>
+) => {
+  const entries = parts.filter((part) => !Predicate.isString(part));
+  const { inside, main } = apart(entries.filter(Entry.guards.ToolCall));
+
+  const results = new Map(
+    entries.filter(Entry.guards.ToolResult).map((result) => [result.callId, result]),
+  );
+
+  return stepsView(
+    h,
+    { id, calls: main, thoughts: parts.filter(Predicate.isString) },
+    { results, inside, level },
+  );
 };
 
 const testsLabel = (report: WorkerReport) => {
@@ -1283,12 +1334,18 @@ const faultCard = (
   again: boolean,
   others: ReadonlyArray<ModelOption>,
 ) => {
+  const copies = fault.copy === true;
+
   const tryAgain = again
     ? h.button
         .class("button button-small")
         .attr("type", "button")
-        .on("click", ThreadPageMessage.ClickedTryAgain())
-        .children("Try again")
+        .disabled(copies && h.isRunning(GoOnInCopy))
+        .on(
+          "click",
+          copies ? ThreadPageMessage.ClickedGoOnInCopy() : ThreadPageMessage.ClickedTryAgain(),
+        )
+        .children(copies ? "Go on in a copy" : "Try again")
     : null;
 
   const offers = again && fault.otherModel === true && others.length > 0;
@@ -1369,14 +1426,34 @@ const noticeLine = (
         .children(
           ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
         )
-    : faultCard(h, entry.fault, times, last && entry.fault.retry, others);
+    : faultCard(h, entry.fault, times, last && hasButton(entry.fault), others);
 };
 
-/** Whether the chat ends with an error that it can try again. */
+const hasButton = (fault: Fault | undefined) => fault?.retry === true || fault?.copy === true;
+
+/** Whether the chat ends with an error that has a button. */
 const endsWithFault = (entries: ReadonlyArray<Entry>) => {
   const last = entries.findLast((entry) => !Entry.guards.StateChanged(entry));
 
-  return last !== undefined && Entry.guards.Notice(last) && last.fault?.retry === true;
+  return last !== undefined && Entry.guards.Notice(last) && hasButton(last.fault);
+};
+
+/**
+ * What a copy takes when a turn cannot start: all before the message of that turn, which goes to the
+ * copy as a new one. When the message is not from a person, or is the first, the copy takes it too.
+ */
+const copyOf = (entries: ReadonlyArray<Entry>) => {
+  const at = entries.findLastIndex(
+    (entry) =>
+      Entry.guards.User(entry) || (Entry.guards.Message(entry) && entry.direction === "in"),
+  );
+
+  const last = entries[at];
+  const before = entries[at - 1];
+
+  return last !== undefined && before !== undefined && Entry.guards.User(last)
+    ? { upTo: before.id, again: last }
+    : { upTo: entries.findLast((entry) => !Entry.guards.Notice(entry))?.id ?? null, again: null };
 };
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
@@ -1972,6 +2049,7 @@ const ATTEMPT_TOTALS = Array.from({ length: ATTEMPT_LIMIT - 1 }, (_, index) => i
 const attemptsMenu = (h: H) =>
   h.div
     .class("msg-menu thread-menu")
+    .onMount(LayerFocus())
     .attr("role", "menu")
     .children(
       h.p
@@ -2018,6 +2096,7 @@ const threadMenu = (
     edit.menuOpen && !edit.attempts
       ? h.div
           .class("msg-menu thread-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             edit.confirmDelete
@@ -2156,6 +2235,7 @@ const folderMark = (h: H, { folder, id }: ThreadSummary, open: boolean) =>
         open
           ? h.div
               .class("msg-menu thread-menu project-menu")
+              .onMount(LayerFocus())
               .attr("role", "menu")
               .children(
                 h.p.class("thread-menu-warn").children(`${folder.path} on ${folder.mac}`),
@@ -2188,6 +2268,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
     open
       ? h.div
           .class("msg-menu thread-menu project-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -2273,7 +2354,9 @@ const reactionMenu = (
   ui.menu === `react:${id}`
     ? h.div
         .class("msg-menu msg-reactions")
+        .onMount(LayerFocus())
         .attr("role", "menu")
+        .attr("aria-orientation", "horizontal")
         .children(
           QUICK_REACTIONS.map((emoji) => {
             const mine = (reactions ?? []).some(
@@ -3486,6 +3569,7 @@ const changeSheet = (
       .on("click", ThreadPageMessage.ClosedChange()),
     h.div
       .class("auth-sheet change-sheet")
+      .onMount(LayerFocus())
       .attr("role", "dialog")
       .attr("aria-modal", "true")
       .attr("aria-labelledby", "change-sheet-title")
@@ -3805,6 +3889,14 @@ const contextRow = (h: H, href: string, key: string, value: string) =>
     .attr("href", href)
     .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
 
+/**
+ * The time for the side panels, in steps of ten seconds. A panel with the same props is not drawn
+ * again, and with the exact time each frame of an answer drew all of its rows.
+ */
+const PANEL_STEP_MS = 10_000;
+
+const panelTime = (now: number) => Math.floor(now / PANEL_STEP_MS) * PANEL_STEP_MS;
+
 /** The project chat's Threads panel. */
 const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
   h.aside
@@ -3813,7 +3905,7 @@ const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .children(
       ThreadsPanel(h, {
         key: `threads-${projectId}`,
-        props: { projectId, now },
+        props: { projectId, now: panelTime(now) },
         onEmit: {
           OpenedPage: ({ artifactId, version }) =>
             ThreadPageMessage.OpenedArtifact({ artifactId, version }),
@@ -3827,7 +3919,9 @@ const contextRail = (h: H, projectId: string, picked: boolean, now: number) => [
   h.aside
     .class("rail rail-context", picked && "rail-picked")
     .attr("aria-label", "Context")
-    .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } })),
+    .children(
+      ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now: panelTime(now) } }),
+    ),
   h.div
     .class("drop-hint ctx-drop-hint")
     .attr("aria-hidden", "true")
@@ -3844,7 +3938,7 @@ const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .children(
       IssuesPanel(h, {
         key: `issues-${projectId}`,
-        props: { projectId, now },
+        props: { projectId, now: panelTime(now) },
         onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
       }),
     );
@@ -3854,7 +3948,12 @@ const workflowsRail = (h: H, projectId: string, picked: boolean, now: number) =>
   h.aside
     .class("rail rail-context", picked && "rail-picked")
     .attr("aria-label", "Workflows")
-    .children(WorkflowsPanel(h, { key: `workflows-${projectId}`, props: { projectId, now } }));
+    .children(
+      WorkflowsPanel(h, {
+        key: `workflows-${projectId}`,
+        props: { projectId, now: panelTime(now) },
+      }),
+    );
 
 /** A page an agent made, in the side panel. */
 const pageRail = (h: H, projectId: string, tab: ProjectTab, picked: boolean) =>
@@ -4347,7 +4446,7 @@ const transcript = (
                   messageAttachments(h, projectId, block.entry.attachments),
                 );
         case "steps":
-          return stepsView(h, block, facts);
+          return h.lazy(storedSteps, block.id, facts.level, ...partsOf(block, facts));
         case "started":
           return h.div.class("worker-cards").children(
             block.routes.map((route) =>
@@ -4687,20 +4786,37 @@ const sendingMessages = (h: H, projectId: string, sending: ReadonlyArray<Sending
       ),
   );
 
+/** Writes times in one way. To make a formatter is slow, so it stays until the time zone changes. */
+const timeFormat = (options: Intl.DateTimeFormatOptions) => {
+  let zone: number | null = null;
+  let format = new Intl.DateTimeFormat(undefined, options);
+
+  return (date: Date) => {
+    const here = new Date().getTimezoneOffset();
+
+    if (zone !== here) {
+      zone = here;
+      format = new Intl.DateTimeFormat(undefined, options);
+    }
+
+    return format.format(date);
+  };
+};
+
+const hourOf = timeFormat({ hour: "numeric", minute: "2-digit" });
+
+const dayOf = timeFormat({ month: "short", day: "numeric" });
+
+const dayAndHourOf = timeFormat({ dateStyle: "medium", timeStyle: "short" });
+
 /** The time of a message today, or its date before that. */
 const clockTime = (at: number) => {
   const date = new Date(at);
 
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return date.toDateString() === new Date().toDateString() ? hourOf(date) : dayOf(date);
 };
 
-const timeTitle = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+const timeTitle = (at: number) => dayAndHourOf(new Date(at));
 
 type ChatUi = {
   /** As in the page's model. */
@@ -4798,6 +4914,7 @@ const messageActions = (
     moreOpen
       ? h.div
           .class("msg-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -5033,11 +5150,9 @@ const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
   const text =
     fault === "lost"
       ? "No connection. Trying again"
-      : fault === "missing"
-        ? "This thread could not be loaded."
-        : entries.length === 0
-          ? "Loading thread"
-          : "Loading new messages";
+      : entries.length === 0
+        ? "Loading thread"
+        : "Loading new messages";
 
   return h.div
     .key("loading-line")
@@ -5202,7 +5317,7 @@ export const ThreadPageNoDeps = Html.component({
     threadId: ThreadId,
     /** A new chat's first message, shown until the transcript has it. */
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
-    /** Shown beside another thread: the page's title and keys stay with that one. */
+    /** Shown beside another thread: the page's keys stay with that one, and its title is of this one. */
     beside: Schema.optional(Schema.Boolean),
     /** The thread that stands beside this one, in the place of the side panel. */
     split: Schema.optional(Schema.NullOr(Schema.String)),
@@ -6038,6 +6153,25 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    ClickedGoOnInCopy: ($) => {
+      const { again, upTo } = copyOf(viewOf($.queries.feed)?.entries ?? []);
+
+      return $.evolve({ notice: null }).run(
+        GoOnInCopy.make({
+          threadId: $.props.threadId,
+          upTo,
+          text: again?.text ?? null,
+          files: stagedAgain(again?.attachments ?? []),
+        }).pipe(
+          Command.match({
+            onSuccess: (fork) =>
+              ThreadPageMessage.Forked({ ...fork, chat: fork.projectId !== $.props.projectId }),
+            onFailure: () =>
+              ThreadPageMessage.Failed({ reason: "Could not make a copy. Try again." }),
+          }),
+        ),
+      );
+    },
     Forked: ($, { projectId, threadId, chat }) =>
       $.run(
         (chat
@@ -6212,7 +6346,8 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
   head: ({ queries, props }) => {
-    if (props.beside === true) return [];
+    // The address is that of the thread beside this chat.
+    if ((props.split ?? null) !== null) return [];
 
     const view = viewOf(queries.feed);
     const summary = view?.summary ?? null;
@@ -6222,8 +6357,9 @@ export const ThreadPageNoDeps = Html.component({
     const project = Option.getOrNull(AsyncResult.value(queries.project));
 
     // A project's own chat, and a conversation, go by the project's name.
-    const title =
-      summary.kind === "orchestrator" ? (project?.name ?? summary.title) : summary.title;
+    const title = summary.kind === "orchestrator" ? project?.name : summary.title;
+
+    if (title === undefined) return [];
 
     return [Head.title(view.settled && summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },
@@ -6341,6 +6477,15 @@ export const ThreadPageNoDeps = Html.component({
                         : null,
       });
 
+    const gone =
+      project?.orchestratorId !== h.props.threadId
+        ? threadGone(h.props.projectId)
+        : project.kind === "conversation"
+          ? CHAT_GONE
+          : PROJECT_GONE;
+
+    const back = gone.way;
+
     return AsyncResult.match(h.queries.feed, {
       onInitial: () =>
         // From one tab to the next, only the chat has to load.
@@ -6393,8 +6538,17 @@ export const ThreadPageNoDeps = Html.component({
           : h.props.pending === undefined || h.props.pending === null
             ? h.div.class("page-loading").children("Loading thread")
             : pendingThread(h, h.props.pending, null),
-      onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
+      onFailure: (failure) =>
+        failedScreen(
+          h,
+          { ...failureOf(failure, "This thread did not load"), again: "reload" },
+          back,
+        ),
       onSuccess: ({ value }) => {
+        // The server may not know a chat that this page makes right now.
+        if (value.fault === "missing" && (h.props.pending ?? null) === null)
+          return failedScreen(h, gone, back);
+
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
 
@@ -7249,6 +7403,7 @@ export const ThreadPageNoDeps = Html.component({
                     .on("click", ThreadPageMessage.ClosedSignIn()),
                   h.div
                     .class("auth-sheet")
+                    .onMount(LayerFocus())
                     .attr("role", "dialog")
                     .attr("aria-modal", "true")
                     .attr("aria-labelledby", "auth-sheet-title")
@@ -7319,6 +7474,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     GetThreadShare.layer,
     ForkThread.layer,
     SendInstead.layer,
+    GoOnInCopy.layer,
     GetProject.layer,
     ListThreads.layer,
     ListWorkflows.layer,

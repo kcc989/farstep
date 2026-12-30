@@ -26,11 +26,13 @@ import {
   threadLimitText,
 } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { Change, forgetForm, keepForm, onTopOf, readForm, stillHolds } from "../client/Forms.ts";
 import { isLoading } from "../client/Loading.ts";
 import {
   CreateCodeRepo,
@@ -52,6 +54,24 @@ import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
+import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
+import { LayerFocus } from "./LayerFocus.ts";
+
+/**
+ * What was changed here and is not saved. A field that is left out shows what the project has: the
+ * project chat can change it too, and a Save must not undo that.
+ */
+const Edits = Schema.Struct({
+  name: Schema.optional(Schema.String),
+  instructions: Schema.optional(Schema.String),
+  repos: Schema.optional(Change(Schema.Array(Repository))),
+  /** For the threads and for the project chat. */
+  model: Schema.optional(ModelChoice),
+  effort: Schema.optional(Effort),
+  chatModel: Schema.optional(ModelChoice),
+});
+
+type Edits = typeof Edits.Type;
 
 const Message = UiSchema.TaggedEnum({
   ChangedName: { value: Schema.String },
@@ -86,7 +106,8 @@ const Message = UiSchema.TaggedEnum({
   PickedEffort: { value: Schema.String },
   ClickedDiscard: {},
   ClickedSave: {},
-  Saved: { ok: Schema.Boolean },
+  /** `edits` is what was saved; null for a switch or a look. */
+  Saved: { ok: Schema.Boolean, edits: Schema.NullOr(Edits) },
 });
 
 type Msg = typeof Message.Type;
@@ -94,10 +115,8 @@ type Msg = typeof Message.Type;
 type H = Html.H<Msg>;
 
 const Draft = Schema.Struct({
-  name: Schema.String,
+  edits: Edits,
   lookOpen: Schema.Boolean,
-  instructions: Schema.String,
-  repos: Schema.Array(Repository),
   repoOpen: Schema.Boolean,
   repoDraft: Schema.String,
   repoHost: RepositoryHost,
@@ -105,34 +124,51 @@ const Draft = Schema.Struct({
   /** The clone command the owner asked for, for one stored repository. */
   clone: Schema.NullOr(Schema.Struct({ name: Schema.String, command: Schema.String })),
   cloneCopied: Schema.Boolean,
-  /**
-   * What was picked here, for the threads and the project chat. Undefined shows what the project
-   * has: the project chat can change it too, and a Save must not undo that.
-   */
-  model: Schema.UndefinedOr(ModelChoice),
-  effort: Schema.UndefinedOr(Effort),
-  chatModel: Schema.UndefinedOr(ModelChoice),
   notice: Schema.NullOr(Schema.String),
 });
 
 type Draft = typeof Draft.Type;
 
-const draftOf = (project: Project): Draft => ({
-  name: project.name,
+const newDraft: Draft = {
+  edits: {},
   lookOpen: false,
-  instructions: project.instructions,
-  repos: project.repositories,
   repoOpen: false,
   repoDraft: "",
   repoHost: "github",
   repoImport: "",
   clone: null,
   cloneCopied: false,
-  model: undefined,
-  effort: undefined,
-  chatModel: undefined,
   notice: null,
+};
+
+const formOf = (projectId: string) => `general.${projectId}`;
+
+const keptEdits = (project: Project): Edits => {
+  const { repos, ...edits } = readForm(formOf(project.id), Edits) ?? {};
+  const to = stillHolds(repos, project.repositories);
+
+  return to === undefined ? edits : { ...edits, repos: { from: project.repositories, to } };
+};
+
+/** The fields as the page shows them: what the project has, with the edits on top. */
+const fieldsOf = ({ edits }: Draft, project: Project) => ({
+  name: edits.name ?? project.name,
+  instructions: edits.instructions ?? project.instructions,
+  repos: edits.repos?.to ?? project.repositories,
+  ...modelsOf(edits, project),
 });
+
+/** Whether Save has something to do. */
+const isChanged = (draft: Draft, project: Project) => {
+  const { name, instructions, repos, ...models } = fieldsOf(draft, project);
+
+  return (
+    name.trim() !== project.name ||
+    instructions !== project.instructions ||
+    !Equal.equals(repos, project.repositories) ||
+    !Equal.equals(models, modelsOf({}, project))
+  );
+};
 
 const CopyClone = Command.make(
   "farstep/CopyCloneCommand",
@@ -153,7 +189,7 @@ const saveLook = (projectId: ProjectId, look: { icon: ProjectIcon } | { hue: Pro
   UpdateProject.make({ projectId, ...look }).pipe(
     Command.match({
       onSuccess: () => Message.SavedLook(),
-      onFailure: () => Message.Saved({ ok: false }),
+      onFailure: () => Message.Saved({ ok: false, edits: null }),
     }),
   );
 
@@ -165,15 +201,15 @@ const saveSwitch = (
   UpdateProject.make({ projectId, ...change }).pipe(
     Command.match({
       onSuccess: () => Message.SavedLook(),
-      onFailure: () => Message.Saved({ ok: false }),
+      onFailure: () => Message.Saved({ ok: false, edits: null }),
     }),
   );
 
 /** What the project's chat and threads run on, with what was picked here on top. */
-const modelsOf = (draft: Draft, project: Project) => ({
-  model: draft.model ?? project.model,
-  effort: draft.effort ?? project.threadEffort ?? null,
-  chatModel: draft.chatModel ?? modelOf(project, "orchestrator"),
+const modelsOf = (edits: Edits, project: Project) => ({
+  model: edits.model ?? project.model,
+  effort: edits.effort ?? project.threadEffort ?? null,
+  chatModel: edits.chatModel ?? modelOf(project, "orchestrator"),
 });
 
 const done = (ok: boolean) => (ok ? "Saved" : "Could not save");
@@ -204,15 +240,23 @@ const choiceOf = (value: string): ModelChoice | undefined => {
     : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
 };
 
-/** The picks to save. Both models: a chat with none of its own would follow that of the threads. */
-const saveOf = (draft: Draft, project: Project) => {
-  const { model, effort, chatModel } = modelsOf(draft, project);
+/**
+ * What to save: only what was changed here. Both models: a chat with none of its own would follow
+ * that of the threads.
+ */
+const saveOf = (edits: Edits, project: Project) => {
+  const { model, effort, chatModel } = modelsOf(edits, project);
 
   return {
-    ...(draft.model === undefined && draft.chatModel === undefined
+    ...(edits.name === undefined ? undefined : { name: edits.name.trim() || "Untitled" }),
+    ...(edits.instructions === undefined ? undefined : { instructions: edits.instructions }),
+    ...(edits.repos === undefined
+      ? undefined
+      : { repositories: onTopOf(edits.repos, project.repositories) }),
+    ...(edits.model === undefined && edits.chatModel === undefined
       ? undefined
       : { model, orchestratorModel: chatModel }),
-    ...(draft.effort === undefined ? undefined : { threadEffort: effort }),
+    ...(edits.effort === undefined ? undefined : { threadEffort: effort }),
   };
 };
 
@@ -305,6 +349,34 @@ const modelRow = (
   );
 };
 
+const reposTo = (project: Project, to: ReadonlyArray<Repository>): Edits => ({
+  repos: { from: project.repositories, to },
+});
+
+/** Changes the form, and keeps what is not saved in case the window closes. */
+const edit = (
+  $: Component.Step<Draft, Msg, never> & { readonly props: { readonly project: Project } },
+  change: Edits,
+) => {
+  const { project } = $.props;
+  const all = { ...$.model.edits, ...change };
+
+  // A text that was put back is no change: it shows what the project has again.
+  const edits: Edits = {
+    ...all,
+    name: all.name === project.name ? undefined : all.name,
+    instructions: all.instructions === project.instructions ? undefined : all.instructions,
+  };
+
+  const draft = { ...$.model, edits, notice: null };
+
+  return $.set(draft).run(
+    isChanged(draft, project)
+      ? keepForm(formOf(project.id), Edits, edits)
+      : forgetForm(formOf(project.id)),
+  );
+};
+
 /** The editor, keyed by project: it starts from the loaded project. */
 const ProjectEditor = Html.component({
   name: "ProjectEditor",
@@ -321,9 +393,9 @@ const ProjectEditor = Html.component({
   message: Message,
 })
   .make({
-    init: ($) => draftOf($.props.project),
+    init: ($) => ({ ...newDraft, edits: keptEdits($.props.project) }),
     update: {
-      ChangedName: ($, { value }) => $.evolve({ name: value }),
+      ChangedName: ($, { value }) => edit($, { name: value }),
       ToggledLook: ($) => $.evolve({ lookOpen: (open) => !open }),
       PickedIcon: ($, { icon: name }) => $.run(saveLook($.props.project.id, { icon: name })),
       PickedHue: ($, { hue }) => $.run(saveLook($.props.project.id, { hue })),
@@ -332,14 +404,18 @@ const ProjectEditor = Html.component({
       ToggledGitHubComments: ($, { on }) =>
         $.evolve({ notice: null }).run(saveSwitch($.props.project.id, { githubComments: on })),
       SavedLook: ($) => $.model,
-      ChangedInstructions: ($, { value }) => $.evolve({ instructions: value }),
+      ChangedInstructions: ($, { value }) => edit($, { instructions: value }),
       ClickedAddRepo: ($) => $.evolve({ repoOpen: true, repoDraft: "", repoImport: "" }),
       ChangedRepoDraft: ($, { value }) => $.evolve({ repoDraft: value }),
       PickedRepoHost: ($, { host }) => $.evolve({ repoHost: host, notice: null }),
       ChangedRepoImport: ($, { value }) => $.evolve({ repoImport: value }),
       // A stored repository is made at once, so the draft takes the saved list.
       CreatedRepo: ($, { repos }) =>
-        $.evolve({ repos, repoOpen: false, repoDraft: "", repoImport: "", notice: null }),
+        edit($, reposTo($.props.project, repos)).evolve({
+          repoOpen: false,
+          repoDraft: "",
+          repoImport: "",
+        }),
       FailedRepo: ($, { error }) => $.evolve({ notice: error }),
       ClickedClone: ($, { name }) =>
         $.evolve({ clone: null, cloneCopied: false }).run(
@@ -386,40 +462,58 @@ const ProjectEditor = Html.component({
         );
       },
       PickedRepo: ($, { repository }) =>
-        $.evolve({
-          repos: (repos) => [...repos.filter((item) => item.slug !== repository.slug), repository],
-          repoOpen: false,
-          notice: null,
-        }),
+        edit(
+          $,
+          reposTo($.props.project, [
+            ...fieldsOf($.model, $.props.project).repos.filter(
+              (item) => item.slug !== repository.slug,
+            ),
+            repository,
+          ]),
+        ).evolve({ repoOpen: false }),
       ClosedRepo: ($) => $.evolve({ repoOpen: false, repoDraft: "" }),
       ClickedRemoveRepo: ($, { slug }) =>
-        $.evolve({ repos: (repos) => repos.filter((item) => item.slug !== slug) }),
-      PickedModel: ($, { value }) => $.evolve({ model: choiceOf(value) }),
-      PickedChatModel: ($, { value }) => $.evolve({ chatModel: choiceOf(value) }),
-      PickedEffort: ($, { value }) =>
-        $.evolve({ effort: Option.getOrUndefined(Schema.decodeUnknownOption(Effort)(value)) }),
-      ClickedDiscard: ($) => $.set(draftOf($.props.project)),
-      ClickedSave: ($) =>
-        $.evolve({ notice: null }).run(
-          UpdateProject.make({
-            projectId: $.props.project.id,
-            name: $.model.name.trim() || "Untitled",
-            instructions: $.model.instructions,
-            repositories: $.model.repos,
-            ...saveOf($.model, $.props.project),
-          }).pipe(
-            Command.match({
-              onSuccess: () => Message.Saved({ ok: true }),
-              onFailure: () => Message.Saved({ ok: false }),
-            }),
+        edit(
+          $,
+          reposTo(
+            $.props.project,
+            fieldsOf($.model, $.props.project).repos.filter((item) => item.slug !== slug),
           ),
         ),
-      Saved: ($, { ok }) => $.evolve({ notice: done(ok) }),
+      PickedModel: ($, { value }) => edit($, { model: choiceOf(value) }),
+      PickedChatModel: ($, { value }) => edit($, { chatModel: choiceOf(value) }),
+      PickedEffort: ($, { value }) =>
+        edit($, { effort: Option.getOrUndefined(Schema.decodeUnknownOption(Effort)(value)) }),
+      ClickedDiscard: ($) => $.set(newDraft).run(forgetForm(formOf($.props.project.id))),
+      ClickedSave: ($) => {
+        const { edits } = $.model;
+
+        return $.evolve({ notice: null }).run(
+          UpdateProject.make({
+            projectId: $.props.project.id,
+            ...saveOf(edits, $.props.project),
+          }).pipe(
+            Command.match({
+              onSuccess: () => Message.Saved({ ok: true, edits }),
+              onFailure: () => Message.Saved({ ok: false, edits }),
+            }),
+          ),
+        );
+      },
+      Saved: ($, { ok, edits }) => {
+        const next = $.evolve({ notice: done(ok) });
+
+        // What was typed while the save ran stays.
+        return ok && edits !== null && Equal.equals(edits, $.model.edits)
+          ? next.evolve({ edits: {} }).run(forgetForm(formOf($.props.project.id)))
+          : next;
+      },
     },
     view: (h, model) => {
       const saving = h.isRunning(UpdateProject);
       const creating = h.isRunning(CreateCodeRepo);
-      const runsOn = modelsOf(model, h.props.project);
+      const { name: typedName, instructions, repos, ...runsOn } = fieldsOf(model, h.props.project);
+      const idle = saving || !isChanged(model, h.props.project);
       const messagesOn = h.props.project.projectMessages !== false;
       const commentsOn = h.props.project.githubComments === true;
 
@@ -437,10 +531,14 @@ const ProjectEditor = Html.component({
             ),
           h.div.class("button-row").children(
             model.notice === null ? null : h.span.class("save-notice").children(model.notice),
-            h.button.class("button").on("click", Message.ClickedDiscard()).children("Discard"),
+            h.button
+              .class("button")
+              .disabled(idle)
+              .on("click", Message.ClickedDiscard())
+              .children("Discard"),
             h.button
               .class("button button-primary")
-              .disabled(saving)
+              .disabled(idle)
               .on("click", Message.ClickedSave())
               .children(saving ? "Saving" : "Save"),
           ),
@@ -460,7 +558,7 @@ const ProjectEditor = Html.component({
               .children(icon(h, iconOf(h.props.project))),
             h.input
               .attr("aria-label", "Name")
-              .value(model.name)
+              .value(typedName)
               .on("input", ({ value }) => Message.ChangedName({ value })),
             model.lookOpen
               ? h.button
@@ -473,6 +571,7 @@ const ProjectEditor = Html.component({
             model.lookOpen
               ? h.div
                   .class("msg-menu look-menu")
+                  .onMount(LayerFocus())
                   .attr("role", "dialog")
                   .attr("aria-label", "Icon and color")
                   .children(
@@ -490,7 +589,7 @@ const ProjectEditor = Html.component({
           h.textarea
             .attr("rows", "5")
             .attr("aria-label", "Instructions")
-            .value(model.instructions)
+            .value(instructions)
             .on("input", ({ value }) => Message.ChangedInstructions({ value })),
         ),
 
@@ -520,7 +619,7 @@ const ProjectEditor = Html.component({
                 model.repoHost === "github"
                   ? RepoPicker(h, {
                       key: "picker",
-                      props: { taken: model.repos.map((repo) => repo.slug) },
+                      props: { taken: repos.map((repo) => repo.slug) },
                       onEmit: {
                         Picked: ({ repository }) => Message.PickedRepo({ repository }),
                         Closed: () => Message.ClosedRepo(),
@@ -568,10 +667,10 @@ const ProjectEditor = Html.component({
                       ),
               )
             : null,
-          model.repos.length === 0
+          repos.length === 0
             ? h.p.class("setting-sub").children("No repositories yet.")
             : h.div.class("set-list").children(
-                model.repos.map((repo) =>
+                repos.map((repo) =>
                   h.div
                     .key(repo.slug)
                     .class("set-row")
@@ -745,12 +844,12 @@ export const ProjectSettingsPage = Html.component({
         .children(h.p.class("page-loading").children("Loading project"));
 
       // The form takes its fields from the project once, so it opens only when all of them are here.
-      return AsyncResult.match(h.queries.project, {
+      return AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => loading,
-        onFailure: () =>
+        onFailure: (failure) =>
           h.section
             .class("page settings-page")
-            .children(h.p.class("bad").children("This project could not be loaded.")),
+            .children(loadFailed(h, failure, "This project did not load", PROJECT_GONE)),
         onSuccess: ({ value }) => {
           // A shared project runs on the organization's keys only.
           const credentials =

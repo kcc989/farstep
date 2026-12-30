@@ -403,7 +403,7 @@ export const snapshot = (box: ContainerClient, name: string) =>
       Effect.catch((error) => (error instanceof CommandTimeout ? Effect.fail(error) : Effect.void)),
     );
 
-    // A thread does one job at a time: without a limit, its next turn would wait for ever.
+    // Without a limit, the thread's next save and its stop when unused would wait for ever.
     const saved = yield* box
       .snapshotContainer({ name: name.slice(0, 60) })
       .pipe(Effect.timeout(SAVE_LIMIT));

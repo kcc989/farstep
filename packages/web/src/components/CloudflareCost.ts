@@ -17,6 +17,7 @@ import {
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
 import { ago, money } from "../ui/View.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 const Message = UiSchema.TaggedEnum({
   ChangedToken: { value: Schema.String },
@@ -269,9 +270,9 @@ export const CloudflareCostSection = Html.component({
                 .children(refreshing ? "Checking…" : "Check now")
             : null,
         ),
-        AsyncResult.match(h.queries.cost, {
+        AsyncResult.match(lastGood(h.queries.cost), {
           onInitial: () => h.p.class("plan-note").children("Loading"),
-          onFailure: () => h.p.class("bad").children("The Cloudflare cost could not be read."),
+          onFailure: (failure) => loadFailed(h, failure, "The Cloudflare cost did not load"),
           onSuccess: ({ value }) => (value.connected ? report(value) : form),
         }),
         model.notice === null

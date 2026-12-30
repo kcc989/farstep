@@ -113,6 +113,24 @@ it("does not ship a branch that the agent only looked at", () => {
   expect(ship(DOCS)).toBeNull();
 });
 
+it("commits past a hook that fails, and says why when work stays behind", () => {
+  const { sh, ship } = workspace();
+  const into = "cd /workspace/app";
+
+  sh(WorkTree.checkout(APP, WORKER, false));
+  sh(
+    `${into}; printf '#!/bin/sh\nexit 1\n' > .git/hooks/pre-commit; chmod +x .git/hooks/pre-commit; echo b > b`,
+  );
+  expect(ship(APP)).toMatchObject({ problem: null, change: { commits: 1, files: 1 } });
+
+  sh(`${into}; echo c > c; touch .git/index.lock`);
+
+  const said = sh(WorkTree.commit(APP, WORKER.branch, "Add x"));
+
+  expect(said).toMatch(/^work$/m);
+  expect(WorkTree.notCommitted(said)).toContain("index.lock");
+});
+
 it("gives two repositories of one name their own folders", () => {
   const repos = ["acme/web", "other/web"].map((slug) => ({ slug, defaultBranch: "main" }));
 

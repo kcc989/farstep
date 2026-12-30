@@ -11,6 +11,7 @@ use crate::files::{self, Staged};
 use crate::generated::contract::Attachment;
 use crate::generated::num::Num;
 use crate::layer::Layer;
+use crate::pictures::Full;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preview {
@@ -18,6 +19,8 @@ pub struct Preview {
     /// Where the file is on this Mac, before it is sent.
     pub local: Option<PathBuf>,
     pub text: Option<String>,
+    /// The picture at its full size. The small one of the chat shows until it is here.
+    pub picture: Option<Full>,
     pub failed: bool,
     /// The file is on its way to Quick Look.
     pub busy: bool,
@@ -26,6 +29,7 @@ pub struct Preview {
 /// What a job of the open file brought back.
 pub enum News {
     Text(String),
+    Picture(Full),
     /// A copy on this Mac that Quick Look can show.
     Copy(PathBuf),
     Failed,
@@ -37,7 +41,7 @@ impl Preview {
     }
 }
 
-/// The key of a waiting file's picture in the thumbnails.
+/// The key of the picture of a file that waits to be sent.
 pub fn staged_key(file: &Staged) -> String {
     format!("staged:{}", file.id)
 }
@@ -55,19 +59,21 @@ pub fn open_staged(s: &mut State, file: &Staged) {
 
 pub fn open(s: &mut State, file: Attachment, local: Option<PathBuf>) {
     let local = local.or_else(|| crate::first::local_file(s, &file.path));
-    let preview = Preview { file, local, text: None, failed: false, busy: false };
+    let preview = Preview { file, local, text: None, picture: None, failed: false, busy: false };
     let kind = preview.kind();
-    let has_picture = s.thumbs.contains_key(&preview.file.path);
     let path = preview.file.path.clone();
-    let read = reader(s, &preview);
+    let (read, waker) = (reader(s, &preview), s.live.waker());
     s.layer = Some(Layer::File(Box::new(preview)));
-    if kind == Kind::Other || (kind == Kind::Image && has_picture) {
+    if kind == Kind::Other {
         return;
     }
     run_jobs(s, move |_, send| {
         send(match read() {
             None => Update::Preview(path, News::Failed),
-            Some(bytes) if kind == Kind::Image => Update::Thumb(path, bytes),
+            Some(bytes) if kind == Kind::Image => {
+                let picture = crate::pictures::decode(bytes, waker);
+                Update::Preview(path, picture.map_or(News::Failed, News::Picture))
+            }
             Some(bytes) => Update::Preview(path, News::Text(String::from_utf8_lossy(&bytes).into_owned())),
         });
     });
@@ -75,8 +81,18 @@ pub fn open(s: &mut State, file: Attachment, local: Option<PathBuf>) {
 
 /// Reads the bytes of the file, off the UI thread.
 fn reader(s: &State, preview: &Preview) -> impl FnOnce() -> Option<Vec<u8>> + Send + 'static {
+    reader_of(s, &preview.file.path, preview.local.clone())
+}
+
+/// Reads the bytes of the file at `path`, which is on this Mac or in storage.
+pub fn reader_of(
+    s: &State,
+    path: &str,
+    local: Option<PathBuf>,
+) -> impl FnOnce() -> Option<Vec<u8>> + Send + use<> + 'static {
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
-    let (path, local) = (preview.file.path.clone(), preview.local.clone());
+    let local = local.or_else(|| crate::first::local_file(s, path));
+    let path = path.to_owned();
     move || match local {
         Some(local) => std::fs::read(local).ok(),
         None => files::download_whole(&project_id, &path),
@@ -117,6 +133,11 @@ fn show(tx: &mut Tx, path: &Path) -> bool {
 
 /// Applies what a job brought back, when its file is still open.
 pub fn take(s: &mut State, tx: &mut Tx, path: &str, news: News) {
+    match &news {
+        News::Picture(full) => crate::pictures::take_copy(s, tx, path, Ok(full.clone())),
+        News::Failed => crate::pictures::take_copy(s, tx, path, Err(())),
+        _ => {}
+    }
     let Some(Layer::File(preview)) = &mut s.layer else { return };
     if preview.file.path != path {
         return;
@@ -124,8 +145,17 @@ pub fn take(s: &mut State, tx: &mut Tx, path: &str, news: News) {
     preview.busy = false;
     match news {
         News::Text(text) => preview.text = Some(text),
+        News::Picture(full) => preview.picture = Some(full),
         News::Copy(place) => preview.failed = !show(tx, &place),
         News::Failed => preview.failed = true,
+    }
+}
+
+/// Reads the open file again after it did not load.
+pub fn try_again(s: &mut State) {
+    if let Some(Layer::File(preview)) = &s.layer {
+        let (file, local) = (preview.file.clone(), preview.local.clone());
+        open(s, file, local);
     }
 }
 

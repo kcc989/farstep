@@ -18,6 +18,9 @@ Then it runs `acceptance.ts resolved`: a message to a resolved thread must open 
 Then it runs `acceptance.ts fallback`. A second key says that its plan is used up. A thread on it must stop while
 no sign-in is in the order, and go on with the first key when that one is.
 
+Then it runs `acceptance.ts signed-out`. The provider refuses a key in a turn. After a new key on the same sign-in, the
+turn must run again, once.
+
 Then it runs `acceptance.ts workflow`: the project chat starts a workflow ([workflows.md](workflows.md)), a person
 saves it and runs it again, and the chat gets both results.
 
@@ -27,6 +30,9 @@ the rest of the log and in each file of the storage. It must be in none of them.
 that is typed as an answer, as an older app can.
 
 Last, it runs `scripts/backup-check.ts`: a backup, and a restore over changed data ([backups.md](backups.md)).
+
+CI runs these in two jobs beside each other, each with a server of its own: `check agents` has all but the
+backup, and `check backup` has only that. The deploy waits for both.
 
 ## What is real
 

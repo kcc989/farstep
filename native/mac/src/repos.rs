@@ -326,6 +326,15 @@ pub fn remove(s: &mut State, slug: &str) {
     list(s).retain(|repo| repo.slug != slug);
 }
 
+/// Reads what the open list needs again, and keeps what is typed.
+pub fn try_again(s: &mut State, tx: &mut Tx) {
+    let typed = picker(s).map(|picker| picker.query.clone());
+    open(s, tx);
+    if let (Some(picker), Some(typed)) = (picker(s), typed) {
+        picker.query = typed;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

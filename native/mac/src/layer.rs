@@ -311,6 +311,11 @@ pub fn is_chat(project: &Project) -> bool {
     project.kind == Some(Some(ProjectKind::Conversation))
 }
 
+/// Whether the icon of a new project can still come (`awaitsIcon`).
+pub fn awaits_icon(project: &Project) -> bool {
+    project.icon.flatten().is_none() && !is_chat(project) && crate::app::now_ms() - project.created_at.0 < 20_000.0
+}
+
 /// Projects start pinned and chats do not; the owner's choice goes first (`isPinned`).
 pub fn is_pinned(project: &Project) -> bool {
     project.pinned.flatten().unwrap_or(!is_chat(project))

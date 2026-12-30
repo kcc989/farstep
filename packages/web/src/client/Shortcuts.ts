@@ -93,8 +93,16 @@ const closeTop = () => {
 
   const top = scrims.item(scrims.length - 1);
 
-  if (top !== null) top.click();
-  else if (!showChats() && !isTyping()) click(".stop-button");
+  if (top !== null) {
+    // A field that saves when the person leaves it saves now, as with a press on the close button.
+    if (top.matches(".sheet-scrim") && isTyping()) {
+      const { activeElement } = globalThis.document;
+
+      if (activeElement instanceof HTMLElement) activeElement.blur();
+    }
+
+    top.click();
+  } else if (!showChats() && !isTyping()) click(".stop-button");
 };
 
 const step = (by: number) => {

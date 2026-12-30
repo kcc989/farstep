@@ -24,6 +24,7 @@ const setup = () => {
   let now = 0;
   let ci: SelfWake.CiNow | null = null;
   let open = false;
+  const looks = { started: 0 };
   /** What happens while the host answers, once. */
   let meanwhile: Effect.Effect<void, never, RuntimeContext> = Effect.void;
 
@@ -56,7 +57,7 @@ const setup = () => {
         shown.push(entry);
       }),
     scheduleReminder: () => Effect.void,
-    startCi: Effect.void,
+    startCi: Effect.sync(() => void looks.started++),
     stopCi: Effect.void,
     unmerged: () => Effect.sync(() => open),
     autoFixes: () => Effect.succeed(false),
@@ -82,7 +83,7 @@ const setup = () => {
     meanwhile = effect;
   };
 
-  return { appended, at, during, heard, setOpen, shown, stored, wake };
+  return { appended, at, during, heard, looks, setOpen, shown, stored, wake };
 };
 
 it("stops a thread that wakes itself again and again, until the owner writes", async () => {
@@ -106,6 +107,26 @@ it("stops a thread that wakes itself again and again, until the owner writes", a
   expect(await run(wake.remind(5, "Look again"))).toBeNull();
 });
 
+it("waits for nothing after a restore but a deploy that needs a merge, and can wait anew", async () => {
+  const { looks, setOpen, stored, wake } = setup();
+
+  await run(wake.remind(5, "Look again"));
+  await run(wake.awaitThread("thr_a"));
+  await run(wake.watch("acme/app#9"));
+  setOpen(true);
+  await run(wake.watch("acme/app#9", true));
+
+  expect(await run(wake.reset)).toBe(true);
+  expect([...stored.keys()].filter((key) => key !== "self-wakes")).toEqual([
+    "ci:deploy:acme/app#9",
+  ]);
+
+  const { started } = looks;
+
+  await run(wake.watch("acme/app#9"));
+  expect(looks.started).toBe(started + 1);
+});
+
 it("counts a wait for another thread as a wake, once for each thread", async () => {
   const { wake } = setup();
 
@@ -118,6 +139,21 @@ it("counts a wait for another thread as a wake, once for each thread", async () 
 
   await run(wake.forget("thr_0"));
   expect(await run(wake.awaited)).toHaveLength(19);
+});
+
+it("waits for the attempt that the owner kept, but not after a stop", async () => {
+  const { wake } = setup();
+
+  await run(wake.awaitThread("thr_lost"));
+
+  expect(await run(wake.awaitInstead("thr_lost", "thr_kept"))).toBe(true);
+  // The same move again, after a restart in the middle of it.
+  expect(await run(wake.awaitInstead("thr_lost", "thr_kept"))).toBe(true);
+  expect(await run(wake.awaited)).toEqual(["thr_kept"]);
+
+  await run(wake.forget("thr_kept"));
+  expect(await run(wake.awaitInstead("thr_kept", "thr_other"))).toBe(false);
+  expect(await run(wake.awaited)).toEqual([]);
 });
 
 it("wakes the thread once to ask about a merge, when two looks say that all ended", async () => {

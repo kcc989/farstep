@@ -138,6 +138,37 @@ it("asks for the background until the CLI reads the message, and not after it", 
   expect(linesOf("t5").map((line) => JSON.parse(line).result)).toEqual(["background_tasks"]);
 }, 20_000);
 
+/** It reads the first message that joins, not the second, and then the kernel kills it. */
+const KILLED = `
+const say = (line) => process.stdout.write(JSON.stringify(line) + "\\n");
+let count = 0;
+require("node:readline").createInterface({ input: process.stdin }).on("line", (raw) => {
+  const line = JSON.parse(raw);
+  count += 1;
+  if (count < 3) say({ type: "command_lifecycle", state: "started", command_uuid: line.uuid });
+  else setTimeout(() => process.kill(process.pid, "SIGKILL"), 300);
+});
+`;
+
+it("says which messages the CLI had not read when it was killed", async () => {
+  const killed = join(dir, "killed.cjs");
+  const held = join(dir, "turn-t6.held");
+
+  writeFileSync(killed, KILLED);
+  run("t6", "first", "", process.execPath, killed);
+  await sleep(200);
+  expect(run("--join", "t6", "read", "one").status).toBe(0);
+  await sleep(200);
+  expect(existsSync(held)).toBe(false);
+  expect(run("--join", "t6", "a/b", "two").status).toBe(0);
+
+  for (let tries = 0; tries < 80 && !existsSync(join(dir, "turn-t6.exit")); tries++)
+    await sleep(100);
+
+  expect(readFileSync(join(dir, "turn-t6.exit"), "utf8").trim()).toBe("137");
+  expect(JSON.parse(readFileSync(held, "utf8"))).toEqual(["a/b"]);
+}, 20_000);
+
 it("takes a prompt from stdin that is too long for an argument", async () => {
   const long = "x".repeat(200_000);
 

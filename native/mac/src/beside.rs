@@ -18,6 +18,7 @@ pub const ROOM: f32 = 1100.0;
 /// After two states changed places: gives back to `s` what belongs to the app and not to a page.
 pub fn trade(s: &mut State, other: &mut State) {
     std::mem::swap(&mut s.drafts, &mut other.drafts);
+    std::mem::swap(&mut s.forms, &mut other.forms);
     std::mem::swap(&mut s.first, &mut other.first);
     std::mem::swap(&mut s.new_chat_model, &mut other.new_chat_model);
     std::mem::swap(&mut s.connect, &mut other.connect);
@@ -280,6 +281,7 @@ pub fn close(s: &mut State) {
         other.live.generation.fetch_add(1, Ordering::SeqCst);
         crate::transcripts::keep(&other);
         crate::drafts::put_away(s, &mut other);
+        crate::sending::leave(&mut other, crate::config::read().here.id);
     }
 }
 

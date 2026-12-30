@@ -188,7 +188,7 @@ pub fn section(s: &State, p: &Palette) -> El {
         .children(check);
     let body = match &s.cost.cost {
         None => vec![note(p, "Loading")],
-        Some(Err(())) => vec![bad(p, "The Cloudflare cost could not be read.")],
+        Some(Err(())) => vec![super::failed::load(p, "The Cloudflare cost did not load")],
         Some(Ok(cost)) if cost.connected => report(s, p, cost),
         Some(Ok(_)) => form(s, p),
     };

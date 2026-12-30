@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import Credential from "./Credential.ts";
 import { version } from "./lib/Build.ts";
 import * as BackupFile from "./lib/BackupFile.ts";
@@ -199,6 +200,19 @@ const CHANGES: ReadonlyArray<Restoring["phase"]> = [
 
 const isHalfway = ({ restoring }: Job) =>
   restoring !== null && (restoring.mixed || CHANGES.includes(restoring.phase));
+
+/** Nobody can use the deployment: its data is mixed, or its objects are listed to be cleared. */
+const isClosed = (job: Job | null) =>
+  job !== null && (isHalfway(job) || job.restoring?.phase === "list");
+
+/**
+ * A restore that stopped before it changed anything lets people work again. So what it knew of the
+ * data is old, and another try starts with a new backup of what is here then.
+ */
+const rested = (job: Job): Job =>
+  job.problem !== null && job.restoring?.phase === "list" && !isHalfway(job)
+    ? { ...job, restoring: { ...job.restoring, phase: "before", before: null } }
+    : job;
 
 const STEPS: Record<Restoring["phase"], BackupStep> = {
   check: "check",
@@ -401,10 +415,26 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
       const change = (next: Partial<typeof Settings.Type>) =>
         Effect.flatMap(settings, (now) => kv.put(Settings, "settings", { ...now, ...next }));
 
-      const jobNow = kv.get(Job, "job").pipe(Effect.map(Option.getOrNull));
+      const jobNow = kv
+        .get(Job, "job")
+        .pipe(Effect.map(Option.match({ onNone: () => null, onSome: rested })));
 
       const putJob = (job: Job | null) =>
         job === null ? kv.remove("job") : kv.put(Job, "job", job);
+
+      // One at a time, so that a late "open" never comes after the "close" of a new try.
+      const door = yield* Semaphore.make(1);
+
+      const close = people().setRestoring(true).pipe(Semaphore.withPermit(door));
+
+      /** Whether the deployment is closed for a reason. With none, it opens. */
+      const keepsClosed = Effect.gen(function* () {
+        if (isClosed(yield* jobNow)) return true;
+
+        yield* people().setRestoring(false);
+
+        return false;
+      }).pipe(Semaphore.withPermit(door));
 
       const stored = (id: string) =>
         kv.get(Stored, `backup:${id}`).pipe(Effect.map(Option.getOrNull));
@@ -1000,7 +1030,7 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
               return;
 
             case "list": {
-              yield* people().setRestoring(true);
+              yield* close;
 
               for (let item = 0; more(item); item++) {
                 const next = yield* work.next(BackupWork.OBJECT_KINDS);
@@ -1019,7 +1049,7 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
             }
 
             case "clear": {
-              yield* people().setRestoring(true);
+              yield* close;
 
               for (let item = 0; more(item); item++) {
                 // First who gives work to others, then who does it.
@@ -1087,7 +1117,8 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
 
                 if (kind === "project") yield* projects.getByName(name).restored(elsewhere);
 
-                if (kind === "thread") yield* threads.getByName(name).restored(backup.at);
+                if (kind === "thread")
+                  yield* threads.getByName(name).restored(backup.at, elsewhere);
 
                 if (kind === "pipeline") yield* pipelines.getByName(name).restored();
 
@@ -1170,6 +1201,16 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
 
       /* ---------- the job ---------- */
 
+      /** The job waits for a person now. */
+      const stopWith = (job: Job, problem: string) =>
+        Effect.gen(function* () {
+          yield* putJob({ ...job, problem });
+          // When this fails too, the next call to the Api opens it.
+          yield* keepsClosed.pipe(
+            Effect.catchCause((cause) => Effect.logWarning("restore: not opened again", cause)),
+          );
+        });
+
       const step = Effect.gen(function* () {
         const job = yield* jobNow;
 
@@ -1177,10 +1218,7 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
 
         // Counted before the work: a step that ends the whole object must not run for ever.
         if (job.tries > WAITS.length)
-          return yield* putJob({
-            ...job,
-            problem: "This step stopped again and again. Try again later.",
-          });
+          return yield* stopWith(job, "This step stopped again and again. Try again later.");
 
         yield* putJob({ ...job, tries: job.tries + 1 });
 
@@ -1236,16 +1274,15 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
               const last = job.tries >= WAITS.length;
 
               if (error instanceof BackupProblem || last)
-                yield* putJob({
-                  ...now,
-                  problem:
-                    error instanceof BackupProblem
-                      ? error.message
-                      : `It stopped after ${WAITS.length + 1} tries: ${error instanceof Error ? reasonOf(error) : "no answer"}`.slice(
-                          0,
-                          400,
-                        ),
-                });
+                yield* stopWith(
+                  now,
+                  error instanceof BackupProblem
+                    ? error.message
+                    : `It stopped after ${WAITS.length + 1} tries: ${error instanceof Error ? reasonOf(error) : "no answer"}`.slice(
+                        0,
+                        400,
+                      ),
+                );
             }),
           ),
         );
@@ -1571,6 +1608,9 @@ export default class Backups extends Cloudflare.DurableObject<Backups>()(
 
       return {
         state: () => shown,
+
+        /** Asked for each call that finds the deployment closed: it must not stay so for no reason. */
+        keepsClosed: () => keepsClosed.pipe(Effect.orDie),
 
         ask: (ask: BackupAsk, deviceId: string) =>
           Effect.gen(function* () {

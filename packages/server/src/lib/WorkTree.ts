@@ -7,6 +7,7 @@ import {
 } from "@farstep/contract/Project";
 import type { ChangeCommit } from "@farstep/contract/Review";
 import type { ThreadChange } from "@farstep/contract/Thread";
+import * as Arr from "effect/Array";
 import * as Box from "./Box.ts";
 import * as CodeRepo from "./CodeRepo.ts";
 
@@ -153,6 +154,41 @@ export const checkout = (place: Place, worker: Worker, copied: boolean) => {
   ].join(" && ");
 };
 
+/** More at once could take all the memory of a small workspace. */
+const AT_ONCE = 4;
+
+/**
+ * Shell: run the script of each repository beside those of the others, and wait for all of them.
+ * `missed` runs for one that failed. It runs here and in order, so its lines stay whole.
+ */
+export const atOnce = (
+  places: ReadonlyArray<Place>,
+  scriptOf: (place: Place) => string,
+  missed: (place: Place) => string = () => "true",
+) =>
+  Arr.chunksOf(places, AT_ONCE).flatMap((some) => [
+    ...some.map((place, index) => `( { ${scriptOf(place)}; } || exit 1 ) & work_${index}=$!`),
+    ...some.map((place, index) => `wait "$work_${index}" || ${missed(place)}`),
+  ]);
+
+/**
+ * `atOnce` for repositories to work in: it ends in the folder of the first one. A failure of the
+ * first one ends the script, after the others are done.
+ */
+export const startIn = (
+  first: Place,
+  others: ReadonlyArray<Place>,
+  scriptOf: (place: Place) => string,
+  missed?: (place: Place) => string,
+) => [
+  "first_missed=",
+  ...atOnce([first, ...others], scriptOf, (place) =>
+    place === first ? "first_missed=1" : (missed?.(place) ?? "true"),
+  ),
+  '[ -z "$first_missed" ] || exit 1',
+  `cd ${pathOf(first)}`,
+];
+
 /** Go to a repository that the worker may have changed. */
 const enter = ({ repo, dir, first }: Place, branch: string) =>
   [
@@ -165,15 +201,20 @@ const enter = ({ repo, dir, first }: Place, branch: string) =>
       : `case "$(git branch --show-current)" in ${quote(branch)}|"$D") ;; *) exit 0;; esac`,
   ].join("\n");
 
-/** Commit what is not committed. Prints "work" when the repository has work of the thread. */
+/**
+ * Commit what is not committed. Prints "work" when the repository has work of the thread, and what
+ * `notCommitted` reads. A hook of the repository, such as a linter, must not keep the work here.
+ */
 export const commit = (place: Place, branch: string, title: string) =>
   [
     enter(place, branch),
     `if [ -z "$(git status --porcelain)" ] && git merge-base --is-ancestor HEAD "$B/$D" 2>/dev/null; then exit 0; fi`,
-    "git add -A",
-    `git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q -m ${quote(`WIP: ${title}`)}`,
+    `SAID=$({ git add -A && { git diff --cached --quiet && [ ! -e "$(git rev-parse --git-path MERGE_HEAD)" ] || git commit -q --no-verify -m ${quote(`WIP: ${title}`)}; }; } 2>&1) || echo "commit:$(echo "$SAID" | grep -m 1 -E '^(fatal|error):' || echo "$SAID" | tail -n 3 | tr '\\n' ' ')"`,
     "echo work",
   ].join("\n");
+
+/** Why `commit` left work that is not committed, or null. */
+export const notCommitted = (output: string) => /^commit:(.*)$/m.exec(output)?.[1]?.trim() ?? null;
 
 /** Whether tracked files have changes that are not committed: then it prints "dirty". */
 export const dirty = (place: Place, branch: string) =>
