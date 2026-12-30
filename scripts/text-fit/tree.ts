@@ -51,11 +51,16 @@ const right = ([left, , width]: Rect) => left + width;
 
 const bottom = ([, top, , height]: Rect) => top + height;
 
-/** Where its letters are. */
-const inkOf = ({ rect, textSize, truncate }: Drawn): Rect =>
-  textSize === undefined || truncate === true
-    ? rect
-    : [rect[0], rect[1], Math.max(rect[2], textSize[0]), Math.max(rect[3], textSize[1])];
+/** Where its letters are. A place that is wider than its text holds nothing in the rest. */
+const inkOf = ({ rect, textSize, truncate }: Drawn): Rect => {
+  if (textSize === undefined) return rect;
+
+  const [left, top, width, height] = rect;
+
+  return truncate === true
+    ? [left, top, Math.min(width, textSize[0]), height]
+    : [left, top, Math.max(width, textSize[0]), Math.max(height, textSize[1])];
+};
 
 const isSeen = (item: Drawn) => item.opacity * item.layerOpacity > 0.05 && item.text?.trim() !== "";
 
