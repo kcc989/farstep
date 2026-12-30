@@ -102,6 +102,8 @@ const FLOWS = {
   threads: { scene: "chat", shows: "Write failure-mode table" },
   // One of the four unread answers, one of them in a chat, is marked in the inbox.
   unread: { scene: "home", shows: "Unread messages · 3" },
+  // Words from search go under what was typed in the message box. They are not sent.
+  "search-ask": { scene: "home", shows: "half a thought\\n\\nwhy is the export slow" },
   // Picks a model at the foot of the page, and saves from the head that stays in view.
   select: { scene: "general", shows: '"Saved"' },
   settings: { scene: "chat", shows: "half a thought" },

@@ -9,7 +9,7 @@ Press ⌘/ in the app to see this list, or open **Settings > Keyboard shortcuts*
 
 | Keys      | What it does                            |
 | --------- | --------------------------------------- |
-| ⌘K        | Search                                  |
+| ⌘K        | Search, or ask what you typed           |
 | ⇧⌘O       | New chat                                |
 | ⌥↑ and ⌥↓ | Previous or next chat or project        |
 | ⌘/        | This list                               |

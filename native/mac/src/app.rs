@@ -173,8 +173,8 @@ pub struct Data {
     pub change_checks: Vec<CheckSummary>,
     /// What the review agents found in the project's changes.
     pub change_reviews: Vec<crate::generated::contract::Review>,
-    /// The threads of every project, read when search opens.
-    pub all_threads: Vec<ThreadSummary>,
+    /// The threads of every project, read when search opens. `None`: they still load.
+    pub all_threads: Option<Vec<ThreadSummary>>,
     /// The merge rule, a grant, the queue and the last merges. `None`: not read.
     pub merges: Option<crate::generated::contract::Merges>,
     /// The transcript of the thread on show (the project chat on a project screen).
@@ -859,7 +859,8 @@ pub enum Update {
     /// The sidebar's projects, and the threads of the project on show, read again.
     Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
     /// The threads of every project, for search.
-    AllThreads(Vec<ThreadSummary>),
+    /// `None`: they could not be read.
+    AllThreads(Option<Vec<ThreadSummary>>),
     /// Open this page, or read it again.
     Open(Route),
     /// What became of a new conversation, by its id.
@@ -2249,7 +2250,9 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     s.data.change_reviews = reviews;
                 }
             }
-            Update::AllThreads(threads) => s.data.all_threads = threads,
+            Update::AllThreads(threads) => {
+                s.data.all_threads = threads.or(s.data.all_threads.take()).or(Some(Vec::new()));
+            }
             Update::Document(id, news) => crate::document::take(s, &id, news),
             Update::Tabs(result) => crate::page::take(s, result),
             Update::PageDeleted(id, result) => crate::page::deleted(s, &id, result),

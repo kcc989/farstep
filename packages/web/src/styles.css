@@ -5395,9 +5395,22 @@ input.search-input:focus {
   font: var(--text-micro) var(--font-mono);
 }
 
+.search-list {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+
 .search-results {
   overflow: auto;
   padding: 6px;
+}
+
+/* Under the results, and in view also when they scroll. */
+.search-asks {
+  flex: none;
+  padding: 6px;
+  border-top: 1px solid var(--line);
 }
 
 .search-row {
