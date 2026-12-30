@@ -15,7 +15,7 @@ pub enum Layer {
     /// The words typed, and the row the arrows went to with those words. New words start at
     /// the first row again.
     Search {
-        query: TextEdit,
+        query: Box<TextEdit>,
         marked: (String, usize),
     },
     NewProject(Box<crate::projects::Form>),
@@ -117,7 +117,7 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
 }
 
 pub fn open_search(s: &mut State, tx: &mut Tx) {
-    s.layer = Some(Layer::Search { query: TextEdit::default(), marked: Default::default() });
+    s.layer = Some(Layer::Search { query: Box::default(), marked: Default::default() });
     tx.focus("search", false);
     // A deployment from before this call finds the threads of the open project, as it did.
     report(s, "", |client| Ok(client.call::<ListAllThreads>(&()).ok().map(Update::AllThreads)));
