@@ -283,6 +283,7 @@ import {
 import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
 import { pictureLinks } from "./Picture.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
+import { firstName } from "../ui/Greeting.ts";
 import { type IconName, icon, spinner } from "../ui/Icons.ts";
 import {
   ago,
@@ -3758,7 +3759,7 @@ const startersOf = (project: Project) => {
 
 /** The first screen of a project's chat: a greeting, and a few ways to begin. */
 const projectStart = (h: H, project: Project, person: string) => {
-  const name = person.trim().split(/\s+/)[0] ?? "";
+  const name = firstName(person);
 
   const context = (glyph: "plus" | "pen", label: string) =>
     h.button

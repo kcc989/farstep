@@ -57,6 +57,7 @@ import {
 } from "../client/Onboarding.ts";
 import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
+import { greeting } from "../ui/Greeting.ts";
 import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
@@ -140,6 +141,8 @@ const NewChatMessage = UiSchema.TaggedEnum({
 export const NewChatPage = Html.component({
   name: "NewChatPage",
   model: Schema.Struct({
+    /** When the page opened: its greeting stays the same while it is open. */
+    openedAt: Schema.Number,
     draft: Schema.String,
     slashIndex: Schema.Number,
     slashClosed: Schema.Boolean,
@@ -196,6 +199,7 @@ export const NewChatPage = Html.component({
 })
   .make({
     init: () => ({
+      openedAt: Date.now(),
       draft: "",
       slashIndex: 0,
       slashClosed: false,
@@ -346,7 +350,17 @@ export const NewChatPage = Html.component({
             })
           : null,
         h.div.class("new-chat-mark").children(mark(h, 52)),
-        h.h1.class("new-chat-title").children("What can I help with?"),
+        // An empty line of the same height until the name is known, so the name never pops in.
+        h.h1
+          .class("new-chat-title")
+          .children(
+            AsyncResult.isInitial(h.queries.me)
+              ? "\u00a0"
+              : greeting(
+                  model.openedAt,
+                  AsyncResult.getOrElse(h.queries.me, () => null)?.member.name ?? "",
+                ),
+          ),
         h.form
           .class("new-chat-form")
           .on("submit", submit, { preventDefault: true })

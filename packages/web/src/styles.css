@@ -8272,6 +8272,7 @@ a.workflow-agent:hover .issue-row-title {
   font-size: var(--text-title-overview);
   font-weight: 600;
   letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
   text-align: center;
 }
 
