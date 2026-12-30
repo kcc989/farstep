@@ -72,6 +72,8 @@ fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
         .child(
             row()
                 .w_full()
+                // In a narrow panel the title gets lines of its own.
+                .flex_wrap()
                 .gap(8.0)
                 .items_center()
                 .child(el().min_w(48.0).child(label(word, sans(tokens::TYPE_MICRO, 16.5, 600.0), ink)))

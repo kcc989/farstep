@@ -760,7 +760,7 @@ fn more_pictures(report: &WorkerReport) -> Option<String> {
 /// `.from-thread-meta`: the pull request link and the test count under a report.
 fn report_meta(p: &Palette, report: &WorkerReport) -> El {
     let style = sans(tokens::TYPE_META, 18.75, 400.0);
-    let mut meta = row().mt(8.0).gap(14.0);
+    let mut meta = row().w_full().flex_wrap().mt(8.0).gap(14.0);
     if let Some(url) = &report.pr_url {
         let number = url.rsplit('/').next().unwrap_or("");
         meta = meta.child(underlined(format!("PR #{number}"), style, p.ink2.c()));
