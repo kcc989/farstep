@@ -262,9 +262,6 @@ export const answerHere = (key = null) => {
         for (const message of asked.messages)
           console.log(`MODEL-WAS-SENT ${JSON.stringify(message)}`);
 
-      if (JSON.stringify(asked.messages).includes("You pick the icon of a new project"))
-        return send("http://127.0.0.1:9911/", { method: "POST", body: JSON.stringify(asked) });
-
       return openrouter(asked);
     }
 
