@@ -319,6 +319,20 @@ export const make = (deps: Deps) => {
     Effect.orDie,
   );
 
+  /**
+   * Wait for the thread `to` in place of `from`: the owner kept that attempt at the same task. False
+   * when this thread waits for neither. It can run again after a restart.
+   */
+  const awaitInstead = (from: string, to: string) =>
+    Effect.gen(function* () {
+      if (Option.isSome(yield* kv.get(Schema.String, `${AWAITED}${from}`))) {
+        yield* kv.put(Schema.String, `${AWAITED}${to}`, to);
+        yield* kv.remove(`${AWAITED}${from}`);
+      }
+
+      return Option.isSome(yield* kv.get(Schema.String, `${AWAITED}${to}`));
+    }).pipe(Effect.orDie);
+
   const forget = (threadId: string) => kv.remove(`${AWAITED}${threadId}`).pipe(Effect.orDie);
 
   /** Wake the agent to ask about a merge, when nothing about these changes runs any more. */
@@ -601,6 +615,7 @@ export const make = (deps: Deps) => {
     unwatch,
     lookAtCi,
     awaitThread,
+    awaitInstead,
     awaited,
     forget,
     ask,

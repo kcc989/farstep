@@ -120,6 +120,21 @@ it("counts a wait for another thread as a wake, once for each thread", async () 
   expect(await run(wake.awaited)).toHaveLength(19);
 });
 
+it("waits for the attempt that the owner kept, but not after a stop", async () => {
+  const { wake } = setup();
+
+  await run(wake.awaitThread("thr_lost"));
+
+  expect(await run(wake.awaitInstead("thr_lost", "thr_kept"))).toBe(true);
+  // The same move again, after a restart in the middle of it.
+  expect(await run(wake.awaitInstead("thr_lost", "thr_kept"))).toBe(true);
+  expect(await run(wake.awaited)).toEqual(["thr_kept"]);
+
+  await run(wake.forget("thr_kept"));
+  expect(await run(wake.awaitInstead("thr_kept", "thr_other"))).toBe(false);
+  expect(await run(wake.awaited)).toEqual([]);
+});
+
 it("wakes the thread once to ask about a merge, when two looks say that all ended", async () => {
   const { at, heard, stored, wake } = setup();
   const asking = [{ change: "acme/app#9", commit: "h1" }];

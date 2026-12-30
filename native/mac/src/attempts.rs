@@ -64,7 +64,9 @@ pub fn rivals(thread: &ThreadSummary, all: &[&ThreadSummary]) -> usize {
 pub fn is_trying(thread: &ThreadSummary) -> bool {
     match thread.state {
         ThreadState::Working | ThreadState::Landing => true,
-        ThreadState::Idle => thread.report.is_none() && thread.spend.is_none(),
+        ThreadState::Idle => {
+            thread.report.is_none() && thread.spend.is_none() && thread.stopped != Some(true)
+        }
         _ => false,
     }
 }
