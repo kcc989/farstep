@@ -15,8 +15,8 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     TEXT_BOX, activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link,
-    loading_line, older_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link,
-    tool_button, user_message, waiting_messages,
+    loading_line, older_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, state_glyph,
+    step_link, tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -1410,6 +1410,22 @@ pub fn dock(p: &Palette, split: bool, over: Vec<El>, composer: El) -> El {
         .child(line().pb(10.0).fill(p.sheet.c()).child(column().child(composer)))
 }
 
+/// Why the thread waits, as Markdown. What the agent's last message says is not said again
+/// (`waitingWords`).
+fn waiting_words<'a>(reason: &'a str, missing: bool, entries: &[Entry]) -> &'a str {
+    let said = entries.iter().rev().find_map(|entry| match entry {
+        Entry::Assistant { text, .. } if !text.trim().is_empty() => Some(text.trim()),
+        _ => None,
+    });
+    match said {
+        Some(said) if reason.trim() == said => "Answer the message above to go on.",
+        Some(said) if missing && reason.trim().ends_with(said) => {
+            "The agent ended its turn with no report. Check its message above to see if the work is done."
+        }
+        _ => reason,
+    }
+}
+
 /// `.banner`: why the thread waits on you, with Sign in again when a credential expired.
 fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
     let thread = s.data.thread.as_ref().filter(|thread| thread.state == ThreadState::WaitingOnYou)?;
@@ -1421,18 +1437,21 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
     if thread.ask.is_some() {
         return None;
     }
-    let reason = thread.waiting_reason.clone()?;
+    let missing = thread.report.as_ref().is_some_and(|report| report.missing == Some(true));
+    let words = waiting_words(thread.waiting_reason.as_deref()?, missing, &s.data.entries);
+    let title = label("Waiting on you", sans(tokens::TYPE_UI, 21.0, 600.0), p.ink.c());
+    let glyph = state_glyph(ThreadState::WaitingOnYou, thread.reauth_url.is_some(), p, p.ink2.c());
     let mut banner = row()
         .w_full()
-        .py(10.0)
+        .py(12.0)
         .px(14.0)
         .gap(10.0)
-        .items_center()
+        .items_start()
         .radius(tokens::RADIUS_CARD)
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
-        .child(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()))
-        .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0));
+        .child(row().h(21.0).items_center().child(glyph))
+        .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).child(title).child(prose_sized(words, p, tokens::TYPE_UI)));
     if let Some(url) = thread.reauth_url.clone() {
         banner = banner.child(
             button(p, "Sign in again", false, 32.0)

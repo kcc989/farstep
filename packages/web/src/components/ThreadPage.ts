@@ -300,7 +300,7 @@ import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMen
 import { pictureLinks } from "./Picture.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { firstName } from "../ui/Greeting.ts";
-import { type IconName, icon, spinner } from "../ui/Icons.ts";
+import { type IconName, icon, spinner, stateGlyph } from "../ui/Icons.ts";
 import {
   ago,
   duration,
@@ -2766,9 +2766,31 @@ const exportRow = (h: H, title: string, { entries, older, settled }: ThreadView)
           ]),
     );
 
+/** Why the thread waits, as Markdown. What the agent's last message says is not said again. */
+const waitingWords = (
+  reason: string,
+  report: ThreadSummary["report"],
+  entries: ReadonlyArray<Entry>,
+) => {
+  const last = entries.findLast(
+    (entry) => Entry.guards.Assistant(entry) && entry.text.trim() !== "",
+  );
+
+  const words = last !== undefined && Entry.guards.Assistant(last) ? last.text.trim() : null;
+
+  if (words === null) return reason;
+
+  if (reason.trim() === words) return "Answer the message above to go on.";
+
+  return report?.missing === true && reason.trim().endsWith(words)
+    ? "The agent ended its turn with no report. Check its message above to see if the work is done."
+    : reason;
+};
+
 const waitingBanner = (
   h: H,
   summary: ThreadSummary,
+  entries: ReadonlyArray<Entry>,
   inPlace: boolean,
   /** In a shared project the keys are the organization's: only an admin can renew one. */
   team: { readonly admin: boolean } | null,
@@ -2782,8 +2804,13 @@ const waitingBanner = (
         .class("banner")
         .attr("role", "status")
         .children(
-          h.span.class("dot-signal"),
-          h.span.class("banner-text").children(summary.waitingReason),
+          stateGlyph(h, "WaitingOnYou", summary.reauthUrl !== null),
+          h.div
+            .class("banner-text")
+            .children(
+              h.div.class("banner-title").children("Waiting on you"),
+              prose(h, "waiting", waitingWords(summary.waitingReason, summary.report, entries)),
+            ),
           summary.reauthUrl === null
             ? null
             : team !== null
@@ -7105,6 +7132,7 @@ export const ThreadPageNoDeps = Html.component({
                                 : waitingBanner(
                                     h,
                                     summary,
+                                    value.entries,
                                     credential !== undefined,
                                     project?.sharing === undefined
                                       ? null
