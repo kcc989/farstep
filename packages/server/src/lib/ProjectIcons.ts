@@ -1,5 +1,4 @@
 import { ProjectIcon } from "@farstep/contract/Project";
-import * as Schema from "effect/Schema";
 import type { Prompt } from "./SmallModel.ts";
 
 /**
@@ -8,8 +7,6 @@ import type { Prompt } from "./SmallModel.ts";
  */
 
 const NAME_LIMIT = 200;
-
-const isIcon = Schema.is(ProjectIcon);
 
 export const iconPrompt = (name: string): Prompt => ({
   system: `You pick the icon of a new project from its name. The name can be in any language.
@@ -26,8 +23,8 @@ Rules:
 
 /** The one icon that the model's answer names, also when it explains itself; else null. */
 export const iconIn = (raw: string): ProjectIcon | null => {
-  const named = new Set((raw.toLowerCase().match(/[a-z]+/g) ?? []).filter(isIcon));
-  const [only] = named;
+  const words = raw.toLowerCase().match(/[a-z]+/g) ?? [];
+  const [icon, ...others] = ProjectIcon.literals.filter((name) => words.includes(name));
 
-  return named.size === 1 && only !== undefined ? only : null;
+  return icon === undefined || others.length > 0 ? null : icon;
 };
