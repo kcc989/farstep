@@ -167,6 +167,7 @@ import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import * as ReviewTests from "./lib/ReviewTests.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -198,6 +199,11 @@ const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   modelName: agent.modelName ?? null,
   target,
 });
+
+/** Moves the tests of the review agents on; set once they exist. */
+interface TestRunner {
+  run: (test: string) => Effect.Effect<void, never, RuntimeContext>;
+}
 
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
@@ -1945,6 +1951,16 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      // The same for the tests of the review agents.
+      const testRunner: TestRunner = { run: () => Effect.void };
+
+      const testTick = yield* Alchemy.makeCallback(
+        "reviewTests",
+        Effect.fn(function* (payload: { readonly test: string }) {
+          yield* testRunner.run(payload.test);
+        }),
+      );
+
       /** The project is deleted now: its threads end one after the other, and none gets a review. */
       let closing = false;
 
@@ -2078,11 +2094,88 @@ This project is shared, so it has no general memory: use only the project scope,
           reviewTick.schedule(`retry:${id}`, { after, payload: { threadId } }).pipe(Effect.orDie),
       });
 
+      const reviewTests: ReviewTests.ReviewTests = yield* ReviewTests.make({
+        kv,
+        now: () => Date.now(),
+        newId,
+        repositories: info.pipe(Effect.map((project) => project.repositories)),
+        agents: reviews.agentsNow,
+        usualUsd: (agent) =>
+          kv.list(Run, "run:", { reverse: true, limit: 500 }).pipe(
+            Effect.map((rows) => {
+              const costs = rows.flatMap(([, run]) =>
+                run.threadKind === "reviewer" &&
+                run.outcome === "completed" &&
+                run.threadTitle.startsWith(`${agent}: `)
+                  ? [run.costUsd + (run.containerUsd ?? 0)]
+                  : [],
+              );
+
+              return costs.length === 0
+                ? null
+                : costs.reduce((sum, usd) => sum + usd, 0) / costs.length;
+            }),
+          ),
+        open: (id, title) =>
+          info.pipe(
+            Effect.flatMap((project) =>
+              threads.getByName(id).init({ id, projectId: project.id, kind: "reviewer", title }),
+            ),
+          ),
+        send: (reader, agent, target, text, requestId) =>
+          reviewContext(readerOf(agent, target)).pipe(
+            Effect.flatMap((context) =>
+              threads
+                .getByName(reader)
+                .send(text, requestId, context, undefined, [], undefined, "review"),
+            ),
+          ),
+        stop: (reader) => threads.getByName(reader).stop(null).pipe(Effect.asVoid),
+        erase: (reader) => threads.getByName(reader).erase(),
+        judge: (prompt, accept) =>
+          Effect.gen(function* () {
+            const ids = yield* owner.credentialIds();
+
+            return (
+              (yield* SmallModel.ask(credentials, ids, null, prompt, accept)) ??
+              (yield* SmallModel.askWorkersAi(ai, prompt, accept))
+            );
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("project: review not compared", cause).pipe(Effect.as(null)),
+            ),
+          ),
+        await: (id, test) => threads.getByName(id).awaitThread(test),
+        show: (id, test, title) => threads.getByName(id).showAwaited(test, title),
+        tell: (id, test, text, notice) =>
+          Effect.gen(function* () {
+            yield* threads
+              .getByName(id)
+              .handedBack(
+                test,
+                `${HandBack.HAND_BACK}${test}`,
+                text,
+                Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+                true,
+                yield* contextFor("worker", yield* authorOf(id)),
+              );
+          }),
+        // Two names: the look after a minute must not take the place of the one that is due now.
+        later: (test, after) =>
+          testTick
+            .schedule(after === 0 ? `${test}:now` : test, { after, payload: { test } })
+            .pipe(Effect.orDie),
+      });
+
+      testRunner.run = (test) => reviewTests.advance(test);
+
       /** What a reviewer's thread needs for its next turn; null: it reviews no open change. */
       const readerContextOf = (id: string) =>
-        reviews
-          .contextOf(id)
-          .pipe(Effect.map((found) => found && readerOf(found.agent, found.target)));
+        Effect.gen(function* () {
+          const found = (yield* reviews.contextOf(id)) ?? (yield* reviewTests.contextOf(id));
+
+          return found && readerOf(found.agent, found.target);
+        });
 
       reviewRunner.run = (id) => reviews.advance(id);
 
@@ -4168,7 +4261,10 @@ This project is shared, so it has no general memory: use only the project scope,
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary, round?: number | null) =>
           Effect.gen(function* () {
-            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next, round);
+            if (next.kind === "reviewer")
+              return (yield* reviewTests.readerChanged(next))
+                ? undefined
+                : yield* reviews.reviewerChanged(next, round);
 
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
@@ -4188,6 +4284,7 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* news.threadChanged(previous, next);
 
             yield* reviews.authorChanged(previous, next);
+            yield* reviewTests.ownerChanged(next);
             yield* merges.threadChanged(next);
 
             const before = previous === null ? [] : mergedHere(previous);
@@ -4376,7 +4473,34 @@ This project is shared, so it has no general memory: use only the project scope,
         ) => reviews.setFinding(threadId, reviewId, findingId, status),
 
         submitReview: (reviewer: string, result: ReviewAgents.Result, head?: string) =>
-          reviews.submit(reviewer, result, head),
+          Effect.gen(function* () {
+            const ofTest = yield* reviewTests.submit(reviewer, result);
+
+            return ofTest === undefined ? yield* reviews.submit(reviewer, result, head) : ofTest;
+          }),
+
+        reviewCases: () => reviewTests.cases,
+
+        reviewTests: () => reviewTests.tests,
+
+        saveReviewCases: (cases: ReadonlyArray<ReviewTests.Case>) => reviewTests.saveCases(cases),
+
+        removeReviewCases: (commits: ReadonlyArray<string>) => reviewTests.removeCases(commits),
+
+        planReviewTest: (asked: ReviewTests.Asked) => reviewTests.plan(asked),
+
+        /** Test a review agent on these old changes, as the owner agreed to. */
+        startReviewTest: (
+          threadId: ThreadId,
+          asked: ReviewTests.Asked,
+          cases: ReadonlyArray<ReviewTests.Case>,
+        ) => reviewTests.start(threadId, asked, { cases }),
+
+        stopReviewTest: (test: string) => reviewTests.stop(test, "It was stopped."),
+
+        reviewTestResult: (test: string) => reviewTests.result(test),
+
+        reviewTestSuggestion: (test: string) => reviewTests.suggestion(test),
 
         /** The verifier saw a scenario fail, and its run goes on. */
         reviewFailed: (reviewer: string, proof: Proof, head?: string) =>
@@ -4422,7 +4546,12 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.suspend(() => {
             if (threadId === null) closing = true;
 
-            return Effect.andThen(reviews.drop(threadId), explanations.drop(threadId));
+            return reviews
+              .drop(threadId)
+              .pipe(
+                Effect.andThen(reviewTests.drop(threadId)),
+                Effect.andThen(explanations.drop(threadId)),
+              );
           }),
 
         explanations: (threadId: ThreadId | null) => explanations.list(threadId),
@@ -5498,6 +5627,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* kv.put(Run, Runs.runKey(run), run);
             yield* news.runEnded(run);
             yield* reviews.charge(run);
+            yield* reviewTests.charge(run);
 
             const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
             const over = count - MAX_RUNS;

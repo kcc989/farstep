@@ -139,6 +139,8 @@ export const ALWAYS_ASKED_LABELS = new Map([
   ["mcp__project__network_request", "Allow a blocked address"],
   ["mcp__project__extension_install", "Install an extension"],
   ["mcp__project__extension_remove", "Remove an extension"],
+  ["mcp__project__reviewer_test_start", "Test a review agent on past bugs"],
+  ["mcp__project__reviewer_rule_suggest", "Change the rules of a review agent"],
   [RUN_DEPLOY, "Run a failed deploy again"],
   [MESSAGE_PROJECT, "Message another project"],
 ]);
