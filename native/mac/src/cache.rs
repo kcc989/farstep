@@ -32,6 +32,9 @@ struct Cache {
     owner: String,
     /// By project (empty for what belongs to none), then by RPC.
     answers: BTreeMap<String, BTreeMap<String, Value>>,
+    /// By project: the server's mark of the kept `ListThreads` (`ThreadsNews` in the contract).
+    #[serde(default)]
+    marks: BTreeMap<String, String>,
     /// There is news that the file does not have.
     #[serde(skip)]
     changed: bool,
@@ -86,8 +89,27 @@ impl Cache {
         {
             let ids: BTreeSet<&str> = projects.iter().filter_map(|project| project.get("id")?.as_str()).collect();
             self.answers.retain(|id, _| id.is_empty() || ids.contains(id.as_str()));
+            self.marks.retain(|id, _| ids.contains(id.as_str()));
         }
         true
+    }
+
+    /// Keeps the threads of a project with the server's mark of them. An older server gives none.
+    fn put_threads(&mut self, owner: &str, payload: &Value, threads: &Value, mark: Option<&str>) {
+        self.put(owner, "ListThreads", payload, threads);
+        let project = project_of(payload);
+        if self.marks.get(project).map(String::as_str) == mark {
+            return;
+        }
+        match mark {
+            Some(mark) => self.marks.insert(project.to_owned(), mark.to_owned()),
+            None => self.marks.remove(project),
+        };
+        self.changed = true;
+    }
+
+    fn mark(&self, owner: &str, payload: &Value) -> Option<&str> {
+        (self.owner == owner).then(|| self.marks.get(project_of(payload)).map(String::as_str)).flatten()
     }
 }
 
@@ -121,6 +143,23 @@ pub fn put(owner: &str, tag: &str, payload: &Value, answer: &Value) {
             crate::transcripts::forget(|project, _| !there(project));
         }
     }
+}
+
+/// `put` for the threads of a project, with the server's mark of them.
+pub fn put_threads(owner: &str, payload: &Value, threads: &Value, mark: Option<&str>) {
+    if still(owner) {
+        with(|cache| cache.put_threads(owner, payload, threads, mark));
+    }
+}
+
+/// The mark of the kept threads of a project.
+pub fn threads_mark(owner: &str, payload: &Value) -> Option<String> {
+    with(|cache| cache.mark(owner, payload).map(str::to_owned))
+}
+
+/// The kept threads of a project, if they are still those of `mark`.
+pub fn marked_threads(owner: &str, payload: &Value, mark: &str) -> Option<Value> {
+    with(|cache| (cache.mark(owner, payload) == Some(mark)).then(|| cache.get(owner, "ListThreads", payload)).flatten())
 }
 
 /// Writes what is new to the file.
@@ -168,5 +207,27 @@ mod tests {
 
         cache.put(&other, "ListUsage", &none, &json!([]));
         assert_eq!(cache.get(&me, "ListProjects", &none), None);
+    }
+
+    // A mark without its list would show old threads until the next change.
+    #[test]
+    fn a_mark_goes_with_its_list() {
+        let (me, other) = (owner_of("https://a.example", Some("t1")), owner_of("https://a.example", Some("t2")));
+        let (none, of_p1) = (Value::Null, json!({ "projectId": "p1" }));
+        let mut cache = Cache::default();
+        cache.put_threads(&me, &of_p1, &json!(["t"]), Some("m1"));
+        assert_eq!((cache.mark(&me, &of_p1), cache.mark(&other, &of_p1)), (Some("m1"), None));
+
+        // An older server answers now.
+        cache.put_threads(&me, &of_p1, &json!(["u"]), None);
+        assert_eq!(cache.mark(&me, &of_p1), None);
+
+        cache.put_threads(&me, &of_p1, &json!(["t"]), Some("m1"));
+        cache.put(&me, "ListProjects", &none, &json!([{ "id": "p2" }]));
+        assert_eq!(cache.mark(&me, &of_p1), None);
+
+        cache.put_threads(&me, &of_p1, &json!(["t"]), Some("m1"));
+        cache.put(&other, "ListUsage", &none, &json!([]));
+        assert_eq!(cache.mark(&me, &of_p1), None);
     }
 }
