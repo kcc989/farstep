@@ -36,7 +36,8 @@ file is silent, the Claude Code Projects design applies.
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. A question about one open
+  worker thread, route to an existing thread, or direct answer. A complaint about a feature that no
+  open thread works on, or a wish for better ways to do it, starts a thread. A question about one open
   thread's work, also a doubt or a wish for advice, goes to that thread, which answers in the
   project chat itself ([agent-tools.md](agent-tools.md#questions-to-a-thread)). A decision that the
   owner makes in the project chat goes at once to each open thread whose work it changes. The
