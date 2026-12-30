@@ -111,6 +111,14 @@ export const faultsInPage = (): ReadonlyArray<PageFault> => {
       },
     )?.[0];
 
+  /** The start of a longer text, which goes away softly at its foot: that says that there is more. */
+  const fadesOut = (element: Element) => {
+    for (let at: Element | null = element; at !== null; at = at.parentElement)
+      if (styleOf(at).maskImage.startsWith("linear-gradient")) return true;
+
+    return false;
+  };
+
   const outOf = (margin: string) => Math.max(0, -Number.parseFloat(margin) || 0);
 
   /** What leaves a box around it. A part that scrolls ends the way out. */
@@ -232,7 +240,12 @@ export const faultsInPage = (): ReadonlyArray<PageFault> => {
     const button = element.closest("button, .button")?.getBoundingClientRect();
 
     // More lines than a button of one line has place for.
-    if (button !== undefined && rows > 1 && item.bottom > button.bottom + ENOUGH)
+    if (
+      button !== undefined &&
+      rows > 1 &&
+      item.bottom > button.bottom + ENOUGH &&
+      !fadesOut(element)
+    )
       faults.push({
         path: pathOf(element),
         what: `“${item.text}” ${Math.round(item.bottom - button.bottom)} px below its button`,
