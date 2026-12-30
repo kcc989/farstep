@@ -65,6 +65,14 @@ import { icon, mark } from "../ui/Icons.ts";
 import { ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage, untilLoaded } from "./Lazy.ts";
+import {
+  CHAT_GONE,
+  failedScreen,
+  failureOf,
+  loadFailed,
+  PROJECT_GONE,
+  lastGood,
+} from "./LoadFailed.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -665,7 +673,7 @@ export const ChatPage = Html.component({
       if (model.pending === null)
         return ProjectPage(h, {
           key: `c-${h.props.projectId}`,
-          props: { projectId: h.props.projectId, split: null },
+          props: { projectId: h.props.projectId, split: null, chat: true },
         });
 
       if (model.threadId === null || model.error !== null)
@@ -780,9 +788,9 @@ export const ProjectsPage = Html.component({
               .attr("href", AppRoute.NewProject.href())
               .children("New project"),
           ),
-        AsyncResult.match(h.queries.projects, {
+        AsyncResult.match(lastGood(h.queries.projects), {
           onInitial: () => h.p.class("muted").children("Loading"),
-          onFailure: () => h.p.class("muted").children("Projects could not be loaded."),
+          onFailure: (failure) => loadFailed(h, failure, "Your projects did not load"),
           onSuccess: ({ value }) => {
             const projects = value.filter((project) => project.kind !== "conversation");
 
@@ -857,6 +865,8 @@ export const ProjectPage = Html.component({
     projectId: Schema.String,
     /** The thread that stands beside the chat. */
     split: Schema.NullOr(Schema.String),
+    /** The address is that of a chat, for the words while nothing else tells it. */
+    chat: Schema.Boolean,
   }),
   model: Schema.Struct({}),
   message: ProjectMessage,
@@ -877,7 +887,7 @@ export const ProjectPage = Html.component({
       DeletedThread: ($, { threadId }) => $.emit(ProjectEvents.Deleted({ threadId })),
     },
     view: (h) =>
-      AsyncResult.match(h.queries.project, {
+      AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => {
           const listed = AsyncResult.getOrElse(
             h.queries.projects,
@@ -888,8 +898,12 @@ export const ProjectPage = Html.component({
             ? h.div.class("thread-loading").children("Loading project")
             : projectChat(h, listed, h.props.split);
         },
-        onFailure: () =>
-          h.div.class("thread-loading").children("This project could not be loaded."),
+        onFailure: (failure) => {
+          const gone = h.props.chat ? CHAT_GONE : PROJECT_GONE;
+          const title = h.props.chat ? "This chat did not load" : "This project did not load";
+
+          return failedScreen(h, failureOf(failure, title, gone), gone.way);
+        },
         onSuccess: ({ value }) => projectChat(h, value, h.props.split),
       }),
   })

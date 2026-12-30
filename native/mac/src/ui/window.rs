@@ -328,7 +328,12 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let id = s.route.project_id().filter(|_| s.route.is_window())?;
     let section = match &s.route {
         _ if !s.data.loaded => says(p, "Loading"),
-        _ if s.data.project.is_none() || s.data.unread => says(p, "This project could not be loaded."),
+        _ if s.data.project_gone => {
+            flat::page("window-gone", [super::failed::gone(p, "This project is gone", "All projects", Route::Projects)])
+        }
+        _ if s.data.project.is_none() || s.data.unread => {
+            flat::page("window-failed", [super::failed::load(p, "This project did not load")])
+        }
         Route::ProjectMemory(_) => memory::project_view(s, p),
         Route::Environment(_) => environment::view(s, p),
         Route::Plugins(id, part) => plugins::view(s, p, id.as_deref(), *part),

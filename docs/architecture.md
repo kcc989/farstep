@@ -175,6 +175,12 @@ Chat titles: after a chat's first message, a small model writes the title, in th
 on the owner's Codex subscription or OpenRouter key, else Claude Haiku 5.5 on an Anthropic key. Mode B credentials never
 write titles, by the rules above; with no Mode A credential the chat keeps its first line.
 
+Project icons: when a project is made, the same small models pick its icon from its name, in the background
+(`lib/ProjectIcons.ts`), and Workers AI does it when no credential can. The server saves it in `icon`, the field of the
+person's own choice, so each app shows it, also an older one. It is picked once: not again after a rename, not for a
+project from before, and never over a choice of the person. With no answer in 20 seconds the project keeps the folder.
+Both apps ask for the projects each 2 seconds in that time (`awaitsIcon`).
+
 Subscription sign-in has two paths, both through the provider's own unmodified CLI. In the
 cloud, the server signs in: `claude setup-token` and `agy login` run in a workspace and the
 owner pastes the code the provider's page shows; ChatGPT uses its device code. On the owner's
@@ -241,6 +247,10 @@ Picking a model for the thread forgets the limits. `goOn` off turns this off too
 
 When the model or its plan failed (`otherModel` of the fault), the card has **Continue with another
 model**: it sets the thread's model (`SetThreadModel`) and then runs the failed turn (`ResumeThread`).
+
+When the conversation is too long to start the agent, the same turn fails each time, so the fault has
+`copy` in place of `retry`. The card has **Go on in a copy**: the app forks the thread from before the
+last message (`ForkThread`) and sends that message to the copy.
 
 Long prompts: Linux takes at most 128 KiB in one argument, and a script for `sh -c` is one.
 `lib/ShellText.ts` writes each long text of a command once, and through files when the script
@@ -355,6 +365,10 @@ agent answers. It shares the workspace with the agent of the thread, so it only 
   background (`guardFiles`, `lib/Restart.ts`). Cloudflare sends SIGTERM up to 15 minutes before it moves a
   container. `Box.entrypoint` notes it, and the thread then saves at once and every 2 minutes. After 12
   minutes it moves by itself, right after a save. The chat gives the reason and the age of the files.
+- An object runs one alarm job at a time, so a job that can take long would hold up the turn of a new
+  message. The save after a turn (`snap`), the look at an unused workspace (`idle`) and the early start
+  (`warm`) run beside the turns (`apart` in `Thread.ts`). `saveLock` keeps two saves apart, and a stop
+  after a save looks first if a message or a person came.
 - A save is used on another image only when a turn or a background command was cut off. A thread at
   rest has its work in git and takes the new image, with a notice.
 - `ThreadSummary.now` is the step that a thread is at, or what it waits for: a task of the agent's list,
@@ -770,7 +784,8 @@ Package hosts are for downloads only (`requestAllowed`), unless the environment 
 A project's standing context is its instructions, its repositories and its files (the Context panel).
 
 - Instructions go into every prompt of the project.
-- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read.
+- Every thread of a project clones the project's repositories under `/workspace`. Workers check out their own branch; other threads only read. Up to four are cloned at once (`atOnce` in `lib/WorkTree.ts`).
+- The first turn of a worker on a CLI starts its workspace while Farstep looks for related memory (`bootAhead` in `Thread.ts`), after the thread has its place and its sign-in is checked.
 - Files live in project storage. Pinned text files (100 KB each at most) go into every prompt, up to 48,000 characters together; the prompt only names one that does not fit, and lists the other files.
 - Agents read and save files at any time over `http://context.farstep.internal/files/<path>` (GET lists or reads, PUT saves). The Api Worker serves it for the container's own project only, and agents cannot delete or write under `.claude/`.
 - Farstep's own MCP servers share one protocol part (`lib/McpServer.ts`): each gives only its tools.

@@ -1,18 +1,16 @@
 //! The review pane (`Review.ts`): the diff of a thread's change beside its chat, and the comments
 //! on its lines, which wait here and on this Mac until the agent gets them as one message.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
-
 use rune::{TextEdit, Tx};
 use serde::{Deserialize, Serialize};
 
-use crate::app::{Route, State, Update, now_ms, run_job};
+use crate::app::{Route, State, Update, run_job};
 use crate::generated::contract::{
     BranchDiff, DiffScope, DiffSide, Finding, GetThreadDiff, GetThreadDiffPayload, Num, ReviewComment, SendReview,
     SendReviewPayload, ThreadChange, ThreadDiff, ThreadKind, ThreadSummary,
 };
 use crate::reviews::{is_about, open_findings};
-use crate::rpc::Client;
+use crate::rpc::{Client, RpcError};
 
 /// `MAX_REVIEW_COMMENTS` and `MAX_REVIEW_TEXT`.
 const MAX_COMMENTS: usize = 100;
@@ -203,7 +201,6 @@ pub struct Pane {
     pub hidden: bool,
     pub sending: bool,
     pub notice: Option<String>,
-    opened_at: u64,
 }
 
 /// What a job of the pane brought back.
@@ -243,7 +240,6 @@ impl Pane {
             toggled: Vec::new(),
             sending: false,
             notice: None,
-            opened_at: now_ms() as u64,
         }
     }
 
@@ -270,16 +266,6 @@ impl Pane {
     /// Whether there is something to send.
     pub fn is_ready(&self) -> bool {
         !self.sending && !(self.comments.is_empty() && self.note.text.trim().is_empty())
-    }
-
-    /// The same for each try of one review, so that the agent does not get it twice.
-    fn request_id(&self) -> String {
-        let mut hasher = DefaultHasher::new();
-        self.note.text.hash(&mut hasher);
-        for comment in &self.comments {
-            (&comment.path, comment.side, comment.line.0.to_bits(), &comment.text).hash(&mut hasher);
-        }
-        format!("mac-review-{}-{:x}", self.opened_at, hasher.finish())
     }
 
     fn save(&self) {
@@ -530,13 +516,20 @@ pub fn send(s: &mut State) {
     let payload = SendReviewPayload {
         page: None,
         thread_id: pane.thread_id.clone(),
-        request_id: pane.request_id(),
+        request_id: String::new(),
         comments: pane.comments.clone(),
         note: pane.note.text.clone(),
         repository: pane.place.repository.clone().map(Some),
         change: pane.place.change.clone().map(Some),
     };
-    run_job(s, move |client| Update::Review(News::Sent(place, client.call::<SendReview>(&payload).is_ok())));
+    run_job(s, move |client| Update::Review(News::Sent(place, send_once(client, payload).is_ok())));
+}
+
+/// Sends a review. When its answer is lost, the next try does not send it twice.
+pub fn send_once(client: &Client, payload: SendReviewPayload) -> Result<(), RpcError> {
+    crate::once::once(&payload, |request_id| {
+        client.call::<SendReview>(&SendReviewPayload { request_id, ..payload.clone() }).map(drop)
+    })
 }
 
 /// Applies what a job of the pane on show brought back.
@@ -569,6 +562,14 @@ pub fn take(s: &mut State, news: News) {
             pane.notice = Some("The review was not sent. Try again.".into());
         }
         News::Read(..) | News::Sent(..) => {}
+    }
+}
+
+/// Reads the diff again after it did not load.
+pub fn try_again(s: &mut State) {
+    if let Some(pane) = &mut s.review {
+        pane.shown = Shown::Reading;
+        read(s);
     }
 }
 

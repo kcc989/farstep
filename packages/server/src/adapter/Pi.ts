@@ -93,6 +93,7 @@ import {
   AgentEvent,
   attachmentNote,
   CredentialRejected,
+  hasRefusedStatus,
   PICTURE_NOTE,
   type Adapter,
   type AgentSession,
@@ -503,7 +504,8 @@ export const modelEventsOf = (
 
 /** Whether a failed model call says the credential was refused. */
 export const isAuthFailure = (message: string) =>
-  /\b(401|403)\b|unauthori[sz]ed|authenticat|oauth|invalid[^.]{0,20}(api key|token)|expired[^.]{0,20}token/i.test(
+  hasRefusedStatus(message) ||
+  /unauthori[sz]ed|authenticat|oauth|invalid[^.]{0,20}(api key|token)|expired[^.]{0,20}token/i.test(
     message,
   );
 
@@ -1004,16 +1006,22 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
     ].filter((tool) => offered(controls, tool.name)),
   });
 
-/** The tools of each MCP server that the controls allow. A server that can't list its tools is left out. */
+/**
+ * The tools of each MCP server that the controls allow. A server that can't list its tools is left out.
+ * All are asked at once. The result keeps the order of the servers, for the prompt cache.
+ */
 const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
-  Effect.forEach(host.mcp.servers, (server) =>
-    host.mcp.list(server).pipe(
-      Effect.map((tools) => ({
-        server,
-        tools: tools.filter((tool) => offered(controls, mcpToolKey(server, tool.name))),
-      })),
-      Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
-    ),
+  Effect.forEach(
+    host.mcp.servers,
+    (server) =>
+      host.mcp.list(server).pipe(
+        Effect.map((tools) => ({
+          server,
+          tools: tools.filter((tool) => offered(controls, mcpToolKey(server, tool.name))),
+        })),
+        Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
+      ),
+    { concurrency: "unbounded" },
   );
 
 /** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */

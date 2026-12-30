@@ -1,5 +1,6 @@
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
-import { ThreadId } from "@farstep/contract/Ids";
+import { ProjectId, ThreadId } from "@farstep/contract/Ids";
+import type { ThreadSummary } from "@farstep/contract/Thread";
 import { type WorkflowRun, WorkflowStart } from "@farstep/contract/Workflow";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
@@ -175,6 +176,72 @@ it("goes on after a restart, starts each agent once, and takes up a run that fai
   expect(test.prompts().slice(before)).toEqual(["look b"]);
   await test.end({ "look b": "B" });
   expect(test.prompts().slice(before)).toEqual(["look b", "check b B"]);
+});
+
+const closed = (id: ThreadId, state: "open" | "merged"): ThreadSummary => ({
+  id,
+  projectId: ProjectId.make("prj_a"),
+  kind: "worker",
+  title: "Fix it",
+  state: "Resolved",
+  waitingReason: null,
+  reauthUrl: null,
+  branch: "fix",
+  prUrl: null,
+  changes: [
+    {
+      repository: "acme/app",
+      branch: "fix",
+      base: "main",
+      commits: 1,
+      files: 1,
+      insertions: 1,
+      deletions: 0,
+      state,
+      url: "https://github.com/acme/app/pull/1",
+    },
+  ],
+  model: null,
+  report: {
+    outcome: "done",
+    summary: "Fixed.",
+    prUrl: null,
+    branch: "fix",
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  },
+  updatedAt: 1,
+});
+
+it("takes the work of an agent whose change merged, also from another attempt at it", async () => {
+  const test = project();
+  const lost = ThreadId.make("thr_lost");
+  const kept = ThreadId.make("thr_kept");
+
+  const threads = [closed(lost, "open"), closed(kept, "merged")];
+
+  Object.assign(test.deps, {
+    change: () => Effect.succeed(lost),
+    thread: (id) => Effect.succeed(threads.find((thread) => thread.id === id) ?? null),
+  } satisfies Partial<Deps>);
+
+  begun(
+    await run(
+      test.workflows.run(
+        "export const meta = { name: 'x' }\nreturn await agent('fix', { change: true })",
+        "",
+        null,
+        [],
+      ),
+    ),
+  );
+  await test.settle();
+  await run(test.workflows.threadReplaced(lost, kept));
+  await test.settle();
+
+  expect(test.told[0]).toMatchObject({ state: "done", agents: [{ state: "done" }] });
+  expect(test.told[0]?.result).toContain("Fixed.");
 });
 
 it("ends a run that can never end by itself, and stops its agents", async () => {

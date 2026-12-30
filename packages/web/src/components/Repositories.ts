@@ -1,4 +1,3 @@
-import { Invalid } from "@farstep/contract/Errors";
 import {
   defaultAppName,
   type GitHubLookup,
@@ -8,7 +7,6 @@ import {
 } from "@farstep/contract/GitHub";
 import { type Named, repositoriesIn } from "@farstep/contract/GitHosts";
 import { GITHUB, GitServer, Repository } from "@farstep/contract/Project";
-import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -27,6 +25,7 @@ import { AppRoute } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
 import { ago } from "../ui/View.ts";
 import { FocusField } from "./Focus.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /* ---------- Pick a repository from GitHub ---------- */
 
@@ -218,16 +217,9 @@ const lookupNote = <A, E>(
   result: AsyncResult.AsyncResult<A | null, E>,
   missing: View.Input<PickerMsg>,
 ) =>
-  AsyncResult.match(result, {
+  AsyncResult.match(lastGood(result), {
     onInitial: () => h.p.class("repo-note").children(`Looking on ${host}`),
-    onFailure: ({ cause }) => {
-      const error = Cause.squash(cause);
-
-      return h.p
-        .class("repo-note bad")
-        .attr("role", "alert")
-        .children(error instanceof Invalid ? error.message : `${host} could not be read.`);
-    },
+    onFailure: (failure) => loadFailed(h, failure, `${host} did not answer`),
     onSuccess: ({ value }) => (value === null ? missing : null),
   });
 
@@ -452,21 +444,22 @@ export const RepoPicker = Html.component({
             .children(icon(h, "close", 14)),
         ),
         status === null
-          ? h.p.class("repo-note").children(
-              AsyncResult.match(h.queries.github, {
-                onInitial: () => "Loading",
-                onFailure: () => "The GitHub connection could not be read.",
-                onSuccess: () => "",
-              }),
-            )
+          ? AsyncResult.match(lastGood(h.queries.github), {
+              onInitial: () => h.p.class("repo-note").children("Loading"),
+              onFailure: (failure) => loadFailed(h, failure, "GitHub did not load"),
+              onSuccess: () => null,
+            })
           : !connected && model.query === ""
             ? connect(h, status, admin, model.startUrl, model.start === "failed")
             : null,
         loading ? h.p.class("repo-note").children("Loading your repositories") : null,
         AsyncResult.match(h.queries.repos, {
           onInitial: () => null,
-          onFailure: () =>
-            h.p.class("repo-note bad").children("Your repositories could not be loaded."),
+          // One box is enough when all of GitHub failed.
+          onFailure: (failure) =>
+            AsyncResult.isFailure(lastGood(h.queries.github))
+              ? null
+              : loadFailed(h, failure, "Your repositories did not load"),
           onSuccess: () => null,
         }),
         count === 0

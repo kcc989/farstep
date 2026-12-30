@@ -250,41 +250,43 @@ const bun = async (args: ReadonlyArray<string>, env: Record<string, string | und
 
 /* ---------- down ---------- */
 
+/** Things of one kind, which do not need each other. `send` waits when Cloudflare has enough. */
+const removeAll = (paths: ReadonlyArray<string>) =>
+  Promise.all(paths.map((path) => send(path, "DELETE")));
+
 /** Artifacts namespaces are not Alchemy's: a repository makes one, and nothing removes it. */
 const removeNamespace = async (namespace: string) => {
   const path = `/artifacts/namespaces/${namespace}`;
 
-  for (let attempt = 0; attempt < 12; attempt += 1) {
+  for (const end = Date.now() + 60_000; Date.now() < end; await Bun.sleep(1000)) {
     const repos = await read<ReadonlyArray<{ readonly name: string }>>(`${path}/repos?limit=200`);
 
-    for (const { name } of repos) await send(`${path}/repos/${encodeURIComponent(name)}`, "DELETE");
+    await removeAll(repos.map(({ name }) => `${path}/repos/${encodeURIComponent(name)}`));
 
     // 409 while Cloudflare still deletes the repositories.
     const { status } = await send(path, "DELETE");
 
     if (status === 204 || status === 200 || status === 404) return;
-
-    await Bun.sleep(5000);
   }
 };
 
 /** Cloudflare deletes only a bucket with nothing in it, and a test can leave files. */
+const emptyBucket = async (bucket: string) => {
+  const path = `/r2/buckets/${bucket}/objects`;
+
+  for (;;) {
+    const objects = await read<ReadonlyArray<{ readonly key: string }>>(`${path}?per_page=500`);
+
+    if (objects.length === 0) return;
+
+    await removeAll(objects.map(({ key }) => `${path}/${encodeURIComponent(key)}`));
+  }
+};
+
 const emptyBuckets = async (stage: string) => {
   const { buckets } = await ownedBy(stage);
 
-  for (const bucket of buckets) {
-    const path = `/r2/buckets/${bucket}/objects`;
-
-    for (;;) {
-      const objects = await read<ReadonlyArray<{ readonly key: string }>>(`${path}?per_page=500`);
-
-      if (objects.length === 0) break;
-
-      await Promise.all(
-        objects.map(({ key }) => send(`${path}/${encodeURIComponent(key)}`, "DELETE")),
-      );
-    }
-  }
+  await Promise.all(buckets.map(emptyBucket));
 };
 
 /** The environment of the deployment that this process made, once it has its owner. */
@@ -325,28 +327,30 @@ const down = async (stage: string) => {
   // The Workers run until they are gone, and one can write a file after the first look.
   let destroyed = (await destroy()) || (await destroy());
 
-  for (const kind of KINDS) await removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage));
+  await Promise.all(
+    KINDS.map((kind) => removeNamespace(artifactsNamespace(RESOURCE_PREFIX, kind, stage))),
+  );
 
   // A deploy that was killed can have made things that Alchemy had not yet written down.
+  // One kind after the other: a Worker can write to a bucket until it is gone.
   const unknown = await ownedBy(stage);
 
-  for (const { id } of unknown.applications) {
-    // The guard does this itself.
-    if (guard === "") await deleteSnapshots(token, accountId, id);
+  await Promise.all(
+    unknown.applications.map(async ({ id }) => {
+      // The guard does this itself.
+      if (guard === "") await deleteSnapshots(token, accountId, id);
 
-    await send(`/containers/applications/${id}`, "DELETE");
-  }
-
-  for (const name of unknown.workflows) await send(`/workflows/${name}`, "DELETE");
-
-  for (const name of unknown.workers) await send(`/workers/scripts/${name}?force=true`, "DELETE");
-
-  for (const id of unknown.gateways) await send(`/ai-gateway/gateways/${id}`, "DELETE");
+      await send(`/containers/applications/${id}`, "DELETE");
+    }),
+  );
+  await removeAll(unknown.workflows.map((name) => `/workflows/${name}`));
+  await removeAll(unknown.workers.map((name) => `/workers/scripts/${name}?force=true`));
+  await removeAll(unknown.gateways.map((id) => `/ai-gateway/gateways/${id}`));
 
   // Now nothing writes any more: a workspace that was still up can have left a file.
   if (unknown.buckets.length > 0) await emptyBuckets(stage);
 
-  for (const name of unknown.buckets) await send(`/r2/buckets/${name}`, "DELETE");
+  await removeAll(unknown.buckets.map((name) => `/r2/buckets/${name}`));
 
   if (!destroyed) destroyed = await destroy();
 
@@ -470,8 +474,7 @@ const deploy = async (config: TestConfig, stage: string): Promise<Running> => {
 
   // This check is the person who installed it: it claims the deployment and connects the model.
   if (startsUnclaimed(config)) {
-    await settle(`${api}/health`);
-    await settle(web);
+    await Promise.all([settle(`${api}/health`), settle(web)]);
 
     return { stage, env };
   }

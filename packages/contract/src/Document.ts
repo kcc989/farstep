@@ -74,9 +74,37 @@ export const waitingComments = (comments: ReadonlyArray<DocumentComment>) =>
 export const quoteOf = (text: string) =>
   text.replaceAll(/\s+/g, " ").trim().slice(0, COMMENT_QUOTE_LIMIT).trim();
 
+/** Text with no Markdown marks. It takes away too much rather than too little. */
+const bare = (markdown: string) =>
+  markdown
+    .replaceAll(/\]\([^)\n]*\)/g, "")
+    .replaceAll(/^[ \t]*(?:(?:#{1,6}|>|[-+*]|\d+[.)])[ \t]+)+/gm, "")
+    .replaceAll(/[*_`~\\[\]!]/g, "")
+    .replaceAll(/[\s|]+/g, " ");
+
+/**
+ * Which passage a comment is about, for the agent, when the document has the same words more than
+ * once; else null. `nth` counts in the text as the apps show it, so words in a longer word count too.
+ */
+export const occurrenceOf = (
+  { nth, quote, version }: Pick<DocumentComment, "nth" | "quote" | "version">,
+  markdown: string,
+) => {
+  if (quote === "") return null;
+
+  const text = bare(markdown);
+  const words = bare(quote).trim();
+  const first = words === "" ? -1 : text.indexOf(words);
+  const isRepeated = nth > 0 || (first !== -1 && text.includes(words, first + 1));
+
+  return isRepeated
+    ? `occurrence ${nth + 1} of this text from the top, in version ${version}`
+    : null;
+};
+
 /** The comments as the message that the person sends to the agent. */
 export const commentsMessage = (
-  document: { readonly id: string; readonly title: string },
+  document: { readonly id: string; readonly title: string; readonly markdown: string },
   comments: ReadonlyArray<DocumentComment>,
 ) => {
   const count = comments.length === 1 ? "My comment" : `My ${comments.length} comments`;
@@ -91,7 +119,11 @@ export const commentsMessage = (
         ),
       ].join("\n\n");
 
-      return comment.quote === "" ? asked : `> ${comment.quote}\n\n${asked}`;
+      if (comment.quote === "") return asked;
+
+      const which = occurrenceOf(comment, document.markdown);
+
+      return `> ${comment.quote}\n\n${which === null ? "" : `(${which})\n\n`}${asked}`;
     }),
   ].join("\n\n");
 };

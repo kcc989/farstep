@@ -276,7 +276,10 @@ pub fn take(s: &mut State, tx: &mut rune::Tx, news: News) {
             s.data.controls = now.controls;
             s.data.cloudflare = now.cloudflare;
             if now.project.is_some() {
+                // The fields of the form follow what somebody else changed, and keep what is typed.
+                crate::forms::follow(s);
                 s.data.project = now.project;
+                crate::app::fill_forms(s);
             }
         }
         News::Address(address, Ok(url)) => {

@@ -81,8 +81,11 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
         Some(_) if page.form.is_some() => {}
         Some(_) => parts.push(empty(p)),
         None => {
-            let text = if s.data.loaded { "The connections could not be loaded." } else { "Loading" };
-            parts.push(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
+            parts.push(if s.data.loaded {
+                super::failed::load(p, "The connections did not load")
+            } else {
+                label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c())
+            });
         }
     }
     parts.push(lock_note(p));

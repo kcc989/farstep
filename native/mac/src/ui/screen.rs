@@ -22,7 +22,9 @@ pub fn view(p: &Palette, screen: &ProjectScreen, frame: Option<&Frame>) -> El {
     let wait = |text: &str| el().w_full().grow(1.0).center().child(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
     let body = match frame.map(|frame| (frame, &frame.view)) {
         None | Some((_, None)) => wait("Loading the screen"),
-        Some((_, Some(None))) => wait("This screen could not be loaded."),
+        Some((_, Some(None))) => {
+            super::failed::alone(super::failed::part(p, "This screen did not load", crate::screen::try_again))
+        }
         Some((frame, Some(Some(_)))) => {
             frame.dark.set(p.canvas == tokens::DARK.canvas);
             el().w_full().grow(1.0).min_h(0.0).native_view(&frame.slot)

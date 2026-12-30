@@ -10,7 +10,7 @@ import {
 } from "@farstep/contract/Run";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Component, UiSchema } from "effect/ui";
+import { Component, Head, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { ListCredentials, ListProjects, ListRuns } from "../client/Rpc.ts";
 import { AppRoute } from "../routes.ts";
@@ -270,6 +270,23 @@ export const RunsPage = Html.component({
     init: () => ({ limit: RUNS_PAGE }),
     update: {
       ClickedMore: ($) => $.evolve({ limit: Math.min(RUNS_LIMIT, $.model.limit + RUNS_PAGE) }),
+    },
+    head: ({ props, queries }) => {
+      const first = AsyncResult.getOrElse(queries.runs, (): ReadonlyArray<Run> => [])[0];
+
+      // A project's own chat goes by the project's name, which can come later.
+      const name =
+        first?.threadKind === "orchestrator"
+          ? AsyncResult.getOrElse(queries.projects, (): ReadonlyArray<Project> => []).find(
+              (project) => project.id === first.projectId,
+            )?.name
+          : first?.threadTitle;
+
+      return [
+        Head.title(
+          props.threadId === null || name === undefined ? "Run history" : `Run history · ${name}`,
+        ),
+      ];
     },
     view: (h, model) => {
       const runs = AsyncResult.getOrElse(h.queries.runs, (): ReadonlyArray<Run> => []);

@@ -120,3 +120,14 @@ pub fn take(s: &mut State, news: News) {
         }
     }
 }
+
+/// Reads the lists again that did not load.
+pub fn try_again(s: &mut State) {
+    let edits = &mut s.edits;
+    edits.scopes.retain(|scope, listed| {
+        if listed.is_err() {
+            edits.asked.remove(scope);
+        }
+        listed.is_ok()
+    });
+}

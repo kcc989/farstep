@@ -32,7 +32,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { Change, forgetForm, keepForm, readForm, stillHolds } from "../client/Forms.ts";
+import { Change, forgetForm, keepForm, onTopOf, readForm, stillHolds } from "../client/Forms.ts";
 import { isLoading } from "../client/Loading.ts";
 import {
   CreateCodeRepo,
@@ -54,6 +54,7 @@ import { levelsFor, modelOptions, optionName } from "./ModelMenu.ts";
 import { RepoPicker } from "./Repositories.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { InForce } from "./InForce.ts";
+import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
 import { LayerFocus } from "./LayerFocus.ts";
 
 /**
@@ -239,11 +240,19 @@ const choiceOf = (value: string): ModelChoice | undefined => {
     : { credentialId: CredentialId.make(value.slice(0, at)), model: value.slice(at + 1) };
 };
 
-/** The picks to save. Both models: a chat with none of its own would follow that of the threads. */
+/**
+ * What to save: only what was changed here. Both models: a chat with none of its own would follow
+ * that of the threads.
+ */
 const saveOf = (edits: Edits, project: Project) => {
   const { model, effort, chatModel } = modelsOf(edits, project);
 
   return {
+    ...(edits.name === undefined ? undefined : { name: edits.name.trim() || "Untitled" }),
+    ...(edits.instructions === undefined ? undefined : { instructions: edits.instructions }),
+    ...(edits.repos === undefined
+      ? undefined
+      : { repositories: onTopOf(edits.repos, project.repositories) }),
     ...(edits.model === undefined && edits.chatModel === undefined
       ? undefined
       : { model, orchestratorModel: chatModel }),
@@ -350,7 +359,15 @@ const edit = (
   change: Edits,
 ) => {
   const { project } = $.props;
-  const edits = { ...$.model.edits, ...change };
+  const all = { ...$.model.edits, ...change };
+
+  // A text that was put back is no change: it shows what the project has again.
+  const edits: Edits = {
+    ...all,
+    name: all.name === project.name ? undefined : all.name,
+    instructions: all.instructions === project.instructions ? undefined : all.instructions,
+  };
+
   const draft = { ...$.model, edits, notice: null };
 
   return $.set(draft).run(
@@ -470,14 +487,10 @@ const ProjectEditor = Html.component({
       ClickedDiscard: ($) => $.set(newDraft).run(forgetForm(formOf($.props.project.id))),
       ClickedSave: ($) => {
         const { edits } = $.model;
-        const { name, instructions, repos } = fieldsOf($.model, $.props.project);
 
         return $.evolve({ notice: null }).run(
           UpdateProject.make({
             projectId: $.props.project.id,
-            name: name.trim() || "Untitled",
-            instructions,
-            repositories: repos,
             ...saveOf(edits, $.props.project),
           }).pipe(
             Command.match({
@@ -831,12 +844,12 @@ export const ProjectSettingsPage = Html.component({
         .children(h.p.class("page-loading").children("Loading project"));
 
       // The form takes its fields from the project once, so it opens only when all of them are here.
-      return AsyncResult.match(h.queries.project, {
+      return AsyncResult.match(lastGood(h.queries.project), {
         onInitial: () => loading,
-        onFailure: () =>
+        onFailure: (failure) =>
           h.section
             .class("page settings-page")
-            .children(h.p.class("bad").children("This project could not be loaded.")),
+            .children(loadFailed(h, failure, "This project did not load", PROJECT_GONE)),
         onSuccess: ({ value }) => {
           // A shared project runs on the organization's keys only.
           const credentials =
