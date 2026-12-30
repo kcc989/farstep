@@ -328,6 +328,11 @@ export const usdText = (usd: number) => `$${usd.toFixed(2)}`;
 
 const caughtText = ({ bugs, caught }: Score) => `${caught} of ${bugs} known bugs`;
 
+const foundText = (score: Score) =>
+  score.bugs === 0
+    ? "no review could be compared with a known bug"
+    : `it found ${caughtText(score)}`;
+
 const noiseText = ({ findings, healthy, high }: Score) =>
   healthy === 0
     ? "not measured, because no change with no known bug was reviewed"
@@ -741,7 +746,7 @@ export const make = (deps: Deps) =>
           test.threadId,
           test.id,
           `${resultText(test, jobs, yield* baseJobs(test))}\n\n${NEXT}`,
-          `The test of “${test.agent.name}” ${test.state === "done" ? "ended" : "stopped early"}: it found ${caughtText(scoreOf(talliesOf(jobs)))}, for ${usdText(spentOn(jobs))}.${test.why === null ? "" : ` ${test.why}`}`,
+          `The test of “${test.agent.name}” ${test.state === "done" ? "ended" : "stopped early"}: ${foundText(scoreOf(talliesOf(jobs)))}, for ${usdText(spentOn(jobs))}.${test.why === null ? "" : ` ${test.why}`}`,
         );
         yield* kv.put(Test, testKey(test.id), { ...test, told: true });
       });
