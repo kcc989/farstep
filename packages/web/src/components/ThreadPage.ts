@@ -100,7 +100,7 @@ import {
   transcriptJson,
   transcriptMarkdown,
 } from "@farstep/contract/Export";
-import { type Card, cardOf } from "@farstep/contract/Card";
+import type { Card } from "@farstep/contract/Card";
 import { hostOf, isFetchTool, isSearchTool, sourcesOf, type Source } from "@farstep/contract/Web";
 import {
   apart,
@@ -152,6 +152,7 @@ import { FilesNear } from "../client/FilesNear.ts";
 import { GlideOnGrowth, JumpToLatest } from "../client/Glide.ts";
 import { isLoading } from "../client/Loading.ts";
 import { firstRow, NearOldest } from "../client/Older.ts";
+import { once } from "../client/Once.ts";
 import { bubble } from "./Bubble.ts";
 import { CopyForAMoment, codeBlock, codeSpans } from "./Code.ts";
 import { languageOfPath } from "../ui/Code.ts";
@@ -265,6 +266,7 @@ import {
   type InputDone,
   type ThreadLink,
   asksOf,
+  cardIn,
   chatItemsOf,
   endOf,
   isAnswered,
@@ -552,7 +554,7 @@ type Block =
       readonly done: ApprovalDone | null;
     };
 
-const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
+const blocksOf = once((entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   const blocks: Array<Block> = [];
 
   const pushStep = (id: string, at: number, call: ToolCall | null, thought: string) => {
@@ -603,7 +605,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
         if (nested.has(item.callId)) return;
 
         const last = blocks.at(-1);
-        const card = item.isError ? Option.none() : cardOf(item.output);
+        const card = cardIn(item);
 
         if (Option.isNone(card)) {
           if (last !== undefined && last.kind === "steps")
@@ -655,7 +657,7 @@ const blocksOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<Block> => {
   }
 
   return blocks;
-};
+});
 
 const blockKey = (block: Block) => {
   if (block.kind === "steps" || block.kind === "started" || block.kind === "said") return block.id;
@@ -873,7 +875,7 @@ const diffView = (h: H, text: string, language: string | null) =>
 
 /** Every source the block's search steps found, in order, once each. */
 const blockSources = (
-  block: Extract<Block, { kind: "steps" }>,
+  block: Pick<Extract<Block, { kind: "steps" }>, "calls">,
   results: ReadonlyMap<string, ToolResult>,
 ) => {
   const seen = new Set<string>();
@@ -1139,7 +1141,10 @@ const stepRows = (
   });
 };
 
-const stepsView = (h: H, block: Extract<Block, { kind: "steps" }>, facts: StepFacts) => {
+/** What a block of steps shows. */
+type Steps = Pick<Extract<Block, { kind: "steps" }>, "id" | "calls" | "thoughts">;
+
+const stepsView = (h: H, block: Steps, facts: StepFacts) => {
   const { level, results } = facts;
   const names = block.calls.map(stepNameOf);
 
@@ -1170,6 +1175,47 @@ const stepsView = (h: H, block: Extract<Block, { kind: "steps" }>, facts: StepFa
         ),
         steps,
       );
+};
+
+/** The calls with their results, also those of subagents: all that a block of steps shows. */
+const withResults = (
+  calls: ReadonlyArray<ToolCall>,
+  facts: StepFacts,
+): ReadonlyArray<ToolCall | ToolResult> =>
+  calls.flatMap((call) => {
+    const result = facts.results.get(call.callId);
+
+    return [
+      call,
+      ...(result === undefined ? [] : [result]),
+      ...withResults(facts.inside.get(call.callId) ?? [], facts),
+    ];
+  });
+
+const partsOf = (block: Extract<Block, { kind: "steps" }>, facts: StepFacts) => [
+  ...block.thoughts,
+  ...withResults(block.calls, facts),
+];
+
+/** A block of steps from its parts, so that `h.lazy` builds it again only when one of them changed. */
+const storedSteps = (
+  h: H,
+  id: string,
+  level: Detail,
+  ...parts: ReadonlyArray<string | ToolCall | ToolResult>
+) => {
+  const entries = parts.filter((part) => !Predicate.isString(part));
+  const { inside, main } = apart(entries.filter(Entry.guards.ToolCall));
+
+  const results = new Map(
+    entries.filter(Entry.guards.ToolResult).map((result) => [result.callId, result]),
+  );
+
+  return stepsView(
+    h,
+    { id, calls: main, thoughts: parts.filter(Predicate.isString) },
+    { results, inside, level },
+  );
 };
 
 const testsLabel = (report: WorkerReport) => {
@@ -3793,6 +3839,14 @@ const contextRow = (h: H, href: string, key: string, value: string) =>
     .attr("href", href)
     .children(h.span.class("rail-fact-key").children(key), h.span.children(value));
 
+/**
+ * The time for the side panels, in steps of ten seconds. A panel with the same props is not drawn
+ * again, and with the exact time each frame of an answer drew all of its rows.
+ */
+const PANEL_STEP_MS = 10_000;
+
+const panelTime = (now: number) => Math.floor(now / PANEL_STEP_MS) * PANEL_STEP_MS;
+
 /** The project chat's Threads panel. */
 const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
   h.aside
@@ -3801,7 +3855,7 @@ const threadsRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .children(
       ThreadsPanel(h, {
         key: `threads-${projectId}`,
-        props: { projectId, now },
+        props: { projectId, now: panelTime(now) },
         onEmit: {
           OpenedPage: ({ artifactId, version }) =>
             ThreadPageMessage.OpenedArtifact({ artifactId, version }),
@@ -3815,7 +3869,9 @@ const contextRail = (h: H, projectId: string, picked: boolean, now: number) => [
   h.aside
     .class("rail rail-context", picked && "rail-picked")
     .attr("aria-label", "Context")
-    .children(ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now } })),
+    .children(
+      ContextPanel(h, { key: `ctx-${projectId}`, props: { projectId, now: panelTime(now) } }),
+    ),
   h.div
     .class("drop-hint ctx-drop-hint")
     .attr("aria-hidden", "true")
@@ -3832,7 +3888,7 @@ const issuesRail = (h: H, projectId: string, picked: boolean, now: number) =>
     .children(
       IssuesPanel(h, {
         key: `issues-${projectId}`,
-        props: { projectId, now },
+        props: { projectId, now: panelTime(now) },
         onEmit: { Opened: ({ threadId }) => ThreadPageMessage.OpenedThread({ threadId }) },
       }),
     );
@@ -3842,7 +3898,12 @@ const workflowsRail = (h: H, projectId: string, picked: boolean, now: number) =>
   h.aside
     .class("rail rail-context", picked && "rail-picked")
     .attr("aria-label", "Workflows")
-    .children(WorkflowsPanel(h, { key: `workflows-${projectId}`, props: { projectId, now } }));
+    .children(
+      WorkflowsPanel(h, {
+        key: `workflows-${projectId}`,
+        props: { projectId, now: panelTime(now) },
+      }),
+    );
 
 /** A page an agent made, in the side panel. */
 const pageRail = (h: H, projectId: string, tab: ProjectTab, picked: boolean) =>
@@ -4335,7 +4396,7 @@ const transcript = (
                   messageAttachments(h, projectId, block.entry.attachments),
                 );
         case "steps":
-          return stepsView(h, block, facts);
+          return h.lazy(storedSteps, block.id, facts.level, ...partsOf(block, facts));
         case "started":
           return h.div.class("worker-cards").children(
             block.routes.map((route) =>
@@ -4679,20 +4740,37 @@ const sendingMessages = (h: H, projectId: string, sending: ReadonlyArray<Sending
       ),
   );
 
+/** Writes times in one way. To make a formatter is slow, so it stays until the time zone changes. */
+const timeFormat = (options: Intl.DateTimeFormatOptions) => {
+  let zone: number | null = null;
+  let format = new Intl.DateTimeFormat(undefined, options);
+
+  return (date: Date) => {
+    const here = new Date().getTimezoneOffset();
+
+    if (zone !== here) {
+      zone = here;
+      format = new Intl.DateTimeFormat(undefined, options);
+    }
+
+    return format.format(date);
+  };
+};
+
+const hourOf = timeFormat({ hour: "numeric", minute: "2-digit" });
+
+const dayOf = timeFormat({ month: "short", day: "numeric" });
+
+const dayAndHourOf = timeFormat({ dateStyle: "medium", timeStyle: "short" });
+
 /** The time of a message today, or its date before that. */
 const clockTime = (at: number) => {
   const date = new Date(at);
 
-  return date.toDateString() === new Date().toDateString()
-    ? date.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
-    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return date.toDateString() === new Date().toDateString() ? hourOf(date) : dayOf(date);
 };
 
-const timeTitle = (at: number) =>
-  new Date(at).toLocaleString(undefined, {
-    dateStyle: "medium",
-    timeStyle: "short",
-  });
+const timeTitle = (at: number) => dayAndHourOf(new Date(at));
 
 type ChatUi = {
   /** As in the page's model. */
