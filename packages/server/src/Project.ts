@@ -4485,6 +4485,18 @@ This project is shared, so it has no general memory: use only the project scope,
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
 
+        /**
+         * The same list, only when it is not the one that the caller has. The mark comes from the
+         * content, so no change can be missed.
+         */
+        threadsNews: (known: string) =>
+          Effect.gen(function* () {
+            const all = (yield* summaries).toSorted((a, b) => b.updatedAt - a.updatedAt);
+            const mark = yield* Crypto.sha256Hex(JSON.stringify(all));
+
+            return { mark, threads: mark === known ? null : all };
+          }),
+
         /** What this project has for the inbox of its people. */
         inbox: () =>
           Effect.gen(function* () {

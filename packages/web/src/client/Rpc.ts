@@ -1,4 +1,6 @@
 import { Api } from "@farstep/contract/Api";
+import { ProjectId } from "@farstep/contract/Ids";
+import { ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -55,15 +57,39 @@ export class GetProject extends UiRpc.QueryService<GetProject>()("farstep/GetPro
   refetchInterval: "20 seconds",
 }) {}
 
-export class ListThreads extends UiRpc.QueryService<ListThreads>()("farstep/ListThreads", {
-  group: Api,
-  client: ApiClient,
-  tag: "ListThreads",
+export class ListThreads extends Query.Service<ListThreads>()("farstep/ListThreads", {
+  args: { projectId: ProjectId },
+  success: Schema.Array(ThreadSummary),
+  error: UiRpc.schemas({ group: Api, tag: "ListThreads" }).error,
   tags: [ThreadsTag],
   staleTime: "3 seconds",
   persist: true,
   refetchInterval: "4 seconds",
-}) {}
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+      const lists = new Map<ProjectId, { mark: string; threads: ReadonlyArray<ThreadSummary> }>();
+
+      return ({ projectId }) =>
+        Effect.gen(function* () {
+          // The list of the mark that goes out: another request can bring a newer one meanwhile.
+          const had = lists.get(projectId);
+          const known = had?.mark ?? "";
+          const answer = yield* UiRpc.wrap(client.ListThreads({ projectId, known }));
+
+          // An older server sends the plain list.
+          if (!("mark" in answer)) return answer;
+
+          if (answer.threads === null) return had?.threads ?? [];
+
+          lists.set(projectId, { mark: answer.mark, threads: answer.threads });
+
+          return answer.threads;
+        });
+    }),
+  );
+}
 
 /** For search: read when it opens, and not kept or asked again. */
 export class ListAllThreads extends UiRpc.QueryService<ListAllThreads>()("farstep/ListAllThreads", {

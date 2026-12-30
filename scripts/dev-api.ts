@@ -5353,12 +5353,18 @@ const mainHandlers = MainApi.toLayer({
       key,
       Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== undefined)),
     ),
-  ListThreads: ({ projectId: key }) =>
-    Effect.succeed(
-      [...threads.values()].flatMap((thread) =>
+  ListThreads: ({ projectId: key, known }) =>
+    Effect.sync(() => {
+      const all = [...threads.values()].flatMap((thread) =>
         thread.summary.projectId === key ? [thread.summary] : [],
-      ),
-    ),
+      );
+
+      if (known === undefined) return all;
+
+      const mark = Bun.hash(JSON.stringify(all)).toString(16);
+
+      return { mark, threads: mark === known ? null : all };
+    }),
   ListAllThreads: (_, { headers }) =>
     Effect.sync(() => {
       const open = new Set(
