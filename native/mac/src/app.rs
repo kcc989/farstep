@@ -3606,6 +3606,7 @@ mod tests {
         follow_thread(
             &client,
             "t",
+            &super::From::default(),
             || came.borrow().len() < 2,
             &super::Heard::default(),
             |update| {
