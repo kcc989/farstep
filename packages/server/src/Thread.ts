@@ -1974,6 +1974,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         waitingReason: string | null = null,
         reauthUrl: string | null = null,
         ask: ThreadAsk | null = null,
+        stopped = false,
       ) =>
         Effect.gen(function* () {
           const current = yield* meta;
@@ -1989,6 +1990,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               doing: _did,
               now: _step,
               retry: _again,
+              stopped: _ended,
               reminder,
               ...summary
             }) => {
@@ -2003,6 +2005,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 state: next,
                 waitingReason,
                 reauthUrl,
+                ...(stopped && { stopped }),
               };
 
               return ask === null ? now : { ...now, ask };
@@ -6610,7 +6613,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (now.summary.state === "Resolved") return;
 
             if (now.queue.length > 0) yield* kick;
-            else if (now.turn === null) yield* setState("Idle");
+            else if (now.turn === null) yield* setState("Idle", null, null, null, said);
           });
 
           // A person ends the thread's work: also a command that the agent left after its turn.
@@ -8509,7 +8512,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 }),
               );
 
-            if (worked) yield* setState("Idle");
+            if (worked) yield* setState("Idle", null, null, null, true);
 
             yield* lookAgain(elsewhere);
 
@@ -9398,6 +9401,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         /** Wait for the result of a thread that this one's agent starts. A string is why not. */
         awaitThread: (threadId: string) => selfWake.awaitThread(threadId),
+
+        /** The owner kept another attempt at what this thread waits for. False: it waits no more. */
+        awaitInstead: (from: string, to: string) => selfWake.awaitInstead(from, to),
 
         /**
          * Say how far the thing is that this thread waits for with `awaitThread`. False when it waits
@@ -10590,7 +10596,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /**
-         * For each of these messages: whether its turn began, and what the agent said last, when
+         * For each of these messages: whether its turn began (one that is not here yet has none), and what the agent said last, when
          * that can only be about the message.
          */
         saidTo: (requestIds: ReadonlyArray<string>) =>
@@ -10598,11 +10604,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             const { seq, queue } = yield* meta;
             const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
 
-            return requestIds.map((requestId) => ({
-              requestId,
-              begun: !queue.some((item) => item.requestId === requestId),
-              said: GitHubMention.saidIn(recent, requestId),
-            }));
+            return yield* Effect.forEach(requestIds, (requestId) =>
+              Effect.gen(function* () {
+                const came = yield* state.storage
+                  .get<boolean>(`req:${requestId}`)
+                  .pipe(Effect.orDie);
+
+                return {
+                  requestId,
+                  begun: came === true && !queue.some((item) => item.requestId === requestId),
+                  said: GitHubMention.saidIn(recent, requestId),
+                };
+              }),
+            );
           }),
 
         /** Answer a comment on GitHub as this thread's agent: its controls count. */

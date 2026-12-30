@@ -24,6 +24,7 @@ import { AutomationId, IssueId, McpConnectionId, ProjectId, ThreadId } from "@fa
 import {
   CONTEXT_HOST,
   activityOf,
+  type ProjectIcon,
   type ProjectRef,
   hasGitHubComments,
   takesMessages,
@@ -400,6 +401,9 @@ const linearReplyFor = (
     return { type: "elicitation", body: next.waitingReason ?? "Waiting on you in Farstep." };
 
   if (next.state !== "ReadyForReview" && next.state !== "Idle") return null;
+
+  if (next.stopped === true)
+    return { type: "response", body: "This was stopped before it was finished." };
 
   if (next.kind !== "worker") return { type: "response", body: "Answered in Farstep." };
 
@@ -1721,9 +1725,10 @@ This project is shared, so it has no general memory: use only the project scope,
               at: Date.now(),
             });
 
-          if (previous?.state === next.state) return;
-
+          // Also with the same state: an attempt can be stopped before its first turn.
           yield* notifyCompare(previous, next);
+
+          if (previous?.state === next.state) return;
 
           if (next.state !== "WaitingOnYou" && next.state !== "ReadyForReview") return;
 
@@ -3906,10 +3911,19 @@ This project is shared, so it has no general memory: use only the project scope,
           const link = yield* kv.get(Awaited, awaitedKey(from));
 
           if (Option.isSome(link)) {
-            yield* kv.put(Awaited, awaitedKey(to.id), link.value);
+            const { by } = link.value;
+
+            // The waiting thread first: it takes a result only from a thread on its own list.
+            const waits = yield* threads.getByName(by).awaitInstead(from, to.id);
+
+            if (waits) yield* kv.put(Awaited, awaitedKey(to.id), { by, told: null });
+
             yield* kv.remove(awaitedKey(from));
-            yield* handBack(to);
+
+            if (waits) yield* handBack(to);
           }
+
+          yield* workflows.threadReplaced(from, to.id);
         });
 
       /** Stop and close the attempts that lost. It can run again after a restart or a refusal. */
@@ -4440,6 +4454,14 @@ This project is shared, so it has no general memory: use only the project scope,
           kv.get(Schema.Boolean, "title-done").pipe(Effect.map(Option.getOrElse(() => false))),
 
         markTitleDone: () => kv.put(Schema.Boolean, "title-done", true),
+
+        /** The icon that a small model picked. One that the person chose in the meantime stays. */
+        startIcon: (icon: ProjectIcon) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+
+            if (project.icon === undefined) yield* saveInfo({ ...project, icon });
+          }),
 
         update: (patch: ProjectPatch) =>
           Effect.gen(function* () {

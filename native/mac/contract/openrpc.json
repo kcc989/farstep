@@ -7208,6 +7208,9 @@
                   "text"
                 ],
                 "additionalProperties": false
+              },
+              "stopped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -8951,6 +8954,9 @@
                   "text"
                 ],
                 "additionalProperties": false
+              },
+              "stopped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -14273,6 +14279,9 @@
                         "text"
                       ],
                       "additionalProperties": false
+                    },
+                    "stopped": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -18038,6 +18047,9 @@
                             "text"
                           ],
                           "additionalProperties": false
+                        },
+                        "stopped": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -21800,6 +21812,9 @@
                           "text"
                         ],
                         "additionalProperties": false
+                      },
+                      "stopped": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -37321,6 +37336,9 @@
                 "text"
               ],
               "additionalProperties": false
+            },
+            "stopped": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -43266,6 +43284,9 @@
                   "text"
                 ],
                 "additionalProperties": false
+              },
+              "stopped": {
+                "type": "boolean"
               }
             },
             "required": [
@@ -63800,6 +63821,9 @@
                 "text"
               ],
               "additionalProperties": false
+            },
+            "stopped": {
+              "type": "boolean"
             }
           },
           "required": [
@@ -65669,6 +65693,9 @@
                 "text"
               ],
               "additionalProperties": false
+            },
+            "stopped": {
+              "type": "boolean"
             }
           },
           "required": [

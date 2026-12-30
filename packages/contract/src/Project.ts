@@ -354,8 +354,12 @@ export const Project = Schema.Struct({
   kind: Schema.optional(ProjectKind),
   /** Pinned in the sidebar, or not. Missing until the owner chooses: see `isPinned`. */
   pinned: Schema.optional(Schema.Boolean),
-  /** The owner's icon and color. Missing until they choose: see `iconOf` and `hueOf`. */
+  /**
+   * Its icon: the one a small model picked from the name of a new project, or the person's own
+   * choice. Missing: see `iconOf`.
+   */
   icon: Schema.optional(ProjectIcon),
+  /** The person's color. Missing until they choose: see `hueOf`. */
   hue: Schema.optional(ProjectHue),
   /** Its deploy steps use the Cloudflare account connected to this Farstep. Missing: no. */
   deploys: Schema.optional(Schema.Boolean),
@@ -461,6 +465,15 @@ export const withTab = (
       : [...tabs, { artifactId, ...tab }];
 
 export const iconOf = (project: Pick<Project, "icon">): ProjectIcon => project.icon ?? "folder";
+
+/** How long the icon of a new project can take. After that it keeps the folder. */
+export const ICON_WITHIN_MS = 20_000;
+
+/** Whether the icon of a new project can still come, so an app looks again soon. */
+export const awaitsIcon = (project: Pick<Project, "icon" | "kind" | "createdAt">, now: number) =>
+  project.icon === undefined &&
+  project.kind !== "conversation" &&
+  now - project.createdAt < ICON_WITHIN_MS;
 
 export const refOf = (project: Pick<Project, "id" | "name" | "icon" | "hue">): ProjectRef => ({
   id: project.id,
