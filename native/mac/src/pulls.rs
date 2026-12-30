@@ -158,3 +158,9 @@ pub fn counts(s: &State) -> bool {
                 .flat_map(|found| &found.checks)
                 .any(|check| runs(check.state) && check.started_at.is_some()))
 }
+
+/// Reads the changes again after one did not load.
+pub fn try_again(s: &mut State) {
+    s.change_page.abouts.retain(|_, about| about.is_ok());
+    read_again(s);
+}

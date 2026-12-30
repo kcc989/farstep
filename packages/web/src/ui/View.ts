@@ -4,7 +4,7 @@ import {
   modelName,
   type Provider,
 } from "@farstep/contract/Credential";
-import type { ThreadState } from "@farstep/contract/Thread";
+import type { ThreadState, ThreadStatus } from "@farstep/contract/Thread";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { icon } from "./Icons.ts";
@@ -20,6 +20,14 @@ export const stateLabel: Record<ThreadState, string> = {
   Idle: "Idle",
   Resolved: "Resolved",
 };
+
+/** Each group of the Threads tab, by the state that gives it its name and its icon. */
+export const groupState = {
+  waiting: "WaitingOnYou",
+  working: "Working",
+  idle: "Idle",
+  resolved: "Resolved",
+} as const satisfies Record<ThreadStatus["group"], ThreadState>;
 
 /** An answer that nobody has read yet. Gray: it asks for nothing. */
 export const unreadDot = <Msg>(h: Html.H<Msg>) =>
@@ -131,15 +139,10 @@ export const money = (usd: number) => {
 export const creditCount = (credits: number) => Math.round(credits).toLocaleString("en-US");
 
 /** The state pill in a thread header. */
-export const statePill = <Msg>(h: Html.H<Msg>, state: ThreadState, label = stateLabel[state]) =>
+export const statePill = <Msg>(h: Html.H<Msg>, { group, text }: ThreadStatus) =>
   h.span
-    .class("pill", `pill-${state}`)
-    .children(
-      state === "WaitingOnYou"
-        ? h.span.class("dot-signal")
-        : icon(h, state === "ReadyForReview" ? "ready" : "clock", 12, 2.2),
-      label,
-    );
+    .class("pill", `pill-${groupState[group]}`)
+    .children(group === "waiting" ? h.span.class("dot-signal") : icon(h, "clock", 12, 2.2), text);
 
 export const field = <Msg>(
   h: Html.H<Msg>,

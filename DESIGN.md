@@ -334,7 +334,7 @@ The owner's message is a bubble at the right in the project's color, as Markdown
 
 ### Chips and pills
 
-A pill (24px, sunken, hairline) names a state beside a title. A chip (30px, mono) holds a value that a person can remove.
+A pill (24px, sunken, hairline) names a state beside a title. The state of a thread has the same words and the same group in the pill, the Threads tab, the project chat and the search (`threadStatus`). A chip (30px, mono) holds a value that a person can remove.
 
 ### Cards
 
@@ -358,9 +358,13 @@ Raised, with the float shadow. A menu grows from its button (0.96 to 1), a windo
 
 **The Own Parts Rule.** Farstep draws each menu, select, popover and dialog itself, never with those of the browser or the system. In the Mac app, `Tx::popup_menu` is right: `menu.rs` gets each of its menus and `ui/menu.rs` draws it, also the menu of a right click in a text field. Only what an app cannot draw stays native: the menu bar, the panels to open and save a file, Quick Look for a type of file that Farstep has no preview for, notifications, and what a web page inside the app shows. `bun run stack:check` finds the rest, and CI runs it.
 
+**The Keyboard Rule.** A window or menu takes the keyboard when it opens, Tab stays inside, and closing gives the focus back to what opened it. In a menu the arrows, Home, End and Enter work. One that the pointer opened shows no ring, and no field has the cursor unless the window is there to type in. In the web app each one has `LayerFocus`; in the Mac app Rune's `modal` does it, with `autofocus` where the first field must not get the cursor.
+
 ### Errors and empty states
 
 An error is a sunken box with a small red icon: what failed, what to do, and the technical text behind "Details". An empty state says what will be here and gives the action that starts it.
+
+Something that did not load has "Try again". Something that is deleted says so, and has a button to a place that is still there. Use the shared part for both: `LoadFailed.ts` in the web app, `ui/failed.rs` in the Mac app. When only a later read fails, what is on show stays.
 
 A field, a list or a card shows only when its data is loaded. Until then its place says "Loading". An
 empty field, "none yet" or a question that has an answer already is wrong, also for a moment.
@@ -377,6 +381,7 @@ empty field, "none yet" or a question that has an answer already is wrong, also 
 `bun run stack:check` fails on the faults that the owner corrected before, and CI runs it. The rules are in `scripts/design-rules.ts`:
 
 - **Parts:** a menu, select, popover or dialog of the browser or the system (`stack-check.ts`).
+- **Keyboard:** in the web app, a window or menu with no `LayerFocus`.
 - **Motion:** in the web app, a slide, a fade in, a new size or a loop on something that is not in the list `moves`, and motion over 300ms. In the Mac app, each call of Rune that adds motion, and an app that does not call `beside::arrive`.
 - **Color:** a color that is not a token, a token that this file does not name, and a colored line on one side.
 - **Text and shape:** a serif, a weight over 600, a size or a corner that is no token, and a sparkle or a wrench icon.

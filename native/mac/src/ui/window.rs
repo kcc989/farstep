@@ -328,7 +328,12 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     let id = s.route.project_id().filter(|_| s.route.is_window())?;
     let section = match &s.route {
         _ if !s.data.loaded => says(p, "Loading"),
-        _ if s.data.project.is_none() || s.data.unread => says(p, "This project could not be loaded."),
+        _ if s.data.project_gone => {
+            flat::page("window-gone", [super::failed::gone(p, "This project is gone", "All projects", Route::Projects)])
+        }
+        _ if s.data.project.is_none() || s.data.unread => {
+            flat::page("window-failed", [super::failed::load(p, "This project did not load")])
+        }
         Route::ProjectMemory(_) => memory::project_view(s, p),
         Route::Environment(_) => environment::view(s, p),
         Route::Plugins(id, part) => plugins::view(s, p, id.as_deref(), *part),
@@ -336,7 +341,10 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();
     let tabs = SECTIONS.map(|section| project_tab(s, p, id, section));
-    let window = sheet(p, width, height, "Project settings", name, nav(p, tabs), section);
+    // The list takes the focus when the window opens. Else the first field of the page does, and a
+    // stray key changes a setting.
+    let nav = nav(p, tabs).focusable(true).tab_index(-1).autofocus();
+    let window = sheet(p, width, height, "Project settings", name, nav, section);
     Some(with_service(s, p, height, window))
 }
 

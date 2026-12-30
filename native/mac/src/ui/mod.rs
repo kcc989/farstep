@@ -18,6 +18,7 @@ mod document;
 mod edits;
 mod environment;
 mod explain;
+mod failed;
 mod flat;
 mod folders;
 mod general;
@@ -67,7 +68,7 @@ mod tasks;
 mod team;
 pub(crate) mod thread;
 mod thread_menu;
-mod threads;
+pub mod threads;
 mod tools;
 mod usage;
 mod user_menu;
@@ -206,8 +207,12 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
 /// over it puts it in use. `bar`: the height of a thread's bar.
 fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32, bar: f32) -> El {
     let right = s.right;
+    let failed = if s.data.denied { None } else { failed::screen(s, p) };
+    // There is no message box to put a file in.
+    let nothing = failed.is_some();
     let sheet = match &s.route {
         _ if s.data.denied => account::gate(s, p),
+        _ if nothing => failed.unwrap_or_else(col),
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
         Route::Inbox => inbox::view(s, p, room),
@@ -243,7 +248,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         })
         .child(sheet);
     // Files dropped anywhere on a chat go to its message box, and the chat says so (`drop_hint`).
-    let takes = !s.data.denied && !crate::reviews::read_only(s);
+    let takes = !s.data.denied && !nothing && !crate::reviews::read_only(s);
     if !takes || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {
         return side;
     }

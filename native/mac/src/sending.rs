@@ -2,7 +2,15 @@
 //! sends it back: in the transcript, or with those that wait for the agent (`sendingMessages` in
 //! `ThreadPage.ts`). The first message of a new conversation is in `first.rs`.
 
-use crate::app::{Route, State, Update, deliver, entry_id, now_ms, put_back, request_id, run_jobs, thread_on_show};
+use std::cell::RefCell;
+use std::sync::mpsc::TryRecvError;
+use std::time::Duration;
+
+use rune::Tx;
+
+use crate::app::{
+    Inbox, Route, State, Update, deliver, entry_id, now_ms, put_back, request_id, run_jobs, thread_on_show,
+};
 use crate::files::Staged;
 use crate::folders::{self, Chosen};
 use crate::generated::contract::{Attachment, Entry};
@@ -92,8 +100,6 @@ pub fn start(
     message.files = files;
     message.answering = answering;
     message.folder = folder;
-    // Their pictures are here already, and storage does not have them under these names.
-    s.thumbs_asked.extend(message.files.iter().map(staged_key));
     s.sending.push(message.clone());
     s.place.to_foot = true;
     s.now = now_ms();
@@ -149,13 +155,129 @@ pub fn take(s: &mut State, id: &str, news: News) {
     }
 }
 
+/// What a side or a window sent and does not know the end of when it closes.
+struct Closed {
+    /// `Deployment::id`.
+    deployment: Option<String>,
+    sending: Vec<Sending>,
+    inboxes: Vec<Inbox>,
+}
+
+thread_local! {
+    static CLOSED: RefCell<Vec<Closed>> = const { RefCell::new(Vec::new()) };
+}
+
+/// How often the results for closed windows are looked at: their jobs wake no window.
+const LOOK: Duration = Duration::from_millis(500);
+
+/// The side or the window `s` closes. The messages on their way go to the next one that shows their
+/// thread (`adopt`), or back to its draft when they are not sent (`poll_closed`).
+pub fn leave(s: &mut State, deployment: Option<String>) {
+    let sending = std::mem::take(&mut s.sending).into_iter().filter(|message| !message.delivered).collect();
+    let mut inboxes = std::mem::take(&mut s.left);
+    inboxes.push(s.live.give_inbox());
+    CLOSED.with_borrow_mut(|closed| closed.push(Closed { deployment, sending, inboxes }));
+}
+
+/// The person signed out: nothing of it is kept.
+pub fn forget_closed() {
+    CLOSED.take();
+}
+
+/// Whether a message of a closed side or window is on its way.
+pub fn any_closed() -> bool {
+    CLOSED.with_borrow(|closed| closed.iter().any(|one| !one.sending.is_empty()))
+}
+
+/// The news about messages in `inbox`. The rest was for the page that closed. Returns whether more
+/// can come.
+fn read(inbox: &Inbox, news: &mut Vec<(String, News)>) -> bool {
+    loop {
+        match inbox.try_recv() {
+            Ok((_, Update::Sending(id, one))) => news.push((id, one)),
+            Ok(_) => {}
+            Err(end) => return end == TryRecvError::Empty,
+        }
+    }
+}
+
+/// Takes over the messages of the thread on show that a closed side or window sent.
+fn adopt(s: &mut State) {
+    if !any_closed() {
+        return;
+    }
+    let Some(shown) = thread_on_show(s) else { return };
+    let here = crate::config::read().here.id;
+    CLOSED.with_borrow_mut(|closed| {
+        let is_shown =
+            |one: &Closed| one.deployment == here && one.sending.iter().any(|message| message.thread_id == shown);
+        while let Some(index) = closed.iter().position(is_shown) {
+            let one = closed.remove(index);
+            s.sending.extend(one.sending);
+            s.left.extend(one.inboxes);
+        }
+    });
+}
+
+/// Each poll of a side or a window: the results for what it took over.
+pub fn poll_left(s: &mut State) -> bool {
+    adopt(s);
+    let mut news = Vec::new();
+    s.left.retain(|inbox| read(inbox, &mut news));
+    let changed = !news.is_empty();
+    for (id, one) in news {
+        take(s, &id, one);
+    }
+    changed
+}
+
+/// Each poll of the main window, after its sides: the results for threads that are not on show.
+pub fn poll_closed(s: &mut State, tx: &mut Tx) -> bool {
+    if s.alone.is_some() || CLOSED.with_borrow(Vec::is_empty) {
+        return false;
+    }
+    let here = crate::config::read().here.id;
+    let mut lost = Vec::new();
+    CLOSED.with_borrow_mut(|closed| {
+        closed.retain_mut(|one| {
+            // The drafts of another deployment are not here now.
+            if one.deployment != here {
+                return true;
+            }
+            let mut news = Vec::new();
+            one.inboxes.retain(|inbox| read(inbox, &mut news));
+            for (id, news) in news {
+                if let News::Started(message) = news {
+                    one.sending.push(*message);
+                    continue;
+                }
+                let Some(index) = one.sending.iter().position(|message| message.request_id == id) else { continue };
+                let message = one.sending.remove(index);
+                if let News::Failed(route, _) = news {
+                    lost.push((route, message));
+                }
+            }
+            !one.inboxes.is_empty()
+        });
+    });
+    if any_closed() {
+        tx.wake_after(LOOK);
+    }
+    let changed = !lost.is_empty();
+    for (route, Sending { text, files, answering, folder, .. }) in lost {
+        folders::put_back(s, &route, folder);
+        crate::drafts::keep(s, &route, text, files, answering);
+    }
+    changed
+}
+
 /// Drops the messages that the server has sent back. Runs after each change of the data.
 pub fn settle(s: &mut State) {
     if s.sending.is_empty() {
         return;
     }
     let shown = thread_on_show(s);
-    let State { sending, data, thumbs, thumbs_asked, .. } = s;
+    let State { sending, data, pictures, .. } = s;
     let waiting = data.thread.as_ref().and_then(|thread| thread.waiting.as_deref()).unwrap_or_default();
     sending.retain(|message| {
         // A chat that opens again gets it from the server.
@@ -170,10 +292,7 @@ pub fn settle(s: &mut State) {
         let Some(attachments) = stored.or_else(queued) else { return true };
         // The same pictures under their names in storage: they do not load again.
         for (here, there) in message.attachments.iter().zip(attachments) {
-            if let Some(image) = thumbs.get(&here.path).cloned() {
-                thumbs_asked.insert(there.path.clone());
-                thumbs.insert(there.path.clone(), image);
-            }
+            pictures.rename(&here.path, &there.path);
         }
         false
     });
@@ -227,5 +346,33 @@ mod tests {
         s.set_draft("now".into());
         take(&mut s, &id, News::Failed(route, "Not sent.".into()));
         assert_eq!((s.draft.text.as_str(), s.sending.len()), ("Go on\n\nnow", 0));
+    }
+
+    #[test]
+    fn a_message_that_fails_after_its_side_closed_is_not_lost() {
+        let route = Route::Thread("p".into(), "closed".into());
+        let page = || State { route: Route::Project("p".into()), ..State::default() };
+        let close_while_sending = |s: &mut State| {
+            let mut side = State { right: true, route: route.clone(), ..State::default() };
+            let message = Sending::new(&side, "closed".into(), "Go on".into());
+            let id = message.request_id.clone();
+            side.sending.push(message);
+            side.live.tell(Update::Sending(id, News::Failed(route.clone(), "Not sent.".into())));
+            s.beside = Some(Box::new(side));
+            crate::beside::close(s);
+        };
+
+        // The thread opens again before the news comes: it says so there.
+        let mut s = page();
+        close_while_sending(&mut s);
+        let mut again = State { route: route.clone(), ..State::default() };
+        poll_left(&mut again);
+        assert_eq!((again.draft.text.as_str(), again.send_error.as_deref()), ("Go on", Some("Not sent.")));
+
+        // It stays closed: the text waits in its draft.
+        close_while_sending(&mut s);
+        poll_closed(&mut s, &mut Tx::default());
+        crate::drafts::swap(&mut s, &route);
+        assert_eq!(s.draft.text, "Go on");
     }
 }

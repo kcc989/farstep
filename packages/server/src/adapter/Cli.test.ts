@@ -180,9 +180,42 @@ describe("a CLI that stops without a result", () => {
     expect(exitMessage("exit 1", "unknown model")).toContain("unknown model");
   });
 
-  it("does not blame the credential for a refused argument", () => {
-    expect(isAuthError("401 Unauthorized")).toBe(true);
-    expect(isAuthError("Available subcommands:\n  login  Sign in\n  logout")).toBe(false);
+  it("blames the credential only when the provider refused it", () => {
+    const refused = [
+      "401 Unauthorized",
+      'API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"x"}}',
+      'API Error: 403 {"type":"error","error":{"type":"permission_error","message":"x"}}',
+      "Failed to authenticate. API Error: 401 Invalid authentication credentials",
+      "Failed to authenticate: OAuth session expired and could not be refreshed",
+      "Invalid API key · Fix external API key",
+      "Not logged in · Please run /login",
+      "Login expired · Please run /login",
+      "OAuth token revoked · Please run /login",
+      "Your organization does not have access to Claude. Please login again.",
+      "The agent's CLI stopped (exit 1): Error: authentication required. Run 'agy' to log in.",
+      "authentication expired; please sign in again",
+      "You are not logged into Antigravity.",
+      "OAuth session expired or revoked",
+      'oauth2: "invalid_grant" "Token has been expired or revoked."',
+      "rpc error: code = Unauthenticated desc = x",
+      "googleapi: Error 403: Permission denied, forbidden",
+      '{"error":{"code":401,"status":"UNAUTHENTICATED"}}',
+    ];
+
+    const other = [
+      "Available subcommands:\n  login  Sign in\n  logout",
+      "ENOENT: no such file or directory, open '/home/author/x'",
+      "API Error: 400 messages.403.content: Input should be a valid list",
+      "src/login/oauth.ts:401:12 - error: 403 | const auth = credential;",
+      "The cache expired after 401 ms",
+      "fatal: Authentication failed for 'https://github.com/a/b.git/'",
+      "You are not logged into any GitHub hosts. To log in, run: gh auth login",
+      "Proxy Authentication Required",
+      "Cannot find module './unauthorized.ts'",
+    ];
+
+    expect(refused.filter((error) => !isAuthError(error))).toEqual([]);
+    expect(other.filter(isAuthError)).toEqual([]);
   });
 });
 

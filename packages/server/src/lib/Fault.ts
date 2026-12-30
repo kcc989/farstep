@@ -29,11 +29,6 @@ const KINDS: ReadonlyArray<{
   readonly hint: string;
 }> = [
   {
-    when: /E2BIG|arguments or environment variables are too large/,
-    title: "The conversation is too long to start the agent",
-    hint: "Fork the thread from an earlier message, or start a new one.",
-  },
-  {
     when: /^container: /,
     title: "The workspace did not start",
     hint: "Try again in a minute.",
@@ -55,8 +50,26 @@ const isSentence = (text: string) =>
 
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
-/** A turn that Farstep gave up on. */
-export const gaveUp = (message: string): Fault => {
+const TOO_LONG = /E2BIG|arguments or environment variables are too large/;
+
+/**
+ * The same text fails each time. A copy of the thread starts its agent with a cut form of the
+ * conversation (`carryOf` in `Thread.ts`), which fits.
+ */
+const tooLong = (message: string, copies: boolean): Fault => ({
+  title: "The conversation is too long to start the agent",
+  hint: copies
+    ? "Go on in a copy of it. The agent starts there with a shorter form of the conversation, and gets your last message again."
+    : "Send a shorter message, or attach the long text as a file.",
+  detail: cut(message),
+  retry: false,
+  ...(copies ? { copy: true } : undefined),
+});
+
+/** A turn that Farstep gave up on. `copies`: the thread can be forked from before its last message. */
+export const gaveUp = (message: string, copies: boolean): Fault => {
+  if (TOO_LONG.test(message)) return tooLong(message, copies);
+
   const kind = KINDS.find(({ when }) => when.test(message));
 
   if (kind !== undefined)

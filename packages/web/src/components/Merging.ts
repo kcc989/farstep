@@ -1,8 +1,14 @@
 import { Invalid } from "@farstep/contract/Errors";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { EMPTY_MERGES, MergeRule, type MergeRules, mergeRuleText } from "@farstep/contract/Merge";
+import {
+  EMPTY_MERGES,
+  MergeRule,
+  type MergeRules,
+  type Merges,
+  mergeRuleText,
+} from "@farstep/contract/Merge";
 import { MergeMethod } from "@farstep/contract/Project";
-import { ThreadState } from "@farstep/contract/Thread";
+import { ThreadState, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema } from "effect/ui";
@@ -10,6 +16,7 @@ import { Html } from "effect/ui/html";
 import { Menu } from "effect/ui/kit";
 import { GetMerges, LandThread, QueueMerge, SaveMergeRule } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /**
  * Merging: what holds, in Project settings, and the button on a change. The queue is in
@@ -107,8 +114,9 @@ export const MergeSettings = Html.component({
       },
     },
     view: (h, model) => {
-      if (AsyncResult.isFailure(h.queries.merges))
-        return h.p.class("setting-sub").children("Farstep could not load how changes merge.");
+      const read = lastGood(h.queries.merges);
+
+      if (AsyncResult.isFailure(read)) return loadFailed(h, read, "How changes merge did not load");
 
       if (AsyncResult.isInitial(h.queries.merges)) return h.span.class("merge-none");
 
@@ -265,6 +273,26 @@ const MergeMessage = UiSchema.TaggedEnum({
   Saved: { error: Schema.NullOr(Schema.String) },
 });
 
+/** After a merge that did not work, the thread waits for the person, who can try it again. */
+const canMerge = (threadId: string, state: ThreadState, held: Merges["held"]) =>
+  state === "ReadyForReview" ||
+  (state === "WaitingOnYou" && held.some((kept) => kept.threadId === threadId));
+
+const pressLabel = (label: string, reviewing: boolean) =>
+  reviewing ? `${label} when verified` : label;
+
+/** The name that `MergeButton` has now. Null: nothing to press that merges. Undefined: not known yet. */
+export const mergePress = (
+  { id, state }: Pick<ThreadSummary, "id" | "state">,
+  { held, queue }: Merges,
+  label: string,
+  reviewing: boolean | null,
+) => {
+  if (!canMerge(id, state, held) || queue.some((item) => item.threadId === id)) return null;
+
+  return reviewing === null ? undefined : pressLabel(label, reviewing);
+};
+
 /** Merge on a change: it goes in the queue, and the same button takes it out. */
 export const MergeButton = Html.component({
   name: "MergeButton",
@@ -328,10 +356,7 @@ export const MergeButton = Html.component({
       const { held, queue } = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
       const item = queue.find((queued) => queued.threadId === threadId);
 
-      // After a merge that did not work, the thread waits for the person, who can try it again.
-      const isReady =
-        state === "ReadyForReview" ||
-        (state === "WaitingOnYou" && held.some((kept) => kept.threadId === threadId));
+      const isReady = canMerge(threadId, state, held);
 
       const chip = h.props.chip === true;
       const canPress = chip ? item === undefined && isReady : item !== undefined || isReady;
@@ -376,7 +401,7 @@ export const MergeButton = Html.component({
         item !== undefined
           ? act("out", "Take out of the queue", "It stays open, and you can merge it later")
           : reviewing
-            ? act("verified", `${label} when verified`, AFTER_REVIEW_TITLE)
+            ? act("verified", pressLabel(label, true), AFTER_REVIEW_TITLE)
             : act("now", label, title, true);
 
       return h.span.class(chip ? "merge-chip" : "merge-ready").children(

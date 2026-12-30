@@ -1,10 +1,11 @@
 import { CheckSummary } from "./Checks.ts";
-import { MergeAllowed, type QueuedMerge } from "./Merge.ts";
+import { hasOpenChange } from "./Issue.ts";
+import { MergeAllowed, type MergeRecord, type QueuedMerge, withMerged } from "./Merge.ts";
 import { Review } from "./ReviewAgent.ts";
 import { type ThreadChange, ThreadSummary } from "./Thread.ts";
 import * as Schema from "effect/Schema";
 import { expect, it } from "vitest";
-import { changeStatus, chipStatus, openChangeOf } from "./ChangeStatus.ts";
+import { changeStatus, chipStatus, openChangeOf, threadStatus } from "./ChangeStatus.ts";
 
 const threadWith = (url: string | null, checks: ThreadChange["checks"] | null = null) =>
   Schema.decodeUnknownSync(ThreadSummary)({
@@ -144,4 +145,71 @@ it("says over the message box that a change merges, whatever its checks and revi
   expect(chip([queued("waiting")], "success")).toBe("Waiting to merge");
   expect(chip([], "failure")).toBe("Checks failed");
   expect(chip([], "success")).toBeUndefined();
+});
+
+/** The same cases as in native/mac/src/changes.rs. */
+it("says one thing about a thread: its words fit who has to act", () => {
+  const thread = threadWith(null);
+
+  const queue: ReadonlyArray<QueuedMerge> = [
+    {
+      id: "t:notes",
+      threadId: thread.id,
+      title: "t",
+      repository: "notes",
+      state: "merging",
+      note: "",
+      allowed: MergeAllowed.cases.Rule.make({}),
+      at: 1,
+    },
+  ];
+
+  const status = (more: Partial<ThreadSummary>, state: string, queued = false, now = 2) => {
+    const { group, text } = threadStatus(
+      { ...thread, ...more },
+      checks(state),
+      [],
+      queued ? queue : [],
+      now,
+    );
+
+    return `${group}: ${text}`;
+  };
+
+  const deploy = { kind: "deploy", title: "Waits for the deploy", startedAt: 1 } as const;
+
+  expect(status({}, "success")).toBe("waiting: Ready to merge");
+  expect(status({}, "failure")).toBe("waiting: Checks failed");
+  expect(status({}, "pending")).toBe("working: Checks running");
+  // The checks hang: the thread is the person's anyway.
+  expect(status({}, "pending", false, 2 * 60 * 60_000)).toBe("waiting: Waiting on you");
+  expect(status({}, "success", true)).toBe("working: Merging");
+  expect(status({ state: "WaitingOnYou" }, "success", true)).toBe("waiting: Waiting on you");
+  expect(status({ reminder: { at: 9, due: false } }, "success")).toBe("idle: Idle");
+  // A wait for a deploy is no work.
+  expect(status({ state: "Idle", now: deploy }, "none")).toBe("idle: Waits for the deploy");
+  expect(status({ state: "Resolved", now: deploy }, "none")).toBe("resolved: Resolved");
+});
+
+it("does not offer a change again that has a record of its merge", () => {
+  const url = "https://github.com/acme/notes/pull/3";
+  const merged = threadWith(url);
+  const next = threadWith("https://github.com/acme/notes/pull/4");
+
+  const record: MergeRecord = {
+    id: "m",
+    threadId: merged.id,
+    title: "t",
+    repository: "notes",
+    change: url,
+    commit: "def",
+    allowed: MergeAllowed.cases.Person.make({ by: null }),
+    at: 1,
+    after: "pending",
+    problem: null,
+    revertThreadId: null,
+    dismissed: false,
+  };
+
+  expect(withMerged([merged, next], [record]).map(hasOpenChange)).toEqual([false, true]);
 });

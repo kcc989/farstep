@@ -10,6 +10,7 @@ import {
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import { ProjectId } from "@farstep/contract/Ids";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Mount, type UiRpc, UiSchema } from "effect/ui";
@@ -40,6 +41,17 @@ import { FocusText } from "./Focus.ts";
  * gives the comments that wait to the thread that wrote the document, as one message.
  */
 
+/** What the person writes: a new comment on a passage, or a reply. */
+const Writing = Schema.Struct({
+  /** The comment that it answers; null for a new one. */
+  id: Schema.NullOr(Schema.String),
+  quote: Schema.String,
+  nth: Schema.Number,
+  text: Schema.String,
+});
+
+type Writing = typeof Writing.Type;
+
 const Message = UiSchema.TaggedEnum({
   Placed: { ids: Schema.Array(Schema.String) },
   Asked: { quote: Schema.String, nth: Schema.Number },
@@ -64,6 +76,8 @@ const Message = UiSchema.TaggedEnum({
   ChangedComment: { value: Schema.String },
   CancelledComment: {},
   SubmittedComment: {},
+  /** What the person wrote is saved. */
+  SavedComment: { writing: Writing },
   ClickedReply: { id: Schema.String },
   ClickedResolve: { id: Schema.String, resolved: Schema.Boolean },
   ClickedDelete: { id: Schema.String },
@@ -81,17 +95,6 @@ const Events = UiSchema.TaggedEnum({
 type Msg = typeof Message.Type;
 
 type H = Html.H<Msg>;
-
-/** What the person writes: a new comment on a passage, or a reply. */
-const Writing = Schema.Struct({
-  /** The comment that it answers; null for a new one. */
-  id: Schema.NullOr(Schema.String),
-  quote: Schema.String,
-  nth: Schema.Number,
-  text: Schema.String,
-});
-
-type Writing = typeof Writing.Type;
 
 const Appeared = Mount.make(
   "DocumentRepliesAppeared",
@@ -123,10 +126,10 @@ const draftOf = (draft: DocumentDraft | null, view: ArtifactView) =>
     ? openDraft(draft, { version: view.current.version, markdown: textOf(view) })
     : null;
 
-const change = (view: ArtifactView, what: CommentChange) =>
+const change = (view: ArtifactView, what: CommentChange, done: Msg = Message.Done()) =>
   ChangeDocumentComment.make({ ...idsOf(view), change: what }).pipe(
     Command.match({
-      onSuccess: () => Message.Done(),
+      onSuccess: () => done,
       onFailure: (error) =>
         Message.Failed({ text: messageOf(error, "The comment was not saved. Try again.") }),
     }),
@@ -399,15 +402,20 @@ const DocumentBodyBase = Html.component({
 
       const { id, quote, nth, text } = writing;
 
-      return $.evolve({ writing: null, error: null }).run(
+      // The text stays in its box until it is saved.
+      return $.evolve({ error: null }).run(
         change(
           $.props.view,
           id === null
             ? { op: "add", quote, nth, text, version: $.props.view.current.version }
             : { op: "reply", id, text },
+          Message.SavedComment({ writing }),
         ),
       );
     },
+    // The person can write something else meanwhile.
+    SavedComment: ($, { writing }) =>
+      Equal.equals($.model.writing, writing) ? $.evolve({ writing: null }) : $.model,
     ClickedReply: ($, { id }) =>
       $.evolve({ picked: id, writing: { id, quote: "", nth: 0, text: "" } }),
     ClickedResolve: ($, { id, resolved }) =>

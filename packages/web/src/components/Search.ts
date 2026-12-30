@@ -1,5 +1,6 @@
+import { threadStatus } from "@farstep/contract/ChangeStatus";
 import type { Project } from "@farstep/contract/Project";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import type { ThreadStatus, ThreadSummary } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
@@ -8,7 +9,8 @@ import { ListAllThreads, ListProjects } from "../client/Rpc.ts";
 import { HandWords, NEW_CHAT } from "../client/Words.ts";
 import { AppRoute } from "../routes.ts";
 import { icon, type IconName, stateGlyph } from "../ui/Icons.ts";
-import { stateLabel } from "../ui/View.ts";
+import { groupState } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 const Navigation = Router.navigable(AppRoute);
 
@@ -51,7 +53,9 @@ type Result = {
   readonly label: string;
   readonly meta: string;
   readonly icon: IconName;
-  readonly thread: ThreadSummary | null;
+  /** Null: it is no thread. */
+  readonly status: ThreadStatus | null;
+  readonly signIn: boolean;
   readonly target: Target;
 };
 
@@ -107,7 +111,8 @@ const asksOf = (text: string, project: Project | undefined): ReadonlyArray<Resul
     label: `Ask Farstep: ${text}`,
     meta: "New chat",
     icon: "pen",
-    thread: null,
+    status: null,
+    signIn: false,
     target: Target.cases.Ask.make({ text }),
   };
 
@@ -120,7 +125,8 @@ const asksOf = (text: string, project: Project | undefined): ReadonlyArray<Resul
           label: `Ask in the ${project.name} project: ${text}`,
           meta: "Project chat",
           icon: "chat",
-          thread: null,
+          status: null,
+          signIn: false,
           target: Target.cases.AskProject.make({
             projectId: project.id,
             chatId: project.orchestratorId,
@@ -160,15 +166,16 @@ const namedOf = (
       ({ id }) => id === thread.projectId && thread.projectId !== projectId,
     );
 
+    // An older deployment does not send it: then all that is known is the thread itself.
+    const status = thread.status ?? threadStatus(thread, [], [], [], Date.now());
+
     results.push({
       key: thread.id,
       label: thread.title,
-      meta:
-        elsewhere === undefined
-          ? stateLabel[thread.state]
-          : `${elsewhere.name} · ${stateLabel[thread.state]}`,
+      meta: elsewhere === undefined ? status.text : `${elsewhere.name} · ${status.text}`,
       icon: "chat",
-      thread,
+      status,
+      signIn: status.group === "waiting" && thread.reauthUrl !== null,
       target: Target.cases.Thread.make({ projectId: thread.projectId, threadId: thread.id }),
     });
   }
@@ -186,7 +193,8 @@ const namedOf = (
           label,
           meta: "Page",
           icon: glyph,
-          thread: null,
+          status: null,
+          signIn: false,
           target,
         });
   }
@@ -198,7 +206,8 @@ const namedOf = (
         label: project.name,
         meta: project.kind === "conversation" ? "Chat" : "Project",
         icon: "chat",
-        thread: null,
+        status: null,
+        signIn: false,
         target:
           project.kind === "conversation"
             ? Target.cases.Conversation.make({ projectId: project.id })
@@ -211,7 +220,8 @@ const namedOf = (
       label: "Credentials",
       meta: "Settings",
       icon: "key",
-      thread: null,
+      status: null,
+      signIn: false,
       target: Target.cases.Credentials.make({}),
     });
 
@@ -221,7 +231,8 @@ const namedOf = (
       label: "New project",
       meta: "Action",
       icon: "plus",
-      thread: null,
+      status: null,
+      signIn: false,
       target: Target.cases.NewProject.make({}),
     });
 
@@ -231,7 +242,8 @@ const namedOf = (
       label: "Set up Farstep",
       meta: "Getting started",
       icon: "check",
-      thread: null,
+      status: null,
+      signIn: false,
       target: Target.cases.Welcome.make({}),
     });
 
@@ -269,9 +281,9 @@ const resultRow = (h: H, result: Result, selected: boolean) =>
       h.span
         .class("search-glyph")
         .children(
-          result.thread === null
+          result.status === null
             ? icon(h, result.icon, 16)
-            : stateGlyph(h, result.thread.state, result.thread.reauthUrl !== null),
+            : stateGlyph(h, groupState[result.status.group], result.signIn),
         ),
       h.span.class("search-label").children(result.label),
       h.span.class("search-meta").children(result.meta),
@@ -295,8 +307,6 @@ export const SearchPalette = Html.component({
     update: {
       ChangedQuery: ($, { value }) => $.evolve({ query: value, index: 0 }),
       PressedKey: ($, { key }) => {
-        if (key === "Escape") return $.emit(Events.Closed());
-
         const results = resultsOf($.model.query, $.props.projectId, $.queries);
 
         if (key === "ArrowDown")
@@ -327,6 +337,7 @@ export const SearchPalette = Html.component({
           .on("click", Message.ClickedScrim()),
         h.div
           .class("search-panel")
+          .onMount(LayerFocus())
           .attr("role", "dialog")
           .attr("aria-modal", "true")
           .attr("aria-label", "Search")
@@ -343,8 +354,7 @@ export const SearchPalette = Html.component({
                 .value(model.query)
                 .on("input", ({ value }) => Message.ChangedQuery({ value }))
                 .on("keydown", ({ composing, key }) =>
-                  !composing &&
-                  (key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "Escape")
+                  !composing && (key === "ArrowDown" || key === "ArrowUp" || key === "Enter")
                     ? Message.PressedKey({ key })
                     : undefined,
                 ),

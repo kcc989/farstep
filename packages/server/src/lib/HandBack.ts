@@ -18,6 +18,8 @@ export interface HandBack {
   readonly text: string;
   /** Nothing more comes from the thread for this task. */
   readonly final: boolean;
+  /** The work was finished, not only ended. */
+  readonly done: boolean;
 }
 
 const cut = (text: string) => {
@@ -26,10 +28,15 @@ const cut = (text: string) => {
   return trimmed.length <= TEXT_LIMIT ? trimmed : `${trimmed.slice(0, TEXT_LIMIT)} […]`;
 };
 
-const made = (thread: ThreadSummary, text: string, final: boolean): HandBack => ({
+const made = (
+  thread: ThreadSummary,
+  text: string,
+  { final, done = false }: { readonly final: boolean; readonly done?: boolean },
+): HandBack => ({
   mark: JSON.stringify([thread.state, text]),
   text,
   final,
+  done,
 });
 
 /**
@@ -38,10 +45,16 @@ const made = (thread: ThreadSummary, text: string, final: boolean): HandBack => 
  */
 export const handBackOf = (thread: ThreadSummary, stopped: boolean): HandBack | null => {
   const { report, state } = thread;
-  const done = report?.outcome === "done";
+  const done = report?.outcome === "done" && thread.stopped !== true;
+  const changes = changesOf(thread);
 
-  if ((done && state === "Idle") || state === "ReadyForReview") {
-    const links = changesOf(thread).flatMap(({ state: now, url }) =>
+  // A merge closes the thread, and so can a person who read a result that has no change.
+  const closedDone =
+    state === "Resolved" &&
+    (changes.some((change) => change.state === "merged") || (done && changes.length === 0));
+
+  if ((done && state === "Idle") || state === "ReadyForReview" || closedDone) {
+    const links = changes.flatMap(({ state: now, url }) =>
       now === "open" && url !== null ? [url] : [],
     );
 
@@ -51,7 +64,7 @@ export const handBackOf = (thread: ThreadSummary, stopped: boolean): HandBack | 
         `It is done: ${cut(report?.summary ?? "")}`,
         ...links.map((url) => `Its open change, which is not in the default branch yet: ${url}`),
       ].join("\n\n"),
-      true,
+      { final: true, done: true },
     );
   }
 
@@ -62,14 +75,15 @@ export const handBackOf = (thread: ThreadSummary, stopped: boolean): HandBack | 
     return made(
       thread,
       `It did not finish${waitsWithReport(thread) ? "" : " yet"}, and waits for the owner: ${cut(reason)}`,
-      false,
+      { final: false },
     );
   }
 
-  if (state === "Resolved") return made(thread, "It was closed before it finished.", true);
+  if (state === "Resolved")
+    return made(thread, "It was closed before it finished.", { final: true });
 
   return state === "Idle" && stopped
-    ? made(thread, "It was stopped before it finished.", false)
+    ? made(thread, "It was stopped before it finished.", { final: false })
     : null;
 };
 

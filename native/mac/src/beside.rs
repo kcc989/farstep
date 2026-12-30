@@ -283,6 +283,7 @@ pub fn close(s: &mut State) {
         crate::place::leave(&mut other);
         crate::transcripts::keep(&other);
         crate::drafts::put_away(s, &mut other);
+        crate::sending::leave(&mut other, crate::config::read().here.id);
     }
 }
 

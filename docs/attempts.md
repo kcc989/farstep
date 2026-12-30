@@ -31,7 +31,8 @@ the merge queue takes one of several attempts by no rule and no grant (`isOneOfS
 `MergeQueue.ts`), and `change_merge` refuses the attempt itself, also when the owner's words for the
 task ask for a merge. The owner has to choose first.
 
-One attempt that ends is no news. When the last one ended:
+One attempt that ends is no news. One that a person stopped ended too, also before its first turn
+(`stopped` in its summary). When the last one ended:
 
 - the project chat gets one turn with all reports. It compares them, says which one it would keep and
   asks (`Attempts.COMPARE`).
@@ -45,8 +46,8 @@ A press on "Keep this one" in the tab **Attempts**, `attempt_keep` by the projec
 named one or asked it to choose, or a person's yes to the merge of an attempt, also on its Git host.
 Then `Project.closeOthers` does this for each other attempt:
 
-1. Its issue, its Linear session, new comments on its GitHub issue and the thread that waits for it move
-   to the kept one.
+1. Its issue, its Linear session, new comments on its GitHub issue, and the thread or the workflow that
+   waits for it move to the kept one.
 2. It leaves the merge queue, stops, and is resolved, which gives its workspace back.
 3. Its open pull requests are closed on the Git host. Changes stored in Farstep are marked as closed,
    and their previews end. The branches stay, so a person can open one again.

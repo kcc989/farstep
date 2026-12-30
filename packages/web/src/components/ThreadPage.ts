@@ -7,6 +7,7 @@ import {
   type Standing,
   standing,
   storedCommits,
+  threadStatus,
 } from "@farstep/contract/ChangeStatus";
 import {
   type Check,
@@ -36,6 +37,7 @@ import {
   type QueuedMerge,
   recordLabel,
   recordOf,
+  withMerged,
 } from "@farstep/contract/Merge";
 import { resizer } from "../ui/Resizer.ts";
 import { Inspector } from "./Inspector.ts";
@@ -93,7 +95,7 @@ import {
   originOf,
   sameRepo,
   takesMessages,
-  isWait,
+  type ThreadStatus,
 } from "@farstep/contract/Thread";
 import {
   type ExportDetail,
@@ -151,6 +153,7 @@ import {
   filesOfPaste,
   SendWithFiles,
   StagedFile,
+  GoOnInCopy,
   stagedAgain,
   StageFiles,
   UnstageFile,
@@ -171,6 +174,7 @@ import { backgroundChip } from "./Background.ts";
 import { taskList } from "./Tasks.ts";
 import { clipMarkdown, steadyMarkdown } from "../ui/LiveText.ts";
 import { dropHint, messageAttachments, stagedFiles } from "./Attachments.ts";
+import { CHAT_GONE, failedScreen, failureOf, PROJECT_GONE, threadGone } from "./LoadFailed.ts";
 import {
   activityLine,
   chatTitle,
@@ -209,7 +213,7 @@ import {
   slashMenu,
 } from "./Composer.ts";
 import { ApprovalCard } from "./Controls.ts";
-import { clockOf, MergeButton, mergeFailure } from "./Merging.ts";
+import { clockOf, MergeButton, mergeFailure, mergePress } from "./Merging.ts";
 import { forPerson, ThreadsPanel } from "./ThreadsPanel.ts";
 import { McpAppFrame, McpInputCard } from "./McpThread.ts";
 import {
@@ -307,10 +311,10 @@ import {
   prNumber,
   providerLogo,
   providerName,
-  stateLabel,
   statePill,
   tokenCount,
 } from "../ui/View.ts";
+import { LayerFocus } from "./LayerFocus.ts";
 
 /** The side panel's own tabs in the project chat. */
 const OwnTab = Schema.Literals(["threads", "issues", "context"]);
@@ -485,6 +489,8 @@ export const ThreadPageMessage = UiSchema.TaggedEnum({
   ClickedExport: { name: Schema.String, text: Schema.String, type: Schema.String },
   ClickedFork: { upTo: Schema.NullOr(Schema.String) },
   Forked: { projectId: Schema.String, threadId: Schema.String, chat: Schema.Boolean },
+  /** Go on in a copy, because the last turn cannot start here. */
+  ClickedGoOnInCopy: {},
   /** Edit an earlier message in its place; sending it drops what came after. */
   StartedEdit: { entryId: Schema.String, text: Schema.String },
   ChangedEdit: { text: Schema.String },
@@ -772,10 +778,6 @@ const dataChanges = (entries: ReadonlyArray<Entry>) => {
   return entries.filter((entry) => Entry.guards.ToolResult(entry) && calls.has(entry.callId))
     .length;
 };
-
-/** The state of a thread in words. One that runs no turn says what it waits for. */
-const labelOf = ({ now, state }: ThreadSummary) =>
-  now !== undefined && isWait(now) ? now.title : stateLabel[state];
 
 /** When the turn that runs now started: the last thing that sets a thread to work. */
 const turnStart = (entries: ReadonlyArray<Entry>) =>
@@ -1306,6 +1308,7 @@ const workerCard = (
   projectId: string,
   route: Routed,
   thread: ThreadSummary | undefined,
+  status: ThreadStatus | null,
   credentials: ReadonlyArray<Credential>,
 ) =>
   h.a
@@ -1326,9 +1329,7 @@ const workerCard = (
                 : `New thread · ${modelLabel(thread.model, credentials)}`,
             ),
         ),
-      h.span
-        .class("worker-card-state")
-        .children(thread === undefined ? "" : stateLabel[thread.state]),
+      h.span.class("worker-card-state").children(status?.text ?? ""),
     );
 
 /** What failed and what to do. The error as the machine said it opens on demand. */
@@ -1339,12 +1340,18 @@ const faultCard = (
   again: boolean,
   others: ReadonlyArray<ModelOption>,
 ) => {
+  const copies = fault.copy === true;
+
   const tryAgain = again
     ? h.button
         .class("button button-small")
         .attr("type", "button")
-        .on("click", ThreadPageMessage.ClickedTryAgain())
-        .children("Try again")
+        .disabled(copies && h.isRunning(GoOnInCopy))
+        .on(
+          "click",
+          copies ? ThreadPageMessage.ClickedGoOnInCopy() : ThreadPageMessage.ClickedTryAgain(),
+        )
+        .children(copies ? "Go on in a copy" : "Try again")
     : null;
 
   const offers = again && fault.otherModel === true && others.length > 0;
@@ -1425,14 +1432,34 @@ const noticeLine = (
         .children(
           ...(times > 1 ? [entry.text.replace(/\.$/, ""), repeated(h, times)] : [entry.text]),
         )
-    : faultCard(h, entry.fault, times, last && entry.fault.retry, others);
+    : faultCard(h, entry.fault, times, last && hasButton(entry.fault), others);
 };
 
-/** Whether the chat ends with an error that it can try again. */
+const hasButton = (fault: Fault | undefined) => fault?.retry === true || fault?.copy === true;
+
+/** Whether the chat ends with an error that has a button. */
 const endsWithFault = (entries: ReadonlyArray<Entry>) => {
   const last = entries.findLast((entry) => !Entry.guards.StateChanged(entry));
 
-  return last !== undefined && Entry.guards.Notice(last) && last.fault?.retry === true;
+  return last !== undefined && Entry.guards.Notice(last) && hasButton(last.fault);
+};
+
+/**
+ * What a copy takes when a turn cannot start: all before the message of that turn, which goes to the
+ * copy as a new one. When the message is not from a person, or is the first, the copy takes it too.
+ */
+const copyOf = (entries: ReadonlyArray<Entry>) => {
+  const at = entries.findLastIndex(
+    (entry) =>
+      Entry.guards.User(entry) || (Entry.guards.Message(entry) && entry.direction === "in"),
+  );
+
+  const last = entries[at];
+  const before = entries[at - 1];
+
+  return last !== undefined && before !== undefined && Entry.guards.User(last)
+    ? { upTo: before.id, again: last }
+    : { upTo: entries.findLast((entry) => !Entry.guards.Notice(entry))?.id ?? null, again: null };
 };
 
 const ArtifactAppeared = Mount.make("ArtifactAppeared", {}, (_card: HTMLElement) => Effect.void);
@@ -1673,8 +1700,8 @@ const header = (
   side: boolean,
   /** The thread's tabs, when they stand in this bar. */
   tabs: Content | null,
-  /** The state is from the server, and not an old one that this browser kept. */
-  known: boolean,
+  /** Null: not known yet. What this browser kept can be old. */
+  status: ThreadStatus | null,
 ) => {
   const worker = summary.kind !== "orchestrator";
   // A reviewer's thread belongs to its change: it is not renamed, resolved or deleted by hand.
@@ -1759,10 +1786,10 @@ const header = (
                     .children(icon(h, "pin", 14))
                 : null,
             ),
-      worker && known ? statePill(h, summary.state, labelOf(summary)) : null,
+      worker && status !== null ? statePill(h, status) : null,
       h.span
         .class("thread-mobile-sub")
-        .children(reviewer ?? (!worker ? "Project chat" : known ? labelOf(summary) : "Loading")),
+        .children(reviewer ?? (!worker ? "Project chat" : (status?.text ?? "Loading"))),
     ),
     reviewer === null ? null : h.span.class("thread-leaf-sep").children(icon(h, "forward", 12, 2)),
     reviewer === null
@@ -2028,6 +2055,7 @@ const ATTEMPT_TOTALS = Array.from({ length: ATTEMPT_LIMIT - 1 }, (_, index) => i
 const attemptsMenu = (h: H) =>
   h.div
     .class("msg-menu thread-menu")
+    .onMount(LayerFocus())
     .attr("role", "menu")
     .children(
       h.p
@@ -2074,6 +2102,7 @@ const threadMenu = (
     edit.menuOpen && !edit.attempts
       ? h.div
           .class("msg-menu thread-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             edit.confirmDelete
@@ -2212,6 +2241,7 @@ const folderMark = (h: H, { folder, id }: ThreadSummary, open: boolean) =>
         open
           ? h.div
               .class("msg-menu thread-menu project-menu")
+              .onMount(LayerFocus())
               .attr("role", "menu")
               .children(
                 h.p.class("thread-menu-warn").children(`${folder.path} on ${folder.mac}`),
@@ -2244,6 +2274,7 @@ const projectMenu = (h: H, project: Project, open: boolean) => {
     open
       ? h.div
           .class("msg-menu thread-menu project-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -2329,7 +2360,9 @@ const reactionMenu = (
   ui.menu === `react:${id}`
     ? h.div
         .class("msg-menu msg-reactions")
+        .onMount(LayerFocus())
         .attr("role", "menu")
+        .attr("aria-orientation", "horizontal")
         .children(
           QUICK_REACTIONS.map((emoji) => {
             const mine = (reactions ?? []).some(
@@ -2404,6 +2437,9 @@ const Editing = Schema.Struct({
 });
 
 /** What the tools under a message show: the "Copied" mark, and the message being edited. */
+/** Where another thread of the project stands (`threadStatus`). Null: not known yet. */
+type StatusOf = (thread: ThreadSummary | undefined) => ThreadStatus | null;
+
 type TurnUi = {
   readonly detail: Detail;
   /** As in the page's model. */
@@ -2418,6 +2454,7 @@ type TurnUi = {
   readonly me: string | null;
   /** For the tabs its pages have. */
   readonly project: Project | null;
+  readonly statusOf: StatusOf;
   /** A reviewer's thread (`takesMessages`): it is not answered, edited or forked. */
   readonly readOnly: boolean;
   /** The models that a failed turn can go on with. */
@@ -2929,9 +2966,14 @@ const autoFixRow = (h: H, summary: ThreadSummary) => {
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** How the change stands against newer work on its base; null when there is nothing to say. */
-const baseNote = (change: Pick<ThreadChange, "base" | "baseState">) => {
-  if (change.baseState === "conflict")
-    return `Conflicts with newer work on ${change.base}. Your agent fixes them when you press Merge.`;
+const baseNote = (change: Pick<ThreadChange, "base" | "baseState">, press: PullFacts["press"]) => {
+  if (change.baseState === "conflict") {
+    const what = `Conflicts with newer work on ${change.base}.`;
+
+    if (press === undefined) return what;
+
+    return `${what} Your agent fixes them ${press === null ? "before the merge" : `when you press “${press}”`}.`;
+  }
 
   return change.baseState === "behind"
     ? `${change.base} has newer work. The merge puts the two together.`
@@ -3171,6 +3213,8 @@ interface PullFacts {
   /** Where the open changes stand, as the chip over the message box says it. */
   readonly standing: Standing;
   readonly reviewing: boolean | null;
+  /** The name of the button that merges now. Null: there is none. Undefined: not known yet. */
+  readonly press: string | null | undefined;
 }
 
 /** The name of a change with its number, its state, its branches and its size. */
@@ -3234,7 +3278,7 @@ const standingGlyph = ({ tone }: Standing): IconName => {
 const standingLine = (
   h: H,
   summary: ThreadSummary,
-  { records, reviewing, standing: now }: PullFacts,
+  { press, records, reviewing, standing: now }: PullFacts,
   at: number,
 ) => {
   const changes = changesOf(summary);
@@ -3258,7 +3302,7 @@ const standingLine = (
           ? mergedLine(h, summary, change, records, at)
           : null,
         changes.map((item) => {
-          const note = item.state === "open" ? baseNote(item) : null;
+          const note = item.state === "open" ? baseNote(item, press) : null;
 
           return note === null
             ? null
@@ -3549,6 +3593,7 @@ const changeSheet = (
       .on("click", ThreadPageMessage.ClosedChange()),
     h.div
       .class("auth-sheet change-sheet")
+      .onMount(LayerFocus())
       .attr("role", "dialog")
       .attr("aria-modal", "true")
       .attr("aria-labelledby", "change-sheet-title")
@@ -4458,15 +4503,11 @@ const transcript = (
           return h.lazy(storedSteps, block.id, facts.level, ...partsOf(block, facts));
         case "started":
           return h.div.class("worker-cards").children(
-            block.routes.map((route) =>
-              workerCard(
-                h,
-                projectId,
-                route,
-                threads.find((thread) => thread.id === route.threadId),
-                credentials,
-              ),
-            ),
+            block.routes.map((route) => {
+              const started = threads.find((thread) => thread.id === route.threadId);
+
+              return workerCard(h, projectId, route, started, ui.statusOf(started), credentials);
+            }),
           );
         case "followed":
           return h.div.class("routed").children(
@@ -4583,44 +4624,43 @@ const transcript = (
 
 /* ---------- Project chat: messages and the threads that hang under them ---------- */
 
-/** The live mark after a thread row: moving dots while it works, a check once it is done. */
-const threadStatus = (h: H, thread: ThreadSummary | undefined) => {
-  if (thread === undefined) return null;
-
-  switch (thread.state) {
-    case "Working":
-    case "Landing":
+/** The mark after a thread row, by its group in the Threads tab: moving dots while it works. */
+const threadMark = (h: H, status: ThreadStatus | null) => {
+  switch (status?.group) {
+    case "working":
       return h.span
         .class("thread-dots")
         .attr("role", "img")
-        .attr("aria-label", stateLabel[thread.state])
+        .attr("aria-label", status.text)
         .children(h.span, h.span, h.span, h.span);
-    case "Resolved":
-    case "ReadyForReview":
+    case "resolved":
       return h.span
         .class("thread-done")
-        .attr("title", stateLabel[thread.state])
+        .attr("title", status.text)
         .children(icon(h, "ready", 14, 1.8));
-    case "WaitingOnYou":
-      return h.span
-        .class("thread-waiting")
-        .attr("role", "img")
-        .attr("aria-label", stateLabel[thread.state]);
-    case "Idle":
+    case "waiting":
+      return h.span.class("thread-waiting").attr("role", "img").attr("aria-label", status.text);
+    default:
       return null;
   }
 };
 
-const threadRow = (h: H, projectId: string, link: ThreadLink, thread: ThreadSummary | undefined) =>
+const threadRow = (
+  h: H,
+  projectId: string,
+  link: ThreadLink,
+  thread: ThreadSummary | undefined,
+  status: ThreadStatus | null,
+) =>
   h.a
     .key(link.id)
-    .class("thread-row", thread?.state === "Working" && "thread-row-live")
+    .class("thread-row", status?.group === "working" && "thread-row-live")
     .attr("href", AppRoute.Thread.href({ params: { projectId, threadId: link.threadId } }))
     .children(
       h.span.class("thread-curve").attr("aria-hidden", "true"),
       icon(h, "thread", 15, 1.7),
       h.span.class("thread-row-title").children(thread?.title ?? link.title),
-      threadStatus(h, thread),
+      threadMark(h, status),
     );
 
 /** The small header over a thread's reply in the project chat: a curve, the mark and its title. */
@@ -4839,6 +4879,7 @@ type ChatUi = {
   readonly me: string | null;
   /** For the tabs its pages have. */
   readonly project: Project | null;
+  readonly statusOf: StatusOf;
   readonly working: boolean;
   /** The models that a failed turn can go on with. */
   readonly others: ReadonlyArray<ModelOption>;
@@ -4926,6 +4967,7 @@ const messageActions = (
     moreOpen
       ? h.div
           .class("msg-menu")
+          .onMount(LayerFocus())
           .attr("role", "menu")
           .children(
             h.button
@@ -4985,6 +5027,12 @@ const chatTranscript = (
 
   const byId = new Map<string, ThreadSummary>(threads.map((thread) => [thread.id, thread]));
 
+  const threadRowOf = (link: ThreadLink) => {
+    const thread = byId.get(link.threadId);
+
+    return threadRow(h, projectId, link, thread, ui.statusOf(thread));
+  };
+
   const threadHref = (threadId: string) =>
     AppRoute.Thread.href({ params: { projectId, threadId } });
 
@@ -5027,13 +5075,7 @@ const chatTranscript = (
             reactionChips(h, item.id, item.reactions, ui.me),
             item.threads.length === 0
               ? null
-              : h.div
-                  .class("thread-rows")
-                  .children(
-                    item.threads.map((link) =>
-                      threadRow(h, projectId, link, byId.get(link.threadId)),
-                    ),
-                  ),
+              : h.div.class("thread-rows").children(item.threads.map(threadRowOf)),
           );
       case "from-thread":
         return h.div
@@ -5076,9 +5118,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("thread-rows thread-rows-alone")
-          .children(
-            item.threads.map((link) => threadRow(h, projectId, link, byId.get(link.threadId))),
-          );
+          .children(item.threads.map(threadRowOf));
       case "artifact":
         return h.div
           .key(item.id)
@@ -5166,11 +5206,9 @@ const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
   const text =
     fault === "lost"
       ? "No connection. Trying again"
-      : fault === "missing"
-        ? "This thread could not be loaded."
-        : entries.length === 0
-          ? "Loading thread"
-          : "Loading new messages";
+      : entries.length === 0
+        ? "Loading thread"
+        : "Loading new messages";
 
   return h.div
     .key("loading-line")
@@ -5181,6 +5219,13 @@ const loadingLine = (h: H, { entries, settled, fault }: ThreadView) => {
 
 const viewOf = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) =>
   Option.getOrUndefined(AsyncResult.value(feed));
+
+/** The chat has rows for other threads, or a panel with them. */
+const showsThreads = (feed: AsyncResult.AsyncResult<ThreadView, unknown>) => {
+  const view = viewOf(feed);
+
+  return view?.summary?.kind === "orchestrator" || view?.entries.some(Entry.guards.Routed) === true;
+};
 
 /** Now, if the person has this window in front of them, and each time that they come back to it. */
 const inFront = Stream.succeed(null).pipe(
@@ -5349,7 +5394,7 @@ export const ThreadPageNoDeps = Html.component({
     threadId: ThreadId,
     /** A new chat's first message, shown until the transcript has it. */
     pending: Schema.optional(Schema.NullOr(PendingMessage)),
-    /** Shown beside another thread: the page's title and keys stay with that one. */
+    /** Shown beside another thread: the page's keys stay with that one, and its title is of this one. */
     beside: Schema.optional(Schema.Boolean),
     /** The thread that stands beside this one, in the place of the side panel. */
     split: Schema.optional(Schema.NullOr(Schema.String)),
@@ -5501,19 +5546,21 @@ export const ThreadPageNoDeps = Html.component({
       args: ({ model, props, queries }) =>
         model.pulls ||
         AsyncResult.getOrElse(queries.threads, (): ReadonlyArray<ThreadSummary> => []).some(
-          ({ id, kind }) => id === props.threadId && (kind === "orchestrator" || kind === "worker"),
+          ({ id, kind }) =>
+            id === (authorOf.get(props.threadId) ?? props.threadId) &&
+            (kind === "orchestrator" || kind === "worker"),
         )
           ? { projectId: ProjectId.make(props.projectId) }
           : undefined,
     },
-    // For the number on the Threads tab: a change that is still checked needs nobody.
+    // For the number on the Threads tab and the threads in the chat: a change that is still checked
+    // needs nobody.
     panelChecks: {
       query: ListChecks,
       args: ({ props, queries }) => {
-        const commits =
-          viewOf(queries.feed)?.summary?.kind === "orchestrator"
-            ? listOf(queries.threads).flatMap(storedCommits)
-            : [];
+        const commits = showsThreads(queries.feed)
+          ? listOf(queries.threads).flatMap(storedCommits)
+          : [];
 
         return commits.length === 0
           ? undefined
@@ -5523,7 +5570,7 @@ export const ThreadPageNoDeps = Html.component({
     panelReviews: {
       query: ListReviews,
       args: ({ props, queries }) =>
-        viewOf(queries.feed)?.summary?.kind === "orchestrator" &&
+        showsThreads(queries.feed) &&
         listOf(queries.threads).some(
           (thread) => thread.state === "ReadyForReview" && hasOpenChange(thread),
         )
@@ -6206,6 +6253,25 @@ export const ThreadPageNoDeps = Html.component({
           }),
         ),
       ),
+    ClickedGoOnInCopy: ($) => {
+      const { again, upTo } = copyOf(viewOf($.queries.feed)?.entries ?? []);
+
+      return $.evolve({ notice: null }).run(
+        GoOnInCopy.make({
+          threadId: $.props.threadId,
+          upTo,
+          text: again?.text ?? null,
+          files: stagedAgain(again?.attachments ?? []),
+        }).pipe(
+          Command.match({
+            onSuccess: (fork) =>
+              ThreadPageMessage.Forked({ ...fork, chat: fork.projectId !== $.props.projectId }),
+            onFailure: () =>
+              ThreadPageMessage.Failed({ reason: "Could not make a copy. Try again." }),
+          }),
+        ),
+      );
+    },
     Forked: ($, { projectId, threadId, chat }) =>
       $.run(
         (chat
@@ -6388,7 +6454,8 @@ export const ThreadPageNoDeps = Html.component({
       $.evolve({ signIn: null }).run(resumeThread($.props.threadId, "Could not resume the thread")),
   },
   head: ({ queries, props }) => {
-    if (props.beside === true) return [];
+    // The address is that of the thread beside this chat.
+    if ((props.split ?? null) !== null) return [];
 
     const view = viewOf(queries.feed);
     const summary = view?.summary ?? null;
@@ -6398,8 +6465,9 @@ export const ThreadPageNoDeps = Html.component({
     const project = Option.getOrNull(AsyncResult.value(queries.project));
 
     // A project's own chat, and a conversation, go by the project's name.
-    const title =
-      summary.kind === "orchestrator" ? (project?.name ?? summary.title) : summary.title;
+    const title = summary.kind === "orchestrator" ? project?.name : summary.title;
+
+    if (title === undefined) return [];
 
     return [Head.title(view.settled && summary.state === "WaitingOnYou" ? `● ${title}` : title)];
   },
@@ -6447,12 +6515,13 @@ export const ThreadPageNoDeps = Html.component({
   view: (h, model) => {
     const project = AsyncResult.getOrElse(h.queries.project, () => null);
 
-    const threads = AsyncResult.getOrElse(
-      h.queries.threads,
-      (): ReadonlyArray<ThreadSummary> => [],
+    const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
+
+    const threads = withMerged(
+      AsyncResult.getOrElse(h.queries.threads, (): ReadonlyArray<ThreadSummary> => []),
+      merges.records,
     );
 
-    const merges = AsyncResult.getOrElse(h.queries.merges, () => EMPTY_MERGES);
     const me = AsyncResult.getOrElse(h.queries.me, () => null)?.member ?? null;
 
     // A shared project runs on the organization's keys only.
@@ -6478,6 +6547,31 @@ export const ThreadPageNoDeps = Html.component({
 
     const reviewingOf = (thread: ThreadSummary) =>
       AsyncResult.isInitial(h.queries.reviews) ? null : isInReview(thread, reviews, Date.now());
+
+    /** The thread that the page is about. The Merge button beside it has the same facts. */
+    const ownStatus = (thread: ThreadSummary, known: boolean) =>
+      !known ||
+      (hasOpenChange(thread) &&
+        (AsyncResult.isInitial(h.queries.reviews) ||
+          AsyncResult.isInitial(h.queries.merges) ||
+          (storedCommits(thread).length > 0 && AsyncResult.isInitial(h.queries.storedChecks))))
+        ? null
+        : threadStatus(thread, listOf(h.queries.storedChecks), reviews, merges.queue, Date.now());
+
+    const statusOf: StatusOf = (thread) =>
+      thread === undefined ||
+      (hasOpenChange(thread) &&
+        ((thread.state === "ReadyForReview" && AsyncResult.isInitial(h.queries.panelReviews)) ||
+          AsyncResult.isInitial(h.queries.merges) ||
+          (storedCommits(thread).length > 0 && AsyncResult.isInitial(h.queries.panelChecks))))
+        ? null
+        : threadStatus(
+            thread,
+            listOf(h.queries.panelChecks),
+            listOf(h.queries.panelReviews),
+            merges.queue,
+            Date.now(),
+          );
 
     const read = reviews.find(({ reviewerId }) => reviewerId === h.props.threadId);
 
@@ -6520,6 +6614,15 @@ export const ThreadPageNoDeps = Html.component({
                         : null,
       });
 
+    const gone =
+      project?.orchestratorId !== h.props.threadId
+        ? threadGone(h.props.projectId)
+        : project.kind === "conversation"
+          ? CHAT_GONE
+          : PROJECT_GONE;
+
+    const back = gone.way;
+
     return AsyncResult.match(h.queries.feed, {
       onInitial: () =>
         // From one tab to the next, only the chat has to load.
@@ -6549,7 +6652,7 @@ export const ThreadPageNoDeps = Html.component({
                   false,
                   false,
                   beside ? tabs(original) : null,
-                  !isLoading(h.queries.threads),
+                  ownStatus(original, !isLoading(h.queries.threads)),
                 ),
                 beside ? null : tabs(original),
                 h.div
@@ -6572,14 +6675,26 @@ export const ThreadPageNoDeps = Html.component({
           : h.props.pending === undefined || h.props.pending === null
             ? h.div.class("page-loading").children("Loading thread")
             : pendingThread(h, h.props.pending, null),
-      onFailure: () => h.div.class("page-loading").children("This thread could not be loaded."),
+      onFailure: (failure) =>
+        failedScreen(
+          h,
+          { ...failureOf(failure, "This thread did not load"), again: "reload" },
+          back,
+        ),
       onSuccess: ({ value }) => {
+        // The server may not know a chat that this page makes right now.
+        if (value.fault === "missing" && (h.props.pending ?? null) === null)
+          return failedScreen(h, gone, back);
+
         const pending =
           value.entries.length === 0 && h.props.pending !== undefined ? h.props.pending : null;
 
         const sending = notBack(model.sending, value);
 
-        const summary = value.summary;
+        // As in the Threads tab: a change that merged is not offered for a merge again.
+        const summary =
+          value.summary && (withMerged([value.summary], merges.records)[0] ?? value.summary);
+
         const starting = h.props.pending ?? null;
 
         // A new chat's page is a conversation, titled from its message, before its project loads.
@@ -6593,6 +6708,11 @@ export const ThreadPageNoDeps = Html.component({
         const reviewing = summary === null || !value.settled ? null : reviewingOf(summary);
         const working = value.settled && summary?.state === "Working";
         const stateKnown = original === null ? value.settled : !isLoading(h.queries.threads);
+
+        const status = summary === null ? null : ownStatus(original ?? summary, stateKnown);
+
+        /** Without its checks, reviews and merges a change looks ready when it is not. */
+        const subjectKnown = status !== null;
 
         const projectName = project?.name ?? (starting === null ? "" : chatTitle(starting.text));
 
@@ -6836,7 +6956,7 @@ export const ThreadPageNoDeps = Html.component({
                   beside && ((!conversation && !orchestrator) || inspector)
                     ? tabs(original ?? summary)
                     : null,
-                  stateKnown,
+                  status,
                 ),
             // Without other parts, a chat has tabs only while the inspector is open.
             summary === null || ((conversation || orchestrator) && !inspector) || beside
@@ -6858,14 +6978,18 @@ export const ThreadPageNoDeps = Html.component({
                         checks: checksKnown ? checks : null,
                         records: merges.records,
                         reviews,
-                        standing: standing(
-                          original ?? summary,
-                          storedChecks,
-                          reviews,
-                          merges.queue,
-                          now,
-                        ),
-                        reviewing: stateKnown ? reviewingOf(original ?? summary) : null,
+                        standing: subjectKnown
+                          ? standing(original ?? summary, storedChecks, reviews, merges.queue, now)
+                          : { text: "Loading", tone: null },
+                        reviewing: subjectKnown ? reviewingOf(original ?? summary) : null,
+                        press: subjectKnown
+                          ? mergePress(
+                              original ?? summary,
+                              merges,
+                              mergeWords(changesOf(original ?? summary)).label,
+                              reviewingOf(original ?? summary),
+                            )
+                          : undefined,
                       },
                       place,
                       now,
@@ -6934,6 +7058,7 @@ export const ThreadPageNoDeps = Html.component({
                                       readTo,
                                       me: me?.id ?? null,
                                       project,
+                                      statusOf,
                                       working: summary?.state === "Working",
                                       others,
                                     },
@@ -6952,6 +7077,7 @@ export const ThreadPageNoDeps = Html.component({
                                       readTo,
                                       me: me?.id ?? null,
                                       project,
+                                      statusOf,
                                       readOnly,
                                       others,
                                     },
@@ -7441,6 +7567,7 @@ export const ThreadPageNoDeps = Html.component({
                     .on("click", ThreadPageMessage.ClosedSignIn()),
                   h.div
                     .class("auth-sheet")
+                    .onMount(LayerFocus())
                     .attr("role", "dialog")
                     .attr("aria-modal", "true")
                     .attr("aria-labelledby", "auth-sheet-title")
@@ -7510,6 +7637,7 @@ export const ThreadPage = ThreadPageNoDeps.pipe(
     ReadPagesAgain.layer,
     GetThreadShare.layer,
     ForkThread.layer,
+    GoOnInCopy.layer,
     RewindThread.layer,
     GetProject.layer,
     ListThreads.layer,

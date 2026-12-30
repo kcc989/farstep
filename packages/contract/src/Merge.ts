@@ -9,6 +9,7 @@ import {
   sameRepo,
   type ThreadChange,
   type ThreadSummary,
+  withChanges,
 } from "./Thread.ts";
 
 /**
@@ -258,6 +259,37 @@ export const recordOf = (
       (record.change === undefined ? alone : record.change === changeKey(change)),
   );
 };
+
+/**
+ * The threads with each change marked as merged that has a record of its merge. The apps read the
+ * threads and the merges at different times: without this, a change that left the queue because it
+ * merged is ready to merge again until the next read of the threads. The Mac app has the same rule
+ * (`mark_merged`).
+ */
+export const withMerged = (
+  threads: ReadonlyArray<ThreadSummary>,
+  records: ReadonlyArray<MergeRecord>,
+): ReadonlyArray<ThreadSummary> =>
+  threads.map((thread) => {
+    const own = records.filter((record) => record.threadId === thread.id);
+
+    const isIn = (change: ThreadChange) =>
+      change.state === "open" &&
+      changeKey(change) !== "" &&
+      own.some(
+        (record) =>
+          record.change === changeKey(change) && sameRepo(record.repository, change.repository),
+      );
+
+    const changes = changesOf(thread);
+
+    return own.length > 0 && changes.some(isIn)
+      ? withChanges(
+          thread,
+          changes.map((change) => (isIn(change) ? { ...change, state: "merged" } : change)),
+        )
+      : thread;
+  });
 
 /**
  * Why a person cannot force the merge of a thread's changes now, or null. A forced merge waits for

@@ -207,7 +207,7 @@ fn plans_section(s: &State, p: &Palette) -> El {
     }
     let note = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap();
     let body = match plans {
-        None if s.data.loaded => note("Your plans could not be read."),
+        None if s.data.loaded => super::failed::load(p, "Your plans did not load"),
         None => note("Checking your plans…"),
         Some([]) => note("Sign in to a plan in Settings > Models to see how much is left."),
         Some(plans) => col().w_full().gap(12.0).mt(12.0).children(plans.chunks(2).map(|pair| {
@@ -343,8 +343,11 @@ pub fn view(s: &State, p: &Palette) -> El {
         children.push(cost::section(s, p));
     }
     if s.data.usage.is_none() {
-        let text = if s.data.loaded { "Usage could not be read." } else { "Loading" };
-        children.push(label(text, sans(14.0, 21.0, 400.0), p.ink3.c()));
+        children.push(if s.data.loaded {
+            super::failed::load(p, "Your usage did not load")
+        } else {
+            label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c())
+        });
     } else if rows.is_empty() {
         children.push(empty(p));
     } else {

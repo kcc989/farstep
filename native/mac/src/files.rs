@@ -2,7 +2,11 @@
 //! `{api}/files/{projectId}/{path}` with the owner token. Attachments go under
 //! `attachments/<threadId>/<id>-<name>` before the message that carries them is sent.
 
+use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 use crate::config;
 use crate::generated::contract::Attachment;
@@ -187,24 +191,56 @@ pub fn put_file(project_id: &str, place: &str, path: &Path) -> Result<(), String
     Err(if why.trim().is_empty() || why.contains('<') { "it was not uploaded.".into() } else { why.trim().to_owned() })
 }
 
+/// So many files of a message go up at the same time, as in the web app.
+const UPLOADS: usize = 3;
+
+/// Runs `job` on each item, `most` at a time, and gives the results in the order of the items. The
+/// first failure in that order is the answer, and no further item starts after one. Blocking.
+fn side_by_side<T: Sync, R: Send>(
+    items: &[T],
+    most: usize,
+    job: impl Fn(&T) -> Result<R, String> + Sync,
+) -> Result<Vec<R>, String> {
+    // Each one talks to the deployment that this thread talks to.
+    let here = config::here();
+    let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let work = || {
+        config::on(here.clone(), || {
+            let mut done = Vec::new();
+            while !failed.load(Ordering::SeqCst) {
+                let at = next.fetch_add(1, Ordering::SeqCst);
+                let Some(item) = items.get(at) else { break };
+                let result = job(item);
+                failed.fetch_or(result.is_err(), Ordering::SeqCst);
+                done.push((at, result));
+            }
+            done
+        })
+    };
+    let mut done = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..most.min(items.len())).map(|_| scope.spawn(work)).collect();
+        let ended = workers.into_iter().map(|worker| worker.join().unwrap_or_else(|why| resume_unwind(why)));
+        ended.flatten().collect::<Vec<_>>()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, result)| result).collect()
+}
+
 /// Uploads the staged files into the thread's attachments folder.
 pub fn upload(project_id: &str, thread_id: &str, files: &[Staged]) -> Result<Vec<Attachment>, String> {
-    files
-        .iter()
-        .map(|file| {
-            let bytes = std::fs::read(&file.path).map_err(|_| format!("{} is no longer available.", file.name))?;
-            let path = format!("attachments/{thread_id}/{}-{}", file.id, safe_file_name(&file.name));
-            if !put(project_id, &path, &bytes, &file.content_type) {
-                return Err(format!("{} was not uploaded.", file.name));
-            }
-            Ok(Attachment {
-                path,
-                name: file.name.clone(),
-                content_type: file.content_type.clone(),
-                size: Num(file.size as f64),
-            })
+    side_by_side(files, UPLOADS, |file| {
+        let bytes = std::fs::read(&file.path).map_err(|_| format!("{} is no longer available.", file.name))?;
+        let path = format!("attachments/{thread_id}/{}-{}", file.id, safe_file_name(&file.name));
+        if !put(project_id, &path, &bytes, &file.content_type) {
+            return Err(format!("{} was not uploaded.", file.name));
+        }
+        Ok(Attachment {
+            path,
+            name: file.name.clone(),
+            content_type: file.content_type.clone(),
+            size: Num(file.size as f64),
         })
-        .collect()
+    })
 }
 
 /// The bytes of a stored file: `Ok(None)` when there is none, `Err` when it could not be read.
@@ -240,9 +276,21 @@ pub fn download_for_screen(project_id: &str, path: &str, screen: &str, opened: b
     Some((response.body_mut().with_config().limit(MAX_FILE_BYTES).read_to_vec().ok()?, kind))
 }
 
+/// Keeps its connections for the next file. A server that says nothing must not hold up the files that
+/// wait behind this one; the time for the file itself has room for a slow line.
+static READER: LazyLock<ureq::Agent> = LazyLock::new(|| {
+    ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_recv_response(Some(Duration::from_secs(30)))
+        .timeout_recv_body(Some(Duration::from_secs(300)))
+        .build()
+        .into()
+});
+
 fn read(url: &str) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
     let token = config::token().unwrap_or_default();
-    with_access(agent().get(url)).header("authorization", format!("Bearer {token}")).call()
+    with_access(READER.get(url)).header("authorization", format!("Bearer {token}")).call()
 }
 
 fn download_up_to(project_id: &str, path: &str, limit: u64) -> Option<Vec<u8>> {
@@ -256,6 +304,16 @@ fn download_up_to(project_id: &str, path: &str, limit: u64) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn files_go_up_side_by_side_and_keep_their_order() {
+        let slow_first = |ms: &u64| {
+            std::thread::sleep(Duration::from_millis(*ms));
+            if *ms == 7 { Err(format!("{ms} was not uploaded.")) } else { Ok(*ms) }
+        };
+        assert_eq!(side_by_side(&[40, 1, 20, 2], 3, slow_first), Ok(vec![40, 1, 20, 2]));
+        assert_eq!(side_by_side(&[40, 7, 20, 2], 3, slow_first), Err("7 was not uploaded.".into()));
+    }
 
     #[test]
     fn names_and_urls() {

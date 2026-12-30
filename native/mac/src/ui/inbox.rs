@@ -426,6 +426,9 @@ fn history(s: &State, p: &Palette, items: &[&InboxItem], shown: Shown) -> El {
     let quiet = |words: &str| label(words, sans(14.0, 21.0, 400.0), p.ink3.c()).wrap();
     let past = match &s.inbox.past {
         _ if s.inbox.no_past => Some(quiet("Update your deployment to see the history.")),
+        None if s.inbox.past_failed => {
+            Some(super::failed::part(p, "The history did not load", |s: &mut State| inbox::show_history(s, true)))
+        }
         None => Some(quiet("Loading")),
         Some(past) if past.is_empty() => none_away.then(|| {
             blank(
@@ -613,10 +616,10 @@ pub fn view(s: &State, p: &Palette, width: f32) -> El {
         let title = row().pb(10.0).child(head(format!("Unread messages · {}", unread.len())));
         col().w_full().child(title).children(unread.iter().map(|one| unread_row(s, p, one, shown)))
     });
-    let none = (main.is_empty() && to_read.is_none()).then(|| match (&s.inbox.now, s.data.loaded) {
+    let none = (main.is_empty() && to_read.is_none()).then(|| match (&s.inbox.now, s.inbox.unread) {
         (Some(_), _) => nothing(s, p),
         (None, false) => label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c()),
-        (None, true) => label("The inbox could not be loaded.", sans(14.0, 21.0, 400.0), p.ink3.c()),
+        (None, true) => super::failed::load(p, "The inbox did not load"),
     });
     let groups = if s.inbox.history {
         history(s, p, &items, shown)

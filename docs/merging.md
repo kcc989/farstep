@@ -229,6 +229,10 @@ What allowed a merge stays with it: an agent that calls `change_merge` again for
 changes nothing. The queue takes nothing from a resolved thread, so `change_merge` and a yes on a card
 open the thread of a change that is still open again (`reopenForMerge`).
 
+The apps read the threads and the merges at different times. A change with a record of its merge counts
+as merged there, also when the list of threads is older (`withMerged`, `mark_merged` in the Mac app). A
+press on Merge for a change that is in already is no error: the app reads its threads again.
+
 A conflict or a failed check goes to the change's own thread. After its repair the change goes on,
 up to three times; then a person looks at it.
 
@@ -275,6 +279,11 @@ through `change_merge`:
   this one does; without it the Mac app shows **Merge**.
 
 The Threads panel and the inbox show no merge button while a review runs.
+
+A thread says one status everywhere (`threadStatus` in `ChangeStatus.ts`, `thread_status` in the Mac
+app): a change in the queue is "Merging", not "Ready for review", and the note about a conflict
+names the button that is there. `ListAllThreads` sends that status, because the search has not the
+queue, checks and reviews of each project.
 
 There is no other way to merge a thread's change: the buttons, `/land`, an agent's `change_merge`, the
 rule and a grant all put it in the queue. Only a change that no thread made merges by itself

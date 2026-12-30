@@ -23,7 +23,7 @@ use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, ProjectButton, ProjectRef, Reaction,
-    ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
+    ReplyTo, SentComments, ThreadState, ThreadStatusGroup, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -486,7 +486,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         let (project_id, thread_id) = (project_id.clone(), thread_id.to_owned());
         row.on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     };
-    let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(link_to.thread_id)), link_to.thread_id);
+    let row_of = |link_to: &Link| opens(thread_row(s, p, link_to, by_id(link_to.thread_id)), link_to.thread_id);
     let all = shown(&s.answer, &s.data.entries);
     let shown = all.part(s.data.part.skip..all.entries.len());
     let entries = shown.entries;
@@ -521,7 +521,6 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let ends = place::ends(&s.data, ids.iter().map(String::as_str));
     let transcript = items.into_iter().enumerate().map(|(index, item)| {
         let written = live && newest == Some(index);
-        let state_of = |thread_id: &str| by_id(thread_id).map(|thread| (thread.title.as_str(), Seen(thread.state)));
         // Pictures come later, the answer in progress grows, and other items are few.
         let version = |at: &At, parts: &dyn Fn(&mut dyn Hasher)| {
             let version = kept::hash_of(|mut state| {
@@ -534,10 +533,10 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
             Item::User(at, text, [], reply_to, comments) => {
                 version(at, &|mut state| (1, text, Seen(reply_to), Seen(comments)).hash(&mut state))
             }
-            Item::Agent(at, text, [], links) if !written => version(at, &|mut state| {
-                (2, text, links.len()).hash(&mut state);
-                links.iter().for_each(|link| (link.thread_id, link.title, state_of(link.thread_id)).hash(&mut state));
-            }),
+            // The row of a thread shows all that goes on there.
+            Item::Agent(at, text, [], links) if !written && links.is_empty() => {
+                version(at, &|mut state| (2, text).hash(&mut state))
+            }
             Item::FromThread { at, thread_id, title, text, project, report, attachments: [] } => {
                 version(at, &|mut state| {
                     let title = by_id(thread_id).map_or(*title, |thread| &thread.title);
@@ -742,8 +741,8 @@ fn curve(p: &Palette, up: bool) -> El {
     }
 }
 
-/// `.thread-row`: curve, bubble mark, title, and the thread's state (`threadStatus`).
-fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
+/// `.thread-row`: curve, bubble mark, title, and where the thread stands (`threadMark`).
+fn thread_row(s: &State, p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
     let title = thread.map(|thread| thread.title.as_str()).unwrap_or(link.title);
     let mut r = row()
         .h(32.0)
@@ -754,11 +753,12 @@ fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
         .child(icon(&icons::THREAD, 15.0, p.ink3.c()))
         .child(el().w(7.0))
         .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()));
-    let mark = thread.and_then(|thread| match thread.state {
-        ThreadState::Working | ThreadState::Landing => Some(working_dots(p.ink3.c())),
-        ThreadState::Resolved | ThreadState::ReadyForReview => Some(icon(&icons::READY, 14.0, p.ink3.c())),
-        ThreadState::WaitingOnYou => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
-        ThreadState::Idle => None,
+    let known = thread.filter(|thread| crate::app::state_known(s, thread));
+    let mark = known.and_then(|thread| match super::threads::status(s, thread).group {
+        ThreadStatusGroup::Working => Some(working_dots(p.ink3.c())),
+        ThreadStatusGroup::Resolved => Some(icon(&icons::READY, 14.0, p.ink3.c())),
+        ThreadStatusGroup::Waiting => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
+        ThreadStatusGroup::Idle => None,
     });
     if let Some(mark) = mark {
         r = r.child(el().w(7.0)).child(mark);
