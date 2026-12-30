@@ -4,11 +4,12 @@
  */
 import type * as Schema from "effect/Schema";
 
-/** What the model does with one request: write text in pieces, run a command, or start a subagent. */
+/** What the model does with one request: write text in pieces, run a command, start a subagent, or call a tool. */
 export type Say =
   | { readonly pieces: ReadonlyArray<string>; readonly everyMs: number }
   | { readonly run: string }
-  | { readonly delegate: string };
+  | { readonly delegate: string; readonly to?: string }
+  | { readonly call: Call };
 
 export interface Told {
   readonly say: Say;
@@ -29,7 +30,7 @@ const NOTHING = { fresh: 0, cached: 0, out: 0 };
 type Used = typeof USED | typeof NOTHING;
 
 /** A call of one of the agent's own tools. */
-interface Call {
+export interface Call {
   readonly name: string;
   readonly args: Schema.JsonObject;
 }
@@ -45,7 +46,7 @@ interface Format {
   readonly call: (call: Call, used: Used) => ReadonlyArray<object>;
   readonly run: (command: string) => Schema.JsonObject;
   /** The call that starts a subagent with this task. */
-  readonly delegate: (task: string) => Call;
+  readonly delegate: (task: string, to?: string) => Call;
 }
 
 const anthropicUse = ({ cached, fresh, out }: Used) => ({
@@ -114,10 +115,10 @@ const anthropic: Format = {
   ],
 };
 
-/** Farstep's own agent has only the subagents of the project: `HELPER` in agents.ts. */
-const toHelper = (prompt: string): Call => ({
+/** Farstep's own agent. `HELPER` in agents.ts is a subagent of the project. */
+const toHelper = (prompt: string, to = "general-purpose"): Call => ({
   name: "task",
-  args: { subagent_type: "helper", description: "Help", prompt },
+  args: { subagent_type: to, description: "Help", prompt },
 });
 
 const chatChunk = (delta: Schema.JsonObject, finish: string | null, used?: Used) => ({
@@ -300,7 +301,8 @@ export const make = () => {
       request.headers.get("content-encoding") === "zstd" ? Bun.zstdDecompressSync(raw) : raw,
     );
 
-    const main = body.includes(`"name":"${format.shell}"`);
+    // A subagent of ours that only explores has no shell.
+    const main = [format.shell, "grep"].some((name) => body.includes(`"name":"${name}"`));
     const say: Say = (main ? next.shift() : undefined) ?? { pieces: ["Done."], everyMs: 0 };
     const used = main ? USED : NOTHING;
     const one: Told = { say, request: body, pieces: 0, endedAt: null, cutAt: null };
@@ -326,7 +328,9 @@ export const make = () => {
         try {
           if ("run" in say)
             send(format.call({ name: format.shell, args: format.run(say.run) }, used));
-          else if ("delegate" in say) send(format.call(format.delegate(say.delegate), used));
+          else if ("delegate" in say)
+            send(format.call(format.delegate(say.delegate, say.to), used));
+          else if ("call" in say) send(format.call(say.call, used));
           else {
             send(format.open(used));
 
