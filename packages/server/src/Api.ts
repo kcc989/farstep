@@ -6176,7 +6176,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
             projectOf(payload.projectId).pipe(
               // The list does not wait for the Git hosts: the next one has the news.
               Effect.tap((stub) => exec.waitUntil(stub.lookAtPulls().pipe(Effect.ignore))),
-              Effect.flatMap((stub) => stub.threads()),
+              Effect.flatMap((stub) =>
+                Effect.gen(function* () {
+                  const { known } = payload;
+
+                  // An older app does not send it, and reads only the plain list.
+                  return known === undefined
+                    ? yield* stub.threads()
+                    : yield* stub.threadsNews(known);
+                }),
+              ),
             ),
 
           ListAllThreads: () =>

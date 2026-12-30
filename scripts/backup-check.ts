@@ -9,7 +9,7 @@
  * a server on this machine or a test deployment, since a restore replaces all that is there.
  * With no model account on the server, no agent is asked.
  */
-import { Api } from "@farstep/contract/Api";
+import { Api, threadsIn } from "@farstep/contract/Api";
 import {
   BACKUP_PATH,
   BackupAnswer,
@@ -224,7 +224,7 @@ const goesOn = (client: Client, projectId: ProjectId, threadId: ThreadId) =>
     yield* client.LandThread({ threadId });
 
     for (let look = 0; look < 60; look++) {
-      const threads = yield* client.ListThreads({ projectId });
+      const threads = threadsIn(yield* client.ListThreads({ projectId }));
 
       if (threads.find(({ id }) => id === threadId)?.change?.state === "merged") {
         const { remote, token: given } = yield* client.GetCodeRepoAccess({

@@ -26,10 +26,10 @@ use crate::generated::contract::{
 };
 use crate::generated::contract::{
     CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
-    ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, ListThreads,
-    ListThreadsPayload, MemoryFile, ModelChoice, PendingMemory, Project, ProjectKind, Provider, PullRequestCheck,
-    ResolvePendingMemory, ResolvePendingMemoryPayload, SendMessage, SendMessagePayload, ThreadEvent,
-    ThreadEventBeatReplay, ThreadSummary, WatchThread, WatchThreadPayload,
+    ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, MemoryFile, ModelChoice,
+    PendingMemory, Project, ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload,
+    SendMessage, SendMessagePayload, ThreadEvent, ThreadEventBeatReplay, ThreadSummary, WatchThread,
+    WatchThreadPayload,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -1487,7 +1487,7 @@ fn show_kept(data: &mut Data, kept: Data) {
 pub type ThreadRows = (Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>);
 
 pub fn thread_rows(client: &Client, project_id: &str) -> Option<ThreadRows> {
-    let threads = client.call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() }).ok()?;
+    let threads = client.threads(project_id).ok()?;
     let checks = crate::issues::change_checks(client, project_id, &threads);
     let reviews = crate::reviews::of_project(client, project_id, &threads);
     Some((threads, checks, reviews))
@@ -2763,9 +2763,7 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         });
         let threads = beside(scope, || {
             let Some(project_id) = project_id else { return Default::default() };
-            let threads = client
-                .call::<ListThreads>(&ListThreadsPayload { project_id: project_id.to_owned() })
-                .unwrap_or_default();
+            let threads = client.threads(project_id).unwrap_or_default();
             let shows_changes = chat.or(thread.map(|(id, _)| id.as_str()));
             let change_checks =
                 shows_changes.map(|id| crate::issues::change_checks(client, id, &threads)).unwrap_or_default();

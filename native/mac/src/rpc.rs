@@ -26,7 +26,7 @@ use std::time::{Duration, SystemTime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::generated::contract::{ApiFailure, Rpc, StreamRpc};
+use crate::generated::contract::{ApiFailure, ListThreads, ListThreadsPayload, Rpc, StreamRpc, ThreadSummary};
 use crate::version::{self, Older};
 
 /// Why a call did not return its success value.
@@ -218,6 +218,45 @@ impl Client {
         }
     }
 
+    /// The threads of a project. The mark of the kept list goes out with the request, and the
+    /// server sends the list only when it has another one. Use this in place of `call`, whose
+    /// answer cannot leave out a kind of thing that this build does not know.
+    pub fn threads(&self, project_id: &str) -> Result<Vec<ThreadSummary>, RpcError> {
+        let asked = json!({ "projectId": project_id });
+        let kept = || crate::cache::get(&self.owner, ListThreads::TAG, &asked).and_then(|value| decode(value).0.ok());
+        if self.reads == Reads::Kept {
+            return kept().ok_or_else(|| RpcError::Transport(format!("{}: no answer is kept", ListThreads::TAG)));
+        }
+        match self.newest_threads(project_id, &asked) {
+            Err(error @ (RpcError::Transport(_) | RpcError::Defect(_))) if self.reads == Reads::ServerOrKept => {
+                kept().ok_or(error)
+            }
+            answer => answer,
+        }
+    }
+
+    fn newest_threads(&self, project_id: &str, asked: &Value) -> Result<Vec<ThreadSummary>, RpcError> {
+        let ask = |known: &str| {
+            let payload = ListThreadsPayload { project_id: project_id.to_owned(), known: Some(Some(known.to_owned())) };
+            self.run(ListThreads::TAG, &payload, |_| true).map(threads_news)
+        };
+        let known = crate::cache::threads_mark(&self.owner, asked).unwrap_or_default();
+        let mut news = ask(&known)?;
+        if news.0.is_null() {
+            let same = crate::cache::marked_threads(&self.owner, asked, &known);
+            if let Some(threads) = same.and_then(|value| self.read(value).ok()) {
+                return Ok(threads);
+            }
+            // The kept list went meanwhile, or a build that read it in another way kept it.
+            news = ask("")?;
+        }
+        let (list, mark) = news;
+        let threads =
+            self.read(list.clone()).map_err(|error| RpcError::Transport(format!("{}: {error}", ListThreads::TAG)))?;
+        crate::cache::put_threads(&self.owner, asked, &list, mark.as_deref());
+        Ok(threads)
+    }
+
     /// Reads a streaming RPC for at most `wait`, then stops: the items it has sent by then.
     /// A live stream (such as `WatchThread`) sends what it has at once, then waits for news.
     pub fn snapshot<R: StreamRpc>(&self, payload: &R::Payload, wait: Duration) -> Vec<R::Item> {
@@ -324,6 +363,18 @@ impl Client {
             }
         }
         Err(RpcError::Transport(format!("{tag}: the stream ended without an exit")))
+    }
+}
+
+/// The list in an answer of `ListThreads`, null when it did not change, and its mark. An older
+/// server sends the list alone.
+fn threads_news(answer: Value) -> (Value, Option<String>) {
+    match answer {
+        Value::Object(mut news) => {
+            let mark = news.get("mark").and_then(Value::as_str).map(str::to_owned);
+            (news.remove("threads").unwrap_or_default(), mark)
+        }
+        list => (list, None),
     }
 }
 
