@@ -6,7 +6,7 @@ use std::cell::RefCell;
 
 use rune::{AppSpec, Tx, Waker, WindowHandle, WindowSpec};
 
-use crate::app::{Route, State, navigate, poll as poll_app};
+use crate::app::{Route, State, navigate, poll as poll_app, thread_on_show};
 use crate::{drafts, transcripts, ui};
 
 thread_local! {
@@ -63,7 +63,20 @@ fn setup(s: &mut State, waker: Waker) {
 
 fn poll(s: &mut State, clock: f64, tx: &mut Tx) -> bool {
     drafts::share(s);
-    poll_app(s, clock, tx)
+    let changed = poll_app(s, clock, tx);
+    // The Window menu names each window. The first title is not enough: the Inbox opens threads of
+    // projects that are not loaded, and a thread can get a new name.
+    if let Some(title) = title(s) {
+        tx.set_title(title);
+    }
+    changed
+}
+
+/// The name of the thread on show; `None` until it is known.
+fn title(s: &State) -> Option<&str> {
+    let id = thread_on_show(s)?;
+    let known = s.data.thread.iter().chain(&s.data.threads);
+    known.into_iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str())
 }
 
 /// Closes the window of a thread that is no more.
