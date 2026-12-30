@@ -727,6 +727,11 @@ export const Fault = Schema.Struct({
   resetsAt: Schema.optionalKey(Schema.Number),
   /** The model or its plan failed: another model can go on, so the card offers the others. */
   otherModel: Schema.optionalKey(Schema.Boolean),
+  /**
+   * The same turn fails again in this thread, but not in a copy (`ForkThread`), so the card offers one.
+   * `retry` is false.
+   */
+  copy: Schema.optionalKey(Schema.Boolean),
 });
 
 export type Fault = typeof Fault.Type;

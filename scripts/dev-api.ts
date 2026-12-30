@@ -3125,6 +3125,7 @@ addThread(closedThere, [
 /** One whose turn failed after the workspace restarted, with the technical text to open. */
 const failedStart = Fault.gaveUp(
   "exec: ContainerError: Command `sh` could not be started because its arguments or environment variables are too large (E2BIG). Linux limits each argument and each environment variable (NAME=value) to 128 KiB, and also limits their total size.",
+  true,
 );
 
 addThread(

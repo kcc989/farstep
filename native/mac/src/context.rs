@@ -75,6 +75,8 @@ pub struct Panel {
     /// The path whose Delete was pressed once; a second press deletes.
     pub confirm: Option<String>,
     pub notice: Option<String>,
+    /// The files did not load.
+    pub unread: bool,
     /// What runs now, such as "Uploading".
     pub busy: Option<&'static str>,
     /// Where the files go that are dragged over the panel.
@@ -309,6 +311,7 @@ pub fn show(s: &mut State) {
     s.workflows.open = false;
     crate::page::close(s);
     load_pages(s);
+    s.context.unread = false;
     let Some(id) = project(s) else { return };
     run_jobs(s, move |client, send| {
         let now = storage(client, &id);
@@ -321,6 +324,7 @@ pub fn show_now(s: &mut State, client: &Client, file: Option<&str>) {
     s.context.open = true;
     let Some(id) = project(s) else { return };
     s.context.storage = storage(client, &id);
+    s.context.unread = s.context.storage.is_none();
     s.context.pages = pages(client, &id).unwrap_or_default();
     s.context.file = file.map(str::to_owned);
     if let Some(file) = open_file(&s.context).cloned() {
@@ -395,12 +399,11 @@ pub fn take(s: &mut State, project_id: &str, news: News) {
     match news {
         News::Storage(Some(now)) => {
             s.context.storage = Some(now);
+            s.context.unread = false;
             load(s);
         }
         News::Storage(None) => {
-            if s.context.storage.is_none() {
-                s.context.notice = Some("The files could not be read. Open the tab again.".into());
-            }
+            s.context.unread = s.context.storage.is_none();
         }
         News::Pages(now) => s.context.pages = now,
         News::Text(path, at, text) => s.context.text = Some((path, at, text)),
@@ -643,6 +646,12 @@ pub fn save_copy(s: &mut State, tx: &mut Tx, path: String) {
             std::fs::write(&to, bytes).map_err(|_| "Could not save the file.".to_owned())
         });
     });
+}
+
+/// Reads the open file again after it did not load.
+pub fn try_file(s: &mut State) {
+    s.context.text = None;
+    load(s);
 }
 
 #[cfg(test)]

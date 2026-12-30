@@ -3,6 +3,7 @@
 use rune::{El, ImageMenu, ScrollSpec, SurfaceFit, Tx, col, el, row};
 
 use super::context::format_bytes;
+use super::failed;
 use super::parts::{button, elevate, icon_button, label};
 use crate::app::State;
 use crate::context::Kind;
@@ -71,7 +72,9 @@ pub fn view(s: &State, p: &Palette, preview: &Preview, width: f32, height: f32) 
                 card((across + 2.0 * PAD).max(360.0_f32.min(most)))
                     .child(row().w_full().justify_center().pb(PAD).child(view))
             }
-            _ if preview.failed => card(420.0).child(pad(note(p, "The file could not be loaded."))),
+            _ if preview.failed => {
+                card(420.0).child(pad(failed::part(p, "The file did not load", crate::preview::try_again)))
+            }
             _ => card(420.0).child(pad(note(p, "Loading the file"))),
         };
     }
@@ -86,7 +89,7 @@ pub fn view(s: &State, p: &Palette, preview: &Preview, width: f32, height: f32) 
             let body = pad(note(p, "This type of file has no preview in Farstep. Quick Look on your Mac can show it."));
             return card(420.0).child(body.children(failed).child(look.on_press(look_now)));
         }
-        (_, None) if preview.failed => note(p, "The file could not be loaded."),
+        (_, None) if preview.failed => failed::part(p, "The file did not load", crate::preview::try_again),
         (_, None) => note(p, "Loading the file"),
         (_, Some(text)) if text.trim().is_empty() => note(p, "This file is empty."),
         (Kind::Markdown, Some(text)) => super::prose::prose_sized(text, p, 14.0),

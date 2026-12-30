@@ -531,8 +531,11 @@ fn not_saved(s: &State, p: &Palette) -> Option<El> {
 /// `ToolRules`: what every agent may do. A project or a chat can change it for itself.
 pub fn tool_rules(s: &State, p: &Palette) -> Vec<El> {
     let Some(view) = &s.data.controls else {
-        let text = if s.data.loaded { "Could not load what agents may do." } else { "Loading" };
-        return vec![flat::note(p, text)];
+        return vec![if s.data.loaded {
+            super::failed::load(p, "What agents may do did not load")
+        } else {
+            flat::note(p, "Loading")
+        }];
     };
     RULE_GROUPS
         .iter()

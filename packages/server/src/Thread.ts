@@ -1432,6 +1432,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       /** The turn that a used-up plan ended, and why the thread waits then. */
       let limited: { readonly requestId: string; readonly reason: string } | null = null;
 
+      /** The request whose turn fails the same way each time, so nothing offers to try it again. */
+      let hopeless: string | null = null;
+
       /** The turn that a used-up plan ended, and what it goes on with. */
       let moving: {
         readonly requestId: string;
@@ -6415,7 +6418,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 return yield* Effect.die(error);
               }
 
-              const fault = Fault.gaveUp(error.message);
+              const fault = Fault.gaveUp(
+                error.message,
+                // A project chat is not forked, and before the first message there is nothing to copy.
+                now.summary.kind !== "reviewer" &&
+                  !isProjectChat(now) &&
+                  (now.turn.startSeq ?? now.seq) > 1,
+              );
+
+              if (!fault.retry) hopeless = turn.requestId;
 
               yield* showFault(fault);
               yield* changeRun((draft) => ({ ...draft, stop: "error", error: error.message }));
@@ -6468,7 +6479,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             now.summary.state === "WaitingOnYou" &&
             now.summary.reauthUrl === null &&
             // At a usage limit the same turn fails again.
-            limited?.requestId !== turn.requestId
+            limited?.requestId !== turn.requestId &&
+            hopeless !== turn.requestId
           ) {
             yield* changeSummary((summary) => ({ ...summary, retry: true }));
           }
