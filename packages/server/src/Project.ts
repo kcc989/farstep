@@ -3282,25 +3282,30 @@ This project is shared, so it has no general memory: use only the project scope,
       const relatedMemory = (goal: string, timeZone: string | null) =>
         Effect.gen(function* () {
           const now = new Date();
-          const own = yield* MemoryRepo.open(memoryRepos, (yield* info).id, memory);
+
+          const own = MemoryRepo.open(memoryRepos, (yield* info).id, memory).pipe(
+            Effect.flatMap((repo) => repo.files),
+          );
 
           const general = inTeam()
-            ? null
-            : yield* MemoryRepo.open(
+            ? Effect.succeed(null)
+            : MemoryRepo.open(
                 memoryRepos,
                 Spaces.generalMemory(spaceName),
                 Effect.suspend(() => owner.legacyMemory()),
-              );
+              ).pipe(Effect.flatMap((repo) => repo.files));
+
+          const [ownFiles, generalFiles] = yield* Effect.all([own, general], { concurrency: 2 });
 
           return Memory.relatedTo(
             [
-              { scope: "project", files: Memory.blankEnded(yield* own.files, now, timeZone) },
-              ...(general === null
+              { scope: "project", files: Memory.blankEnded(ownFiles, now, timeZone) },
+              ...(generalFiles === null
                 ? []
                 : [
                     {
                       scope: "general" as const,
-                      files: Memory.blankEnded(yield* general.files, now, timeZone),
+                      files: Memory.blankEnded(generalFiles, now, timeZone),
                     },
                   ]),
             ],

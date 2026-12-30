@@ -1004,16 +1004,22 @@ const webTools = (host: PiHost, controls: EffectiveControls) =>
     ].filter((tool) => offered(controls, tool.name)),
   });
 
-/** The tools of each MCP server that the controls allow. A server that can't list its tools is left out. */
+/**
+ * The tools of each MCP server that the controls allow. A server that can't list its tools is left out.
+ * All are asked at once. The result keeps the order of the servers, for the prompt cache.
+ */
 const mcpGroups = (host: PiHost, controls: EffectiveControls) =>
-  Effect.forEach(host.mcp.servers, (server) =>
-    host.mcp.list(server).pipe(
-      Effect.map((tools) => ({
-        server,
-        tools: tools.filter((tool) => offered(controls, mcpToolKey(server, tool.name))),
-      })),
-      Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
-    ),
+  Effect.forEach(
+    host.mcp.servers,
+    (server) =>
+      host.mcp.list(server).pipe(
+        Effect.map((tools) => ({
+          server,
+          tools: tools.filter((tool) => offered(controls, mcpToolKey(server, tool.name))),
+        })),
+        Effect.orElseSucceed((): ToolSearch.ServerTools => ({ server, tools: [] })),
+      ),
+    { concurrency: "unbounded" },
   );
 
 /** The project's MCP tools as Pi tools. Those of a `deferred` server load through `tool_search`. */
