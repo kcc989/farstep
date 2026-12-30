@@ -337,7 +337,10 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     };
     let name = s.data.project.as_ref().map(|project| project.name.as_str()).unwrap_or_default();
     let tabs = SECTIONS.map(|section| project_tab(s, p, id, section));
-    let window = sheet(p, width, height, "Project settings", name, nav(p, tabs), section);
+    // The list takes the focus when the window opens. Else the first field of the page does, and a
+    // stray key changes a setting.
+    let nav = nav(p, tabs).focusable(true).tab_index(-1).autofocus();
+    let window = sheet(p, width, height, "Project settings", name, nav, section);
     Some(with_service(s, p, height, window))
 }
 

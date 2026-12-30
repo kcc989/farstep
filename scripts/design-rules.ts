@@ -408,6 +408,18 @@ const sources = (pattern: string) =>
     .toSorted();
 
 /** All that breaks a design rule, with its file and line. */
+/** The lines of windows and menus that do not take the keyboard. A side list is part of its menu. */
+const withoutFocus = (code: string) => {
+  const lines = code.split("\n");
+
+  return lines.flatMap((line, index) => {
+    const isLayer = /\.attr\("(?:role", "(?:menu|dialog)|aria-modal", "true)"\)/.test(line);
+    const around = lines.slice(Math.max(0, index - 4), index).join("\n");
+
+    return isLayer && !/LayerFocus\(\)|"model-submenu/.test(around) ? [index + 1] : [];
+  });
+};
+
 export const designProblems = (): ReadonlyArray<string> => {
   const problems: Array<string> = [];
 
@@ -450,6 +462,9 @@ export const designProblems = (): ReadonlyArray<string> => {
       : text;
 
     readLines(path, code, [...webRules, ...wordRules]);
+
+    for (const line of path.startsWith("packages/web/") ? withoutFocus(code) : [])
+      report(path, line, "a window or menu with no LayerFocus, which gives it the keyboard");
   }
 
   for (const path of sources("native/mac/src/**/*.rs"))

@@ -83,6 +83,8 @@ const READ = "GET /merge_requests/7";
 
 const status = (name: string, state: string, more = {}) => ({ name, status: state, ...more });
 
+const page = (id: number) => `https://gitlab.example.com/group/app/-/jobs/${id}`;
+
 const note = (id: number, username: string) => ({
   id,
   body: "Rename this",
@@ -195,5 +197,31 @@ describe("GitLab", () => {
     });
 
     expect(await run(host.ci("group/app", "abc"))).toMatchObject({ state: "pending" });
+  });
+
+  it("reads that pipeline also when the commit has statuses, and counts no job twice", async () => {
+    const { host } = lab({
+      "GET /repository/commits/abc/statuses": [
+        [200, [status("scan", "success"), status("lint", "success", { target_url: page(3) })]],
+      ],
+      "GET /repository/commits/abc/merge_requests": [[200, [{ iid: 7, state: "opened" }]]],
+      [READ]: [[200, { ...request, head_pipeline: { id: 55, sha: "merged" } }]],
+      "GET /pipelines/55/jobs": [
+        [
+          200,
+          [
+            { id: 3, name: "lint", status: "success", web_url: page(3) },
+            { id: 4, name: "test", status: "failed", web_url: page(4) },
+          ],
+        ],
+      ],
+    });
+
+    const ci = await run(host.ci("group/app", "abc"));
+
+    expect(ci).toMatchObject({
+      state: "failure",
+      checks: [{ name: "scan" }, { name: "lint" }, { name: "test", state: "failure" }],
+    });
   });
 });
