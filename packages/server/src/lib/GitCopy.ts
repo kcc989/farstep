@@ -73,7 +73,9 @@ export const packOf = async (
       accept: "application/x-git-upload-pack-result",
     },
     body: concat([
-      ...wants.map((hash, index) => pktLine(`want ${hash}${index === 0 ? " ofs-delta" : ""}\n`)),
+      ...wants.map((hash, index) =>
+        pktLine(`want ${hash}${index === 0 ? " side-band-64k ofs-delta no-progress" : ""}\n`),
+      ),
       FLUSH,
       ...has.map((hash) => pktLine(`have ${hash}\n`)),
       pktLine("done\n"),
@@ -82,47 +84,54 @@ export const packOf = async (
 
   if (answer.body === null) throw new Error("Git sent no pack");
 
-  return afterLines(answer.body);
+  return packIn(answer.body);
 };
 
-/** Git says first which commits it knows, in lines of its own, and then sends the pack. */
-const afterLines = (body: ReadableStream<Uint8Array>) => {
-  let start: Uint8Array | null = new Uint8Array();
+/**
+ * The pack out of the lines of an answer. Git says first which commits it knows. Then each line has one
+ * byte for its kind: the pack, words for a person, or an error. So the pack ends where Git says it
+ * does: Artifacts sends more bytes after a pack that comes without lines.
+ */
+const packIn = (body: ReadableStream<Uint8Array>) => {
+  let rest: Uint8Array = new Uint8Array();
+  let begun = false;
 
   return body.pipeThrough(
     new TransformStream<Uint8Array, Uint8Array>({
       transform: (chunk, controller) => {
-        if (start === null) return controller.enqueue(chunk);
+        const bytes = concat([rest, chunk]);
+        let at = 0;
 
-        start = concat([start, chunk]);
-
-        while (start.length >= 4) {
-          const word = decoder.decode(start.subarray(0, 4));
-
-          if (word === "PACK") {
-            controller.enqueue(start);
-            start = null;
-
-            return;
-          }
-
-          const size = Number.parseInt(word, 16);
+        while (bytes.length - at >= 4) {
+          const size = Number.parseInt(decoder.decode(bytes.subarray(at, at + 4)), 16);
 
           if (Number.isNaN(size)) return controller.error(new Error("Git's answer has no pack"));
 
-          const line = Math.max(4, size);
+          const end = at + Math.max(4, size);
 
-          if (start.length < line) return;
+          if (bytes.length < end) break;
 
-          const text = decoder.decode(start.subarray(4, line));
+          const line = bytes.subarray(at + 4, end);
 
-          if (text.startsWith("ERR ")) return controller.error(new Error(text.trim()));
+          at = end;
 
-          start = start.slice(line);
+          if (line[0] === 1) {
+            begun = true;
+            controller.enqueue(line.slice(1));
+          } else if (line[0] === 3) {
+            return controller.error(new Error(decoder.decode(line.subarray(1)).trim()));
+          } else if (!begun) {
+            const text = decoder.decode(line);
+
+            if (text.startsWith("ERR ")) return controller.error(new Error(text.trim()));
+          }
         }
+
+        rest = bytes.slice(at);
       },
       flush: (controller) => {
-        if (start !== null) controller.error(new Error("Git's answer ended before the pack"));
+        if (!begun || rest.length > 0)
+          controller.error(new Error("Git's answer ended before the end of the pack"));
       },
     }),
   );
