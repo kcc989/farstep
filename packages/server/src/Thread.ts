@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { AsideTurn, PullRequestCheck } from "@farstep/contract/Api";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   Controls,
@@ -111,7 +111,9 @@ import {
   type CostSeen,
 } from "./adapter/Cli.ts";
 import {
+  lookAndAnswer,
   piAdapter,
+  type PiProvider,
   type PiConversationId,
   type PiEntryId,
   type PiHost,
@@ -152,6 +154,8 @@ import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type HostRefused, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
+import * as Aside from "./lib/Aside.ts";
+import * as AsideTools from "./lib/AsideTools.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
 import * as Turns from "./lib/Turns.ts";
@@ -165,6 +169,7 @@ import * as Fallback from "./lib/Fallback.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as FolderMcp from "./lib/FolderMcp.ts";
 import type { CommitCi } from "./lib/GitHubCi.ts";
+import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -198,6 +203,7 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import { AccessGrant } from "./lib/Secrets.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SettingWords from "./lib/SettingWords.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
@@ -960,6 +966,12 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
 
   return waiting.length === 0 ? rest : { ...rest, waiting };
 };
+
+/** Comments on GitHub that came here as messages, the newest last. */
+const TAKEN_COMMENTS = "taken-comments";
+
+const commentKey = ({ who, at }: { readonly who: string; readonly at: string }) =>
+  `${who} ${Date.parse(at)}`;
 
 /** What the owner asked in a turn: its message, and the ones that joined it. */
 const askedIn = (turn: Turn) => ({
@@ -2927,7 +2939,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
-          code: codeAt,
+          code: (path) => codeAt(path),
           sh: (script) =>
             ensureContainer(provider).pipe(Effect.andThen(shIn(script, undefined, AGENT_LIMIT))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
@@ -3357,7 +3369,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           void Effect.runPromiseWith(runtime)(count.pipe(Effect.ignoreCause));
         });
 
-      const recordUsage = (value: Extract<AgentEvent, { _tag: "Usage" }>) =>
+      /** `beside`: a call that is not of the turn, with its model and who asked for it. */
+      const recordUsage = (
+        value: Omit<Extract<AgentEvent, { _tag: "Usage" }>, "_tag">,
+        beside?: { readonly model: string; readonly author: Author | undefined },
+      ) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const spend = current.summary.spend ?? NO_SPEND;
@@ -3381,8 +3397,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             current.summary.projectId,
             UpcallBody.cases.Usage.make({
               threadId: current.summary.id,
-              ...Runs.authored(Option.getOrUndefined(draft)?.author),
-              model: choiceOf(current)?.model ?? "unknown",
+              ...Runs.authored(
+                beside === undefined ? Option.getOrUndefined(draft)?.author : beside.author,
+              ),
+              model: beside?.model ?? choiceOf(current)?.model ?? "unknown",
               inputTokens: value.inputTokens,
               outputTokens: value.outputTokens,
               cacheReadTokens: value.cacheReadTokens,
@@ -7049,8 +7067,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const codeLock = yield* Semaphore.make(1);
 
-      /** The project's code for the project chat, as it is when the turn first looks at it. */
-      const codeAt: PiHost["code"] = (path) =>
+      /**
+       * The project's code for the project chat, as it is when the turn first looks at it. Between
+       * turns `asker` stands for the turn: the side chat gives one for each question.
+       */
+      const codeAt = (path: string, asker: string | null = null) =>
         Effect.gen(function* () {
           const current = yield* meta;
 
@@ -7063,7 +7084,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           codeFiles ??= CodeFiles.make(state.raw.storage.sql);
 
-          const turn = current.turn?.requestId ?? null;
+          const turn = current.turn?.requestId ?? asker;
 
           if (lookedAt === null || lookedAt.turn !== turn) {
             lookedAt = { turn, fits: new Map() };
@@ -7103,6 +7124,156 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return codeFiles.reader(roots);
         }).pipe(Semaphore.withPermit(codeLock));
+
+      /** The conversation as text, for a model that only reads it. */
+      const conversationText = Effect.gen(function* () {
+        const current = yield* meta;
+
+        // A long thread's newest part is enough to answer from.
+        const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
+
+        return conversationLines(entries).join("\n\n");
+      });
+
+      const askBeside = (
+        ask: { readonly question: string; readonly earlier: ReadonlyArray<AsideTurn> },
+        candidates: ReadonlyArray<{
+          readonly id: string;
+          readonly provider: PiProvider;
+          readonly model: string;
+        }>,
+        author: Author | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const controls = controlsOf(current);
+          const choice = choiceOf(current);
+          const { kind } = current.summary;
+          const asker = crypto.randomUUID();
+
+          // The agent's own sign-in, as the space has it now.
+          const own =
+            choice === null || !(yield* mayUse(current, choice.credentialId))
+              ? null
+              : yield* credentials.getByName(choice.credentialId).info();
+
+          // A chat with no repository has files only when its agent made a workspace before.
+          const files =
+            decide(controls, "read") === "allow" &&
+            current.context !== null &&
+            current.summary.folder === undefined &&
+            ((current.context.repositories ?? []).length > 0 ||
+              (yield* box.running) ||
+              (yield* savedSnapshot) !== null);
+
+          // A question that nobody sees cannot be asked here, so "ask" leaves the tool out too.
+          const web = decide(controls, "web_search") === "allow";
+          const places = files && kind === "worker" ? placesIn(current) : [];
+
+          const inWorkspace = (
+            script: string,
+            env: Readonly<Record<string, string>> | undefined = undefined,
+          ) =>
+            Effect.gen(function* () {
+              // While the agent works its workspace is up, and is not to be touched.
+              if (prepared === null || !(yield* box.running))
+                yield* ensureContainer(own?.provider ?? "openrouter-key");
+
+              yield* touch;
+
+              return yield* shIn(script, env, Duration.seconds(Aside.ASIDE_SECONDS + 30));
+            });
+
+          const prompt = Aside.asidePrompt(yield* conversationText, ask.earlier, ask.question);
+
+          if (files && choice !== null && own?.provider === "claude-subscription") {
+            const said = yield* grantOf(choice.credentialId).pipe(
+              Effect.flatMap((grant) =>
+                AccessGrant.guards.ClaudeToken(grant)
+                  ? inWorkspace(Aside.claudeScript({ model: choice.model, prompt, places, web }), {
+                      CLAUDE_CODE_OAUTH_TOKEN: grant.token,
+                      IS_SANDBOX: "1",
+                    })
+                  : Effect.fail(new AdapterError({ message: "wrong grant", retryable: false })),
+              ),
+              Effect.map(({ output }) => Aside.claudeAnswer(output)),
+              Effect.catch((error) =>
+                Effect.as(Effect.logWarning(`side chat: ${error.message}`), null),
+              ),
+            );
+
+            if (said?.usage) yield* recordUsage(said.usage, { model: choice.model, author });
+
+            if (said !== null && said.answer !== null)
+              return { answer: said.answer, looked: said.looked };
+          }
+
+          const hooked = current.context?.claude?.hooks?.includes("PreToolUse") === true;
+
+          for (const candidate of candidates) {
+            // The thread's own model where its sign-in can be asked from here.
+            const model =
+              choice !== null && candidate.id === choice.credentialId
+                ? choice.model
+                : candidate.model;
+
+            const looked: Array<string> = [];
+
+            const tools = AsideTools.make(
+              {
+                code: (path) => codeAt(path, asker),
+                sh: inWorkspace,
+                blocked: (tool, input) =>
+                  !hooked
+                    ? Effect.succeed(null)
+                    : inWorkspace(
+                        Customize.hookCommand(
+                          "PreToolUse",
+                          tool,
+                          JSON.stringify({
+                            session_id: current.summary.id,
+                            cwd: "/workspace",
+                            hook_event_name: "PreToolUse",
+                            tool_name: tool,
+                            tool_input: input,
+                          }),
+                        ),
+                      ).pipe(Effect.map(({ output }) => Customize.hookOutcome(output).block)),
+                places,
+                search: web
+                  ? (query) =>
+                      grantOf(candidate.id).pipe(
+                        Effect.flatMap((grant) => Web.search(grant, model, query)),
+                        Effect.catch((error) =>
+                          Effect.succeed(`Web search failed: ${error.message}`),
+                        ),
+                      )
+                  : null,
+              },
+              files,
+            );
+
+            const answer = yield* lookAndAnswer(candidate.provider, model, grantOf(candidate.id), {
+              system: Aside.asideSystem(files ? "tools" : "none"),
+              user: prompt,
+              tools,
+              seconds: Aside.ASIDE_SECONDS,
+              onCall: (name, args) => void looked.push(Aside.lookedAt(name, args)),
+              onUsage: (usage) => recordUsage(usage, { model, author }),
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.as(
+                  Effect.logWarning(`side chat: ${candidate.provider}: ${error.message}`),
+                  "",
+                ),
+              ),
+            );
+
+            if (answer !== "") return { answer, looked };
+          }
+
+          return null;
+        });
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
@@ -7839,6 +8010,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /** One look at one pull request for auto-fix. "stop": it is merged or closed. */
+      const takenComments = kv
+        .get(Schema.Array(Schema.String), TAKEN_COMMENTS)
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
+
       const autoFixPull = (current: Meta, change: ThreadChange, found: PullAt) =>
         Effect.gen(function* () {
           const { host } = found;
@@ -7854,7 +8029,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             { concurrency: 2 },
           );
 
-          const decision = AutoFix.decide({ pull, checks: ci.checks, remarks }, seen, pull.url);
+          const taken = yield* takenComments;
+
+          const decision = AutoFix.decide(
+            {
+              pull,
+              checks: ci.checks,
+              // A comment that called the agent is a message of its own.
+              remarks: remarks.filter((remark) => !taken.includes(commentKey(remark))),
+            },
+            seen,
+            pull.url,
+          );
 
           // The host took its time: the owner may have turned this off, resolved the thread or written.
           const now = yield* meta;
@@ -9941,6 +10127,62 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return Report.lastWordsIn(recent);
           }),
 
+        /** A comment on GitHub comes here as a message, so auto-fix leaves it alone. */
+        takeComment: (who: string, at: string) =>
+          Effect.gen(function* () {
+            const key = commentKey({ who, at });
+            const taken = yield* takenComments;
+
+            if (!taken.includes(key))
+              yield* kv.put(Schema.Array(Schema.String), TAKEN_COMMENTS, [
+                ...taken.slice(-49),
+                key,
+              ]);
+          }),
+
+        /**
+         * For each of these messages: whether its turn began, and what the agent said last, when
+         * that can only be about the message.
+         */
+        saidTo: (requestIds: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { seq, queue } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            return requestIds.map((requestId) => ({
+              requestId,
+              begun: !queue.some((item) => item.requestId === requestId),
+              said: GitHubMention.saidIn(recent, requestId),
+            }));
+          }),
+
+        /** Answer a comment on GitHub as this thread's agent: its controls count. */
+        answerOnGithub: (place: GitHubMention.Place, reply: GitHubMention.Reply) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // As for the comment of a review: no card for each comment.
+            if (githubAccess(controlsOf(current)).write !== "allow") return;
+
+            const call = callAs("agent", GITHUB);
+
+            const open = yield* GitServers.hostOf(GITHUB, call)
+              .isPublic(place.slug)
+              .pipe(Effect.orElseSucceed(() => true));
+
+            const { status, text } = yield* GitHubMention.answer(
+              call,
+              place,
+              open ? reply.short : (reply.full ?? reply.short),
+            );
+
+            if (status >= 300)
+              yield* Effect.logWarning(
+                `comment on GitHub not written: ${status}`,
+                text.slice(0, 300),
+              );
+          }),
+
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
         approveCall: (
           tool: string,
@@ -10503,15 +10745,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** The conversation as text, for a model that only reads it. */
-        conversationText: () =>
-          Effect.gen(function* () {
-            const current = yield* meta;
+        conversationText: () => conversationText,
 
-            // A long thread's newest part is enough to answer from.
-            const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
-
-            return conversationLines(entries).join("\n\n");
-          }),
+        /**
+         * The answer to a question of the side chat, or null when no sign-in gave one. Nothing of
+         * it goes in the thread but what it cost.
+         */
+        aside: (
+          ask: { readonly question: string; readonly earlier: ReadonlyArray<AsideTurn> },
+          candidates: ReadonlyArray<{
+            readonly id: string;
+            readonly provider: PiProvider;
+            readonly model: string;
+          }>,
+          author: Author | undefined,
+        ) => askBeside(ask, candidates, author),
 
         /** What the session inspector shows. */
         inspect: () =>

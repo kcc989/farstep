@@ -845,6 +845,7 @@ pub fn sending_messages(s: &State, p: &Palette) -> Vec<(String, El)> {
             id: Some(answering.id.clone()),
             from: ReplyToFrom::Agent,
             thread_id: None,
+            aside: None,
             text: answering.text.clone(),
         });
         let body = user_message(s, p, &message.text, &message.attachments, reply.as_ref(), None);

@@ -340,14 +340,14 @@ pub fn state_label(state: ThreadState) -> &'static str {
 /// both fit. In a small window and beside another chat (`split`) it waits, and opens over the chat.
 /// The review pane and a page of an agent take its place.
 fn details_on_show(s: &State, split: bool, room: f32) -> bool {
-    let taken = s.review.is_some() || s.browser.is_some() || s.page.open.is_some();
+    let taken = s.review.is_some() || s.browser.is_some() || s.side_chat.is_some() || s.page.open.is_some();
     !taken && s.details.unwrap_or(!split && sizes::details_fit(room))
 }
 
 /// If the thread's pull requests are on show in place of its chat: the review pane and a page of an
 /// agent stand beside the chat.
 fn pulls_on_show(s: &State) -> bool {
-    s.pulls && s.review.is_none() && s.browser.is_none() && s.page.open.is_none()
+    s.pulls && s.review.is_none() && s.browser.is_none() && s.side_chat.is_none() && s.page.open.is_none()
 }
 
 /// Shows the thread's pull requests in place of its chat.
@@ -376,8 +376,9 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
     };
     // The pane of a review takes the place of the rail, and of the chat where both do not fit or
     // another chat stands beside. So does a page that an agent made.
-    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && s.browser.is_none());
-    let alone = (s.review.is_some() || s.browser.is_some() || page.is_some()) && (split || room <= 660.0);
+    let page = s.page.open.as_deref().filter(|_| s.review.is_none() && s.browser.is_none() && s.side_chat.is_none());
+    let alone = (s.review.is_some() || s.browser.is_some() || s.side_chat.is_some() || page.is_some())
+        && (split || room <= 660.0);
     let details = details_on_show(s, split, room);
     let over = split || !sizes::details_fit(room);
     let pulls = pulls_on_show(s);
@@ -405,6 +406,10 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
                 }
             }))
             .children(match (&s.review, &s.browser, page) {
+                _ if s.side_chat.is_some() => s
+                    .side_chat
+                    .as_ref()
+                    .map(|pane| super::side_chat::view(s, p, pane, super::review::width(room, alone))),
                 (Some(pane), ..) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
                 (None, Some(pane), _) => {
                     Some(super::workspace_browser::view(s, p, pane, super::review::width(room, alone)))
@@ -437,6 +442,12 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .children(s.data.thread.as_ref().and_then(|thread| super::folders::badge(s, p, thread, false)))
         .child(el().grow(1.0))
         .child(
+            icon_button(p, &icons::CHAT)
+                .help("Side chat: ask about this chat, and add nothing to it")
+                .key("open-side-chat")
+                .on_press(crate::side_chat::toggle),
+        )
+        .child(
             icon_button(p, &icons::GLOBE)
                 .help("Watch the agent's browser, or comment on your app")
                 .key("open-browser")
@@ -444,8 +455,8 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         )
         .child(icon_button(p, &icons::FORK).key("fork-thread").on_press(|s: &mut State| fork(s, None)))
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
-    let page = s.page.open.as_deref().filter(|_| s.browser.is_none());
-    let alone = (page.is_some() || s.browser.is_some()) && (split || room <= 660.0);
+    let page = s.page.open.as_deref().filter(|_| s.browser.is_none() && s.side_chat.is_none());
+    let alone = (page.is_some() || s.browser.is_some() || s.side_chat.is_some()) && (split || room <= 660.0);
     let inspecting = crate::inspector::on_show(s);
     let tabs = inspecting.then(|| chat_tabs(s, p, room)).flatten();
     col().w_full().h_full().child(head).children(tabs).child(
@@ -464,6 +475,9 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
                 s.browser
                     .as_ref()
                     .map(|pane| super::workspace_browser::view(s, p, pane, super::review::width(room, alone))),
+            )
+            .children(
+                s.side_chat.as_ref().map(|pane| super::side_chat::view(s, p, pane, super::review::width(room, alone))),
             )
             .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id, None))),
     )
@@ -655,7 +669,8 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     let pulls = pulls_on_show(s);
     let browser = s.browser.is_some();
     let inspector = crate::inspector::on_show(s);
-    let chat_on = !changes && !page && !pulls && !browser && !inspector;
+    let side = s.side_chat.is_some();
+    let chat_on = !changes && !page && !pulls && !browser && !side && !inspector;
     let ink = p.ink.c();
     // The names need room: on a narrow thread only the tab on show keeps its own.
     let short = right && room < 760.0;
@@ -737,6 +752,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
                 .help("The prompt, the context and the model calls")
         })
     });
+    let open = open.or_else(|| side.then(|| tab("side-chat", "Side chat", icon(&icons::CHAT, 15.0, ink), true)));
     // One tab has nowhere to go.
     if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
         return None;
@@ -774,6 +790,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         .items([
             PopupItem::new("browser", if s.browser.is_some() { "Close browser" } else { "Open browser" }),
             PopupItem::new("inspector", if inspecting { "Close session inspector" } else { "Inspect session" }),
+            PopupItem::new("side-chat", if s.side_chat.is_some() { "Close side chat" } else { "Open side chat" }),
             PopupItem::new("fork", "Fork thread"),
         ])
         .items(right.then(|| PopupItem::new("share", "Share or export")))
@@ -788,6 +805,7 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
         Some("browser") => on_side(s, right, crate::workspace_browser::toggle),
         Some("inspector") => on_side(s, right, crate::inspector::toggle),
+        Some("side-chat") => on_side(s, right, |s| crate::side_chat::toggle(s, tx)),
         Some("fork") => on_side(s, right, |s| fork(s, None)),
         Some("share") => on_side(s, right, open_share),
         Some("pin") => on_side(s, right, |s| star_thread(s, !starred)),

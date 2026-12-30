@@ -24,6 +24,7 @@ type H = Html.H<typeof Message.Type>;
 const SOURCE: Record<MessageSource, string> = {
   person: "Your message",
   linear: "Linear",
+  github: "GitHub comment",
   route: "Project chat",
   thread: "Another thread",
   schedule: "Scheduled task",

@@ -383,9 +383,10 @@ pub fn open_asked(s: &mut State) {
     }
 }
 
-/// Closes the pane. The browser gives way with it: both stand in the same place beside the chat.
+/// Closes the pane. The browser and the side chat give way with it: all stand in the same place.
 pub fn close(s: &mut State) {
     crate::workspace_browser::close(s);
+    crate::side_chat::close(s);
     if let Some(pane) = s.review.take() {
         pane.save();
     }

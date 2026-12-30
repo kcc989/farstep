@@ -48,7 +48,7 @@ import {
   parseSettings,
 } from "@farstep/contract/Customization";
 import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
-import { Api } from "@farstep/contract/Api";
+import { Api, type AsideTurn } from "@farstep/contract/Api";
 import {
   type Action,
   CHECKS_ACTION,
@@ -4931,10 +4931,12 @@ const sendMessage = (
     requestId,
     attachments,
     replyTo,
+    aside,
   }: Omit<WaitingMessage, "attachments" | "author" | "replyTo"> & {
     readonly threadId: ThreadId;
     readonly attachments?: ReadonlyArray<Attachment> | undefined;
     readonly replyTo?: string | undefined;
+    readonly aside?: AsideTurn | undefined;
   },
   headers: Readonly<Record<string, string | undefined>>,
 ) =>
@@ -4952,7 +4954,9 @@ const sendMessage = (
       requestId,
       text,
       attachments: attachments ?? [],
-      ...Replies.kept(answered && Replies.of(answered)),
+      ...Replies.kept(
+        aside === undefined ? answered && Replies.of(answered) : Replies.ofAside(aside),
+      ),
     };
 
     const message: WaitingMessage =
@@ -5677,7 +5681,12 @@ const handlers = Api.toLayer({
     ),
   AskAside: ({ question }) =>
     Effect.succeed({
-      answer: `You asked: *${question}*\n\nThis is the local dev server, so no model reads the chat.`,
+      answer: `You asked: *${question}*\n\nThe export writes the file with \`Blob\` and a link. Safari stops the download when the link is not on the page, so the change adds it in \`packages/web/src/components/Export.ts\`. This is a sample: no model reads the chat here.`,
+      looked: [
+        "Read the changes of this thread",
+        "Searched for createObjectURL",
+        "Read packages/web/src/components/Export.ts",
+      ],
     }).pipe(Effect.delay("900 millis")),
   SuggestNext: () => Effect.succeed("Write the ending too").pipe(Effect.delay("600 millis")),
   ListRepoFiles: () =>

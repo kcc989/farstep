@@ -94,7 +94,7 @@ fn compacts(s: &State) -> bool {
 }
 
 /// The send button: a 32px ink circle with an up arrow (`.send-button`), dimmed while empty.
-fn send_button(p: &Palette, enabled: bool) -> El {
+pub fn send_button(p: &Palette, enabled: bool) -> El {
     let (fill, ink) = if enabled { (p.primary.c(), p.on_primary.c()) } else { (p.track.c(), p.ink3.c()) };
     el().size(32.0, 32.0).radius(tokens::RADIUS_PILL).fill(fill).center().child(icon(&icons::ARROW_UP_W24, 16.0, ink))
 }

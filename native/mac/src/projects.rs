@@ -245,6 +245,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
             deploys: None,
             merge_method: None,
             project_messages: None,
+            github_comments: None,
             thread_limit: None,
             project_id: form.id.clone(),
             name: Some(Some(name)),
@@ -278,6 +279,7 @@ fn set_up(client: &Client, form: &Form, model: Option<ModelChoice>) -> Result<Ma
         request_id: format!("first-{}", form.id),
         attachments: None,
         reply_to: None,
+        aside: None,
     };
     let sent = has_model && client.call::<SendMessage>(&message).is_ok();
     Ok(Made { project, unsent: (!sent).then_some(text) })

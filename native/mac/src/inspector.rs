@@ -31,7 +31,7 @@ pub struct Panel {
 
 /// If it stands in place of the chat: the review pane, the browser and a page stand beside it.
 pub fn on_show(s: &State) -> bool {
-    s.inspector.open && s.review.is_none() && s.browser.is_none() && s.page.open.is_none()
+    s.inspector.open && s.review.is_none() && s.browser.is_none() && s.side_chat.is_none() && s.page.open.is_none()
 }
 
 pub fn toggle(s: &mut State) {

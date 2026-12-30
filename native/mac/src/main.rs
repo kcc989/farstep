@@ -65,6 +65,7 @@ mod screen;
 mod secrets;
 mod select;
 mod sending;
+mod side_chat;
 mod sizes;
 mod slash;
 mod tasks;
@@ -195,6 +196,10 @@ const SCENES: &[Scene] = &[
     ("browser", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
         workspace_browser::show_now(s, &app::client());
+    }),
+    ("side-chat", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        side_chat::show_now(s, &app::client(), "Why did it change Export.ts?");
     }),
     ("verifier", |s| open(s, Route::Thread("proj_farstep".into(), "thr_verifier".into()))),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),

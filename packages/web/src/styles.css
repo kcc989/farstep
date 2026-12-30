@@ -12899,11 +12899,125 @@ button.ask-choice:hover {
   max-height: 60vh;
 }
 
-/* ---------- Side question, suggested message, thoughts ---------- */
+/* ---------- Side chat, suggested message, thoughts ---------- */
 
-.aside-sheet {
-  width: min(560px, calc(100% - 32px));
-  max-height: min(640px, calc(100% - 48px));
+/* Its head is short, so it stays one row at every width. */
+.side-chat.artifact:not(.artifact-in-tab) .artifact-head {
+  flex-wrap: nowrap;
+}
+
+.side-chat.artifact:not(.artifact-in-tab) .artifact-title-block {
+  flex: 1;
+}
+
+.side-chat.artifact:not(.artifact-in-tab) .artifact-head > * {
+  order: 0;
+}
+
+.side-chat-log {
+  display: flex;
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  padding: 16px;
+  gap: 28px;
+}
+
+.side-chat-empty {
+  margin: auto;
+  max-width: 320px;
+  color: var(--ink-3);
+  text-align: center;
+}
+
+.side-turn,
+.side-answer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.side-answer .prose {
+  align-self: stretch;
+}
+
+.side-answer .prose > :last-child {
+  margin-bottom: 0;
+}
+
+.side-looked {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.side-looked summary {
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  gap: 6px;
+  list-style: none;
+}
+
+.side-looked summary::-webkit-details-marker {
+  display: none;
+}
+
+.side-looked[open] summary .icon {
+  transform: rotate(90deg);
+}
+
+.side-looked ul {
+  padding: 0 0 0 19px;
+  margin: 6px 0 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.side-send,
+.side-sent {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+}
+
+.side-sent {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
+}
+
+.side-chat-wrong {
+  padding: 0 16px;
+  margin: 0 0 8px;
+}
+
+.side-chat-foot {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  padding: 8px 8px 8px 14px;
+  border-radius: var(--radius-composer);
+  margin: 0 16px 16px;
+  background: var(--raised);
+  box-shadow: var(--shadow-composer);
+  gap: 8px;
+}
+
+.side-chat-foot .side-chat-input {
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  box-shadow: none;
+  field-sizing: content;
+  font: var(--text-prose)/1.5 var(--font-sans);
+  max-height: 160px;
+  outline: none;
+  resize: none;
 }
 
 .aside-busy {
@@ -12911,16 +13025,6 @@ button.ask-choice:hover {
   align-items: center;
   margin: 0;
   gap: 8px;
-}
-
-.aside-answer {
-  overflow: auto;
-  padding-top: 12px;
-  border-top: 1px solid var(--line);
-}
-
-.aside-answer .prose > :last-child {
-  margin-bottom: 0;
 }
 
 .composer-tab {

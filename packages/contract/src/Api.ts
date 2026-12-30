@@ -196,6 +196,7 @@ const UpdateProject = Rpc.make("UpdateProject", {
     mergeMethod: Schema.optional(MergeMethod),
     /** False also forgets the projects that it may always message. */
     projectMessages: Schema.optional(Schema.Boolean),
+    githubComments: Schema.optional(Schema.Boolean),
     /** Null: no limit. */
     threadLimit: Schema.optional(Schema.NullOr(Schema.Number)),
   },
@@ -294,6 +295,11 @@ const WatchThread = Rpc.make("WatchThread", {
   error: ApiError,
 });
 
+/** One question of a side chat, and what came back. */
+export const AsideTurn = Schema.Struct({ question: Schema.String, answer: Schema.String });
+
+export type AsideTurn = typeof AsideTurn.Type;
+
 /**
  * Write to a thread. To the orchestrator this is a project message. Attachments
  * must be uploaded first (PUT /files/:projectId/attachments/...); text may be
@@ -307,6 +313,8 @@ const SendMessage = Rpc.make("SendMessage", {
     attachments: Schema.optionalKey(Schema.Array(Attachment)),
     /** The id of the entry in this thread that the message answers. */
     replyTo: Schema.optionalKey(Schema.String),
+    /** The message passes this on from a side chat (`AskAside`), as an agent's words. */
+    aside: Schema.optionalKey(AsideTurn),
   },
   success: Schema.Void,
   error: ApiError,
@@ -735,11 +743,25 @@ const ListPullRequestChecks = Rpc.make("ListPullRequestChecks", {
   error: ApiError,
 });
 
-/** The diff of the thread's branch against its base, read from the code host. */
-/** Ask about a thread without adding to it: a small model reads the thread and answers. */
+/**
+ * Ask in the side chat of a thread, which adds nothing to the thread: another agent reads the
+ * thread and its code, and changes nothing. The client keeps the side chat, and sends it along.
+ */
 const AskAside = Rpc.make("AskAside", {
-  payload: { threadId: ThreadId, question: Schema.String },
-  success: Schema.Struct({ answer: Schema.String }),
+  payload: {
+    threadId: ThreadId,
+    question: Schema.String,
+    /** The side chat up to now, oldest first. */
+    earlier: Schema.optionalKey(Schema.Array(AsideTurn)),
+  },
+  success: Schema.Struct({
+    answer: Schema.String,
+    /**
+     * What it looked at, a few words for each. Missing: the deployment is older than side chats,
+     * and does not know `SendMessage.aside` either.
+     */
+    looked: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
   error: ApiError,
 });
 
@@ -756,6 +778,7 @@ const ListRepoFiles = Rpc.make("ListRepoFiles", {
   error: ApiError,
 });
 
+/** The diff of the thread's branch against its base, read from the code host. */
 const GetThreadDiff = Rpc.make("GetThreadDiff", {
   payload: {
     threadId: ThreadId,
