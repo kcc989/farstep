@@ -53,6 +53,7 @@ mod model_menu;
 mod models;
 mod notices;
 mod page;
+mod pictures;
 mod plugins;
 mod preview;
 mod principles;

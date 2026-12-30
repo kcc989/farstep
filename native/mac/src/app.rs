@@ -322,11 +322,11 @@ pub struct State {
     /// Files from another app are dragged over the window, and over this side of it.
     pub files_near: bool,
     pub files_over: bool,
-    /// Decodes attachment images; made with the app's waker.
+    /// Decodes site icons; made with the app's waker.
     pub images: Option<rune::ImageCache>,
-    /// Decoded thumbnails, by attachment path (or `staged:<id>`), and those on their way.
-    pub thumbs: HashMap<String, rune::Image>,
-    pub thumbs_asked: HashSet<String>,
+    /// The small pictures, by attachment path (or `staged:<id>`).
+    pub pictures: crate::pictures::Pictures,
+    pub copying: Option<crate::pictures::Copying>,
     /// Site icons for the sources of web steps, by host, and the hosts already asked for.
     pub favicons: HashMap<String, rune::Image>,
     pub favicons_asked: HashSet<String>,
@@ -705,8 +705,8 @@ impl Default for State {
             files_near: false,
             files_over: false,
             images: None,
-            thumbs: HashMap::new(),
-            thumbs_asked: HashSet::new(),
+            pictures: crate::pictures::Pictures::default(),
+            copying: None,
             favicons: HashMap::new(),
             favicons_asked: HashSet::new(),
             cards: HashMap::new(),
@@ -876,10 +876,8 @@ pub enum Update {
     SendFailed(String, String, Vec<Staged>),
     /// What became of a message that this app sends, by its request id.
     Sending(String, crate::sending::News),
-    /// An attachment's bytes arrived, for the thumbnail with this key.
-    Thumb(String, Vec<u8>),
-    /// A small picture for a list: its key, size and RGBA pixels.
-    Small(String, u32, u32, Vec<u8>),
+    /// The small picture with this key came, or did not.
+    Picture(String, Result<rune::Image, crate::pictures::Lost>),
     /// What a job of the open file of a message brought back, by its path.
     Preview(String, crate::preview::News),
     /// What a job of this project's Context tab brought back.
@@ -1021,6 +1019,18 @@ impl Live {
         self.waker.clone()
     }
 
+    /// Sends news that counts on any screen (generation 0), from a job off the UI thread.
+    pub fn teller(&self) -> impl Fn(Update) + Send + use<> + 'static {
+        let (sender, waker) = (self.sender.clone(), self.waker.clone());
+        move |update| {
+            if sender.send((0, update)).is_ok()
+                && let Some(wake) = &waker
+            {
+                wake();
+            }
+        }
+    }
+
     /// Gives the loaders the waker of a new window.
     pub fn wake_with(&mut self, waker: Waker) {
         self.waker = Some(waker);
@@ -1099,7 +1109,7 @@ pub fn open_now(s: &mut State, route: Route) {
         crate::cost::read_now(s, &client());
     }
     fill_forms(s);
-    ask_thumbs(s, true);
+    crate::pictures::ask_now(s);
     ask_favicons(s, true);
     s.now = now_ms();
 }
@@ -1825,16 +1835,9 @@ pub fn send_as_person(client: &Client, thread_id: String, text: String) -> bool 
 /// Adds files to the composer, within the attachment limits.
 pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     let (kept, error) = crate::files::stage(paths, s.staged.len(), now_ms());
-    for file in &kept {
-        if file.is_image()
-            && let Ok(bytes) = std::fs::read(&file.path)
-        {
-            let image = image_cache(s).load(bytes);
-            s.thumbs.insert(crate::preview::staged_key(file), image);
-        }
-    }
     s.staged.extend(kept);
     s.send_error = error;
+    crate::pictures::ask(s);
 }
 
 /// Takes a long pasted text as a file (`filesOfPaste`). False: the text goes in the box, because it
@@ -1867,48 +1870,6 @@ pub fn pick_files(s: &mut State, tx: &mut rune::Tx) {
 fn image_cache(s: &mut State) -> &rune::ImageCache {
     let waker = s.live.waker.clone().unwrap_or_else(|| Arc::new(|| {}));
     s.images.get_or_insert_with(|| rune::ImageCache::new(waker))
-}
-
-/// Fetches the image attachments on show that have no thumbnail yet.
-fn ask_thumbs(s: &mut State, wait: bool) {
-    let Some(project_id) = s.route.project_id().map(str::to_owned) else { return };
-    let wanted: Vec<String> = s
-        .data
-        .entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::User { attachments: Some(list), .. }
-            | Entry::Assistant { attachments: Some(list), .. }
-            | Entry::Report { attachments: Some(list), .. } => Some(list),
-            _ => None,
-        })
-        .flatten()
-        .chain(s.data.reviews.iter().flat_map(crate::reviews::proof_of).flat_map(|item| &item.shots))
-        .filter(|item| crate::files::IMAGE_TYPES.contains(&item.content_type.as_str()))
-        .map(|item| item.path.clone())
-        .filter(|path| !s.thumbs_asked.contains(path))
-        .collect();
-    for path in wanted {
-        s.thumbs_asked.insert(path.clone());
-        if wait {
-            // Headless scenes draw once: fetch and decode now.
-            if let Some(bytes) = crate::files::download(&project_id, &path) {
-                let image = image_cache(s).load(bytes);
-                let _ = image.wait();
-                s.thumbs.insert(path, image);
-            }
-            continue;
-        }
-        let (sender, waker, project_id) = (s.live.sender.clone(), s.live.waker.clone(), project_id.clone());
-        crate::config::spawn(move || {
-            if let Some(bytes) = crate::files::download(&project_id, &path)
-                && sender.send((0, Update::Thumb(path, bytes))).is_ok()
-                && let Some(wake) = &waker
-            {
-                wake();
-            }
-        });
-    }
 }
 
 /// Where a site's icon comes from: Google's favicon service, by host name only, as in the
@@ -2079,15 +2040,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let current = s.live.generation.load(Ordering::SeqCst);
     let mut changed = false;
     while let Ok((generation, update)) = s.live.inbox.try_recv() {
-        if let Update::Thumb(path, bytes) = update {
-            let image = image_cache(s).load(bytes);
-            s.thumbs.insert(path, image);
-            changed = true;
-            continue;
-        }
-        if let Update::Small(key, width, height, pixels) = update {
-            let image = image_cache(s).rgba(width, height, pixels);
-            s.thumbs.insert(key, image);
+        if let Update::Picture(key, result) = update {
+            crate::pictures::take(s, key, result);
             changed = true;
             continue;
         }
@@ -2288,8 +2242,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             }
             Update::Open(route) if s.right && route != s.route => s.goes = Some(route),
             Update::Open(route) => navigate(s, route),
-            Update::Thumb(..)
-            | Update::Small(..)
+            Update::Picture(..)
             | Update::Favicon(..)
             | Update::Card(..)
             | Update::InputFailed(..)
@@ -2492,9 +2445,10 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     if changed {
         s.now = now_ms();
         crate::secrets::meet(s, tx);
-        ask_thumbs(s, false);
+        crate::pictures::ask(s);
         ask_favicons(s, false);
     }
+    crate::pictures::track(s, tx);
     let metered = meter_voice(s, clock, tx);
     let (more_text, text_next) = crate::reveal::track(&mut s.answer, &s.data.entries, clock);
     let (opened, open_next) = s.opening.track(s.read && !crate::first::unsent(s), clock);

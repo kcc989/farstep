@@ -5,7 +5,7 @@ use rune::{Color, Cycle, El, Icon, LineCap, LoopSpec, Shape, Tx, canvas, col, el
 
 use crate::app::{FormSave, Route, State, discard_form, effort_label, entry_at, model_name, navigate, provider_name};
 use crate::app::{inherited_model, new_chat_current, new_chat_options};
-use crate::beside::go;
+use crate::beside::{go, on_side};
 use crate::files;
 use crate::generated::color::Shadow;
 use crate::generated::contract::{Attachment, Entry, EntryMessageDirection};
@@ -15,6 +15,7 @@ use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::model_menu::{Place, is_open, toggle};
 use crate::models::{Offer, key_of, offer_for, value_of};
+use crate::pictures::{self, Room, Wanted};
 use crate::replies::{self, Answering};
 use crate::select::Options;
 use crate::theme::{self, mono, sans};
@@ -630,7 +631,7 @@ pub fn user_message(
     if !attachments.is_empty() {
         body = body.child(row().justify_end().wrap().gap(6.0).children(attachments.iter().map(|item| {
             let view = if files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
-                thumb(p, s.thumbs.get(&item.path), 120.0)
+                thumb(s, p, &item.path, pictures::TILE).on_secondary_press(copies(item))
             } else {
                 file_chip(p, &item.name, item.size.0)
             };
@@ -763,26 +764,35 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
 /// The files an agent shows (`share_files`): pictures whole and large enough to read, other files
 /// as chips.
 pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Option<El> {
-    const WIDE: f32 = 560.0;
-    const TALL: f32 = 240.0;
+    const WIDE: f32 = pictures::SHARED.0;
+    const TALL: f32 = pictures::SHARED.1;
     let shown = attachments.iter().map(|item| {
         let view = if !files::IMAGE_TYPES.contains(&item.content_type.as_str()) {
             file_chip(p, &item.name, item.size.0)
         } else {
-            match s.thumbs.get(&item.path).map(|image| (image, image.pixels().size())) {
-                Some((image, (across, down))) if across > 0 && down > 0 => {
-                    let ratio = across as f32 / down as f32;
+            match s.pictures.size(&item.path) {
+                Some((across, down)) if across > 0.0 && down > 0.0 => {
+                    let ratio = across / down;
                     let width = (TALL * ratio).min(WIDE);
-                    el().aspect_fit(ratio)
+                    let place = el()
+                        .aspect_fit(ratio)
                         .max_w(width)
                         .max_h(width / ratio)
                         .radius(tokens::RADIUS_CARD)
                         .clip_rounded(tokens::RADIUS_CARD)
                         .border(1.0, p.line.c())
-                        .pixels_fit(image.pixels(), rune::SurfaceFit::Fit)
-                        .image_menu(rune::ImageMenu::new(image))
+                        .on_secondary_press(copies(item));
+                    let inside = match s.pictures.get(&item.path) {
+                        Some(image) => noted(s, el().pixels_fit(image.pixels(), rune::SurfaceFit::Fit), &item.path),
+                        None => called(s, el().fill(p.sunken.c()), &item.path, Room::Shared),
+                    };
+                    place.child(inside.w_full().h_full())
                 }
-                _ => thumb(p, None, 120.0),
+                _ => {
+                    let icon = icon(&icons::FILE, 18.0, p.ink3.c());
+                    let wait = called(s, el().center().child(icon), &item.path, Room::Shared);
+                    empty_tile(p, pictures::TILE).child(wait.size(pictures::TILE, pictures::TILE))
+                }
             }
         };
         opens(view, item)
@@ -791,15 +801,45 @@ pub fn shared_files(s: &State, p: &Palette, attachments: &[Attachment]) -> Optio
 }
 
 /// `.attach-thumb`: an image cropped to a square, or a file glyph while it loads.
-fn thumb(p: &Palette, image: Option<&rune::Image>, size: f32) -> El {
-    let tile = el().size(size, size).center().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c());
-    match image {
-        Some(image) => tile
-            .clip_rounded(tokens::RADIUS_CARD)
-            .image_menu(rune::ImageMenu::new(image))
-            .child(el().size(size, size).pixels_fit(image.pixels(), rune::SurfaceFit::Fill)),
-        None => tile.child(icon(&icons::FILE, 18.0, p.ink3.c())),
-    }
+fn thumb(s: &State, p: &Palette, path: &str, size: f32) -> El {
+    let inside = match s.pictures.get(path) {
+        Some(image) => noted(s, el().pixels_fit(image.pixels(), rune::SurfaceFit::Fill), path),
+        None => called(s, el().center().child(icon(&icons::FILE, 18.0, p.ink3.c())), path, Room::Tile),
+    };
+    empty_tile(p, size).clip_rounded(tokens::RADIUS_CARD).child(inside.size(size, size))
+}
+
+fn empty_tile(p: &Palette, size: f32) -> El {
+    el().size(size, size).center().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c())
+}
+
+/// Notes when the picture comes on screen: those that nobody saw for long make room for others.
+fn noted(s: &State, view: El, path: &str) -> El {
+    let (right, path) = (s.right, path.to_owned());
+    view.key("here").on_visible(move |s: &mut State, on, tx| {
+        tx.live_only();
+        if on {
+            on_side(s, right, |s| pictures::seen(s, &path));
+        }
+    })
+}
+
+/// The place of a picture that is not here: it loads first when it comes on screen.
+fn called(s: &State, view: El, path: &str, room: Room) -> El {
+    let Some(from) = pictures::source(s, path) else { return view };
+    let (right, wanted) = (s.right, Wanted { key: path.to_owned(), room, from });
+    view.key("wait").on_visible(move |s: &mut State, on, tx| {
+        tx.live_only();
+        if on {
+            on_side(s, right, |s| pictures::call(s, wanted.clone()));
+        }
+    })
+}
+
+/// A right click on the picture opens the menu that copies it.
+fn copies(item: &Attachment) -> impl Fn(&mut State, rune::PointerPress, &mut Tx) + 'static {
+    let item = item.clone();
+    move |s, at, tx| pictures::menu(s, tx, at, &item)
 }
 
 /// `.attach-chip`: a file's glyph, name and size.
@@ -823,7 +863,7 @@ fn file_chip(p: &Palette, name: &str, size: f64) -> El {
 pub fn staged_files(s: &State, p: &Palette) -> El {
     row().w_full().wrap().gap(6.0).children(s.staged.iter().map(|file| {
         let item = if file.is_image() {
-            thumb(p, s.thumbs.get(&crate::preview::staged_key(file)), 56.0)
+            thumb(s, p, &crate::preview::staged_key(file), 56.0)
         } else {
             file_chip(p, &file.name, file.size as f64)
         };
@@ -841,7 +881,7 @@ pub fn staged_files(s: &State, p: &Palette) -> El {
             .child(icon(&icons::CLOSE_W24, 11.0, p.raised.c()))
             .on_press(move |s: &mut State| {
                 s.staged.retain(|file| file.id != id);
-                s.thumbs.remove(&format!("staged:{id}"));
+                s.pictures.forget(&format!("staged:{id}"));
             })
             .pin(None, Some(-6.0), Some(-6.0), None);
         el().key(file.id.clone()).child(item).child(remove)

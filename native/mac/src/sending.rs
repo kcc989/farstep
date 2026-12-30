@@ -92,8 +92,6 @@ pub fn start(
     message.files = files;
     message.answering = answering;
     message.folder = folder;
-    // Their pictures are here already, and storage does not have them under these names.
-    s.thumbs_asked.extend(message.files.iter().map(staged_key));
     s.sending.push(message.clone());
     s.now = now_ms();
     let route = s.route.clone();
@@ -154,7 +152,7 @@ pub fn settle(s: &mut State) {
         return;
     }
     let shown = thread_on_show(s);
-    let State { sending, data, thumbs, thumbs_asked, .. } = s;
+    let State { sending, data, pictures, .. } = s;
     let waiting = data.thread.as_ref().and_then(|thread| thread.waiting.as_deref()).unwrap_or_default();
     sending.retain(|message| {
         // A chat that opens again gets it from the server.
@@ -169,10 +167,7 @@ pub fn settle(s: &mut State) {
         let Some(attachments) = stored.or_else(queued) else { return true };
         // The same pictures under their names in storage: they do not load again.
         for (here, there) in message.attachments.iter().zip(attachments) {
-            if let Some(image) = thumbs.get(&here.path).cloned() {
-                thumbs_asked.insert(there.path.clone());
-                thumbs.insert(there.path.clone(), image);
-            }
+            pictures.rename(&here.path, &there.path);
         }
         false
     });
