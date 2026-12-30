@@ -48,6 +48,11 @@ button {
   outline-offset: 2px;
 }
 
+/* An open window or menu has the focus itself until a key goes on (`LayerFocus.ts`). */
+:is([role="dialog"], [role="alertdialog"], [role="menu"]):focus-visible {
+  outline: none;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--signal) 22%, transparent);
 }
@@ -2518,6 +2523,7 @@ button.model-picker {
 
 .model-menu-row:hover,
 .model-menu-row:focus-visible,
+.model-menu-row:has(:focus-visible),
 .model-menu-more.open > .model-menu-row {
   background: color-mix(in srgb, var(--ink) 7%, transparent);
   outline: none;
@@ -6582,17 +6588,17 @@ a.workflow-agent:hover .issue-row-title {
   cursor: pointer;
 }
 
+.ctx-upload:not(.msg-menu-item):focus-within {
+  outline: 2px solid var(--signal);
+  outline-offset: 2px;
+}
+
 .ctx-file-input {
   position: absolute;
   width: 1px;
   height: 1px;
   overflow: hidden;
   clip-path: inset(50%);
-}
-
-.ctx-upload:focus-within {
-  outline: 2px solid var(--signal);
-  outline-offset: 2px;
 }
 
 .ctx-columns {
@@ -8459,9 +8465,12 @@ a.workflow-agent:hover .issue-row-title {
   text-decoration: none;
 }
 
-.msg-menu-item:hover {
+.msg-menu-item:hover,
+.msg-menu-item:focus-visible,
+.msg-menu-item:has(:focus-visible) {
   background: var(--sunken);
   color: var(--ink);
+  outline: none;
 }
 
 .menu-scrim {

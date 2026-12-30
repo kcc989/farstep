@@ -7,6 +7,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { LayerFocus } from "./LayerFocus.ts";
 
 export const ThreadPage = Component.lazy("ThreadPage", () =>
   import("./ThreadPage.ts").then((module) => module.ThreadPage),
@@ -108,6 +109,7 @@ const LoadFault = Html.component({
           .children(
             h.div
               .class("auth-sheet")
+              .onMount(LayerFocus())
               .attr("role", "alertdialog")
               .attr("aria-modal", "true")
               .attr("aria-labelledby", "load-fault-title")

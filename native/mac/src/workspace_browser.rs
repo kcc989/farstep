@@ -2,16 +2,15 @@
 //! and comments on parts of the page, which wait here and on this Mac until the agent gets them as
 //! one message. To take the browser over is only in the web app.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
 use rune::{Image, ImageCache, TextEdit, Tx};
 
-use crate::app::{State, Update, now_ms, run_job, run_jobs, thread_on_show};
+use crate::app::{State, Update, run_job, run_jobs, thread_on_show};
 use crate::generated::contract::{
     BrowserComment, BrowserElement, BrowserFrame, BrowserPoint, BrowserState, GetBrowser, GetBrowserFrame,
-    GetBrowserFramePayload, GetBrowserPayload, SendReview, SendReviewPayload, StartBrowser, StartBrowserPayload,
+    GetBrowserFramePayload, GetBrowserPayload, SendReviewPayload, StartBrowser, StartBrowserPayload,
 };
 use crate::generated::num::Num;
 use crate::integrations::error_text;
@@ -53,7 +52,6 @@ pub struct Pane {
     /// The agent got the comments.
     pub sent: bool,
     pub notice: Option<String>,
-    opened_at: u64,
     /// The job that reads the screen ends when this is gone.
     watched: Arc<()>,
 }
@@ -85,7 +83,6 @@ impl Pane {
             sending: false,
             sent: false,
             notice: None,
-            opened_at: now_ms() as u64,
             watched: Arc::new(()),
         }
     }
@@ -122,15 +119,6 @@ impl Pane {
         if let Err(e) = crate::config::write_browser_comments(&all) {
             eprintln!("Farstep: could not save the comments: {e}");
         }
-    }
-
-    /// The same for each try of the same comments, so that the agent does not get them twice.
-    fn request_id(&self) -> String {
-        let mut hasher = DefaultHasher::new();
-        for comment in &self.comments {
-            (&comment.element.id, &comment.text).hash(&mut hasher);
-        }
-        format!("mac-browser-{}-{:x}", self.opened_at, hasher.finish())
     }
 }
 
@@ -351,14 +339,14 @@ pub fn send(s: &mut State) {
     pane.save();
     let payload = SendReviewPayload {
         thread_id: pane.thread_id.clone(),
-        request_id: pane.request_id(),
+        request_id: String::new(),
         comments: Vec::new(),
         note: String::new(),
         repository: None,
         change: None,
         page: Some(Some(pane.comments.clone())),
     };
-    run_job(s, move |client| Update::Browser(News::Sent(client.call::<SendReview>(&payload).is_ok())));
+    run_job(s, move |client| Update::Browser(News::Sent(crate::review::send_once(client, payload).is_ok())));
 }
 
 /// Applies what a job of the pane on show brought back.

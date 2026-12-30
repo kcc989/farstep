@@ -79,7 +79,7 @@ import {
   type ReviewAgent,
 } from "@farstep/contract/ReviewAgent";
 import { MergeAllowed, type MergeGrant, type MergeRule } from "@farstep/contract/Merge";
-import { Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
+import { hasOpenChange, Issue, issueTask, sortIssues } from "@farstep/contract/Issue";
 import {
   ATTACHMENTS_FOLDER,
   type Attempt,
@@ -187,6 +187,7 @@ import Owner from "./Owner.ts";
 import * as Auth from "./lib/Auth.ts";
 import * as Spaces from "./lib/Spaces.ts";
 import * as Team from "./lib/Team.ts";
+import { textKey } from "./lib/TextKey.ts";
 import type { WorkflowStart } from "@farstep/contract/Workflow";
 import * as ThreadSetup from "./lib/ThreadSetup.ts";
 import * as CodeMode from "./lib/CodeMode.ts";
@@ -337,16 +338,6 @@ const AGENT_ISSUE_LIMIT = 20;
 
 /** An agent's request that this project does not take, and why. */
 const refused = (reason: string) => ({ ok: false as const, reason });
-
-/** A short key for a text: FNV-1a. It names a repeat, it protects nothing. */
-const textKey = (text: string) => {
-  let hash = 0x811c9dc5;
-
-  for (let index = 0; index < text.length; index += 1)
-    hash = Math.imul(hash ^ text.charCodeAt(index), 0x01000193);
-
-  return (hash >>> 0).toString(36);
-};
 
 const sameChoice = (a: ModelChoice | null, b: ModelChoice | null) =>
   a?.credentialId === b?.credentialId && a?.model === b?.model;
@@ -866,6 +857,10 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         .list(ThreadSummary, "thread:")
         .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
 
+      /** One thread of this project, without a read of all the others. */
+      const summaryOf = (id: string) =>
+        kv.get(ThreadSummary, `thread:${id}`).pipe(Effect.map(Option.getOrUndefined));
+
       const reviewerThreads = kv
         .list(ThreadSummary, "reviewer:")
         .pipe(Effect.map((rows) => rows.map(([, summary]) => summary)));
@@ -958,9 +953,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       /** Save a page or a document for a tool call, and say what a browser made of a page. */
       const saveAndOpen = (threadId: string, block: Artifacts.ArtifactBlock) =>
         Effect.gen(function* () {
-          const all = yield* summaries;
-
-          if (!all.some((summary) => summary.id === threadId))
+          if ((yield* summaryOf(threadId)) === undefined)
             return { ok: false, text: "The thread is not in this project." };
 
           const saved = yield* savePage(threadId, block);
@@ -3150,7 +3143,7 @@ This project is shared, so it has no general memory: use only the project scope,
       /** A change of a thread merged. When all of them are, the issue it worked on is done. */
       const closeIssueOf = (threadId: ThreadId, url: string | null) =>
         Effect.gen(function* () {
-          const thread = (yield* summaries).find((item) => item.id === threadId);
+          const thread = yield* summaryOf(threadId);
 
           // The Git host can tell it before the thread has seen it.
           if (thread !== undefined && !allMerged(thread, url)) return;
@@ -3258,7 +3251,7 @@ This project is shared, so it has no general memory: use only the project scope,
       /** Saves the decisions of turns that leave the project chat's context. False: some are not saved. */
       const keepDecisions = (threadId: string, turns: string) =>
         Effect.gen(function* () {
-          const thread = (yield* summaries).find(({ id }) => id === threadId);
+          const thread = yield* summaryOf(threadId);
 
           if (thread === undefined) return false;
 
@@ -3326,7 +3319,7 @@ This project is shared, so it has no general memory: use only the project scope,
       /** The project chat's `remember`. The answer says what is in memory now, or why nothing is. */
       const remember = (threadId: string, asked: Remembered) =>
         Effect.gen(function* () {
-          const thread = (yield* summaries).find(({ id }) => id === threadId);
+          const thread = yield* summaryOf(threadId);
           const change = Learn.rememberedOf(asked);
 
           if (thread === undefined) return { ok: false, text: "This thread has no memory." };
@@ -3449,7 +3442,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (changed === null || before === after) return result;
 
-          const thread = (yield* summaries).find((item) => item.id === from);
+          const thread = yield* summaryOf(from);
           const said = AgentEdits.automationChange(before, after);
 
           yield* recordEdit(
@@ -3520,7 +3513,7 @@ This project is shared, so it has no general memory: use only the project scope,
         Effect.fn(function* (payload: { readonly id: string }) {
           const key = lessonsKey(payload.id);
           const pending = Option.getOrNull(yield* kv.get(Learn.Pending, key));
-          const thread = (yield* summaries).find((item) => item.id === payload.id);
+          const thread = yield* summaryOf(payload.id);
 
           if (pending === null) return;
 
@@ -3590,7 +3583,7 @@ This project is shared, so it has no general memory: use only the project scope,
       const starterOf = (from: string) =>
         Effect.gen(function* () {
           const project = yield* info;
-          const sender = (yield* summaries).find((summary) => summary.id === from);
+          const sender = yield* summaryOf(from);
 
           if (sender === undefined) return refused("the caller is not a thread of this project");
 
@@ -3661,12 +3654,8 @@ This project is shared, so it has no general memory: use only the project scope,
           const forwarded = passesOn ? (question ? { note, question } : { note }) : undefined;
           const replyTo = passesOn ? Replies.passedOn(asked.replyTo) : undefined;
 
-          const target =
-            to.threadId === null
-              ? undefined
-              : (yield* summaries).find(
-                  (summary) => summary.id === to.threadId && summary.kind === "worker",
-                );
+          const found = to.threadId === null ? undefined : yield* summaryOf(to.threadId);
+          const target = found?.kind === "worker" ? found : undefined;
 
           if (to.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${to.threadId}`);
@@ -3939,7 +3928,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (choice === null) return;
 
-          const kept = (yield* summaries).find(({ id }) => id === choice.threadId);
+          const kept = yield* summaryOf(choice.threadId);
 
           if (kept?.attempt === undefined) return yield* kv.remove(key);
 
@@ -4299,6 +4288,17 @@ This project is shared, so it has no general memory: use only the project scope,
             return { ...project, ...activityOf(yield* summaries) };
           }),
 
+        /**
+         * What the network rules of its workspaces need. They ask for each request, and nothing is
+         * kept between two: a permission that is taken back holds at once.
+         */
+        forNetwork: () =>
+          Effect.map(info, ({ deploys, environmentId, repositories }) => ({
+            deploys: deploys === true,
+            environmentId,
+            repositories,
+          })),
+
         /** The space this project belongs to. */
         space: () =>
           kv.state.storage.get<boolean>(CLOSED_KEY).pipe(
@@ -4510,9 +4510,16 @@ This project is shared, so it has no general memory: use only the project scope,
         threads: () =>
           summaries.pipe(Effect.map((all) => all.toSorted((a, b) => b.updatedAt - a.updatedAt))),
 
-        /** What this project has for the inbox of its people. */
-        inbox: () =>
+        /**
+         * What this project has for a person's inbox; null when it is not on that list of theirs
+         * (`Spaces.isListed`).
+         */
+        inboxFor: (userId: string, list: Spaces.ProjectList) =>
           Effect.gen(function* () {
+            const { name, sharing } = yield* info;
+
+            if (!Spaces.isListed(sharing, userId, list)) return null;
+
             const all = yield* summaries;
             const { held, queue, records } = yield* merges.state;
             const parts = { held, queue, records };
@@ -4529,6 +4536,7 @@ This project is shared, so it has no general memory: use only the project scope,
             }
 
             return {
+              name,
               threads: all.filter(
                 (thread) =>
                   shown.has(thread.id) ||
@@ -4540,10 +4548,7 @@ This project is shared, so it has no general memory: use only the project scope,
               working: all.filter(Inbox.isWorking).length,
               merges: parts,
               edits: (yield* agentEdits).filter((edit) => edit.state === "proposed"),
-              reviews:
-                shown.size === 0
-                  ? []
-                  : (yield* reviews.list(null)).filter((review) => shown.has(review.threadId)),
+              reviews: yield* reviews.ofThreads([...shown]),
             };
           }),
 
@@ -4956,7 +4961,7 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Drop a deleted thread from the list. */
         forgetThread: (threadId: ThreadId) =>
           Effect.gen(function* () {
-            const gone = (yield* summaries).find((thread) => thread.id === threadId);
+            const gone = yield* summaryOf(threadId);
 
             yield* kv.remove(`thread:${threadId}`);
 
@@ -5197,7 +5202,16 @@ This project is shared, so it has no general memory: use only the project scope,
         answerBrokenMerge: (recordId: string, answer: "revert" | "dismiss") =>
           merges.answerBroken(recordId, answer),
 
-        reviews: (threadId: ThreadId | null) => reviews.list(threadId),
+        /**
+         * Of one thread, or of all threads with an open change: the lists say nothing about the
+         * reviews of finished work, and there are more of those with each change.
+         */
+        reviews: (threadId: ThreadId | null) =>
+          threadId === null
+            ? Effect.flatMap(summaries, (all) =>
+                reviews.ofThreads(all.filter(hasOpenChange).map(({ id }) => id)),
+              )
+            : reviews.list(threadId),
 
         reviewer: (threadId: string) => reviews.reviewer(threadId),
 
@@ -5401,10 +5415,8 @@ This project is shared, so it has no general memory: use only the project scope,
         relay: (from: string, to: string, text: string, requestId: string, question = false) =>
           Effect.gen(function* () {
             const project = yield* info;
-            const all = yield* summaries;
-            const sender = all.find((summary) => summary.id === from);
-            const targetId = to === "project" ? project.orchestratorId : to;
-            const target = all.find((summary) => summary.id === targetId);
+            const sender = yield* summaryOf(from);
+            const target = yield* summaryOf(to === "project" ? project.orchestratorId : to);
 
             if (sender === undefined) return "the sender is not a thread of this project";
 
@@ -5511,11 +5523,10 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
-            const sender = (yield* summaries).find(
-              (summary) => summary.id === from && summary.kind === "worker",
-            );
+            const sender = yield* summaryOf(from);
 
-            if (sender === undefined) return "the caller is not a worker thread of this project";
+            if (sender?.kind !== "worker")
+              return "the caller is not a worker thread of this project";
 
             const worker = threads.getByName(sender.id);
             const open = yield* worker.openQuestions();
@@ -5950,7 +5961,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const kept = `github-issue:${key}`;
             const last = Option.getOrNull(yield* kv.get(ThreadId, kept));
-            const current = (yield* summaries).find((thread) => thread.id === last);
+            const current = last === null ? undefined : yield* summaryOf(last);
 
             if (current !== undefined && current.state !== "Resolved")
               return { ok: true as const, id: current.id, title: current.title };
@@ -6004,8 +6015,7 @@ This project is shared, so it has no general memory: use only the project scope,
             if (issue === undefined)
               return { ok: false as const, reason: `no issue has the number ${number}` };
 
-            const all = yield* summaries;
-            const current = all.find((thread) => thread.id === issue.threadId);
+            const current = issue.threadId === null ? undefined : yield* summaryOf(issue.threadId);
 
             if (current !== undefined && current.state !== "Resolved")
               return { ok: true as const, id: current.id, title: current.title };
@@ -6187,7 +6197,8 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (
               answered !== null &&
-              (yield* summaries).some((item) => item.id === answered.threadId)
+              answered.threadId !== null &&
+              (yield* summaryOf(answered.threadId)) !== undefined
             )
               return answered.threadId;
 
@@ -6230,11 +6241,10 @@ This project is shared, so it has no general memory: use only the project scope,
               () => ({}),
             );
 
-            const open = (yield* summaries).find(
-              (item) => item.id === helpers[repository] && item.state !== "Resolved",
-            );
+            const last = helpers[repository];
+            const open = last === undefined ? undefined : yield* summaryOf(last);
 
-            if (open !== undefined) return open.id;
+            if (open !== undefined && open.state !== "Resolved") return open.id;
 
             // The last helper's id in the request: two presses at once start one thread.
             const { id } = yield* startWorker(
@@ -6375,7 +6385,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (issue === null) return null;
 
-            const current = (yield* summaries).find((thread) => thread.id === issue.threadId);
+            const current = issue.threadId === null ? undefined : yield* summaryOf(issue.threadId);
 
             if (current !== undefined && current.state !== "Resolved") return issue;
 
@@ -6397,9 +6407,8 @@ This project is shared, so it has no general memory: use only the project scope,
         }) =>
           Effect.gen(function* () {
             const project = yield* info;
-            const known = yield* summaries;
 
-            if (!known.some((summary) => summary.id === report.threadId)) return;
+            if ((yield* summaryOf(report.threadId)) === undefined) return;
 
             const day = new Date().toISOString().slice(0, 10);
             const key = `usage:${day}:${report.model}`;
@@ -6430,10 +6439,8 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Keep a finished run in the run history. Only this project's threads count. */
         recordRun: (run: Run) =>
           Effect.gen(function* () {
-            const known = yield* summaries;
-
             if (
-              !known.some((summary) => summary.id === run.threadId) &&
+              (yield* summaryOf(run.threadId)) === undefined &&
               (yield* reviews.reviewer(run.threadId)) === null
             )
               return;
@@ -6461,7 +6468,10 @@ This project is shared, so it has no general memory: use only the project scope,
           readonly before: number | null;
           readonly limit: number;
         }) => {
-          const range = { reverse: true, limit: query.threadId === null ? query.limit : MAX_RUNS };
+          const range =
+            query.threadId === null
+              ? { reverse: true, limit: query.limit }
+              : { reverse: true, limit: MAX_RUNS, containing: query.threadId };
 
           return kv
             .list(
@@ -6484,10 +6494,8 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Usage rows from `since` (a UTC day) on. */
         usage: (since: string) =>
           kv
-            .list(UsageRow, "usage:")
-            .pipe(
-              Effect.map((rows) => rows.map(([, row]) => row).filter((row) => row.day >= since)),
-            ),
+            .list(UsageRow, "usage:", { start: `usage:${since}` })
+            .pipe(Effect.map((rows) => rows.map(([, row]) => row))),
 
         keepDecisions,
         relatedMemory: (goal: string, threadId?: string) =>
