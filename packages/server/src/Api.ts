@@ -9428,6 +9428,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
     const theBackups = () => backups.getByName("backups");
 
+    /** Whether a restore that closed the deployment still goes on. */
+    const keepsClosed = Effect.suspend(() => theBackups().keepsClosed()).pipe(
+      Effect.catchCause((cause) => Effect.as(Effect.logWarning("restore: not known", cause), true)),
+    );
+
     const backupDownload = (ticket: string) =>
       Effect.gen(function* () {
         const file = yield* theBackups().file(ticket);
@@ -9547,7 +9552,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         );
       }
 
-      if (OUTSIDE.test(url.pathname) && (yield* people().restoring()))
+      if (OUTSIDE.test(url.pathname) && (yield* people().restoring()) && (yield* keepsClosed))
         return withCors(restoringAnswer);
 
       // A browser saves the file by its address, so its ticket is the only key. The file is sealed.
@@ -9735,7 +9740,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       if (url.pathname === BACKUP_PATH || url.pathname.startsWith(`${BACKUP_PATH}/`))
         return withCors(yield* backupRoute(request, url, caller));
 
-      if (caller.restoring === true) return withCors(restoringAnswer);
+      if (caller.restoring === true && (yield* keepsClosed)) return withCors(restoringAnswer);
 
       if (request.headers[AccessSignIn.ACCESS_HEADER] !== undefined && !accessSeen.has(hash)) {
         accessSeen.add(hash);
