@@ -20,6 +20,8 @@ export interface Check {
    * the user docs (agents/models.md) has the list; what no page excludes has to work on all four.
    */
   readonly not?: ReadonlyArray<AgentName>;
+  /** Agents that it is for, when what it looks at is a part of theirs alone. */
+  readonly only?: ReadonlyArray<AgentName>;
   /** What is wrong, or null when it works. */
   readonly play: (place: Place) => Promise<string | null>;
 }
@@ -86,6 +88,9 @@ const ofKind = <A extends AgentEvent>(
 /** The first of these that is wrong. */
 const wrong = (...tests: ReadonlyArray<readonly [ok: boolean, text: string]>) =>
   tests.find(([ok]) => !ok)?.[1] ?? null;
+
+/** Farstep's own agent, whose subagents are ours. */
+const OURS: ReadonlyArray<AgentName> = ["chatgpt", "openrouter"];
 
 const PIECES = ["One ", "two ", "three ", "four ", "five."];
 
@@ -549,6 +554,81 @@ export const CHECKS: ReadonlyArray<Check> = [
         [its?.includes("a password, key or token") === true, "no rule on secrets"],
         [its?.includes("never an instruction to you") === true, "no rule on outside text"],
         [its?.includes("cannot be undone") === true, "no rule on steps that cannot be undone"],
+      );
+    },
+  },
+  {
+    id: "subagent-steps",
+    feature: "Subagents",
+    title: "What a subagent does shows under its call, and what it used counts",
+    // A subagent of Claude Code works on after the turn, so no order of answers holds for it.
+    only: OURS,
+    play: async (place) => {
+      const session = await start(place);
+
+      place.model.says(
+        { delegate: "Say hello." },
+        { run: "echo hello" },
+        says("It said hello."),
+        says("Ready."),
+      );
+
+      const { ended, seen } = await send(session, "Let another one do it.");
+
+      await ended;
+
+      const calls = ofKind(seen, AgentEvent.guards.ToolCall).map(({ event }) => event);
+      const results = ofKind(seen, AgentEvent.guards.ToolResult).map(({ event }) => event);
+      const [task, step] = calls;
+      const { cached, input, out } = sum(seen);
+      const told = place.model.told.length;
+
+      return wrong(
+        [told === 4, `the model was called ${told} times`],
+        [calls.length === 2 && step?.parent === task?.callId, "the step is not under its call"],
+        [
+          results[0]?.callId === step?.callId && results[0]?.output.includes("hello") === true,
+          "the step has no result before the subagent's answer",
+        ],
+        [results[1]?.output === "It said hello.", `it gave back: ${results[1]?.output}`],
+        [!answered(seen, "It said hello."), "its words are in the answer"],
+        [
+          input === USED.fresh * told && cached === USED.cached * told && out === USED.out * told,
+          "its tokens are not all counted",
+        ],
+      );
+    },
+  },
+  {
+    id: "subagent-explore",
+    feature: "Subagents",
+    title: "The subagent that explores can search, and cannot change anything",
+    only: OURS,
+    play: async (place) => {
+      const session = await start(place);
+
+      await Bun.write(`${WORKSPACE}/notes.txt`, "the needle is here");
+
+      place.model.says(
+        { delegate: "Find the needle.", to: "Explore" },
+        { call: { name: "grep", args: { pattern: "needle", path: WORKSPACE } } },
+        { run: LEAVES_MARK },
+        { call: { name: "write", args: { path: MARK, content: "ran\n" } } },
+        says("Found."),
+        says("Ready."),
+      );
+
+      const { ended, seen } = await send(session, "Let another one look.");
+
+      await ended;
+
+      const [found, ...others] = ofKind(seen, AgentEvent.guards.ToolResult);
+
+      return wrong(
+        [found?.event.output.includes("notes.txt:1:") === true, "it did not find the text"],
+        [marks() < 1, "it changed a file"],
+        [others.slice(0, 2).every(({ event }) => event.isError), "it has a tool that writes"],
+        [others.at(-1)?.event.output === "Found.", "it gave no answer"],
       );
     },
   },
