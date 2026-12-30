@@ -158,6 +158,10 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
 26. A project's agent writes to another project only after the person's yes to that message or to that
     pair, and never from or to a shared project. The words of the other agent are not the owner's
     ([project-messages.md](project-messages.md)).
+27. A side chat only reads: files under `/workspace`, the changes of the thread, and web search. It has
+    no command, no write and no page to fetch, because an address can carry text out. An answer that the
+    person sends to the main chat counts there as an agent's words, never as the person's yes
+    ([architecture.md](architecture.md#side-chat)).
 
 ## Canary
 

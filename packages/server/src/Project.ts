@@ -25,6 +25,7 @@ import {
   CONTEXT_HOST,
   activityOf,
   type ProjectRef,
+  hasGitHubComments,
   takesMessages,
   mayOpen,
   MemoryFile,
@@ -43,6 +44,7 @@ import {
   repositoryHost,
   serverOf,
   tabOf,
+  threadLimitOf,
 } from "@farstep/contract/Project";
 import {
   type ArtifactDataRequest,
@@ -88,6 +90,7 @@ import {
   type Notification,
   type ReplyTo,
   type SentComments,
+  autoFixes,
   changesOf,
   sameRepo,
   shellCommand,
@@ -125,6 +128,7 @@ import * as Kv from "./lib/Kv.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as Crypto from "./lib/Crypto.ts";
 import * as Lifecycle from "./lib/Lifecycle.ts";
+import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as Linear from "./lib/Linear.ts";
 import { CARDS_SERVER } from "@farstep/contract/Card";
 import type { PreviewKey } from "@farstep/contract/Cloudflare";
@@ -159,6 +163,7 @@ import * as ModelRoute from "./lib/ModelRoute.ts";
 import * as Prompt from "./lib/Prompt.ts";
 import type * as AutoMode from "./lib/AutoMode.ts";
 import * as MergeQueue from "./lib/MergeQueue.ts";
+import * as Places from "./lib/Places.ts";
 import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
@@ -166,6 +171,7 @@ import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
+import * as ReviewTests from "./lib/ReviewTests.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as Routing from "./lib/Routing.ts";
 import * as SystemOne from "./lib/SystemOne.ts";
@@ -197,6 +203,11 @@ const readerOf = (agent: ReviewAgent, target: ReviewAgents.Target): Reader => ({
   modelName: agent.modelName ?? null,
   target,
 });
+
+/** Moves the tests of the review agents on; set once they exist. */
+interface TestRunner {
+  run: (test: string) => Effect.Effect<void, never, RuntimeContext>;
+}
 
 interface ReviewRunner {
   run: (threadId: ThreadId) => Effect.Effect<void, never, RuntimeContext>;
@@ -382,6 +393,13 @@ const linearReplyFor = (
   };
 };
 
+/** Where a thread keeps the comments on GitHub that wait for its answer. */
+const githubWaits = (threadId: string) => `github:waiting:${threadId}`;
+
+/** Where the thread that works on an issue or a pull request of GitHub is kept. */
+const githubSubject = ({ slug, number }: GitHubMention.Place) =>
+  `github:about:${slug.toLowerCase()}#${number}`;
+
 /** The GitHub repositories of a project, as owner/name. */
 const githubOf = (repositories: ReadonlyArray<Repository>) =>
   repositories.flatMap((repo) => (isOnGitHub(repo) ? [repo.slug] : []));
@@ -425,6 +443,8 @@ export type ProjectPatch = {
       | "deploys"
       | "mergeMethod"
       | "projectMessages"
+      | "githubComments"
+      | "threadLimit"
   ]?: ProjectInfo[K];
 };
 
@@ -1801,6 +1821,80 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.catch((error) => Effect.logWarning(`Linear reply: ${String(error)}`)),
         );
 
+      /* ---------- comments on GitHub ---------- */
+
+      const waitingOnGithub = (threadId: string) =>
+        kv
+          .get(Schema.Array(GitHubMention.Waiting), githubWaits(threadId))
+          .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<GitHubMention.Waiting> => [])));
+
+      const saveWaiting = (threadId: string, waiting: ReadonlyArray<GitHubMention.Waiting>) =>
+        waiting.length === 0
+          ? kv.remove(githubWaits(threadId))
+          : kv.put(Schema.Array(GitHubMention.Waiting), githubWaits(threadId), waiting);
+
+      /** The thread that made this pull request, or that an earlier comment there started. */
+      const githubThread = (mention: GitHubMention.Mention) =>
+        Effect.gen(function* () {
+          const workers = (yield* summaries).filter((item) => item.kind === "worker");
+          const known = Option.getOrNull(yield* kv.get(ThreadId, githubSubject(mention)));
+
+          return (
+            workers.find((item) => changesOf(item).some(({ url }) => url === mention.about.url)) ??
+            workers.find((item) => item.id === known) ??
+            null
+          );
+        });
+
+      /** Answer the comments on GitHub that a thread worked on, when it stops. */
+      const replyToGithub = (previous: ThreadSummary | null, next: ThreadSummary) =>
+        Effect.gen(function* () {
+          if (!GitHubMention.stopped(previous, next)) return;
+
+          const waiting = yield* waitingOnGithub(next.id);
+
+          if (waiting.length === 0) return;
+
+          const thread = threads.getByName(next.id);
+          const heard = yield* thread.saidTo(waiting.map(({ requestId }) => requestId));
+
+          const replies = waiting.flatMap(({ place, requestId, told }) => {
+            const said = heard.find((item) => item.requestId === requestId);
+
+            // One that still waits for its turn is not answered by the turn before it.
+            const reply =
+              said?.begun === true ? GitHubMention.replyOf(next, told, said.said) : null;
+
+            return reply === null ? [] : [{ place, requestId, reply }];
+          });
+
+          // Before the comments: one answer too few is better than the same one for ever.
+          const now = yield* waitingOnGithub(next.id);
+
+          yield* saveWaiting(
+            next.id,
+            now.flatMap((item) => {
+              const mine = replies.find(({ requestId }) => requestId === item.requestId);
+
+              return mine === undefined ? [item] : mine.reply.last ? [] : [{ ...item, told: true }];
+            }),
+          );
+
+          // Two comments in one conversation get one answer, to the newer one.
+          const newest = new Map(
+            replies.map((item) => [GitHubMention.conversationOf(item.place), item] as const),
+          );
+
+          yield* Effect.forEach(
+            newest.values(),
+            ({ place, reply }) => thread.answerOnGithub(place, reply),
+            { discard: true },
+          );
+        }).pipe(
+          Effect.timeout("20 seconds"),
+          Effect.catchCause((cause) => Effect.logWarning("GitHub comment not answered", cause)),
+        );
+
       /** Start a worker thread. Tried again with the same `requestId`, it is the same thread. */
       const startWorker = (
         title: string,
@@ -1947,6 +2041,16 @@ This project is shared, so it has no general memory: use only the project scope,
         }),
       );
 
+      // The same for the tests of the review agents.
+      const testRunner: TestRunner = { run: () => Effect.void };
+
+      const testTick = yield* Alchemy.makeCallback(
+        "reviewTests",
+        Effect.fn(function* (payload: { readonly test: string }) {
+          yield* testRunner.run(payload.test);
+        }),
+      );
+
       /** The project is deleted now: its threads end one after the other, and none gets a review. */
       let closing = false;
 
@@ -2080,11 +2184,88 @@ This project is shared, so it has no general memory: use only the project scope,
           reviewTick.schedule(`retry:${id}`, { after, payload: { threadId } }).pipe(Effect.orDie),
       });
 
+      const reviewTests: ReviewTests.ReviewTests = yield* ReviewTests.make({
+        kv,
+        now: () => Date.now(),
+        newId,
+        repositories: info.pipe(Effect.map((project) => project.repositories)),
+        agents: reviews.agentsNow,
+        usualUsd: (agent) =>
+          kv.list(Run, "run:", { reverse: true, limit: 500 }).pipe(
+            Effect.map((rows) => {
+              const costs = rows.flatMap(([, run]) =>
+                run.threadKind === "reviewer" &&
+                run.outcome === "completed" &&
+                run.threadTitle.startsWith(`${agent}: `)
+                  ? [run.costUsd + (run.containerUsd ?? 0)]
+                  : [],
+              );
+
+              return costs.length === 0
+                ? null
+                : costs.reduce((sum, usd) => sum + usd, 0) / costs.length;
+            }),
+          ),
+        open: (id, title) =>
+          info.pipe(
+            Effect.flatMap((project) =>
+              threads.getByName(id).init({ id, projectId: project.id, kind: "reviewer", title }),
+            ),
+          ),
+        send: (reader, agent, target, text, requestId) =>
+          reviewContext(readerOf(agent, target)).pipe(
+            Effect.flatMap((context) =>
+              threads
+                .getByName(reader)
+                .send(text, requestId, context, undefined, [], undefined, "review"),
+            ),
+          ),
+        stop: (reader) => threads.getByName(reader).stop(null).pipe(Effect.asVoid),
+        erase: (reader) => threads.getByName(reader).erase(),
+        judge: (prompt, accept) =>
+          Effect.gen(function* () {
+            const ids = yield* owner.credentialIds();
+
+            return (
+              (yield* SmallModel.ask(credentials, ids, null, prompt, accept)) ??
+              (yield* SmallModel.askWorkersAi(ai, prompt, accept))
+            );
+          }).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("project: review not compared", cause).pipe(Effect.as(null)),
+            ),
+          ),
+        await: (id, test) => threads.getByName(id).awaitThread(test),
+        show: (id, test, title) => threads.getByName(id).showAwaited(test, title),
+        tell: (id, test, text, notice) =>
+          Effect.gen(function* () {
+            yield* threads
+              .getByName(id)
+              .handedBack(
+                test,
+                `${HandBack.HAND_BACK}${test}`,
+                text,
+                Entry.cases.Notice.make({ id: "", at: 0, text: notice }),
+                true,
+                yield* contextFor("worker", yield* authorOf(id)),
+              );
+          }),
+        // Two names: the look after a minute must not take the place of the one that is due now.
+        later: (test, after) =>
+          testTick
+            .schedule(after === 0 ? `${test}:now` : test, { after, payload: { test } })
+            .pipe(Effect.orDie),
+      });
+
+      testRunner.run = (test) => reviewTests.advance(test);
+
       /** What a reviewer's thread needs for its next turn; null: it reviews no open change. */
       const readerContextOf = (id: string) =>
-        reviews
-          .contextOf(id)
-          .pipe(Effect.map((found) => found && readerOf(found.agent, found.target)));
+        Effect.gen(function* () {
+          const found = (yield* reviews.contextOf(id)) ?? (yield* reviewTests.contextOf(id));
+
+          return found && readerOf(found.agent, found.target);
+        });
 
       reviewRunner.run = (id) => reviews.advance(id);
 
@@ -2197,6 +2378,39 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       mergeRunner.run = merges.advance;
+
+      /* ---------- places: how many threads work at the same time ---------- */
+
+      // The callback is made before the places that it looks at, so it reads them here.
+      const placeRunner: MergeRunner = { run: Effect.void };
+
+      const placeTick = yield* Alchemy.makeCallback(
+        "places",
+        Effect.fn(function* () {
+          yield* placeRunner.run;
+        }),
+      );
+
+      const places = yield* Places.make({
+        kv,
+        now: () => Date.now(),
+        limit: Effect.map(info, threadLimitOf),
+        offer: (threadId) =>
+          threads
+            .getByName(threadId)
+            .placeFree()
+            .pipe(Effect.catchCause(() => Effect.succeed(null))),
+        works: (threadId) =>
+          threads
+            .getByName(threadId)
+            .worksNow()
+            .pipe(Effect.catchCause(() => Effect.succeed(true))),
+        later: placeTick
+          .schedule("look", { after: Places.LOOK_MS, payload: null, progress: Date.now() })
+          .pipe(Effect.orDie),
+      });
+
+      placeRunner.run = places.look;
 
       /** The queue takes nothing from a resolved thread, and its change can still be open. */
       const reopenForMerge = (threadId: ThreadId) =>
@@ -2311,6 +2525,7 @@ This project is shared, so it has no general memory: use only the project scope,
             project: {
               rules,
               mergeMethod,
+              threadLimit: threadLimitOf(project),
               reviewAgents: yield* reviews.agents,
               runNotes: yield* reviews.runNotes,
               learning: yield* learning,
@@ -3524,6 +3739,8 @@ This project is shared, so it has no general memory: use only the project scope,
          */
         restored: (elsewhere: boolean) =>
           Effect.gen(function* () {
+            yield* places.reset;
+
             for (const { id, enabled } of yield* automations.list)
               if (enabled) yield* automations.setEnabled(id, !elsewhere);
 
@@ -3746,6 +3963,11 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (patch.mergeMethod !== undefined) yield* steered(SUBJECTS.mergeMethod);
 
+            if (patch.threadLimit !== undefined) {
+              yield* steered(SUBJECTS.threadLimit);
+              yield* places.settle;
+            }
+
             if (patch.deploys !== undefined) yield* steered(topics.deploys);
 
             if (
@@ -3960,6 +4182,102 @@ This project is shared, so it has no general memory: use only the project scope,
           }),
 
         /**
+         * What this project does with a comment on GitHub that calls the agent: "thread" and "new" say
+         * where it goes. "fixes": auto-fix of the thread reads it anyway. "off": the writer may not
+         * start work here. "none": the project does not take such comments.
+         */
+        githubPlace: (mention: GitHubMention.Mention, isOwner: boolean) =>
+          Effect.gen(function* () {
+            const project = yield* info;
+            const slug = mention.slug.toLowerCase();
+
+            if (
+              !hasGitHubComments(project) ||
+              !githubOf(project.repositories).some((name) => name.toLowerCase() === slug)
+            )
+              return "none" as const;
+
+            const thread = yield* githubThread(mention);
+
+            if (isOwner || project.githubComments === true)
+              return thread === null ? ("new" as const) : ("thread" as const);
+
+            return thread !== null && mention.isPull && autoFixes(thread)
+              ? ("fixes" as const)
+              : ("off" as const);
+          }),
+
+        /**
+         * A comment on GitHub becomes a message: to the thread that works on its issue or pull
+         * request, else to a new one. The Api found that the writer may. A string is why it did not.
+         */
+        githubComment: (mention: GitHubMention.Mention, open: boolean) =>
+          Effect.gen(function* () {
+            const { slug, number, kind, commentId, who, key, at } = mention;
+            const done = `github:done:${key}`;
+
+            if (Option.isSome(yield* kv.get(Schema.Boolean, done))) return null;
+
+            const now = Date.now();
+            const sender = `github:${who.toLowerCase()}`;
+            const messages = `github-messages:${sender}`;
+            const sent = yield* lastHour(messages, now);
+
+            if (sent.length >= OUTSIDE_MESSAGE_LIMIT)
+              return `You wrote ${OUTSIDE_MESSAGE_LIMIT} comments to Farstep in the last hour, which is the limit. Try again later.`;
+
+            const wait = (threadId: ThreadId) =>
+              Effect.gen(function* () {
+                const waiting = yield* waitingOnGithub(threadId);
+
+                yield* saveWaiting(threadId, [
+                  ...waiting.filter(({ requestId }) => requestId !== key).slice(-9),
+                  { place: { slug, number, kind, commentId, who }, requestId: key, told: false },
+                ]);
+              });
+
+            const thread = yield* githubThread(mention);
+
+            if (thread === null) {
+              const isAgain = Option.isSome(yield* kv.get(ThreadId, `starting:${key}`));
+
+              if (!isAgain && (yield* countStart({ id: sender, kind: "worker" })) !== null)
+                return "Too many threads started here a short time ago. Try again later.";
+
+              const summary = yield* startWorker(
+                GitHubMention.titleOf(mention),
+                GitHubMention.taskOf(mention, open, true),
+                key,
+                "github",
+              );
+
+              yield* kv.put(ThreadId, githubSubject(mention), summary.id);
+              yield* wait(summary.id);
+              yield* threads.getByName(summary.id).takeComment(who, at);
+            } else {
+              yield* wait(thread.id);
+              yield* threads.getByName(thread.id).takeComment(who, at);
+              yield* openFor(thread);
+              yield* threads
+                .getByName(thread.id)
+                .send(
+                  GitHubMention.taskOf(mention, open, false),
+                  key,
+                  yield* contextFor("worker"),
+                  undefined,
+                  [],
+                  undefined,
+                  "github",
+                );
+            }
+
+            yield* kv.put(RelayLog, messages, { at: [...sent, now] });
+            yield* kv.put(Schema.Boolean, done, true);
+
+            return null;
+          }),
+
+        /**
          * Someone looks at the threads: let those with an open pull request ask its host what
          * became of it. Not every host has a webhook, and a delivery can get lost.
          */
@@ -4133,6 +4451,12 @@ This project is shared, so it has no general memory: use only the project scope,
             return next;
           }),
 
+        /** A thread wants to start a turn. The limit when it must wait for a place, else null. */
+        takePlace: (threadId: string, atOnce: boolean, begun: boolean) =>
+          places.take(threadId, atOnce, begun),
+
+        leavePlace: (threadId: string) => places.leave(threadId),
+
         /** Drop a deleted thread from the list. */
         forgetThread: (threadId: ThreadId) =>
           Effect.gen(function* () {
@@ -4142,10 +4466,12 @@ This project is shared, so it has no general memory: use only the project scope,
 
             yield* merges.forget(threadId);
             yield* news.threadGone(threadId);
+            yield* places.leave(threadId);
 
             if (gone !== undefined) yield* handBack({ ...gone, state: "Resolved" });
 
             yield* kv.remove(awaitedKey(threadId));
+            yield* kv.remove(githubWaits(threadId));
           }),
 
         /** Wipe this project's storage and pending jobs. The project no longer exists after. */
@@ -4159,7 +4485,10 @@ This project is shared, so it has no general memory: use only the project scope,
         /** A thread's summary changed (from its upcall). */
         threadChanged: (next: ThreadSummary, round?: number | null) =>
           Effect.gen(function* () {
-            if (next.kind === "reviewer") return yield* reviews.reviewerChanged(next, round);
+            if (next.kind === "reviewer")
+              return (yield* reviewTests.readerChanged(next))
+                ? undefined
+                : yield* reviews.reviewerChanged(next, round);
 
             const previous = yield* kv
               .get(ThreadSummary, `thread:${next.id}`)
@@ -4172,6 +4501,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* settleFor(previous, next);
             yield* notifyFor(previous, next);
             yield* replyToLinear(previous, next);
+            yield* replyToGithub(previous, next);
             yield* deliverReport(previous, next);
 
             // The thread that waited goes on from a result that needs nobody else.
@@ -4179,6 +4509,7 @@ This project is shared, so it has no general memory: use only the project scope,
               yield* news.threadChanged(previous, next);
 
             yield* reviews.authorChanged(previous, next);
+            yield* reviewTests.ownerChanged(next);
             yield* merges.threadChanged(next);
 
             const before = previous === null ? [] : mergedHere(previous);
@@ -4367,7 +4698,34 @@ This project is shared, so it has no general memory: use only the project scope,
         ) => reviews.setFinding(threadId, reviewId, findingId, status),
 
         submitReview: (reviewer: string, result: ReviewAgents.Result, head?: string) =>
-          reviews.submit(reviewer, result, head),
+          Effect.gen(function* () {
+            const ofTest = yield* reviewTests.submit(reviewer, result);
+
+            return ofTest === undefined ? yield* reviews.submit(reviewer, result, head) : ofTest;
+          }),
+
+        reviewCases: () => reviewTests.cases,
+
+        reviewTests: () => reviewTests.tests,
+
+        saveReviewCases: (cases: ReadonlyArray<ReviewTests.Case>) => reviewTests.saveCases(cases),
+
+        removeReviewCases: (commits: ReadonlyArray<string>) => reviewTests.removeCases(commits),
+
+        planReviewTest: (asked: ReviewTests.Asked) => reviewTests.plan(asked),
+
+        /** Test a review agent on these old changes, as the owner agreed to. */
+        startReviewTest: (
+          threadId: ThreadId,
+          asked: ReviewTests.Asked,
+          cases: ReadonlyArray<ReviewTests.Case>,
+        ) => reviewTests.start(threadId, asked, { cases }),
+
+        stopReviewTest: (test: string) => reviewTests.stop(test, "It was stopped."),
+
+        reviewTestResult: (test: string) => reviewTests.result(test),
+
+        reviewTestSuggestion: (test: string) => reviewTests.suggestion(test),
 
         /** The verifier saw a scenario fail, and its run goes on. */
         reviewFailed: (reviewer: string, proof: Proof, head?: string) =>
@@ -4413,7 +4771,12 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.suspend(() => {
             if (threadId === null) closing = true;
 
-            return Effect.andThen(reviews.drop(threadId), explanations.drop(threadId));
+            return reviews
+              .drop(threadId)
+              .pipe(
+                Effect.andThen(reviewTests.drop(threadId)),
+                Effect.andThen(explanations.drop(threadId)),
+              );
           }),
 
         explanations: (threadId: ThreadId | null) => explanations.list(threadId),
@@ -5489,6 +5852,7 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* kv.put(Run, Runs.runKey(run), run);
             yield* news.runEnded(run);
             yield* reviews.charge(run);
+            yield* reviewTests.charge(run);
 
             const count = Option.getOrElse(yield* kv.get(Schema.Number, "runs:count"), () => 0) + 1;
             const over = count - MAX_RUNS;

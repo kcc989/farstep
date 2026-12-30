@@ -500,6 +500,8 @@ pub fn save_instructions(s: &mut State) {
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
+        thread_limit: None,
         project_id: id.clone(),
         instructions: Some(Some(edit.text.clone())),
         name: None,

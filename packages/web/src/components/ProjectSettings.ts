@@ -9,6 +9,7 @@ import {
 import { Invalid } from "@farstep/contract/Errors";
 import { CredentialId, ProjectId } from "@farstep/contract/Ids";
 import {
+  hasGitHubComments,
   hasMessages,
   hueOf,
   iconOf,
@@ -22,6 +23,7 @@ import {
   isOnGitHub,
   repositoryHost,
   serverOf,
+  threadLimitText,
 } from "@farstep/contract/Project";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -61,6 +63,7 @@ const Message = UiSchema.TaggedEnum({
   SavedLook: {},
   /** Saved at once, like the icon. */
   ToggledMessages: { on: Schema.Boolean },
+  ToggledGitHubComments: { on: Schema.Boolean },
   ChangedInstructions: { value: Schema.String },
   ClickedAddRepo: {},
   ChangedRepoDraft: { value: Schema.String },
@@ -154,9 +157,12 @@ const saveLook = (projectId: ProjectId, look: { icon: ProjectIcon } | { hue: Pro
     }),
   );
 
-/** Saves the switch for messages with other projects, and leaves the draft alone. */
-const saveMessages = (projectId: ProjectId, on: boolean) =>
-  UpdateProject.make({ projectId, projectMessages: on }).pipe(
+/** Saves a switch at once, and leaves the draft alone. */
+const saveSwitch = (
+  projectId: ProjectId,
+  change: { projectMessages: boolean } | { githubComments: boolean },
+) =>
+  UpdateProject.make({ projectId, ...change }).pipe(
     Command.match({
       onSuccess: () => Message.SavedLook(),
       onFailure: () => Message.Saved({ ok: false }),
@@ -322,7 +328,9 @@ const ProjectEditor = Html.component({
       PickedIcon: ($, { icon: name }) => $.run(saveLook($.props.project.id, { icon: name })),
       PickedHue: ($, { hue }) => $.run(saveLook($.props.project.id, { hue })),
       ToggledMessages: ($, { on }) =>
-        $.evolve({ notice: null }).run(saveMessages($.props.project.id, on)),
+        $.evolve({ notice: null }).run(saveSwitch($.props.project.id, { projectMessages: on })),
+      ToggledGitHubComments: ($, { on }) =>
+        $.evolve({ notice: null }).run(saveSwitch($.props.project.id, { githubComments: on })),
       SavedLook: ($) => $.model,
       ChangedInstructions: ($, { value }) => $.evolve({ instructions: value }),
       ClickedAddRepo: ($) => $.evolve({ repoOpen: true, repoDraft: "", repoImport: "" }),
@@ -413,6 +421,7 @@ const ProjectEditor = Html.component({
       const creating = h.isRunning(CreateCodeRepo);
       const runsOn = modelsOf(model, h.props.project);
       const messagesOn = h.props.project.projectMessages !== false;
+      const commentsOn = h.props.project.githubComments === true;
 
       return h.section.class("page settings-page").children(
         h.div.class("page-head").children(
@@ -668,6 +677,22 @@ const ProjectEditor = Html.component({
             )
           : null,
 
+        hasGitHubComments(h.props.project)
+          ? settingsRow(
+              h,
+              {
+                label: "Let everyone with write access start work from GitHub",
+                sub: "They mention the App in a comment on an issue or a pull request. Their threads use your models and this project's tools. The account that made the App can always do it.",
+              },
+              toggle(
+                h,
+                "Let everyone with write access start work from GitHub",
+                commentsOn,
+                Message.ToggledGitHubComments({ on: !commentsOn }),
+              ),
+            )
+          : null,
+
         MergeSettings(h, {
           key: "merging",
           props: {
@@ -680,6 +705,7 @@ const ProjectEditor = Html.component({
           props: {
             projectId: h.props.project.id,
             deploys: h.props.project.deploys === true,
+            limit: threadLimitText(h.props.project),
           },
         }),
       );

@@ -27,7 +27,7 @@ Press ⌘/ in the app to see this list, or open **Settings > Keyboard shortcuts*
 | @       | Files, threads and connections (after the first message) |
 | ⌘.      | Model                                                    |
 | ⌘\\     | Review changes                                           |
-| ⌘;      | Side question, which adds nothing to the chat            |
+| ⌘;      | Side chat: ask about the work, and add nothing to it     |
 | ⌘'      | More or less detail of the agent's work                  |
 | Tab     | Use the suggested message, in an empty box               |
 | 1, 2, 3 | Pick an answer on a card that asks you                   |

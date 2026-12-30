@@ -1,5 +1,5 @@
 import * as Cloudflare from "@alchemy.run/cloudflare";
-import type { PullRequestCheck } from "@farstep/contract/Api";
+import type { AsideTurn, PullRequestCheck } from "@farstep/contract/Api";
 import type { AskCard, AskChoice } from "@farstep/contract/Ask";
 import {
   Controls,
@@ -111,7 +111,9 @@ import {
   type CostSeen,
 } from "./adapter/Cli.ts";
 import {
+  lookAndAnswer,
   piAdapter,
+  type PiProvider,
   type PiConversationId,
   type PiEntryId,
   type PiHost,
@@ -119,6 +121,7 @@ import {
   sample,
 } from "./adapter/Pi.ts";
 import type { MovedCommand } from "./adapter/PiCommands.ts";
+import type { Followed } from "./adapter/PiSubagents.ts";
 import Credential, { PROVIDER_CLI } from "./Credential.ts";
 import Merges from "./Merges.ts";
 import Ready from "./Ready.ts";
@@ -152,6 +155,8 @@ import { CheckSummary } from "@farstep/contract/Checks";
 import { FILES_SERVER } from "./lib/FilesMcp.ts";
 import { type Host, type HostRefused, type Pull, type PullAt, pullAt } from "./lib/GitHost.ts";
 import * as AgentFiles from "./lib/AgentFiles.ts";
+import * as Aside from "./lib/Aside.ts";
+import * as AsideTools from "./lib/AsideTools.ts";
 import * as CodeFiles from "./lib/CodeFiles.ts";
 import * as History from "./lib/History.ts";
 import * as Turns from "./lib/Turns.ts";
@@ -161,9 +166,11 @@ import * as GitServers from "./lib/GitServers.ts";
 import * as EventActions from "./lib/EventActions.ts";
 import * as Extensions from "./lib/Extensions.ts";
 import * as Explanations from "./lib/Explanations.ts";
+import * as Fallback from "./lib/Fallback.ts";
 import * as Fault from "./lib/Fault.ts";
 import * as FolderMcp from "./lib/FolderMcp.ts";
 import type { CommitCi } from "./lib/GitHubCi.ts";
+import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as GitHubWork from "./lib/GitHubWork.ts";
 import * as PermitMcp from "./lib/PermitMcp.ts";
 import * as McpBridge from "./lib/McpBridge.ts";
@@ -197,10 +204,12 @@ import * as WorkspaceTools from "./lib/WorkspaceTools.ts";
 import * as ReadyWorkspace from "./lib/ReadyWorkspace.ts";
 import * as SessionPoints from "./lib/SessionPoints.ts";
 import * as SetupCache from "./lib/SetupCache.ts";
+import { AccessGrant } from "./lib/Secrets.ts";
 import * as Settled from "./lib/Settled.ts";
 import * as SettingWords from "./lib/SettingWords.ts";
 import * as MergeMethod from "./lib/MergeMethod.ts";
 import type { After, MergeAsked, Ticket } from "./lib/MergeQueue.ts";
+import * as Places from "./lib/Places.ts";
 import * as MergeTicket from "./lib/MergeTicket.ts";
 import * as MergeWords from "./lib/MergeWords.ts";
 import * as Meter from "./lib/Meter.ts";
@@ -442,6 +451,24 @@ const Turn = Schema.Struct({
 
 type Turn = typeof Turn.Type;
 
+/**
+ * A turn for the queue again, with the messages that joined it. They are in the transcript
+ * already, so only the agent gets them again.
+ */
+const againOf = (turn: Turn, began: boolean): ReadonlyArray<Queued> => [
+  {
+    requestId: crypto.randomUUID(),
+    source: sourceOf(turn),
+    text: turn.text,
+    attachments: turn.attachments ?? [],
+    ...Runs.authored(turn.author),
+    ...passedOn(turn.forwarded),
+    ...Replies.kept(turn.replyTo),
+    again: { prefix: turn.prefix ?? "", began },
+  },
+  ...(turn.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
+];
+
 /** What the probe's workspace asks `customize` for: words, a hook and a button. */
 const PROBE_SKILL = "---\nname: probe\ndescription: For the probe.\n---\n\nDo nothing.\n";
 
@@ -454,6 +481,10 @@ const PROBE_BUTTONS = JSON.stringify([{ label: "Probe", message: "Do nothing." }
 const Meta = Schema.Struct({
   summary: ThreadSummary,
   override: Schema.NullOr(ModelChoice),
+  /** The sign-ins that this thread found used up (`Fallback.ts`). */
+  limits: Schema.optionalKey(Schema.Array(Fallback.Limit)),
+  /** What the thread runs on while its own sign-in is used up. */
+  standIn: Schema.optionalKey(ModelChoice),
   context: Schema.NullOr(TurnContext),
   /** Provider session ID (Mode B resume) and the credential+model it belongs to. */
   sessionId: Schema.NullOr(Schema.String),
@@ -502,6 +533,10 @@ const Meta = Schema.Struct({
   rewoundComments: Schema.optionalKey(
     Schema.Struct({ text: Schema.String, comments: SentComments }),
   ),
+  /** It has work, but no place to do it: other threads work (lib/Places.ts). */
+  held: Schema.optionalKey(Schema.Literal(true)),
+  /** Messages that a person stopped while it was held, for the next turn. */
+  missed: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Tool approvals the owner gave in this chat. */
   grants: Schema.optionalKey(Approvals.Grants),
   /** What auto-fix already handled on the pull request. */
@@ -850,6 +885,9 @@ const pointOf = (current: Meta): SessionPoints.Point | null =>
         at: current.sessionAt,
       };
 
+/** The meta of a thread whose own model was set: it runs on that, whatever was used up before. */
+const onItsOwn = ({ limits: _limits, standIn: _standIn, ...current }: Meta): Meta => current;
+
 /** The meta of a thread that starts a new session. What waits for its next turn stays. */
 const withoutSession = ({ copies: _copies, sessionAt: _at, ...current }: Meta) => ({
   ...current,
@@ -926,6 +964,12 @@ const withWaiting = (summary: ThreadSummary, queue: ReadonlyArray<Queued>): Thre
 
   return waiting.length === 0 ? rest : { ...rest, waiting };
 };
+
+/** Comments on GitHub that came here as messages, the newest last. */
+const TAKEN_COMMENTS = "taken-comments";
+
+const commentKey = ({ who, at }: { readonly who: string; readonly at: string }) =>
+  `${who} ${Date.parse(at)}`;
 
 /** What the owner asked in a turn: its message, and the ones that joined it. */
 const askedIn = (turn: Turn) => ({
@@ -1343,6 +1387,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** The turn that a used-up plan ended, and why the thread waits then. */
       let limited: { readonly requestId: string; readonly reason: string } | null = null;
+
+      /** The turn that a used-up plan ended, and what it goes on with. */
+      let moving: {
+        readonly requestId: string;
+        readonly to: ModelChoice;
+        readonly limits: ReadonlyArray<Fallback.Limit>;
+      } | null = null;
+
+      /** The turn that went on with another sign-in: its limit still counts (`GoOn.times`). */
+      let moved: string | null = null;
 
       // The callback is made after the events of a turn that it follows, so they read it here.
       const goOnArm: GoOnArm = { at: () => Effect.void };
@@ -2111,6 +2165,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           return [...before, ...after];
         });
 
+      /** Whether the agent did anything in the turn. */
+      const hasBegun = (turn: Turn) =>
+        turn.startSeq === undefined
+          ? Effect.succeed(false)
+          : Effect.map(entriesAfter(turn.startSeq), (said) =>
+              said.some((entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry)),
+            );
+
       /** Whether the agent wrote text after entry `seq` (an earlier delivery of the turn counts). */
       const repliedAfter = (seq: number) =>
         Effect.gen(function* () {
@@ -2154,8 +2216,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }
         });
 
-      /** The effective credential and model: the thread override, else the project's. */
-      const choiceOf = (current: Meta) => current.override ?? current.context?.model ?? null;
+      /** The credential and model that were chosen: the thread override, else the project's. */
+      const chosenOf = (current: Meta) => current.override ?? current.context?.model ?? null;
+
+      /** The effective ones: another sign-in takes over while the chosen one is used up. */
+      const choiceOf = (current: Meta) => current.standIn ?? chosenOf(current);
 
       /** Whether the thread's space has this credential now: not another space's, not deleted. */
       const mayUse = (current: Meta, credentialId: string) => {
@@ -2843,6 +2908,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             put: (turnId, entryId) =>
               state.storage.put(`pi:cur:${turnId}`, entryId).pipe(Effect.orDie),
           },
+          followed: {
+            get: (turnId) =>
+              state.storage.get<ReadonlyArray<Followed>>(`pi:sub:${turnId}`).pipe(
+                Effect.orDie,
+                Effect.map((kept) => kept ?? []),
+              ),
+            put: (turnId, kept) => state.storage.put(`pi:sub:${turnId}`, kept).pipe(Effect.orDie),
+          },
           stopped: {
             get: state.storage.get<StoppedAnswer>(PI_STOPPED).pipe(Effect.orDie),
             put: (answer) =>
@@ -2864,7 +2937,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           storage: state.raw.storage,
           grant: grantOf(credentialId),
-          code: codeAt,
+          code: (path) => codeAt(path),
           sh: (script) =>
             ensureContainer(provider).pipe(Effect.andThen(shIn(script, undefined, AGENT_LIMIT))),
           gate: (tool, input, program) => approvals.gate(tool, input, program),
@@ -3224,7 +3297,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           );
         });
 
-      const recordUsage = (value: Extract<AgentEvent, { _tag: "Usage" }>) =>
+      /** `beside`: a call that is not of the turn, with its model and who asked for it. */
+      const recordUsage = (
+        value: Omit<Extract<AgentEvent, { _tag: "Usage" }>, "_tag">,
+        beside?: { readonly model: string; readonly author: Author | undefined },
+      ) =>
         Effect.gen(function* () {
           const current = yield* meta;
           const spend = current.summary.spend ?? NO_SPEND;
@@ -3248,8 +3325,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             current.summary.projectId,
             UpcallBody.cases.Usage.make({
               threadId: current.summary.id,
-              ...Runs.authored(Option.getOrUndefined(draft)?.author),
-              model: choiceOf(current)?.model ?? "unknown",
+              ...Runs.authored(
+                beside === undefined ? Option.getOrUndefined(draft)?.author : beside.author,
+              ),
+              model: beside?.model ?? choiceOf(current)?.model ?? "unknown",
               inputTokens: value.inputTokens,
               outputTokens: value.outputTokens,
               cacheReadTokens: value.cacheReadTokens,
@@ -3362,6 +3441,164 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           TurnEnded: (value) => (value.error === null ? Effect.void : showEnded(value.error)),
         }).pipe(Effect.asVoid);
 
+      /**
+       * What the thread runs on with these sign-ins used up: its own, else the next one of the
+       * owner's order that works. Null: none, so it waits.
+       */
+      const signInWith = (current: Meta, limits: ReadonlyArray<Fallback.Limit>) =>
+        Effect.gen(function* () {
+          const chosen = chosenOf(current);
+          const now = Date.now();
+
+          if (chosen === null || !Fallback.isUsedUp(limits, chosen.credentialId, now))
+            return chosen;
+
+          const space = current.context?.space;
+
+          // Turned off, the person starts the work again.
+          if (space === undefined || !controlsOf(current).goOn) return null;
+
+          const owner = owners.getByName(space);
+          const settings = yield* owner.modelSettings();
+          const order = settings.fallbacks ?? [];
+
+          if (order.length === 0) return null;
+
+          const [ids, lists] = yield* Effect.all([owner.credentialIds(), owner.defaultLists()], {
+            concurrency: 2,
+          });
+
+          const infos = yield* Effect.forEach(
+            order.filter((id) => ids.includes(id) && !Fallback.isUsedUp(limits, id, now)),
+            (id) => credentials.getByName(id).info(),
+            { concurrency: 8 },
+          );
+
+          const ready = infos.flatMap((info) =>
+            info === null || info.status === "failed" ? [] : [info],
+          );
+
+          return Fallback.next(chosen.model, ready, settings, lists);
+        }).pipe(
+          Effect.catchCause((cause) =>
+            Effect.logWarning("thread: no other sign-in found", cause).pipe(Effect.as(null)),
+          ),
+        );
+
+      /** Say in the chat which sign-in the thread runs on from now. */
+      const tellSignIn = (current: Meta, to: ModelChoice) =>
+        Effect.gen(function* () {
+          const account = yield* credentials
+            .getByName(to.credentialId)
+            .info()
+            .pipe(Effect.catchCause(() => Effect.succeed(null)));
+
+          const name =
+            account === null
+              ? "another sign-in"
+              : account.provider.endsWith("-key")
+                ? `your ${PROVIDER_CLI[account.provider]} API key`
+                : PROVIDER_CLI[account.provider];
+
+          const own = to.credentialId === chosenOf(current)?.credentialId;
+
+          yield* noted((own ? Fallback.backText : Fallback.movedText)(to.model, name));
+        });
+
+      /** The meta of a thread that runs on `to`, which can be its own choice. */
+      const runningOn = (
+        current: Meta,
+        to: ModelChoice | null,
+        limits: ReadonlyArray<Fallback.Limit>,
+      ): Meta => ({
+        ...onItsOwn(current),
+        ...(limits.length === 0 ? undefined : { limits: [...limits] }),
+        ...(to === null || to.credentialId === chosenOf(current)?.credentialId
+          ? undefined
+          : { standIn: to }),
+      });
+
+      /** Before a turn: back to the thread's own sign-in after its reset, or on to another one. */
+      const settleSignIn = Effect.gen(function* () {
+        const before = yield* meta;
+
+        if (before.limits === undefined || before.turn !== null || before.queue.length === 0)
+          return;
+
+        const limits = Fallback.standing(before.limits, Date.now());
+        const to = yield* signInWith(before, limits);
+        const now = yield* meta;
+
+        // Someone chose a model meanwhile, or took the message back.
+        if (now.limits === undefined || now.turn !== null) return;
+
+        const next = runningOn(now, to, limits);
+        const [was, runs] = [choiceOf(now), choiceOf(next)];
+
+        yield* saveMeta(next);
+
+        if (runs === null || was?.credentialId === runs.credentialId) return;
+
+        live = null;
+        yield* setSummary({ model: runs });
+
+        // With none left, it asks its own again, and the answer says what is wrong.
+        if (to !== null) yield* tellSignIn(next, to);
+      });
+
+      /** End the turn, and run it again at once with another sign-in. */
+      const moveTurn = (turn: Turn, to: ModelChoice, limits: ReadonlyArray<Fallback.Limit>) =>
+        Effect.gen(function* () {
+          const began = yield* hasBegun(turn);
+          const now = yield* meta;
+
+          if (now.turn?.requestId !== turn.requestId) return;
+
+          live = null;
+          moved = turn.requestId;
+
+          // In one step: a restart in between must not lose the turn or run it twice.
+          yield* saveMeta({
+            ...runningOn(now, to, limits),
+            turn: null,
+            queue: [...againOf(now.turn, began), ...now.queue],
+          });
+          yield* setSummary({ model: to });
+        });
+
+      /** No sign-in is left: say when the first one works again, and go on then. */
+      const waitForReset = (error: string, limits: ReadonlyArray<Fallback.Limit>, times: number) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const resetsAt = Fallback.firstReset(limits, Date.now());
+
+          const goesOn =
+            resetsAt !== null &&
+            current.turn !== null &&
+            // A review that ends without a result is started again by its own rules.
+            current.summary.kind !== "reviewer" &&
+            controlsOf(current).goOn &&
+            times <= UsageLimit.GO_ON_LIMIT;
+
+          const fault = Fault.limited(error, resetsAt, goesOn);
+
+          yield* saveMeta({ ...current, limits: [...limits] });
+          yield* showFault(fault);
+
+          if (current.turn === null) return;
+
+          limited = { requestId: current.turn.requestId, reason: Fault.textOf(fault) };
+
+          if (!goesOn) return;
+
+          yield* kv.put(GoOn, GO_ON, { requestId: current.turn.requestId, times });
+          yield* goOnArm.at(resetsAt);
+        });
+
+      const limitsInARow = kv
+        .get(GoOn, GO_ON)
+        .pipe(Effect.map((kept) => (Option.getOrNull(kept)?.times ?? 0) + 1));
+
       /** Say that the turn ended with an error. The turn is kept, to run again. */
       const showFault = (fault: FaultShown) =>
         Effect.gen(function* () {
@@ -3392,29 +3629,32 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   );
 
           const resetsAt = UsageLimit.resetOf(error, windows, choice?.model ?? "", Date.now());
-          const waits = Option.getOrNull(yield* kv.get(GoOn, GO_ON));
-          const times = (waits?.times ?? 0) + 1;
 
-          const goesOn =
-            resetsAt !== null &&
-            current.turn !== null &&
-            // A review that ends without a result is started again by its own rules.
-            current.summary.kind !== "reviewer" &&
-            controlsOf(current).goOn &&
-            times <= UsageLimit.GO_ON_LIMIT;
+          if (choice === null) return yield* showFault(Fault.ended(error));
 
-          const fault = Fault.limited(error, resetsAt, goesOn);
+          const times = yield* limitsInARow;
 
-          yield* showFault(fault);
+          const limits = Fallback.withLimit(
+            current.limits ?? [],
+            choice.credentialId,
+            resetsAt,
+            Date.now(),
+          );
 
-          if (current.turn === null) return;
+          const to =
+            current.turn === null ||
+            // It compacts the session that it leaves.
+            compactCommand(current.turn.text) !== null ||
+            times > UsageLimit.GO_ON_LIMIT
+              ? null
+              : yield* signInWith(current, limits);
 
-          limited = { requestId: current.turn.requestId, reason: Fault.textOf(fault) };
-
-          if (!goesOn) return;
+          if (current.turn === null || to === null)
+            return yield* waitForReset(error, limits, times);
 
           yield* kv.put(GoOn, GO_ON, { requestId: current.turn.requestId, times });
-          yield* goOnArm.at(resetsAt);
+          yield* tellSignIn(current, to);
+          moving = { requestId: current.turn.requestId, to, limits };
         });
 
       /** Show partial text to the watchers. Nothing is stored. */
@@ -3902,7 +4142,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         at: Effect.Effect<unknown, never, RuntimeContext> = Effect.void,
       ) =>
         Effect.gen(function* () {
-          const { failedTurn: _failed, ...current } = yield* meta;
+          const { failedTurn: _failed, held: _held, ...current } = yield* meta;
 
           drops++;
 
@@ -4899,6 +5139,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return;
           }
 
+          const move = moving?.requestId === turn.requestId ? moving : null;
+
+          moving = null;
+
+          if (move !== null) {
+            const { limits, to } = move;
+
+            // An agent that gave its report has finished: only the next turn needs the other one.
+            if (current.summary.kind !== "worker" || handed === null)
+              return yield* moveTurn(turn, to, limits);
+
+            yield* saveMeta(runningOn(yield* meta, to, limits));
+            yield* setSummary({ model: to });
+          }
+
           const goOnId =
             why !== null &&
             current.summary.kind === "worker" &&
@@ -5149,7 +5404,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       /** A turn, a waiting message or a merge needs the workspace. */
       const needsBox = (current: Meta) =>
-        current.turn !== null || current.queue.length > 0 || current.summary.state === "Landing";
+        // One that waits for a place can wait for long, and its files are saved.
+        ((current.turn !== null || current.queue.length > 0) && current.held !== true) ||
+        current.summary.state === "Landing";
 
       /**
        * Stop a workspace that nobody uses, with its files saved, so the next start goes on
@@ -5422,12 +5679,91 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         yield* state.storage.delete(FOLDER_LEFT_KEY).pipe(Effect.orDie);
       });
 
+      /** The thread waits for a place no more. */
+      const unhold = Effect.gen(function* () {
+        const { held, ...rest } = yield* meta;
+
+        if (held !== true) return;
+
+        yield* saveMeta(rest);
+        yield* setNow(null);
+      });
+
+      /** Whether the thread may start its next turn now. Else it says that it waits for a place. */
+      const takePlace = Effect.gen(function* () {
+        const { queue, seq, sessionId, sessionKey, summary, turn } = yield* meta;
+        const [next] = queue;
+
+        if (turn === null && next === undefined) {
+          // The message that waited was taken back.
+          if ((yield* meta).held === true) {
+            yield* unhold;
+            yield* setState("Idle");
+          }
+
+          return true;
+        }
+
+        if (summary.kind !== "worker") return true;
+
+        const limit = yield* upcallAsk(
+          summary.projectId,
+          UpcallBody.cases.TakePlace.make({
+            threadId: summary.id,
+            now:
+              // A person who wrote here or answered a question waits for nobody.
+              queue.some((item) => ["person", "approval", "answer"].includes(sourceOf(item))) ||
+              // The agent does this work already.
+              BackgroundWork.isWork((turn ?? next)?.requestId ?? ""),
+            begun: turn !== null || sessionId !== null || sessionKey !== null,
+          }),
+        );
+
+        // No answer lets it start too: a fault here must not stop all work.
+        if (limit === undefined || limit === "") {
+          yield* unhold;
+
+          return true;
+        }
+
+        const now = yield* meta;
+
+        // A person wrote, stopped or resolved it meanwhile: look at it again.
+        if (
+          now.summary.state === "Resolved" ||
+          now.queue.length !== queue.length ||
+          now.seq !== seq
+        )
+          return null;
+
+        yield* saveMeta({ ...now, held: true });
+
+        if (now.summary.state !== "Working") yield* setState("Working");
+
+        yield* setNow({
+          // Older Mac apps do not show a thread with a kind of step that they do not know.
+          kind: "thread",
+          title: Places.waitTitle(Number(limit)),
+          startedAt: now.held === true ? (now.summary.now?.startedAt ?? Date.now()) : Date.now(),
+        });
+
+        return false;
+      });
+
       const driveOnce = Effect.gen(function* () {
         yield* calm.await;
         yield* leaveFolder;
+        yield* settleSignIn;
+
+        if ((yield* meta).summary.state === "Resolved") return false;
+
+        const place = yield* takePlace;
+
+        if (place !== true) return place === null;
 
         const current = yield* meta;
 
+        // The question about the place took a call.
         if (current.summary.state === "Resolved") return false;
 
         let turn = current.turn;
@@ -5550,7 +5886,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             if (hears)
               turn = {
                 ...turn,
-                prefix: `${turn.prefix ?? ""}${PullNews.block(now.pullNews ?? [])}${ShellCommand.block(now.ran ?? [])}`,
+                prefix: `${turn.prefix ?? ""}${Places.missedBlock(now.missed ?? [])}${PullNews.block(now.pullNews ?? [])}${ShellCommand.block(now.ran ?? [])}`,
               };
 
             const news = hears ? (now.reacted ?? []) : [];
@@ -5577,6 +5913,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               heard: hears ? [] : (now.heard ?? []),
               ran: hears ? [] : (now.ran ?? []),
               pullNews: hears ? [] : (now.pullNews ?? []),
+              ...((now.missed ?? []).length > 0 && { missed: hears ? [] : (now.missed ?? []) }),
               reacted: hears ? [] : (now.reacted ?? []),
             });
 
@@ -5648,6 +5985,24 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
               if (!(yield* stands(turn))) return true;
 
+              // It stood in for a used-up one: the thread must not wait for this sign-in too.
+              if (failed.standIn !== undefined && failed.turn !== null) {
+                const limits = failed.limits ?? [];
+                const to = yield* signInWith(failed, limits);
+
+                if (to !== null) {
+                  yield* tellSignIn(failed, to);
+                  yield* moveTurn(turn, to, limits);
+
+                  return true;
+                }
+
+                yield* waitForReset(error.reason, limits, yield* limitsInARow);
+                yield* setState("WaitingOnYou", limited?.reason ?? error.reason);
+
+                return true;
+              }
+
               yield* setState(
                 "WaitingOnYou",
                 account === null
@@ -5699,7 +6054,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           const over: Meta = { ...after, turn: null };
 
           // A turn that ended well: the next limit is a new one.
-          if (faulted !== turn.requestId) yield* kv.remove(GO_ON);
+          if (faulted !== turn.requestId && moved !== turn.requestId) yield* kv.remove(GO_ON);
 
           yield* saveMeta(
             faulted === turn.requestId && after.turn !== null
@@ -5707,7 +6062,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               : over,
           );
           yield* state.storage
-            .delete([`off:${turn.requestId}`, `pi:cur:${turn.requestId}`])
+            .delete([
+              `off:${turn.requestId}`,
+              `pi:cur:${turn.requestId}`,
+              `pi:sub:${turn.requestId}`,
+            ])
             .pipe(Effect.ignore);
           yield* closeRun(false);
           yield* kickSnap;
@@ -5859,6 +6218,15 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           let more = yield* driveOnce;
 
           while (more) more = yield* driveOnce;
+
+          const { held, summary } = yield* meta;
+
+          if (summary.kind === "worker" && held !== true)
+            yield* upcallChecked(
+              summary.projectId,
+              "place given back",
+              UpcallBody.cases.LeavePlace.make({ threadId: summary.id }),
+            );
         }),
       );
 
@@ -5963,29 +6331,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           current.queue.length === 0 &&
           current.summary.state !== "Resolved"
         ) {
-          const began = (yield* entriesAfter(failed.startSeq ?? current.seq)).some(
-            (entry) => Entry.guards.Assistant(entry) || Entry.guards.ToolCall(entry),
-          );
+          const began = yield* hasBegun(failed);
 
-          const again: Queued = {
-            requestId: crypto.randomUUID(),
-            source: sourceOf(failed),
-            text: failed.text,
-            attachments: failed.attachments ?? [],
-            ...Runs.authored(failed.author),
-            ...passedOn(failed.forwarded),
-            ...Replies.kept(failed.replyTo),
-            again: { prefix: failed.prefix ?? "", began },
-          };
-
-          // Its messages are in the transcript already, so only the agent gets them again.
-          yield* saveMeta({
-            ...rest,
-            queue: [
-              again,
-              ...(failed.joined ?? []).map(({ waiting: _shown, ...joined }) => joined),
-            ],
-          });
+          yield* saveMeta({ ...rest, queue: againOf(failed, began) });
           yield* setState("Working");
 
           return yield* kick;
@@ -6644,8 +6992,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
       const codeLock = yield* Semaphore.make(1);
 
-      /** The project's code for the project chat, as it is when the turn first looks at it. */
-      const codeAt: PiHost["code"] = (path) =>
+      /**
+       * The project's code for the project chat, as it is when the turn first looks at it. Between
+       * turns `asker` stands for the turn: the side chat gives one for each question.
+       */
+      const codeAt = (path: string, asker: string | null = null) =>
         Effect.gen(function* () {
           const current = yield* meta;
 
@@ -6658,7 +7009,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           codeFiles ??= CodeFiles.make(state.raw.storage.sql);
 
-          const turn = current.turn?.requestId ?? null;
+          const turn = current.turn?.requestId ?? asker;
 
           if (lookedAt === null || lookedAt.turn !== turn) {
             lookedAt = { turn, fits: new Map() };
@@ -6698,6 +7049,156 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
           return codeFiles.reader(roots);
         }).pipe(Semaphore.withPermit(codeLock));
+
+      /** The conversation as text, for a model that only reads it. */
+      const conversationText = Effect.gen(function* () {
+        const current = yield* meta;
+
+        // A long thread's newest part is enough to answer from.
+        const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
+
+        return conversationLines(entries).join("\n\n");
+      });
+
+      const askBeside = (
+        ask: { readonly question: string; readonly earlier: ReadonlyArray<AsideTurn> },
+        candidates: ReadonlyArray<{
+          readonly id: string;
+          readonly provider: PiProvider;
+          readonly model: string;
+        }>,
+        author: Author | undefined,
+      ) =>
+        Effect.gen(function* () {
+          const current = yield* meta;
+          const controls = controlsOf(current);
+          const choice = choiceOf(current);
+          const { kind } = current.summary;
+          const asker = crypto.randomUUID();
+
+          // The agent's own sign-in, as the space has it now.
+          const own =
+            choice === null || !(yield* mayUse(current, choice.credentialId))
+              ? null
+              : yield* credentials.getByName(choice.credentialId).info();
+
+          // A chat with no repository has files only when its agent made a workspace before.
+          const files =
+            decide(controls, "read") === "allow" &&
+            current.context !== null &&
+            current.summary.folder === undefined &&
+            ((current.context.repositories ?? []).length > 0 ||
+              (yield* box.running) ||
+              (yield* savedSnapshot) !== null);
+
+          // A question that nobody sees cannot be asked here, so "ask" leaves the tool out too.
+          const web = decide(controls, "web_search") === "allow";
+          const places = files && kind === "worker" ? placesIn(current) : [];
+
+          const inWorkspace = (
+            script: string,
+            env: Readonly<Record<string, string>> | undefined = undefined,
+          ) =>
+            Effect.gen(function* () {
+              // While the agent works its workspace is up, and is not to be touched.
+              if (prepared === null || !(yield* box.running))
+                yield* ensureContainer(own?.provider ?? "openrouter-key");
+
+              yield* touch;
+
+              return yield* shIn(script, env, Duration.seconds(Aside.ASIDE_SECONDS + 30));
+            });
+
+          const prompt = Aside.asidePrompt(yield* conversationText, ask.earlier, ask.question);
+
+          if (files && choice !== null && own?.provider === "claude-subscription") {
+            const said = yield* grantOf(choice.credentialId).pipe(
+              Effect.flatMap((grant) =>
+                AccessGrant.guards.ClaudeToken(grant)
+                  ? inWorkspace(Aside.claudeScript({ model: choice.model, prompt, places, web }), {
+                      CLAUDE_CODE_OAUTH_TOKEN: grant.token,
+                      IS_SANDBOX: "1",
+                    })
+                  : Effect.fail(new AdapterError({ message: "wrong grant", retryable: false })),
+              ),
+              Effect.map(({ output }) => Aside.claudeAnswer(output)),
+              Effect.catch((error) =>
+                Effect.as(Effect.logWarning(`side chat: ${error.message}`), null),
+              ),
+            );
+
+            if (said?.usage) yield* recordUsage(said.usage, { model: choice.model, author });
+
+            if (said !== null && said.answer !== null)
+              return { answer: said.answer, looked: said.looked };
+          }
+
+          const hooked = current.context?.claude?.hooks?.includes("PreToolUse") === true;
+
+          for (const candidate of candidates) {
+            // The thread's own model where its sign-in can be asked from here.
+            const model =
+              choice !== null && candidate.id === choice.credentialId
+                ? choice.model
+                : candidate.model;
+
+            const looked: Array<string> = [];
+
+            const tools = AsideTools.make(
+              {
+                code: (path) => codeAt(path, asker),
+                sh: inWorkspace,
+                blocked: (tool, input) =>
+                  !hooked
+                    ? Effect.succeed(null)
+                    : inWorkspace(
+                        Customize.hookCommand(
+                          "PreToolUse",
+                          tool,
+                          JSON.stringify({
+                            session_id: current.summary.id,
+                            cwd: "/workspace",
+                            hook_event_name: "PreToolUse",
+                            tool_name: tool,
+                            tool_input: input,
+                          }),
+                        ),
+                      ).pipe(Effect.map(({ output }) => Customize.hookOutcome(output).block)),
+                places,
+                search: web
+                  ? (query) =>
+                      grantOf(candidate.id).pipe(
+                        Effect.flatMap((grant) => Web.search(grant, model, query)),
+                        Effect.catch((error) =>
+                          Effect.succeed(`Web search failed: ${error.message}`),
+                        ),
+                      )
+                  : null,
+              },
+              files,
+            );
+
+            const answer = yield* lookAndAnswer(candidate.provider, model, grantOf(candidate.id), {
+              system: Aside.asideSystem(files ? "tools" : "none"),
+              user: prompt,
+              tools,
+              seconds: Aside.ASIDE_SECONDS,
+              onCall: (name, args) => void looked.push(Aside.lookedAt(name, args)),
+              onUsage: (usage) => recordUsage(usage, { model, author }),
+            }).pipe(
+              Effect.catch((error) =>
+                Effect.as(
+                  Effect.logWarning(`side chat: ${candidate.provider}: ${error.message}`),
+                  "",
+                ),
+              ),
+            );
+
+            if (answer !== "") return { answer, looked };
+          }
+
+          return null;
+        });
 
       const landMethod = kv
         .get(MergeMethodSetting, LAND_METHOD)
@@ -7434,6 +7935,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       };
 
       /** One look at one pull request for auto-fix. "stop": it is merged or closed. */
+      const takenComments = kv
+        .get(Schema.Array(Schema.String), TAKEN_COMMENTS)
+        .pipe(Effect.map(Option.getOrElse((): ReadonlyArray<string> => [])));
+
       const autoFixPull = (current: Meta, change: ThreadChange, found: PullAt) =>
         Effect.gen(function* () {
           const { host } = found;
@@ -7449,7 +7954,18 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             { concurrency: 2 },
           );
 
-          const decision = AutoFix.decide({ pull, checks: ci.checks, remarks }, seen, pull.url);
+          const taken = yield* takenComments;
+
+          const decision = AutoFix.decide(
+            {
+              pull,
+              checks: ci.checks,
+              // A comment that called the agent is a message of its own.
+              remarks: remarks.filter((remark) => !taken.includes(commentKey(remark))),
+            },
+            seen,
+            pull.url,
+          );
 
           // The host took its time: the owner may have turned this off, resolved the thread or written.
           const now = yield* meta;
@@ -7726,7 +8242,6 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             }
 
             const current = yield* meta;
-            const model = current.override ?? context.model;
 
             const {
               rewoundForward: _used,
@@ -7753,7 +8268,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 },
               ],
             });
-            yield* setSummary({ model });
+            yield* setSummary({ model: choiceOf({ ...current, context }) });
 
             if (before.context === null && current.summary.kind === "worker") yield* kickCopy;
 
@@ -8051,7 +8566,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* folderCalls.close;
             yield* saveMeta({
-              ...current,
+              ...onItsOwn(current),
               summary: withoutFolder,
               override: null,
               turn: null,
@@ -8481,9 +8996,54 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Wait for the result of a thread that this one's agent starts. A string is why not. */
         awaitThread: (threadId: string) => selfWake.awaitThread(threadId),
 
+        /**
+         * Say how far the thing is that this thread waits for with `awaitThread`. False when it waits
+         * for it no more, because a person stopped or resolved the thread.
+         */
+        showAwaited: (id: string, title: string) =>
+          Effect.gen(function* () {
+            const { queue, summary, turn } = yield* meta;
+
+            if (summary.state === "Resolved" || !(yield* selfWake.awaited).includes(id))
+              return false;
+
+            if (turn === null && queue.length === 0 && summary.state === "Working")
+              yield* setNow({
+                kind: "thread",
+                title,
+                startedAt: summary.now?.kind === "thread" ? summary.now.startedAt : Date.now(),
+              });
+
+            return true;
+          }),
+
         /** Whether nothing runs here and nothing is left to run. */
         atRest: () =>
           meta.pipe(Effect.map(({ queue, turn }) => turn === null && queue.length === 0)),
+
+        /** There is a place for this thread now. False: it has nothing to do any more. */
+        placeFree: () =>
+          Effect.gen(function* () {
+            const { queue, summary, turn } = yield* meta;
+
+            if (summary.state === "Resolved" || (turn === null && queue.length === 0)) return false;
+
+            yield* unhold;
+            yield* kick;
+
+            return true;
+          }),
+
+        /** Whether it runs a turn, or is about to. */
+        worksNow: () =>
+          Effect.map(
+            meta,
+            ({ held, queue, summary, turn }) =>
+              held !== true &&
+              summary.state !== "Resolved" &&
+              summary.state !== "WaitingOnYou" &&
+              (turn !== null || queue.length > 0),
+          ),
 
         /**
          * A thread that this one waits for has a result: run a turn on it. False when this one
@@ -8685,7 +9245,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         /** Gives the messages that wait here: the thread goes on with them. */
         stop: (by: string | null) =>
           Effect.gen(function* () {
-            const queue = withoutGoOn(yield* meta);
+            const current = yield* meta;
+
+            // It waits for a place, so what waits here is the very work that the person stops.
+            if (current.held === true && current.turn === null) {
+              const missed = current.queue.flatMap(({ requestId, text }) =>
+                Stalled.isGoOn(requestId) ? [] : [text],
+              );
+
+              yield* saveMeta({ ...current, missed: [...(current.missed ?? []), ...missed] });
+              yield* endTurn(() => [], true, by);
+
+              return [];
+            }
+
+            const queue = withoutGoOn(current);
 
             yield* endTurn(withoutGoOn, true, by);
 
@@ -8751,6 +9325,8 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             yield* saveMeta({ ...current, queue });
             yield* setSummary({});
+
+            if (current.held === true) yield* kick;
 
             return true;
           }).pipe(Semaphore.withPermit(offering)),
@@ -9520,6 +10096,62 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             return Report.lastWordsIn(recent);
           }),
 
+        /** A comment on GitHub comes here as a message, so auto-fix leaves it alone. */
+        takeComment: (who: string, at: string) =>
+          Effect.gen(function* () {
+            const key = commentKey({ who, at });
+            const taken = yield* takenComments;
+
+            if (!taken.includes(key))
+              yield* kv.put(Schema.Array(Schema.String), TAKEN_COMMENTS, [
+                ...taken.slice(-49),
+                key,
+              ]);
+          }),
+
+        /**
+         * For each of these messages: whether its turn began, and what the agent said last, when
+         * that can only be about the message.
+         */
+        saidTo: (requestIds: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            const { seq, queue } = yield* meta;
+            const recent = yield* entriesAfter(Math.max(0, seq - READ_PAGE), READ_PAGE);
+
+            return requestIds.map((requestId) => ({
+              requestId,
+              begun: !queue.some((item) => item.requestId === requestId),
+              said: GitHubMention.saidIn(recent, requestId),
+            }));
+          }),
+
+        /** Answer a comment on GitHub as this thread's agent: its controls count. */
+        answerOnGithub: (place: GitHubMention.Place, reply: GitHubMention.Reply) =>
+          Effect.gen(function* () {
+            const current = yield* meta;
+
+            // As for the comment of a review: no card for each comment.
+            if (githubAccess(controlsOf(current)).write !== "allow") return;
+
+            const call = callAs("agent", GITHUB);
+
+            const open = yield* GitServers.hostOf(GITHUB, call)
+              .isPublic(place.slug)
+              .pipe(Effect.orElseSucceed(() => true));
+
+            const { status, text } = yield* GitHubMention.answer(
+              call,
+              place,
+              open ? reply.short : (reply.full ?? reply.short),
+            );
+
+            if (status >= 300)
+              yield* Effect.logWarning(
+                `comment on GitHub not written: ${status}`,
+                text.slice(0, 300),
+              );
+          }),
+
         /** Ask the owner about a call of a tool in ALWAYS_ASKED. */
         approveCall: (
           tool: string,
@@ -10082,15 +10714,21 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** The conversation as text, for a model that only reads it. */
-        conversationText: () =>
-          Effect.gen(function* () {
-            const current = yield* meta;
+        conversationText: () => conversationText,
 
-            // A long thread's newest part is enough to answer from.
-            const entries = yield* entriesAfter(Math.max(0, current.seq - 400), 500);
-
-            return conversationLines(entries).join("\n\n");
-          }),
+        /**
+         * The answer to a question of the side chat, or null when no sign-in gave one. Nothing of
+         * it goes in the thread but what it cost.
+         */
+        aside: (
+          ask: { readonly question: string; readonly earlier: ReadonlyArray<AsideTurn> },
+          candidates: ReadonlyArray<{
+            readonly id: string;
+            readonly provider: PiProvider;
+            readonly model: string;
+          }>,
+          author: Author | undefined,
+        ) => askBeside(ask, candidates, author),
 
         /** The guess at the owner's next message after `after`: undefined when none was made. */
         suggestion: (after: string) =>
@@ -10217,7 +10855,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             live = null;
 
-            yield* saveMeta({ ...current, override: choice });
+            yield* saveMeta({ ...onItsOwn(current), override: choice });
 
             return yield* setSummary({ model: choice ?? current.context?.model ?? null });
           }),
@@ -10233,7 +10871,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
             live = null;
 
             yield* saveMeta({
-              ...current,
+              ...onItsOwn(current),
               override: null,
               context: current.context === null ? null : { ...current.context, model },
             });

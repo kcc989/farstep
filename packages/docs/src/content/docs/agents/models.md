@@ -20,7 +20,8 @@ All of them can chat, work on code, use [skills](/agents/skills/) and search the
 - **Chats start faster** on ChatGPT, OpenRouter and Anthropic API, because a plain chat does not need a container. Claude and Antigravity start one.
 - **[Plugins](/agents/skills/#plugins)** work on Claude only.
 - **[Agent controls](/agents/controls/)** apply to every provider. The effort setting does not: Antigravity's CLI has no setting for it that Farstep uses.
-- **Chat titles, side questions and suggested messages** use ChatGPT, OpenRouter or Anthropic API. With only Claude or Antigravity, a chat keeps its first line as its title.
+- **Chat titles and suggested messages** use ChatGPT, OpenRouter or Anthropic API. With only Claude or Antigravity, a chat keeps its first line as its title.
+- **The [side chat](/use/chats/#ask-on-the-side)** works with every provider but Antigravity. With Claude it needs a thread or chat that has files.
 - **Voice input** uses OpenRouter.
 
 ## When more than one sign-in runs a model
@@ -30,6 +31,17 @@ Each model shows once, and Farstep chooses the sign-in: first your subscriptions
 If you connect both a Claude plan and an Anthropic API key, Farstep uses the key for chats and the plan for threads that work on code. The key answers faster and uses API credits. To use your plan for chats too, set **Settings > Models > Claude in chats** to **Subscription**. The change applies from your next message. A thread with a model that you chose for it changes when you choose a model again.
 
 The model menu of a thread says which sign-in the thread runs on.
+
+## At a usage limit
+
+When a plan is used up, a thread waits until the limit resets. To go on at once, open **Settings > Models**, look for **At a usage limit**, and press **Add** for each sign-in that can take over. You see this with two or more sign-ins. The arrows change the order.
+
+- The thread goes on with the first of them that is not used up. The conversation and the files go along, and a line in the chat says which model works now.
+- It keeps the same model if the sign-in has it. If not, it uses the first model of your list that the sign-in has.
+- It comes back to its own model with its first turn after the reset. If the provider does not say when that is, it tries again after an hour.
+- An API key costs credits. Farstep never uses one here unless you add it.
+
+If all of them are used up, the thread waits for the first one that resets. A thread that waits already takes the new order when you press **Try again**. [Go on after a usage limit](/agents/controls/#after-a-usage-limit) turns this off for one chat.
 
 ## Sign in
 

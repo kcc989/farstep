@@ -466,6 +466,37 @@
                   }
                 ]
               },
+              "githubComments": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "threadLimit": {
+                "anyOf": [
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "string",
+                    "enum": [
+                      "Infinity",
+                      "-Infinity",
+                      "NaN"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "tabs": {
                 "anyOf": [
                   {
@@ -1256,6 +1287,37 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -2055,6 +2117,37 @@
                 }
               ]
             },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -2645,6 +2738,45 @@
             ]
           },
           "required": false
+        },
+        {
+          "name": "githubComments",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
+        },
+        {
+          "name": "threadLimit",
+          "schema": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": false
         }
       ],
       "result": {
@@ -3096,6 +3228,37 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -3613,6 +3776,37 @@
             "anyOf": [
               {
                 "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "githubComments": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threadLimit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "Infinity",
+                  "-Infinity",
+                  "NaN"
+                ]
+              },
+              {
+                "type": "null"
               },
               {
                 "type": "null"
@@ -4146,6 +4340,37 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -4936,6 +5161,37 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -6243,6 +6499,9 @@
                         },
                         "threadId": {
                           "type": "string"
+                        },
+                        "aside": {
+                          "type": "boolean"
                         },
                         "text": {
                           "type": "string"
@@ -7873,6 +8132,9 @@
                         },
                         "threadId": {
                           "type": "string"
+                        },
+                        "aside": {
+                          "type": "boolean"
                         },
                         "text": {
                           "type": "string"
@@ -10198,6 +10460,9 @@
                             },
                             "threadId": {
                               "type": "string"
+                            },
+                            "aside": {
+                              "type": "boolean"
                             },
                             "text": {
                               "type": "string"
@@ -12988,6 +13253,9 @@
                               "threadId": {
                                 "type": "string"
                               },
+                              "aside": {
+                                "type": "boolean"
+                              },
                               "text": {
                                 "type": "string"
                               }
@@ -13790,6 +14058,9 @@
                                 },
                                 "threadId": {
                                   "type": "string"
+                                },
+                                "aside": {
+                                  "type": "boolean"
                                 },
                                 "text": {
                                   "type": "string"
@@ -16580,6 +16851,9 @@
                                   "threadId": {
                                     "type": "string"
                                   },
+                                  "aside": {
+                                    "type": "boolean"
+                                  },
                                   "text": {
                                     "type": "string"
                                   }
@@ -17379,6 +17653,9 @@
                               },
                               "threadId": {
                                 "type": "string"
+                              },
+                              "aside": {
+                                "type": "boolean"
                               },
                               "text": {
                                 "type": "string"
@@ -20169,6 +20446,9 @@
                                 "threadId": {
                                   "type": "string"
                                 },
+                                "aside": {
+                                  "type": "boolean"
+                                },
                                 "text": {
                                   "type": "string"
                                 }
@@ -21063,6 +21343,26 @@
             "type": "string"
           },
           "required": false
+        },
+        {
+          "name": "aside",
+          "schema": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "question",
+              "answer"
+            ],
+            "additionalProperties": false
+          },
+          "required": false
         }
       ],
       "result": {
@@ -21124,6 +21424,22 @@
           },
           "replyTo": {
             "type": "string"
+          },
+          "aside": {
+            "type": "object",
+            "properties": {
+              "question": {
+                "type": "string"
+              },
+              "answer": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "question",
+              "answer"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -26362,6 +26678,37 @@
                 }
               ]
             },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -31295,6 +31642,29 @@
             "type": "string"
           },
           "required": true
+        },
+        {
+          "name": "earlier",
+          "schema": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "answer"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": false
         }
       ],
       "result": {
@@ -31304,6 +31674,12 @@
           "properties": {
             "answer": {
               "type": "string"
+            },
+            "looked": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
             }
           },
           "required": [
@@ -31320,6 +31696,25 @@
           },
           "question": {
             "type": "string"
+          },
+          "earlier": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "question": {
+                  "type": "string"
+                },
+                "answer": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "question",
+                "answer"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -35438,6 +35833,9 @@
                       "threadId": {
                         "type": "string"
                       },
+                      "aside": {
+                        "type": "boolean"
+                      },
                       "text": {
                         "type": "string"
                       }
@@ -38269,6 +38667,19 @@
                   "type": "null"
                 }
               ]
+            },
+            "fallbacks": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -38424,6 +38835,19 @@
                     "type": "null"
                   }
                 ]
+              },
+              "fallbacks": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -38572,6 +38996,19 @@
                         "model"
                       ],
                       "additionalProperties": false
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fallbacks": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
                     }
                   },
                   {
@@ -39157,6 +39594,7 @@
                 "enum": [
                   "person",
                   "linear",
+                  "github",
                   "route",
                   "thread",
                   "schedule",
@@ -40654,6 +41092,9 @@
                         },
                         "threadId": {
                           "type": "string"
+                        },
+                        "aside": {
+                          "type": "boolean"
                         },
                         "text": {
                           "type": "string"
@@ -42552,6 +42993,37 @@
               "anyOf": [
                 {
                   "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
                 },
                 {
                   "type": "null"
@@ -52539,6 +53011,37 @@
                 }
               ]
             },
+            "githubComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "threadLimit": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "tabs": {
               "anyOf": [
                 {
@@ -61014,6 +61517,9 @@
                       "threadId": {
                         "type": "string"
                       },
+                      "aside": {
+                        "type": "boolean"
+                      },
                       "text": {
                         "type": "string"
                       }
@@ -62769,6 +63275,9 @@
                       },
                       "threadId": {
                         "type": "string"
+                      },
+                      "aside": {
+                        "type": "boolean"
                       },
                       "text": {
                         "type": "string"

@@ -65,6 +65,7 @@ mod screen;
 mod secrets;
 mod select;
 mod sending;
+mod side_chat;
 mod sizes;
 mod slash;
 mod tasks;
@@ -186,6 +187,10 @@ const SCENES: &[Scene] = &[
     ("browser", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_csv".into()));
         workspace_browser::show_now(s, &app::client());
+    }),
+    ("side-chat", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        side_chat::show_now(s, &app::client(), "Why did it change Export.ts?");
     }),
     ("verifier", |s| open(s, Route::Thread("proj_farstep".into(), "thr_verifier".into()))),
     ("reviewer", |s| open(s, Route::Thread("proj_farstep".into(), "thr_reviewer".into()))),
@@ -321,6 +326,7 @@ const SCENES: &[Scene] = &[
         context::show_now(s, &app::client(), Some("design/farstep-design-v2.md"));
     }),
     ("thread", |s| open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()))),
+    ("held", |s| open(s, Route::Thread("proj_farstep".into(), "thr_place_wait".into()))),
     // A thread in the middle of a long turn, with a task list and an open pull request.
     ("working", |s| open(s, Route::Thread("proj_farstep".into(), "thr_kill".into()))),
     // Two subagents, with their steps open, and the list of what runs in the background.

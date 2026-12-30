@@ -5,7 +5,7 @@ import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 export type Use = "chat" | "code";
 
 /** Farstep's own agent runs only the models it knows; Claude Code runs any the plan has. */
-const keyRuns = (model: string) =>
+export const runsOnKey = (model: string) =>
   anthropicProvider()
     .getModels()
     .some((item) => item.id === model);
@@ -17,7 +17,7 @@ const keyRuns = (model: string) =>
  * subscription too, which costs no API credits.
  */
 const claudeFor = (use: Use, chats: ClaudeChats, model: string): Provider =>
-  use === "chat" && chats === "key" && keyRuns(model) ? "anthropic-key" : "claude-subscription";
+  use === "chat" && chats === "key" && runsOnKey(model) ? "anthropic-key" : "claude-subscription";
 
 /**
  * The credential and model a thread runs on, from the owner's choice. Only a choice of

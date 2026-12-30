@@ -1,14 +1,13 @@
-//! What stands over the app for a moment: search, a side question, the list of keys, and the
-//! menu actions of a chat (`Search.ts`, `asideSheet`, `Sidebar.ts`).
+//! What stands over the app for a moment: search, the list of keys, and the
+//! menu actions of a chat (`Search.ts`, `Sidebar.ts`).
 
 use rune::{PopupItem, PopupMenu, TextEdit, Tx};
 
 use crate::app::{FormSave, Route, State, Update, report, thread_on_show};
 use crate::beside::go;
 use crate::generated::contract::{
-    AskAside, AskAsidePayload, DeleteProject, DeleteProjectPayload, Entry, ListAllThreads, Project, ProjectHue,
-    ProjectIcon, ProjectKind, SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, ThreadSummary, UpdateProject,
-    UpdateProjectPayload,
+    DeleteProject, DeleteProjectPayload, Entry, ListAllThreads, Project, ProjectHue, ProjectIcon, ProjectKind,
+    SuggestNext, SuggestNextPayload, ThreadKind, ThreadState, ThreadSummary, UpdateProject, UpdateProjectPayload,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -16,12 +15,8 @@ pub enum Layer {
     /// The words typed, and the row the arrows went to with those words. New words start at
     /// the first row again.
     Search {
-        query: TextEdit,
+        query: Box<TextEdit>,
         marked: (String, usize),
-    },
-    Aside {
-        question: TextEdit,
-        answer: Answer,
     },
     NewProject(Box<crate::projects::Form>),
     /// A chat to delete, by id and name.
@@ -38,15 +33,6 @@ pub enum Layer {
     Folder(Box<crate::folders::Chosen>),
     /// A file of a message.
     File(Box<crate::preview::Preview>),
-}
-
-/// How far a side question is.
-#[derive(Debug, Clone, PartialEq)]
-pub enum Answer {
-    None,
-    Reading,
-    Said(String),
-    Failed,
 }
 
 /// The mark in front of a result.
@@ -131,17 +117,10 @@ pub fn results(s: &State, query: &str) -> Vec<Found> {
 }
 
 pub fn open_search(s: &mut State, tx: &mut Tx) {
-    s.layer = Some(Layer::Search { query: TextEdit::default(), marked: Default::default() });
+    s.layer = Some(Layer::Search { query: Box::default(), marked: Default::default() });
     tx.focus("search", false);
     // A deployment from before this call finds the threads of the open project, as it did.
     report(s, "", |client| Ok(client.call::<ListAllThreads>(&()).ok().map(Update::AllThreads)));
-}
-
-pub fn open_aside(s: &mut State, tx: &mut Tx) {
-    if thread_on_show(s).is_some() {
-        s.layer = Some(Layer::Aside { question: TextEdit::default(), answer: Answer::None });
-        tx.focus("aside", false);
-    }
 }
 
 /// The row that Return opens.
@@ -172,37 +151,6 @@ pub fn pick(s: &mut State, tx: &mut Tx) {
     let Some(Layer::Search { query, marked: mark }) = &s.layer else { return };
     if let Some(found) = results(s, &query.text).into_iter().nth(marked(query, mark)) {
         open_found(s, tx, found.route);
-    }
-}
-
-/// Asks the side question. Nothing of it goes in the chat.
-pub fn ask_aside(s: &mut State) {
-    let Some(thread_id) = thread_on_show(s) else { return };
-    let Some(Layer::Aside { question, answer }) = &mut s.layer else { return };
-    let text = question.text.trim().to_owned();
-    if text.is_empty() || *answer == Answer::Reading {
-        return;
-    }
-    *answer = Answer::Reading;
-    let payload = AskAsidePayload { thread_id, question: text.clone() };
-    report(s, "", move |client| {
-        let said = client.call::<AskAside>(&payload).ok().map(|success| success.answer);
-        Ok(Some(Update::Aside(text, said)))
-    });
-}
-
-/// The answer to `asked` came. A question that was closed or changed for another drops it.
-pub fn answered(s: &mut State, asked: &str, said: Option<String>) {
-    if let Some(Layer::Aside { question, answer }) = &mut s.layer
-        && *answer == Answer::Reading
-        && question.text.trim() == asked
-    {
-        *answer = said.map_or(Answer::Failed, Answer::Said);
-    } else if let Some(Layer::Aside { answer, .. }) = &mut s.layer
-        && *answer == Answer::Reading
-    {
-        // The words changed while it read: the person asks again.
-        *answer = Answer::None;
     }
 }
 
@@ -307,6 +255,8 @@ pub fn pin(s: &mut State, id: String, pinned: bool) {
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
+        thread_limit: None,
         project_id: id,
         name: None,
         instructions: None,
@@ -347,6 +297,8 @@ fn save_look(s: &mut State, id: &str, icon: Option<ProjectIcon>, hue: Option<Pro
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
+        thread_limit: None,
         project_id: id.to_owned(),
         name: None,
         instructions: None,
@@ -370,22 +322,50 @@ pub fn has_messages(project: &Project) -> bool {
     !is_chat(project) && !matches!(project.sharing, Some(Some(_)))
 }
 
-fn show_messages(s: &mut State, id: &str, on: bool) {
-    let on_show = s.data.projects.iter_mut().chain(&mut s.data.project).filter(|project| project.id == id);
-    for project in on_show {
-        project.project_messages = Some(Some(on));
+/// Whether a comment on GitHub can start work in a project (`hasGitHubComments`).
+pub fn has_github_comments(project: &Project) -> bool {
+    has_messages(project) && project.repositories.iter().any(crate::repos::on_github)
+}
+
+/// A switch of the project's General page that is saved at once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Switch {
+    /// Messages between this project and others.
+    Messages,
+    /// Work that everyone with write access starts with a comment on GitHub.
+    GitHubComments,
+}
+
+impl Switch {
+    pub fn is_on(self, project: &Project) -> bool {
+        match self {
+            Self::Messages => project.project_messages.flatten() != Some(false),
+            Self::GitHubComments => project.github_comments.flatten() == Some(true),
+        }
     }
 }
 
-/// Turns messages between this project and others on or off, and saves it.
-pub fn flip_messages(s: &mut State) {
+fn show_switch(s: &mut State, id: &str, switch: Switch, on: bool) {
+    let on_show = s.data.projects.iter_mut().chain(&mut s.data.project).filter(|project| project.id == id);
+    for project in on_show {
+        match switch {
+            Switch::Messages => project.project_messages = Some(Some(on)),
+            Switch::GitHubComments => project.github_comments = Some(Some(on)),
+        }
+    }
+}
+
+/// Turns a switch of the open project on or off, and saves it.
+pub fn flip(s: &mut State, switch: Switch) {
     let Some(project) = &s.data.project else { return };
-    let (id, on) = (project.id.clone(), project.project_messages.flatten() == Some(false));
-    show_messages(s, &id, on);
+    let (id, on) = (project.id.clone(), !switch.is_on(project));
+    show_switch(s, &id, switch, on);
     let payload = UpdateProjectPayload {
         deploys: None,
         merge_method: None,
-        project_messages: Some(Some(on)),
+        project_messages: (switch == Switch::Messages).then_some(Some(on)),
+        github_comments: (switch == Switch::GitHubComments).then_some(Some(on)),
+        thread_limit: None,
         project_id: id.clone(),
         name: None,
         instructions: None,
@@ -400,13 +380,13 @@ pub fn flip_messages(s: &mut State) {
         hue: None,
     };
     report(s, "", move |client| {
-        Ok(client.call::<UpdateProject>(&payload).is_err().then_some(Update::MessagesRefused(id, !on)))
+        Ok(client.call::<UpdateProject>(&payload).is_err().then_some(Update::SwitchRefused(id, switch, !on)))
     });
 }
 
 /// The switch was not saved, so it goes back and the page says so.
-pub fn messages_refused(s: &mut State, id: &str, was: bool) {
-    show_messages(s, id, was);
+pub fn switch_refused(s: &mut State, id: &str, switch: Switch, was: bool) {
+    show_switch(s, id, switch, was);
     s.form_save = FormSave::Failed;
 }
 
@@ -420,6 +400,8 @@ pub fn rename_chat(s: &mut State) {
         deploys: None,
         merge_method: None,
         project_messages: None,
+        github_comments: None,
+        thread_limit: None,
         project_id: id,
         name: Some(Some(name)),
         instructions: None,

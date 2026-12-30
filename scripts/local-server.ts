@@ -222,6 +222,7 @@ try {
   if (command === "check") {
     await run(api, ["smoke"]);
     await run(api, ["resolved"]);
+    await run(api, ["fallback"]);
     await checkSecret(api);
     // Last: a restore replaces all that is there.
     await run(api, ["scripts/backup-check.ts"]);

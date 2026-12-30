@@ -90,12 +90,16 @@ fn bearer() -> String {
     format!("Bearer {}", crate::config::token().unwrap_or_default())
 }
 
+fn json_of<T: serde::de::DeserializeOwned>(response: &mut ureq::http::Response<ureq::Body>) -> Option<T> {
+    serde_json::from_str(&response.body_mut().read_to_string().ok()?).ok()
+}
+
 /// `Err` when it did not answer, `Ok(None)` when it has no backups for this person.
 fn read() -> Result<Option<Backups>, ()> {
     let request = with_access(agent().get(url())).header("authorization", bearer());
     let mut response = request.call().map_err(drop)?;
     match response.status().as_u16() {
-        200 => response.body_mut().read_json().map(Some).map_err(drop),
+        200 => json_of(&mut response).map(Some).ok_or(()),
         500.. => Err(()),
         _ => Ok(None),
     }
@@ -111,7 +115,7 @@ struct Answer {
 fn ask(what: &Value) -> Option<Answer> {
     let request = with_access(agent().post(url())).header("authorization", bearer());
     let mut response = request.header("content-type", "application/json").send(what.to_string()).ok()?;
-    response.status().is_success().then(|| response.body_mut().read_json().ok()).flatten()
+    response.status().is_success().then(|| json_of(&mut response)).flatten()
 }
 
 /// Each poll: reads them while their page is on show. Returns whether there is news to draw.

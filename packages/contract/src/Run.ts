@@ -9,6 +9,8 @@ import { Author, ThreadKind } from "./Thread.ts";
 export const MessageSource = Schema.Literals([
   "person",
   "linear",
+  /** A comment on GitHub that mentions the App. */
+  "github",
   /** The project chat routed work to this thread. */
   "route",
   /** Another thread of the project: a message, or a thread that it started. */
@@ -60,6 +62,7 @@ export type RunTrigger = typeof RunTrigger.Type;
 export const TRIGGER_OF: Record<MessageSource, RunTrigger> = {
   person: "message",
   linear: "linear",
+  github: "message",
   route: "route",
   thread: "thread",
   schedule: "schedule",
