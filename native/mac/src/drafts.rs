@@ -140,6 +140,7 @@ pub fn put_away(s: &mut State, side: &mut State) {
 
 /// Reads what the last run left. Files are not kept: they may have moved.
 pub fn restore(s: &mut State) {
+    crate::forms::restore(s);
     let texts = crate::config::read_drafts();
     s.drafts = Drafts(texts.into_iter().map(|(key, text)| (key, (TextEdit::new(text), Vec::new(), None))).collect());
     if let Some((text, ..)) = key_of(&s.route).and_then(|key| s.drafts.0.remove(&key)) {
@@ -151,6 +152,9 @@ pub fn restore(s: &mut State) {
 pub fn save(s: &State) {
     crate::review::keep(s);
     crate::document::keep_all(s);
+    if s.alone.is_none() {
+        crate::forms::save(s);
+    }
     write(s, key_of(&s.route));
 }
 

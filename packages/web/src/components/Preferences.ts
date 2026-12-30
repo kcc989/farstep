@@ -28,6 +28,7 @@ const Message = UiSchema.TaggedEnum({
   UsedStyle: { style: ResponseStyle },
   PickedTimeZone: { value: Schema.String },
   ChangedCommit: { field: Schema.Literals(["commitName", "commitEmail"]), value: Schema.String },
+  LeftCommit: {},
   Saved: { edit: Schema.Number, error: Schema.NullOr(Schema.String) },
 });
 
@@ -170,10 +171,22 @@ export const PreferencesPage = Html.component({
       },
       ChangedCommit: ($, { field, value }) => {
         const edit = $.model.edit + 1;
-        const details = { ...$.model.details, [field]: value.trim() };
+        const details = { ...$.model.details, [field]: value };
 
-        return $.evolve({ details, edit, notice: null, failed: false }).run(
-          save(withEdits(savedOf($.queries.saved), { ...$.model, details }), edit),
+        return $.evolve({ details, edit, notice: null, failed: false });
+      },
+      // Half an address is not one, so these save when the person leaves the field.
+      LeftCommit: ($) => {
+        const { commitName, commitEmail } = $.model.details;
+
+        const details = {
+          ...$.model.details,
+          ...(commitName === undefined ? undefined : { commitName: commitName.trim() }),
+          ...(commitEmail === undefined ? undefined : { commitEmail: commitEmail.trim() }),
+        };
+
+        return $.run(
+          save(withEdits(savedOf($.queries.saved), { ...$.model, details }), $.model.edit),
         );
       },
       Saved: ($, { edit, error }) => {
@@ -210,7 +223,8 @@ export const PreferencesPage = Html.component({
             .attr("placeholder", placeholder)
             .disabled(!loaded)
             .value(now[field] ?? "")
-            .on("change", ({ value }) => Message.ChangedCommit({ field, value })),
+            .on("input", ({ value }) => Message.ChangedCommit({ field, value }))
+            .on("change", () => Message.LeftCommit()),
         );
 
       return h.div.class("st-page").children(

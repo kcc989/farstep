@@ -268,6 +268,8 @@ interface MergeNews {
   /** `merge` names the merge, which can be told more than once. */
   merged: (threadId: ThreadId, merge: string) => Effect.Effect<void, never, RuntimeContext>;
   found: MergeQueue.Deps["stopped"];
+  /** Checks or a review of its change ended. */
+  settled: MergeQueue.Deps["stopped"];
 }
 
 /** Runs what an automation or its timer starts; set once the automations exist. */
@@ -826,6 +828,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
           if (target === null)
             return yield* new McpConnections.McpConnectionError({
               message: `${found.connection.name} needs sign-in`,
+            });
+
+          if (target === "unavailable")
+            return yield* new McpConnections.McpConnectionError({
+              message: `The sign-in provider of ${found.connection.name} did not answer. Try again later.`,
             });
 
           return {
@@ -2190,6 +2197,8 @@ This project is shared, so it has no general memory: use only the project scope,
                   Effect.gen(function* () {
                     yield* emit(Events.ofReview(review, author));
                     yield* merges.reviewEnded(author.id);
+                    // After the queue, which can take the change now: then there is nothing to ask.
+                    yield* mergeNews.settled(author.id);
 
                     const change = changesOf(author).find(
                       (item) => item.repository === review.repository,
@@ -2328,6 +2337,7 @@ This project is shared, so it has no general memory: use only the project scope,
         stopped: () => Effect.void,
         merged: () => Effect.void,
         found: () => Effect.void,
+        settled: () => Effect.void,
       };
 
       // The actions are made after the queue that asks for them, so it reads them here.
@@ -2990,6 +3000,7 @@ This project is shared, so it has no general memory: use only the project scope,
               .getByName(thread.id)
               .checksEnded(Lifecycle.ofAction(change, failed, Date.now()));
             yield* merges.reviewEnded(thread.id);
+            yield* mergeNews.settled(thread.id);
           }),
       });
 
@@ -4171,6 +4182,7 @@ This project is shared, so it has no general memory: use only the project scope,
       mergeNews.stopped = news.stopped;
       mergeNews.merged = news.merged;
       mergeNews.found = news.found;
+      mergeNews.settled = news.settled;
 
       return {
         ...BackupParts.make(kv.state),
@@ -4543,7 +4555,10 @@ This project is shared, so it has no general memory: use only the project scope,
                   (fork === null || item.id === fork),
               );
 
-              if (owns !== undefined) yield* threads.getByName(owns.id).checksEnded(ended);
+              if (owns !== undefined) {
+                yield* threads.getByName(owns.id).checksEnded(ended);
+                yield* news.settled(owns.id);
+              }
 
               yield* Effect.forEach(Events.ofPipeline(ended, owns?.id ?? null), (event) =>
                 emit(event),
@@ -6952,7 +6967,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const target = yield* owners.getByName(found.space).mcpTarget(found.connection.id);
 
-            return target === null ? null : { ...target, tools: found.tools };
+            return target === null || target === "unavailable"
+              ? target
+              : { ...target, tools: found.tools };
           }),
 
         mcpRejected: (

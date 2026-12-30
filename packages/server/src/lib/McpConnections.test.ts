@@ -19,6 +19,8 @@ const web = () => {
   const sent: Array<string> = [];
   /** What else happens while the provider works out a token, once. */
   const during: Array<() => Promise<void>> = [];
+  /** Answers of the provider in place of a token, one for each request. */
+  const faults: Array<() => Response> = [];
   let seconds = 3600;
 
   vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
@@ -45,6 +47,10 @@ const web = () => {
 
       await during.pop()?.();
 
+      const fault = faults.pop();
+
+      if (fault !== undefined) return fault();
+
       return Response.json({
         access_token: `access-${from}`,
         refresh_token: `again-${from}`,
@@ -57,7 +63,7 @@ const web = () => {
     return new Response(null, { status: 404 });
   });
 
-  return { sent, during, last: (next: number) => void (seconds = next) };
+  return { sent, during, faults, last: (next: number) => void (seconds = next) };
 };
 
 const open = async () => {
@@ -162,4 +168,68 @@ it("keeps a new sign-in when news about the old token comes late", async () => {
   during.push(async () => void (await run(mcp.remove(id))));
   expect(await run(mcp.target(id))).toBeNull();
   expect([...data.keys()].filter((key) => key.startsWith("mcp") && key.endsWith(id))).toEqual([]);
+});
+
+const down = () => new Response("busy", { status: 503 });
+
+const unreachable = () => {
+  throw new TypeError("network");
+};
+
+const refusal = (error: string, status: number) => () => Response.json({ error }, { status });
+
+it("keeps a connection on while the provider is out of order, and ends it on a refusal", async () => {
+  const { during, faults, last } = web();
+  const { data, id, mcp, signIn } = await open();
+
+  // Close to its end, but still valid. The check after the sign-in renewed it once.
+  last(30);
+  await signIn("one");
+  faults.push(down);
+  expect(await run(mcp.target(id))).toEqual({ url: A, token: "access-again-one" });
+
+  last(0);
+  await signIn("two");
+
+  for (const fault of [down, unreachable, refusal("temporarily_unavailable", 400)]) {
+    faults.push(fault);
+    expect(await run(mcp.target(id))).toBe("unavailable");
+  }
+
+  // A check in Settings during the fault leaves it on too.
+  faults.push(down);
+  expect((await run(mcp.check(id)))[0]).toMatchObject({ status: "active" });
+
+  // The provider is back, with the same sign-in.
+  last(3600);
+  expect(await run(mcp.target(id))).toEqual({ url: A, token: "access-again-again-two" });
+
+  // Some providers refuse with 200.
+  for (const refused of [refusal("invalid_grant", 400), refusal("bad_refresh_token", 200)]) {
+    last(0);
+    await signIn("three");
+    faults.push(refused);
+    expect(await run(mcp.target(id))).toEqual({ url: A, token: null });
+  }
+
+  expect(await run(mcp.rejected(id, { url: A, token: null }))).not.toBeNull();
+  expect(await run(mcp.target(id))).toBeNull();
+  last(0);
+  await signIn("three");
+
+  // A refusal of the old sign-in says nothing about one that came meanwhile.
+  const key = `mcpoauth:${id}`;
+  const old = data.get(key);
+  let signedIn: Promise<void> | undefined;
+
+  during.push(async () => {
+    last(3600);
+    // Its check waits for this renewal, so only its save can be waited for here.
+    signedIn = signIn("four");
+    await vi.waitFor(() => expect(data.get(key)).not.toBe(old));
+    faults.push(refusal("invalid_grant", 400));
+  });
+  expect(await run(mcp.target(id))).toEqual({ url: A, token: "access-four" });
+  await signedIn;
+  expect(await run(mcp.rejected(id, { url: A, token: null }))).toBeNull();
 });

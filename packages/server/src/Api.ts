@@ -3439,6 +3439,13 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (target === null) return denied(`no MCP connection named ${name}`);
 
+        // Not a 401: the sign-in still stands, so nothing is paused.
+        if (target === "unavailable")
+          return HttpServerResponse.text(
+            `the sign-in provider of ${decodeURIComponent(name)} did not answer, try again later\n`,
+            { status: 503 },
+          );
+
         if (target.tools !== null && request.method === "POST") {
           const tool = Gateway.refusedTool(
             target.tools,
@@ -3449,12 +3456,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             return denied(`this project's gateway does not let ${tool} of ${name} through`);
         }
 
-        const upstream = new URL(target.url);
-
-        if (rest.length > 0)
-          upstream.pathname = `${upstream.pathname.replace(/\/$/, "")}/${rest.join("/")}`;
-
-        upstream.search = url.search;
+        const upstream = Gateway.upstreamOf(target.url, rest);
 
         const headers = new Headers(request.headers);
 

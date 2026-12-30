@@ -12,6 +12,7 @@ import {
   type WorkerReport,
 } from "@farstep/contract/Thread";
 import * as Option from "effect/Option";
+import { once } from "../client/Once.ts";
 
 /** A thread row under a message: one the project started, or one it wrote to. */
 export type ThreadLink = { readonly id: string; readonly threadId: string; readonly title: string };
@@ -201,7 +202,12 @@ export const asksOf = (entries: ReadonlyArray<Entry>) => {
   };
 };
 
-export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
+/** The card in the result of a tool, if it holds one. */
+export const cardIn = once((result: Extract<Entry, { _tag: "ToolResult" }>) =>
+  result.isError ? Option.none<Card>() : cardOf(result.output),
+);
+
+export const chatItemsOf = once((entries: ReadonlyArray<Entry>): ReadonlyArray<ChatItem> => {
   const items: Array<ChatItem> = [];
   const inputs = new Map<string, string>();
 
@@ -275,7 +281,7 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
         inputs.set(item.callId, item.input);
       },
       ToolResult: (item) => {
-        const card = item.isError ? Option.none() : cardOf(item.output);
+        const card = cardIn(item);
 
         if (Option.isSome(card))
           items.push({
@@ -349,4 +355,4 @@ export const chatItemsOf = (entries: ReadonlyArray<Entry>): ReadonlyArray<ChatIt
     });
 
   return items;
-};
+});
