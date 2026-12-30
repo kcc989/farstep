@@ -1445,8 +1445,8 @@ addThread(
         testsPassed: 48,
         testsFailed: 0,
         failureCause: null,
+        morePictures: 4,
       },
-      attachments: [SHARED_SHOT],
     }),
     Entry.cases.User.make({
       id: "e7",

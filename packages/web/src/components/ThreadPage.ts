@@ -78,6 +78,7 @@ import {
   earlierOf,
   mainChangeOf,
   type ThreadSummary,
+  morePicturesLabel,
   outcomeLabel,
   type WorkerReport,
   type Author,
@@ -4810,8 +4811,9 @@ const messageActions = (
   );
 };
 
-const reportMeta = (h: H, report: WorkerReport) => {
+const reportMeta = (h: H, report: WorkerReport, threadHref: string) => {
   const parts: Array<Content> = [];
+  const pictures = morePicturesLabel(report);
 
   if (report.outcome !== "done")
     parts.push(h.span.key("outcome").class("danger").children(outcomeLabel(report)));
@@ -4828,6 +4830,9 @@ const reportMeta = (h: H, report: WorkerReport) => {
 
   if (report.testsPassed !== null || report.testsFailed !== null)
     parts.push(h.span.key("tests").children(`Tests ${testsLabel(report).toLowerCase()}`));
+
+  if (pictures !== null)
+    parts.push(h.a.key("pictures").attr("href", threadHref).children(pictures));
 
   return parts.length === 0 ? null : h.div.class("from-thread-meta").children(parts);
 };
@@ -4925,7 +4930,7 @@ const chatTranscript = (
                   ),
             prose(h, item.id, item.text),
             messageAttachments(h, projectId, item.attachments),
-            item.report === null ? null : reportMeta(h, item.report),
+            item.report === null ? null : reportMeta(h, item.report, threadHref(item.threadId)),
             reactionChips(h, item.id, item.reactions, ui.me),
           );
       case "to-project":
