@@ -14,7 +14,7 @@ import {
   BackupAsk,
   RESTORING_HEADER,
 } from "@farstep/contract/Backup";
-import { Api as ApiGroup, type AsideTurn } from "@farstep/contract/Api";
+import { Api as ApiGroup, type AsideTurn, MainApi, WorkflowApi } from "@farstep/contract/Api";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
   authStepKind,
@@ -149,6 +149,7 @@ import * as Config from "effect/Config";
 import * as Cause from "effect/Cause";
 import { grantProblem, MergeAllowed, mergeRuleProblem } from "@farstep/contract/Merge";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Equal from "effect/Equal";
 import * as Match from "effect/Match";
 import * as Predicate from "effect/Predicate";
@@ -664,6 +665,10 @@ const automationOr = (
       ? Effect.fail(new Invalid({ message: answer }))
       : Effect.succeed(answer);
 
+/** A project answers with why it did nothing, or null. */
+const orInvalid = (problem: string | null) =>
+  problem === null ? Effect.void : Effect.fail(new Invalid({ message: problem }));
+
 const tidyAutomation = (draft: AutomationDraft): AutomationDraft => ({
   ...draft,
   title: draft.title.trim(),
@@ -1015,6 +1020,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
           ),
         { discard: true },
       );
+
+    /** End what the pipelines still do for a thread's changes. Its copies stay. */
+    const endStoredPreviews = (thread: ThreadSummary) =>
+      Effect.forEach(
+        changesOf(thread).filter(({ url }) => url === null),
+        ({ repository }) =>
+          projects
+            .getByName(thread.projectId)
+            .codeStore(repository)
+            .pipe(Effect.flatMap((store) => pipelines.getByName(store).cancelFork(thread.id))),
+        { discard: true },
+      ).pipe(Effect.catchCause((cause) => Effect.logWarning("code: previews not ended", cause)));
 
     /** The files of a stored repository, for a project chat that reads code without a workspace. */
     const readCode = (
@@ -3161,6 +3178,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 Effect.as([]),
               );
             },
+            keepAttempt: (id) => project.keepAttempt(ThreadId.make(id)),
+            workflows: {
+              list: project.workflows(),
+              find: (runId) => project.findWorkflow(runId),
+              resultOf: (runId, agent) => project.workflowResult(runId, agent),
+              start: (asked) => project.agentWorkflow(threadId, asked),
+              save: (runId) => project.saveWorkflow(runId),
+              stop: (runId) => project.stopWorkflow(runId, "An agent"),
+              submit: (value) => project.submitWorkflowResult(threadId, value),
+            },
             rename: (id, title) => threads.getByName(id).relabel({ title }),
             conversation: (id, before) => threads.getByName(id).conversation(before),
             message: (to, message, question) =>
@@ -3245,6 +3272,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
               (self.kind === "worker" || self.kind === "orchestrator") &&
               (yield* reviewAgents).length > 0,
             runs: self.kind === "reviewer" ? yield* project.changeRunBy(threadId) : null,
+            step: self.kind === "reviewer" ? yield* project.workflowStep(threadId) : null,
           },
           body,
         );
@@ -4089,7 +4117,16 @@ export default class Api extends Cloudflare.Worker<Api>()(
           CommitChecks: () => Effect.void,
           ActionChecks: () => Effect.void,
           ChangeNumber: () => Effect.void,
-          Changed: (value) => project.threadChanged(value.summary, value.round),
+          Changed: ({ round, summary }) =>
+            project.threadChanged(summary, round).pipe(
+              // An attempt that was not kept needs no preview. A Git host says so when its pull
+              // request closes, and a repository stored in Farstep has nobody else to say it.
+              Effect.tap(() =>
+                summary.attempt?.kept === false && summary.state === "Resolved"
+                  ? endStoredPreviews(summary)
+                  : Effect.void,
+              ),
+            ),
           MergeEnded: (value) =>
             project.mergeEnded(
               value.threadId,
@@ -5755,7 +5792,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       return { items: Inbox.historyOf(ended, new Map([...lists, [String(general), []]])) };
     });
 
-    const handlers = ApiGroup.toLayer(
+    const mainHandlers = MainApi.toLayer(
       Guard.guard(
         {
           ListProjects: () =>
@@ -6219,8 +6256,27 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           ResolveThread: (payload) =>
             threadOf(payload.threadId).pipe(
+              Effect.tap(({ stub, summary }) =>
+                payload.keep === true && !payload.resolved
+                  ? Effect.gen(function* () {
+                      const project = projects.getByName(summary.projectId);
+                      const problem = yield* project.keepAttempt(summary.id);
+
+                      if (problem !== null) return yield* new Invalid({ message: problem });
+
+                      yield* acted({ id: `thread:${summary.id}`, how: "You kept this attempt." });
+                      yield* dealtWith(stub);
+                    })
+                  : Effect.void,
+              ),
               Effect.tap(({ stub }) => (payload.resolved ? dealtWith(stub) : Effect.void)),
-              Effect.flatMap(({ stub }) => (payload.resolved ? stub.resolve() : stub.reopen())),
+              Effect.flatMap(({ stub }) =>
+                payload.resolved
+                  ? stub.resolve()
+                  : payload.keep === true
+                    ? Effect.void
+                    : stub.reopen(),
+              ),
               Effect.tap(() =>
                 payload.resolved
                   ? acted({ id: `thread:${payload.threadId}`, how: "You resolved the thread." })
@@ -7139,6 +7195,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
               });
             }),
 
+          InspectThread: (payload) =>
+            threadOf(payload.threadId).pipe(
+              Effect.flatMap(({ stub }) => stub.inspect()),
+              asApiError,
+            ),
+
           GetThreadShare: (payload) =>
             threadOf(payload.threadId).pipe(
               Effect.flatMap(({ summary }) => owner().shareOf(summary.id)),
@@ -7161,6 +7223,18 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 return yield* new Invalid({ message: "A review can't be forked." });
 
               const source = projects.getByName(summary.projectId);
+
+              if (payload.attempts !== undefined) {
+                const problem = yield* source.startAttempts(
+                  summary.id,
+                  payload.attempts,
+                  yield* teamAuthor,
+                );
+
+                if (problem !== null) return yield* new Invalid({ message: problem });
+
+                return { projectId: summary.projectId, threadId: summary.id };
+              }
 
               if (summary.kind === "worker") {
                 const fork = yield* source.fork(summary.id, upTo);
@@ -8962,6 +9036,47 @@ export default class Api extends Cloudflare.Worker<Api>()(
         admit,
       ),
     );
+
+    const workflowHandlers = WorkflowApi.toLayer(
+      Guard.guard(
+        {
+          ListWorkflows: (payload) =>
+            projectOf(payload.projectId).pipe(Effect.flatMap((stub) => stub.workflows())),
+
+          RunWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.startWorkflow(payload.start)),
+              Effect.flatMap((begun) =>
+                begun.ok
+                  ? Effect.succeed(begun.run)
+                  : Effect.fail(new Invalid({ message: begun.reason })),
+              ),
+            ),
+
+          StopWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.stopWorkflow(payload.runId, "The owner")),
+              Effect.flatMap(orInvalid),
+            ),
+
+          SaveWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.saveWorkflow(payload.runId)),
+              Effect.flatMap(orInvalid),
+            ),
+
+          DeleteWorkflow: (payload) =>
+            projectOf(payload.projectId).pipe(
+              Effect.flatMap((stub) => stub.deleteWorkflow(payload.name)),
+              Effect.flatMap(orInvalid),
+            ),
+        },
+        STREAMS,
+        admit,
+      ),
+    );
+
+    const handlers = Layer.merge(mainHandlers, workflowHandlers);
 
     const rpc = RpcServer.toHttpEffect(ApiGroup).pipe(
       Effect.provide(handlers),

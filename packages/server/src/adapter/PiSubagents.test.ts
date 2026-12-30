@@ -35,14 +35,14 @@ it("counts what a subagent spent once, also when the Durable Object starts again
   const first = reader([10, 11]);
 
   first.begin([]);
-  first.started(child, "t1");
+  first.started(child, "t1", "Explore");
   expect(await spent(first)).toEqual([10, 11]);
   expect(await spent(first)).toEqual([]);
 
   // The call runs again before the turn is read, or it had ended and does not.
   const again = reader([10, 11, 12]);
 
-  again.started(child, "t1");
+  again.started(child, "t1", "Explore");
   again.begin(first.kept());
   expect(await spent(again)).toEqual([12]);
 

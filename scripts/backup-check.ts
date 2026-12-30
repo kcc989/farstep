@@ -145,6 +145,9 @@ const putFile = async (projectId: ProjectId, path: string, body: Uint8Array<Arra
   must(response.ok, `the file ${path} was not saved: ${response.status}`);
 };
 
+const withToken = (remote: string, given: string) =>
+  remote.replace("://", `://x:${given.split("?expires=")[0]}@`);
+
 /** All that must come back, as text. */
 const pictureOf = (api: string, client: Client) =>
   Effect.gen(function* () {
@@ -162,10 +165,9 @@ const pictureOf = (api: string, client: Client) =>
           write: false,
         });
 
-        const secret = access.token.split("?expires=")[0] ?? access.token;
-        const remote = access.remote.replace("://", `://x:${secret}@`);
-
-        heads.push(yield* Effect.promise(() => git("ls-remote", remote)));
+        heads.push(
+          yield* Effect.promise(() => git("ls-remote", withToken(access.remote, access.token))),
+        );
       }
 
       const sums: Array<string> = [];
@@ -210,6 +212,47 @@ const same = (before: string, after: string) => {
   );
 };
 
+/** A thread with an open change works on after the restore: its next push has both files, and it merges. */
+const goesOn = (client: Client, projectId: ProjectId, threadId: ThreadId) =>
+  Effect.gen(function* () {
+    yield* client.ProbeWork({
+      projectId,
+      threadId,
+      title: "An open change",
+      files: { "two.txt": "two" },
+    });
+    yield* client.LandThread({ threadId });
+
+    for (let look = 0; look < 60; look++) {
+      const threads = yield* client.ListThreads({ projectId });
+
+      if (threads.find(({ id }) => id === threadId)?.change?.state === "merged") {
+        const { remote, token: given } = yield* client.GetCodeRepoAccess({
+          projectId,
+          name: "backup-check",
+          write: false,
+        });
+
+        const files = yield* Effect.promise(async () => {
+          const dir = `/tmp/backup-check-${Date.now()}`;
+
+          await git("clone", "-q", withToken(remote, given), dir);
+
+          return git("-C", dir, "ls-files");
+        });
+
+        must(files.includes("one.txt") && files.includes("two.txt"), `main has only ${files}`);
+        console.log("backup: an open change goes on after the restore, and merges");
+
+        return;
+      }
+
+      yield* Effect.sleep("2 seconds");
+    }
+
+    must(false, "the open change did not merge after the restore");
+  });
+
 const program = Effect.gen(function* () {
   const client = yield* clientOf(from);
 
@@ -238,6 +281,16 @@ const program = Effect.gen(function* () {
     await putFile(project.id, "large.bin", large);
     await putFile(project.id, "small.txt", new TextEncoder().encode("small"));
   });
+
+  // Its change is only in the thread's own copy of the repository. A local server has no workspaces.
+  const open = isTestApi(from)
+    ? yield* client.ProbeWork({
+        projectId: project.id,
+        threadId: null,
+        title: "An open change",
+        files: { "one.txt": "one" },
+      })
+    : null;
 
   const before = yield* pictureOf(from, client);
 
@@ -281,6 +334,8 @@ const program = Effect.gen(function* () {
   // The key of the model opens, and the chat goes on.
   yield* answers(client, project.orchestratorId, "RESTORED");
   console.log("backup: a restore brings all back, and an agent answers");
+
+  if (open !== null) yield* goesOn(client, project.id, open.threadId);
 
   if (to !== "") yield* elsewhere(before, backup.id, project.orchestratorId);
 });

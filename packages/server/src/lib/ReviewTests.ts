@@ -964,6 +964,26 @@ export const make = (deps: Deps) =>
       plan,
       advance,
 
+      /** After a restore: the test does not go on by itself, and no thread is told. */
+      reset: Effect.gen(function* () {
+        const id = yield* running;
+        const test = id === null ? null : yield* testOf(id);
+
+        if (test === null) return;
+
+        const why = "It ran when the backup was made.";
+
+        yield* kv.put(Test, testKey(test.id), {
+          ...test,
+          state: "stopped",
+          why,
+          endedAt: deps.now(),
+          told: true,
+        });
+
+        for (const job of yield* jobsOf(test.id)) if (!isOver(job)) yield* fail(job, why);
+      }),
+
       /** Add changes to the set, or replace them. A string is why none was saved. */
       saveCases: (given: ReadonlyArray<Case>) =>
         Effect.gen(function* () {

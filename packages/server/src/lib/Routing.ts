@@ -52,7 +52,9 @@ For each message, choose what fits, often several of these:
 - An idea that the owner thinks about aloud: talk it through with them here, in words. Say what you think of it and what would decide it. Start a thread when they ask for one or want to keep track of the idea, or when it needs research or a document: one for each idea.
 - Work on code in a repository: the owner must first add the repository in Project settings. Say so, and start no thread for it. A small tool, a prototype or a chart needs none: a thread makes it as an artifact.`
 }
+- Several tries at one task, only when the owner asks for that: one \`start_thread\` with \`attempts\`. When they name the one to keep, \`attempt_keep\`.
 - A message that starts with "Goal:": one thread for the whole outcome, also when it has many parts, with the \`note\` "Work until this outcome is met and checked. Start threads with \`wait\` for parts that ${code ? "need their own pull request" : "stand alone"}."
+- A wish to run a workflow, or for one job done by many agents, such as an audit of each part with its own check: \`workflow_run\`, which you find with tool search. A saved one runs by its name.
 - A message that continues or changes a thread's work, or remarks on it: \`message_thread\` to that thread, also when the owner does not name it.
 - A question about the work of one open thread, also a doubt about its design or a wish for advice on it: \`message_thread\` with \`question: true\`, also when you know the answer. The thread answers in this chat itself, so write nothing. Only when the call fails, answer it yourself.
 - Any other question or wish for advice: answer it yourself, in words also beside a card, from the reports, \`thread_read\` and the ${code ? "code" : "documents"}. Start a thread only when ${code ? "something must run to find the answer" : "the answer needs real research"}.
@@ -92,7 +94,9 @@ A message of the owner while you work goes first. A question gets its answer in 
 
 Other threads are listed below. When your work needs or breaks theirs, read it with \`thread_read\` and tell them with \`message_thread\`. Send no message only to say thanks or that you are done.
 
-Never hold a turn open to wait, and never \`sleep\`: run slow commands in the background. When only such a command${code ? ", `ci_wait`" : ""} or a thread that you started with \`wait\` is left, end the turn with no report, and the result comes as your next message.${code ? " For work that comes after the deploy of your change, such as a look at the live site, call `ci_wait` with `deploy`, then report: you go on by yourself after the deploy." : ""} End every other turn with \`work_report\`. Report "done" only when all of the work is done as the owner asked for it. Something easier in its place is not that, such as options that you hid when they wanted them removed: do the real work first, else report "blocked" or "failed" and say what is missing. Farstep shows it as your last message, so write no second one.`;
+Work with the same steps for many parts, or that needs independent checks, can run as a workflow: a program of yours that starts agents (\`workflow_run\`, found with tool search). Most tasks need none.
+
+Never hold a turn open to wait, and never \`sleep\`: run slow commands in the background. When only such a command${code ? ", `ci_wait`" : ""} or a workflow or thread that you started and wait for is left, end the turn with no report, and the result comes as your next message.${code ? " For work that comes after the deploy of your change, such as a look at the live site, call `ci_wait` with `deploy`, then report: you go on by yourself after the deploy." : ""} End every other turn with \`work_report\`. Report "done" only when all of the work is done as the owner asked for it. Something easier in its place is not that, such as options that you hid when they wanted them removed: do the real work first, else report "blocked" or "failed" and say what is missing. Farstep shows it as your last message, so write no second one.`;
 
 export const ORCHESTRATOR_ROLE = orchestratorRole(true);
 

@@ -420,6 +420,21 @@ export const leftText = (
     : `about ${Math.floor(minutes / 60)} h ${minutes % 60} min left`;
 };
 
+/** The most attempts at one task, with the first one. Each one costs as much as the task. */
+export const ATTEMPT_LIMIT = 4;
+
+/** One of the threads that do the same task, so that the owner can compare them and keep one. */
+export const Attempt = Schema.Struct({
+  /** The attempts at one task have the same group. */
+  group: Schema.String,
+  /** From 1. */
+  number: Schema.Number,
+  /** True: the owner kept this one. False: they kept another one. Missing: not decided yet. */
+  kept: Schema.optionalKey(Schema.Boolean),
+});
+
+export type Attempt = typeof Attempt.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -481,12 +496,66 @@ export const ThreadSummary = Schema.Struct({
   background: Schema.optionalKey(Schema.Array(BackgroundTask)),
   /** The folder on a person's Mac that the thread works in, in place of a workspace. */
   folder: Schema.optionalKey(ThreadFolder),
+  attempt: Schema.optionalKey(Attempt),
 });
 
 /** Longest thread title the owner can set. */
 export const THREAD_TITLE_LIMIT = 200;
 
 export type ThreadSummary = typeof ThreadSummary.Type;
+
+type Tried = Pick<ThreadSummary, "attempt" | "id" | "state">;
+
+/** All attempts at the task of `thread`, in their order. Empty when it is the only one. */
+export const attemptsWith = <T extends Tried>(
+  thread: Pick<Tried, "attempt">,
+  threads: ReadonlyArray<T>,
+): ReadonlyArray<T> =>
+  thread.attempt === undefined
+    ? []
+    : threads
+        .filter((other) => other.attempt?.group === thread.attempt?.group)
+        .toSorted((a, b) => (a.attempt?.number ?? 0) - (b.attempt?.number ?? 0));
+
+/**
+ * The other attempts that the owner can still keep in place of this one. While there are any, this
+ * one does not merge by itself.
+ */
+export const rivalsOf = <T extends Tried>(
+  thread: Tried,
+  threads: ReadonlyArray<T>,
+): ReadonlyArray<T> =>
+  thread.attempt === undefined || thread.attempt.kept !== undefined
+    ? []
+    : attemptsWith(thread, threads).filter(
+        (other) =>
+          other.id !== thread.id && other.attempt?.kept === undefined && other.state !== "Resolved",
+      );
+
+/** Whether an attempt still works, or waits for its start: there is nothing to compare yet. */
+export const isTrying = ({
+  report,
+  spend,
+  state,
+}: Pick<ThreadSummary, "report" | "spend" | "state">) =>
+  state === "Working" ||
+  state === "Landing" ||
+  (state === "Idle" && report === null && spend === undefined);
+
+const attemptMark = ({ number }: Attempt) => ` (attempt ${number})`;
+
+/** The title of an attempt. Its number is in it, so every list and every older app shows it. */
+export const attemptTitle = (title: string, attempt: Attempt) => {
+  const mark = attemptMark(attempt);
+
+  return `${title.slice(0, THREAD_TITLE_LIMIT - mark.length)}${mark}`;
+};
+
+/** The title of the task, without the number of the attempt. */
+export const taskTitle = ({ attempt, title }: Pick<ThreadSummary, "attempt" | "title">) =>
+  attempt !== undefined && title.endsWith(attemptMark(attempt))
+    ? title.slice(0, -attemptMark(attempt).length)
+    : title;
 
 /** Set aside by a person: it needs nobody until its reminder is due. */
 export const isAside = (thread: Pick<ThreadSummary, "reminder">) => thread.reminder?.due === false;
@@ -536,6 +605,24 @@ export const changesOf = (summary: Changed): ReadonlyArray<ThreadChange> => {
   };
 
   return [summary.prHead === undefined ? change : { ...change, head: summary.prHead }];
+};
+
+/** Why the task of this thread cannot get more attempts, or null. The Mac app has the same rules. */
+export const attemptsProblem = (thread: ThreadSummary) => {
+  if (thread.kind !== "worker") return "Only a thread of a project can have more attempts.";
+
+  if (thread.attempt !== undefined) return "This task has several attempts already.";
+
+  if (thread.folder !== undefined)
+    return "This thread works in a folder on a Mac, and several attempts would change the same files.";
+
+  if (thread.state === "Resolved") return "This thread is resolved. Reopen it first.";
+
+  if (thread.state === "Landing") return "The change of this thread merges now.";
+
+  return changesOf(thread).some(({ state }) => state === "merged")
+    ? "A change of this thread merged already, so a new attempt would start with it."
+    : null;
 };
 
 /** How a review names the change that it read; empty for a stored one with no number yet. */

@@ -115,8 +115,10 @@ import {
   Routine,
   ProjectEvent,
 } from "./Automation.ts";
+import { WorkflowList, WorkflowRun, WorkflowStart } from "./Workflow.ts";
 import { ScheduledTask } from "./Schedule.ts";
 import { Principles, PrinciplesAnswer } from "./Principles.ts";
+import { ThreadInspection } from "./Inspect.ts";
 import { Issue } from "./Issue.ts";
 import { MergeRule, Merges } from "./Merge.ts";
 import {
@@ -381,7 +383,15 @@ const React = Rpc.make("React", {
 });
 
 const ResolveThread = Rpc.make("ResolveThread", {
-  payload: { threadId: ThreadId, resolved: Schema.Boolean },
+  payload: {
+    threadId: ThreadId,
+    resolved: Schema.Boolean,
+    /**
+     * With `resolved` false: keep this attempt at its task. The others stop, are resolved, and
+     * their open changes are closed.
+     */
+    keep: Schema.optional(Schema.Boolean),
+  },
   success: Schema.Void,
   error: ApiError,
 });
@@ -1087,6 +1097,16 @@ const ShareThread = Rpc.make("ShareThread", {
   error: ApiError,
 });
 
+/**
+ * The prompt, the context and the model calls of a thread. The prompt can hold private text, such
+ * as memory: only who can open the thread gets it, and no shared link has it.
+ */
+const InspectThread = Rpc.make("InspectThread", {
+  payload: { threadId: ThreadId },
+  success: ThreadInspection,
+  error: ApiError,
+});
+
 /** The thread's read-only link, or null when it has none. */
 const GetThreadShare = Rpc.make("GetThreadShare", {
   payload: { threadId: ThreadId },
@@ -1106,7 +1126,16 @@ const UnshareThread = Rpc.make("UnshareThread", {
  * thread. A worker fork gets its own branch, started from the source thread's branch.
  */
 const ForkThread = Rpc.make("ForkThread", {
-  payload: { threadId: ThreadId, upTo: Schema.NullOr(Schema.String) },
+  payload: {
+    threadId: ThreadId,
+    upTo: Schema.NullOr(Schema.String),
+    /**
+     * No fork: do the task of this thread again from the start in new threads, so that there are
+     * this many attempts at it (2 to ATTEMPT_LIMIT), and the owner keeps one. Each costs as much as
+     * the task. The answer names this thread.
+     */
+    attempts: Schema.optional(Schema.Number),
+  },
   success: ForkResult,
   error: ApiError,
 });
@@ -1425,6 +1454,41 @@ const RunAutomation = Rpc.make("RunAutomation", {
 const ListAutomationRuns = Rpc.make("ListAutomationRuns", {
   payload: { projectId: ProjectId, automationId: AutomationId },
   success: Schema.Array(AutomationRun),
+  error: ApiError,
+});
+
+// Workflows: a saved program that starts agents in steps.
+
+const ListWorkflows = Rpc.make("ListWorkflows", {
+  payload: { projectId: ProjectId },
+  success: WorkflowList,
+  error: ApiError,
+});
+
+/** A person starts a workflow. The project chat gets the result. */
+const RunWorkflow = Rpc.make("RunWorkflow", {
+  payload: { projectId: ProjectId, start: WorkflowStart },
+  success: WorkflowRun,
+  error: ApiError,
+});
+
+/** Stop a run and the agents that work for it. */
+const StopWorkflow = Rpc.make("StopWorkflow", {
+  payload: { projectId: ProjectId, runId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+/** Keep the program of a run under its name. One with the same name is replaced. */
+const SaveWorkflow = Rpc.make("SaveWorkflow", {
+  payload: { projectId: ProjectId, runId: Schema.String },
+  success: Schema.Void,
+  error: ApiError,
+});
+
+const DeleteWorkflow = Rpc.make("DeleteWorkflow", {
+  payload: { projectId: ProjectId, name: Schema.String },
+  success: Schema.Void,
   error: ApiError,
 });
 
@@ -2315,7 +2379,11 @@ const RemoveAuthOrigin = Rpc.make("RemoveAuthOrigin", {
 });
 
 /** No class: TypeScript reads the calls of a class one by one, and gives up at this many. */
-export const Api = RpcGroup.make(
+/**
+ * Most calls. TypeScript compares each handler with each call of its group and gives up a little
+ * above 235 (TS2589), so new calls go in a smaller group below, with a handler layer of its own.
+ */
+export const MainApi = RpcGroup.make(
   ListProjects,
   CreateProject,
   GetProject,
@@ -2397,6 +2465,7 @@ export const Api = RpcGroup.make(
   SetAutoFix,
   SetThreadModel,
   ShareThread,
+  InspectThread,
   GetThreadShare,
   UnshareThread,
   ForkThread,
@@ -2553,3 +2622,14 @@ export const Api = RpcGroup.make(
   TakeFolderCall,
   AnswerFolderCall,
 );
+
+export const WorkflowApi = RpcGroup.make(
+  ListWorkflows,
+  RunWorkflow,
+  StopWorkflow,
+  SaveWorkflow,
+  DeleteWorkflow,
+);
+
+/** All calls between the server and the apps. */
+export const Api = MainApi.merge(WorkflowApi);

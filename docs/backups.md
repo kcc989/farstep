@@ -67,8 +67,8 @@ What is not simply put back:
   signed out since the backup stays out. The same is true of outside agents. The addresses of the web app stay as they are now.
 - **Sign-ins to providers** that still work here stay. Their tokens change with use, so those of the
   backup can be dead.
-- **Agents do not go on by themselves.** A thread that worked is idle, and a message that waited is named in the chat. No merge or
-  deploy goes on by itself.
+- **Agents do not go on by themselves.** A thread that worked is idle, and a message that waited is named in the chat. No merge,
+  deploy or workflow goes on by itself.
 - **On another deployment** automations are off, so that two copies do not do the same work, and the secrets are sealed again with the
   data key of that deployment.
 

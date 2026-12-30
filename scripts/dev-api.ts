@@ -8,6 +8,7 @@
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
+import { inspectionOf } from "./dev-inspect.ts";
 import { agentOfFile, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -47,7 +48,7 @@ import {
   parseSettings,
 } from "@farstep/contract/Customization";
 import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
-import { Api, type AsideTurn } from "@farstep/contract/Api";
+import { Api, type AsideTurn, MainApi, WorkflowApi } from "@farstep/contract/Api";
 import {
   type Action,
   CHECKS_ACTION,
@@ -107,6 +108,12 @@ import { DEFAULT_EXPLAIN, type Explanation } from "@farstep/contract/Explain";
 import * as ApprovalCards from "../packages/server/src/lib/ApprovalCards.ts";
 import * as Screens from "../packages/server/src/lib/Screens.ts";
 import { sampleModel, sampleSound } from "./dev-media.ts";
+import {
+  type SavedWorkflow,
+  type WorkflowAgent,
+  type WorkflowRun,
+  WorkflowStart,
+} from "@farstep/contract/Workflow";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
@@ -172,6 +179,9 @@ import { type Issue, issueProblem, issueTask, sortIssues } from "@farstep/contra
 import {
   asRead,
   type Attachment,
+  attemptsWith,
+  attemptTitle,
+  taskTitle,
   BEAT_EVERY_MS,
   Entry,
   RESUMED_NOTICE,
@@ -897,6 +907,98 @@ const madeBefore = {
   lastThreadId: null,
   lastError: null,
 };
+
+const workflowAgent = (
+  number: number,
+  phase: string,
+  label: string,
+  state: WorkflowAgent["state"],
+  text = "",
+): WorkflowAgent => ({
+  id: number,
+  label,
+  phase,
+  state,
+  threadId: state === "queued" ? null : ThreadId.make("thr_land_review"),
+  change: phase === "Fix",
+  reused: false,
+  startedAt: state === "queued" ? null : now - (20 - number) * MINUTE,
+  endedAt: state === "done" || state === "failed" ? now - (16 - number) * MINUTE : null,
+  text,
+});
+
+const savedWorkflows: Array<SavedWorkflow> = [
+  {
+    name: "audit-routes",
+    description: "Find route handlers with no sign-in check, and check each one twice",
+  },
+  {
+    name: "release-notes",
+    description: "Read each merged change since the last release and write the notes",
+    file: "acme/app/.farstep/workflows/release-notes.js",
+  },
+];
+
+const workflowRuns: Array<WorkflowRun> = [
+  {
+    id: "wfr_now",
+    name: "audit-routes",
+    description: "Find route handlers with no sign-in check, and check each one twice",
+    state: "running",
+    phases: ["Find", "Check", "Fix"],
+    phase: "Check",
+    log: ["5 files with route handlers"],
+    agents: [
+      workflowAgent(1, "Find", "List the route files", "done", "5 files under src/routes."),
+      workflowAgent(
+        2,
+        "Check",
+        "src/routes/orders.ts",
+        "done",
+        "Every handler checks the session.",
+      ),
+      workflowAgent(3, "Check", "src/routes/export.ts", "running"),
+      workflowAgent(4, "Check", "src/routes/admin.ts", "running"),
+      workflowAgent(5, "Check", "src/routes/billing.ts", "failed", "It gave no result."),
+      workflowAgent(6, "Check", "src/routes/users.ts", "queued"),
+    ],
+    args: "",
+    startedAt: now - 19 * MINUTE,
+    endedAt: null,
+    result: "",
+    by: orchestratorId,
+    saved: true,
+  },
+  {
+    id: "wfr_before",
+    name: "compare-csv-parsers",
+    description: "Compare three CSV parsers and check each claim",
+    state: "done",
+    phases: ["Read", "Check"],
+    phase: "Check",
+    log: [],
+    agents: [
+      workflowAgent(1, "Read", "papaparse", "done", "Streams, 0 dependencies."),
+      workflowAgent(2, "Read", "csv-parse", "done", "Streams, part of a larger set."),
+      workflowAgent(3, "Check", "Check the claims", "done", "All claims hold."),
+    ],
+    args: '{"rows":100000}',
+    startedAt: now - 26 * 60 * MINUTE,
+    endedAt: now - 26 * 60 * MINUTE + 9 * MINUTE,
+    result:
+      "**papaparse** is the best fit: it streams, has no dependencies and reads 100,000 rows in the browser without a pause.",
+    by: null,
+    saved: false,
+  },
+];
+
+const setRun = (runId: string, patch: Partial<WorkflowRun>) =>
+  Effect.sync(() => {
+    const index = workflowRuns.findIndex((run) => run.id === runId);
+    const run = workflowRuns[index];
+
+    if (run !== undefined) workflowRuns[index] = { ...run, ...patch };
+  });
 
 const automations: Array<Automation> = [
   {
@@ -3198,6 +3300,75 @@ unreadThread(
   "Keep the fonts on your own server.\n\n- It saves one connection.\n- The first page shows its text 200 ms sooner.\n\nI changed nothing yet.",
 );
 
+/** Three attempts at one task that all ended: the owner compares them. */
+const sampleAttempts = [
+  {
+    text: "Search now finds a note while you type. It reads the notes from **an index in the browser**, so it also works offline.\n\nThe first load is 80 KB larger.",
+    size: { files: 9, insertions: 412, deletions: 38 },
+    checks: "success" as const,
+    costUsd: 2.14,
+  },
+  {
+    text: "Search finds a note while you type. **The server does the search**, and the page asks it 200 ms after the last key.\n\nIt does not work offline.",
+    size: { files: 4, insertions: 126, deletions: 21 },
+    checks: "success" as const,
+    costUsd: 0.92,
+  },
+  {
+    text: "Search shows results while you type. Two tests of the old search page fail, and I did not find out why.",
+    size: { files: 6, insertions: 203, deletions: 64 },
+    checks: "failure" as const,
+    costUsd: 1.38,
+  },
+];
+
+for (const [index, { checks, costUsd, size, text }] of sampleAttempts.entries()) {
+  const attempt = { group: "att_search", number: index + 1 };
+  const threadId = `thr_search_${index + 1}`;
+  const head = `${index + 1}5ea7c40b3e5d6c7f8091a2b3c4d5e6f7081920`;
+  const at = now - (22 - index * 4) * MINUTE;
+  const task = "Search the notes while I type. Try it 3 times, and I keep the best one.";
+
+  addThread(
+    summary(
+      threadId,
+      attemptTitle("Search the notes while typing", attempt),
+      "ReadyForReview",
+      22 - index * 4,
+      {
+        attempt,
+        spend: { inputTokens: 210_000, outputTokens: 14_000, costUsd, runs: 1 },
+        report: {
+          outcome: "done",
+          summary: text,
+          branch: null,
+          prUrl: null,
+          testsPassed: null,
+          testsFailed: null,
+          failureCause: null,
+        },
+        changes: [
+          {
+            repository: "kcc989/farstep",
+            branch: `farstep/search-${index + 1}`,
+            base: "main",
+            head,
+            commits: 2,
+            ...size,
+            state: "open",
+            url: `https://github.com/kcc989/farstep/pull/${51 + index}`,
+            checks: { sha: head, state: checks, at },
+          },
+        ],
+      },
+    ),
+    [
+      Entry.cases.User.make({ id: `${threadId}_1`, at: at - 14 * MINUTE, text: task }),
+      Entry.cases.Assistant.make({ id: `${threadId}_2`, at, text }),
+    ],
+  );
+}
+
 /** A merged pull request. */
 const merged = (number: number, branch: string, insertions: number) => ({
   repository: "kcc989/farstep",
@@ -5003,7 +5174,68 @@ const queueMerge = (threadId: ThreadId, on: boolean, note = "Waits for its place
 /** `FARSTEP_DEV_SLOW_NEW`: how many milliseconds a new project or chat takes. */
 const SLOW_NEW_PROJECT = Number(process.env["FARSTEP_DEV_SLOW_NEW"] ?? 0);
 
-const handlers = Api.toLayer({
+const workflowHandlers = WorkflowApi.toLayer({
+  ListWorkflows: ({ projectId: key }) =>
+    Effect.succeed(
+      key === projectId ? { saved: savedWorkflows, runs: workflowRuns } : { saved: [], runs: [] },
+    ),
+  RunWorkflow: ({ start }) =>
+    Effect.gen(function* () {
+      const before = workflowRuns.find((run) =>
+        WorkflowStart.guards.Saved(start) ? run.name === start.name : run.id === start.runId,
+      );
+
+      const name = WorkflowStart.guards.Saved(start) ? start.name : (before?.name ?? "");
+
+      if (workflowRuns.filter(({ state }) => state === "running").length >= 3)
+        return yield* new Invalid({
+          message: "3 workflows of this project run now, which is the limit.",
+        });
+
+      const run: WorkflowRun = {
+        id: id("wfr"),
+        name,
+        description:
+          savedWorkflows.find((item) => item.name === name)?.description ??
+          before?.description ??
+          "",
+        state: "running",
+        phases: before?.phases ?? [],
+        phase: before?.phases[0] ?? null,
+        log: [],
+        agents: [],
+        args: WorkflowStart.guards.Saved(start) ? start.args : (before?.args ?? ""),
+        startedAt: Date.now(),
+        endedAt: null,
+        result: "",
+        by: null,
+        saved: savedWorkflows.some((item) => item.name === name),
+      };
+
+      workflowRuns.unshift(run);
+
+      return run;
+    }),
+  StopWorkflow: ({ runId }) =>
+    setRun(runId, { state: "stopped", endedAt: Date.now(), result: "The owner stopped it." }),
+  SaveWorkflow: ({ runId }) =>
+    Effect.gen(function* () {
+      const run = workflowRuns.find((item) => item.id === runId);
+
+      if (run === undefined) return;
+
+      savedWorkflows.push({ name: run.name, description: run.description });
+      yield* setRun(runId, { saved: true });
+    }),
+  DeleteWorkflow: ({ name }) =>
+    Effect.sync(() => {
+      const index = savedWorkflows.findIndex((item) => item.name === name);
+
+      if (index !== -1) savedWorkflows.splice(index, 1);
+    }),
+});
+
+const mainHandlers = MainApi.toLayer({
   ListProjects: (_, { headers }) =>
     Effect.sync(() =>
       projects.flatMap((project) =>
@@ -5327,7 +5559,32 @@ const handlers = Api.toLayer({
       thread.entries[index] = next;
       yield* publish(threadId, ThreadEvent.cases.Appended.make({ entry: next }));
     }),
-  ResolveThread: ({ threadId, resolved }) => setState(threadId, resolved ? "Resolved" : "Idle"),
+  ResolveThread: ({ keep, resolved, threadId }) =>
+    Effect.gen(function* () {
+      if (keep !== true || resolved)
+        return yield* setState(threadId, resolved ? "Resolved" : "Idle");
+
+      const chosen = (yield* threadOf(threadId)).summary;
+
+      const all = [...threads.values()].map((item) => item.summary);
+
+      for (const one of attemptsWith(chosen, all)) {
+        const thread = yield* threadOf(one.id);
+        const isKept = one.id === threadId;
+
+        if (one.attempt === undefined) continue;
+
+        thread.summary = withChanges(
+          {
+            ...one,
+            title: isKept ? taskTitle(one) : one.title,
+            attempt: { ...one.attempt, kept: isKept },
+          },
+          changesOf(one).map((change) => (isKept ? change : { ...change, state: "closed" })),
+        );
+        yield* setState(one.id, isKept ? one.state : "Resolved");
+      }
+    }),
   RenameThread: ({ threadId, title }) => relabel(threadId, { title: title.trim() }),
   StarThread: ({ threadId, starred }) => relabel(threadId, { starred }),
   RemindThread: ({ threadId, at }) =>
@@ -5782,9 +6039,40 @@ const handlers = Api.toLayer({
     Effect.map(threadOf(threadId), () => {
       shares.delete(threadId);
     }),
-  ForkThread: ({ threadId, upTo }) =>
+  ForkThread: ({ attempts, threadId, upTo }) =>
     Effect.gen(function* () {
       const source = yield* threadOf(threadId);
+
+      if (attempts !== undefined) {
+        const { report: _said, changes: _made, change: _one, ...task } = source.summary;
+        const group = id("att");
+
+        for (let number = 1; number <= attempts; number += 1) {
+          const attempt = { group, number };
+          const title = attemptTitle(task.title, attempt);
+
+          if (number === 1) {
+            source.summary = { ...source.summary, attempt, title };
+            yield* setState(threadId, source.summary.state);
+          } else
+            addThread(
+              {
+                ...task,
+                id: ThreadId.make(id("thr")),
+                title,
+                attempt,
+                state: "Working",
+                prUrl: null,
+                report: null,
+                updatedAt: Date.now(),
+              },
+              source.entries.slice(0, 1),
+            );
+        }
+
+        return { projectId: source.summary.projectId, threadId };
+      }
+
       const end = upTo === null ? -1 : source.entries.findIndex((entry) => entry.id === upTo);
       const fork = ThreadId.make(id("thr"));
 
@@ -6265,6 +6553,10 @@ const handlers = Api.toLayer({
         )
         .slice(0, limit ?? 50),
     ),
+  InspectThread: ({ threadId }) =>
+    Effect.gen(function* () {
+      return inspectionOf((yield* threadOf(threadId)).summary);
+    }),
   ListThreadSpend: () =>
     Effect.sync(() =>
       threads
@@ -7155,7 +7447,7 @@ const authorized = (request: Request) => {
 };
 
 const rpcRoutes = RpcServer.layerHttp({ group: Api, path: "/rpc", protocol: "http" }).pipe(
-  Layer.provide([handlers, RpcSerialization.layerNdjson]),
+  Layer.provide([mainHandlers, workflowHandlers, RpcSerialization.layerNdjson]),
 );
 
 const health = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"));

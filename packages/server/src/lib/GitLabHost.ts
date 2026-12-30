@@ -464,6 +464,11 @@ export const make = (call: GitHubWork.Call, address: string): Host => {
         remove_source_branch: true,
       }).pipe(Effect.map((made) => ({ url: made.web_url }))),
 
+    close: (slug, number) =>
+      ask(Schema.Struct({ iid: Schema.Number }), "PUT", at(slug, number), {
+        state_event: "close",
+      }).pipe(Effect.asVoid),
+
     // The newest ones first: GitLab cannot leave out the older ones by itself.
     remarks: (slug, number, since) =>
       Effect.gen(function* () {

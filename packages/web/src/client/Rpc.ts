@@ -18,6 +18,7 @@ export const MemoryTag = Query.Tag("memory");
 export const ArtifactsTag = Query.Tag("artifacts");
 export const AutomationsTag = Query.Tag("automations");
 export const IssuesTag = Query.Tag("issues");
+const WorkflowsTag = Query.Tag("workflows");
 export const SharesTag = Query.Tag("shares");
 export const SetupCacheTag = Query.Tag("setup-cache");
 export const PipelinesTag = Query.Tag("pipelines");
@@ -883,6 +884,52 @@ export class StartIssue extends UiRpc.CommandService<StartIssue>()("farstep/Star
   invalidates: () => [IssuesTag, ThreadsTag],
 }) {}
 
+/* Workflows. */
+
+export class ListWorkflows extends UiRpc.QueryService<ListWorkflows>()("farstep/ListWorkflows", {
+  group: Api,
+  client: ApiClient,
+  tag: "ListWorkflows",
+  tags: [WorkflowsTag],
+  staleTime: "5 seconds",
+  // Each open project chat asks, so it asks often only while a run works.
+  refetchInterval: (list) =>
+    AsyncResult.isSuccess(list) && list.value.runs.some(({ state }) => state === "running")
+      ? "5 seconds"
+      : "30 seconds",
+}) {}
+
+export class RunWorkflow extends UiRpc.CommandService<RunWorkflow>()("farstep/RunWorkflow", {
+  group: Api,
+  client: ApiClient,
+  tag: "RunWorkflow",
+  invalidates: () => [WorkflowsTag, ThreadsTag],
+}) {}
+
+export class StopWorkflow extends UiRpc.CommandService<StopWorkflow>()("farstep/StopWorkflow", {
+  group: Api,
+  client: ApiClient,
+  tag: "StopWorkflow",
+  invalidates: () => [WorkflowsTag, ThreadsTag],
+}) {}
+
+export class SaveWorkflow extends UiRpc.CommandService<SaveWorkflow>()("farstep/SaveWorkflow", {
+  group: Api,
+  client: ApiClient,
+  tag: "SaveWorkflow",
+  invalidates: () => [WorkflowsTag],
+}) {}
+
+export class DeleteWorkflow extends UiRpc.CommandService<DeleteWorkflow>()(
+  "farstep/DeleteWorkflow",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DeleteWorkflow",
+    invalidates: () => [WorkflowsTag],
+  },
+) {}
+
 /* Principles. */
 
 export const PrinciplesTag = Query.Tag("principles");
@@ -1048,6 +1095,16 @@ export class ListRuns extends UiRpc.QueryService<ListRuns>()("farstep/ListRuns",
   tags: [],
   staleTime: "10 seconds",
   refetchInterval: "20 seconds",
+}) {}
+
+/** Not kept on the device: the prompt can hold private text. */
+export class InspectThread extends UiRpc.QueryService<InspectThread>()("farstep/InspectThread", {
+  group: Api,
+  client: ApiClient,
+  tag: "InspectThread",
+  tags: [],
+  staleTime: "5 seconds",
+  refetchInterval: "10 seconds",
 }) {}
 
 export class ListThreadSpend extends UiRpc.QueryService<ListThreadSpend>()(

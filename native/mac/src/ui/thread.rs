@@ -350,11 +350,28 @@ fn pulls_on_show(s: &State) -> bool {
     s.pulls && s.review.is_none() && s.browser.is_none() && s.side_chat.is_none() && s.page.open.is_none()
 }
 
+/// If the attempts at the thread's task are on show in place of its chat.
+fn attempts_on_show(s: &State, thread: &ThreadSummary) -> bool {
+    let free = s.review.is_none() && s.browser.is_none() && s.side_chat.is_none() && s.page.open.is_none();
+    s.attempts.on && free && !s.pulls && thread.attempt.is_some()
+}
+
 /// Shows the thread's pull requests in place of its chat.
 pub fn show_pulls(s: &mut State) {
     crate::review::close(s);
     crate::page::close(s);
+    s.inspector.open = false;
     s.pulls = true;
+    s.attempts.on = false;
+}
+
+/// Shows the attempts at the thread's task in place of its chat.
+pub fn show_attempts(s: &mut State) {
+    crate::review::close(s);
+    crate::page::close(s);
+    s.pulls = false;
+    s.inspector.open = false;
+    s.attempts.on = true;
 }
 
 /// Opens or closes the thread's own panel. What stands in its place gives way to it.
@@ -381,6 +398,7 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
     let details = details_on_show(s, split, room);
     let over = split || !sizes::details_fit(room);
     let pulls = pulls_on_show(s);
+    let attempts = attempts_on_show(s, thread);
     let tabs = tabs(s, p, thread, page.is_some(), room);
     // Beside another chat the tabs stand in the bar.
     let (within, under) = if s.right { (tabs, None) } else { (None, tabs) };
@@ -396,7 +414,16 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
             .grow(1.0)
             .min_h(0.0)
             .children((!alone).then(|| {
-                if pulls { super::pulls::view(s, p, thread) } else { main(s, p, "Reply to this thread", split) }
+                if pulls {
+                    super::pulls::view(s, p, thread)
+                } else if attempts {
+                    let rail = if details && !over { tokens::RAIL_WIDTH } else { 0.0 };
+                    super::attempts::view(s, p, thread, room - rail)
+                } else if crate::inspector::on_show(s) {
+                    super::inspector::view(s, p, if details && !over { room - tokens::RAIL_WIDTH } else { room })
+                } else {
+                    main(s, p, "Reply to this thread", split)
+                }
             }))
             .children(match (&s.review, &s.browser, page) {
                 _ if s.side_chat.is_some() => s
@@ -450,12 +477,20 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
         .child(icon_button(p, &icons::SHARE).key("share-thread").on_press(open_share));
     let page = s.page.open.as_deref().filter(|_| s.browser.is_none() && s.side_chat.is_none());
     let alone = (page.is_some() || s.browser.is_some() || s.side_chat.is_some()) && (split || room <= 660.0);
-    col().w_full().h_full().child(head).child(
+    let inspecting = crate::inspector::on_show(s);
+    let tabs = inspecting.then(|| chat_tabs(s, p, room)).flatten();
+    col().w_full().h_full().child(head).children(tabs).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .children((!alone).then(|| main(s, p, "Reply", split)))
+            .children(
+                (!alone).then(
+                    || {
+                        if inspecting { super::inspector::view(s, p, room) } else { main(s, p, "Reply", split) }
+                    },
+                ),
+            )
             .children(
                 s.browser
                     .as_ref()
@@ -522,7 +557,7 @@ fn header(
     });
     // The pull requests are of the thread, also when its reviewer's page shows them.
     let reviewer = crate::app::thread_on_show(s)
-        .filter(|shown| shown != &thread.id && !pulls_on_show(s))
+        .filter(|shown| shown != &thread.id && !pulls_on_show(s) && !attempts_on_show(s, thread))
         .and_then(|shown| crate::reviews::read_by(&s.data.reviews, &shown))
         .map(|review| reviewer_name(s, review));
     // Beside another chat the bar over the reviewer's chat names it.
@@ -635,6 +670,13 @@ fn reviewers_of(s: &State) -> Vec<&Review> {
     reviews
 }
 
+/// The tabs of a chat with no other parts, which it has only while the session inspector is open.
+pub fn chat_tabs(s: &State, p: &Palette, room: f32) -> Option<El> {
+    let tabs = tabs(s, p, s.data.thread.as_ref()?, false, room)?;
+    let line = [0.0, 0.0, 1.0, 0.0];
+    Some(el().w_full().h(41.0).pt(6.0).border_sides(line, p.bar_line.c()).border_layout().child(tabs))
+}
+
 /// `.thread-tabs`: the one navigation of a thread, under its bar, or in it beside another chat. The
 /// bar and the panel are of the thread on every tab; a tab changes only what is between them. A new
 /// part of a thread gets a tab here, not a link of its own. All review agents share one, so the row
@@ -645,9 +687,11 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     let home = shown == thread.id;
     let changes = s.review.is_some();
     let pulls = pulls_on_show(s);
+    let attempts = attempts_on_show(s, thread);
     let browser = s.browser.is_some();
+    let inspector = crate::inspector::on_show(s);
     let side = s.side_chat.is_some();
-    let chat_on = !changes && !page && !pulls && !browser && !side;
+    let chat_on = !changes && !page && !pulls && !attempts && !browser && !side && !inspector;
     let ink = p.ink.c();
     // The names need room: on a narrow thread only the tab on show keeps its own.
     let short = right && room < 760.0;
@@ -664,6 +708,8 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
                     crate::review::close(s);
                     crate::page::close(s);
                     s.pulls = false;
+                    s.attempts.on = false;
+                    s.inspector.open = false;
                 });
             })
         } else {
@@ -672,6 +718,11 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     };
     let on = chat_on && home;
     let chat = opens(tab("chat", "Chat", icon(&icons::CHAT, 15.0, ink), on).help("Chat"), &thread.id);
+    let tries = thread.attempt.is_some().then(|| {
+        tab("attempts", "Attempts", icon(&icons::FORK, 15.0, ink), attempts)
+            .help("Compare the attempts at this task and keep one")
+            .on_press(move |s: &mut State| on_side(s, right, show_attempts))
+    });
     // It is about the thread, so a reviewer's page can show it too.
     let all = changes::of(thread).len() + changes::earlier_of(thread).len();
     let counted = |count: usize| {
@@ -722,9 +773,15 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
     });
     let open = page.then(|| tab("page", "Artifact", icon(&icons::REPORT, 15.0, ink), true));
     let open = open.or_else(|| browser.then(|| tab("browser", "Browser", icon(&icons::GLOBE, 15.0, ink), true)));
+    let open = open.or_else(|| {
+        inspector.then(|| {
+            tab("inspector", "Session", icon(&icons::CHART, 15.0, ink), true)
+                .help("The prompt, the context and the model calls")
+        })
+    });
     let open = open.or_else(|| side.then(|| tab("side-chat", "Side chat", icon(&icons::CHAT, 15.0, ink), true)));
     // One tab has nowhere to go.
-    if pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
+    if tries.is_none() && pull.is_none() && diff.is_none() && reviews.is_empty() && open.is_none() {
         return None;
     }
     let height = if right { tall } else { 40.0 };
@@ -734,6 +791,7 @@ fn tabs(s: &State, p: &Palette, thread: &ThreadSummary, page: bool, room: f32) -
         .h(height)
         .items_start()
         .child(chat)
+        .children(tries)
         .children(pull)
         .children(diff)
         .children(reviewers)
@@ -751,16 +809,20 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
     let thread = crate::reviews::subject(s);
     let starred = thread.and_then(|thread| thread.starred).unwrap_or(false);
     let resolved = thread.is_some_and(|thread| thread.state == ThreadState::Resolved);
+    let can_try = thread.is_some_and(crate::attempts::can_start);
     let right = s.right;
     let details = details_on_show(s, true, 0.0);
+    let inspecting = crate::inspector::on_show(s);
     let menu = PopupMenu::new()
         .items(right.then(|| PopupItem::new("details", if details { "Hide details" } else { "Show details" })))
         .items(right.then(|| PopupItem::new("resolve", if resolved { "Reopen" } else { "Resolve" })))
         .items([
             PopupItem::new("browser", if s.browser.is_some() { "Close browser" } else { "Open browser" }),
+            PopupItem::new("inspector", if inspecting { "Close session inspector" } else { "Inspect session" }),
             PopupItem::new("side-chat", if s.side_chat.is_some() { "Close side chat" } else { "Open side chat" }),
             PopupItem::new("fork", "Fork thread"),
         ])
+        .items(can_try.then(|| PopupItem::new("attempts", "Try several times")))
         .items(right.then(|| PopupItem::new("share", "Share or export")))
         .items([
             PopupItem::new("pin", if starred { "Unpin" } else { "Pin" }),
@@ -772,8 +834,20 @@ fn thread_menu(s: &mut State, tx: &mut Tx) {
         Some("details") => on_side(s, right, |s| set_details(s, !details)),
         Some("resolve") => on_side(s, right, move |s| resolve_thread(s, !resolved)),
         Some("browser") => on_side(s, right, crate::workspace_browser::toggle),
+        Some("inspector") => on_side(s, right, crate::inspector::toggle),
         Some("side-chat") => on_side(s, right, |s| crate::side_chat::toggle(s, tx)),
         Some("fork") => on_side(s, right, |s| fork(s, None)),
+        Some("attempts") => {
+            let says = "Other threads do this task again from the start, and you keep the best one. Each costs about as much as this one.";
+            let totals = (2..=crate::attempts::LIMIT)
+                .map(|total| PopupItem::new(total.to_string(), format!("{total} attempts, with this one")));
+            let ask = PopupMenu::new().item(PopupItem::new(WARN, says).enabled(false)).items(totals);
+            tx.popup_menu(ask, anchor.clone(), move |s: &mut State, picked, _| {
+                if let Some(total) = picked.and_then(|picked| picked.parse().ok()) {
+                    on_side(s, right, |s| crate::attempts::start(s, total));
+                }
+            });
+        }
         Some("share") => on_side(s, right, open_share),
         Some("pin") => on_side(s, right, |s| star_thread(s, !starred)),
         Some("rename") => {

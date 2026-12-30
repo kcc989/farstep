@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import type { EffectiveControls } from "@farstep/contract/Controls";
+import { decide, type EffectiveControls } from "@farstep/contract/Controls";
 import { claudeArgs } from "../lib/Approvals.ts";
 import { ORCHESTRATOR_CAP } from "../lib/ContextBudget.ts";
 import * as AgyHook from "../lib/AgyHook.ts";
@@ -180,6 +180,13 @@ const Block = Schema.Struct({
   is_error: Schema.optional(Schema.Boolean),
 });
 
+const ClaudeUsage = Schema.Struct({
+  input_tokens: Schema.optional(Schema.Number),
+  output_tokens: Schema.optional(Schema.Number),
+  cache_read_input_tokens: Schema.optional(Schema.Number),
+  cache_creation_input_tokens: Schema.optional(Schema.Number),
+});
+
 const Line = Schema.Struct({
   type: Schema.String,
   subtype: Schema.optional(Schema.String),
@@ -200,16 +207,11 @@ const Line = Schema.Struct({
   origin: Schema.optional(Schema.Struct({ kind: Schema.optional(Schema.String) })),
   message: Schema.optional(
     Schema.Struct({
+      id: Schema.optional(Schema.String),
+      model: Schema.optional(Schema.String),
       content: Schema.optional(Schema.Union([Schema.String, Schema.Array(Block)])),
       // Claude Code: the usage of the model call this assistant message came from
-      usage: Schema.optional(
-        Schema.Struct({
-          input_tokens: Schema.optional(Schema.Number),
-          output_tokens: Schema.optional(Schema.Number),
-          cache_read_input_tokens: Schema.optional(Schema.Number),
-          cache_creation_input_tokens: Schema.optional(Schema.Number),
-        }),
-      ),
+      usage: Schema.optional(ClaudeUsage),
     }),
   ),
   /** Claude Code `compact_boundary`: what started a compaction, and the context size after it. */
@@ -223,6 +225,14 @@ const Line = Schema.Struct({
   tool_use_result: Schema.optional(Schema.Json),
   /** Set on a subagent's messages; their usage is not the main context. */
   parent_tool_use_id: Schema.optional(Schema.NullOr(Schema.String)),
+  subagent_type: Schema.optional(Schema.String),
+  /** Claude Code, on a message: when it was whole. */
+  timestamp: Schema.optional(Schema.String),
+  /** On a partial message: the model call that it belongs to, and the wait for its first piece. */
+  api_message_id: Schema.optional(Schema.String),
+  ttft_ms: Schema.optional(Schema.Number),
+  /** `chat-turn` puts the time on the start and the end of a model call. */
+  farstep_at: Schema.optional(Schema.Number),
   /** Claude Code result: per model, with its context window. */
   modelUsage: Schema.optional(
     Schema.Record(Schema.String, Schema.Struct({ contextWindow: Schema.optional(Schema.Number) })),
@@ -231,6 +241,14 @@ const Line = Schema.Struct({
   event: Schema.optional(
     Schema.Struct({
       type: Schema.optional(Schema.String),
+      message: Schema.optional(
+        Schema.Struct({
+          id: Schema.optional(Schema.String),
+          model: Schema.optional(Schema.String),
+          usage: Schema.optional(ClaudeUsage),
+        }),
+      ),
+      usage: Schema.optional(ClaudeUsage),
       content_block: Schema.optional(Schema.Struct({ name: Schema.optional(Schema.String) })),
       delta: Schema.optional(
         Schema.Struct({
@@ -251,14 +269,7 @@ const Line = Schema.Struct({
   output: Schema.optional(Schema.Json),
   error: Schema.optional(Schema.Json),
   // Claude Code result usage and cost
-  usage: Schema.optional(
-    Schema.Struct({
-      input_tokens: Schema.optional(Schema.Number),
-      output_tokens: Schema.optional(Schema.Number),
-      cache_read_input_tokens: Schema.optional(Schema.Number),
-      cache_creation_input_tokens: Schema.optional(Schema.Number),
-    }),
-  ),
+  usage: Schema.optional(ClaudeUsage),
   total_cost_usd: Schema.optional(Schema.Number),
   // Gemini-lineage result stats
   stats: Schema.optional(
@@ -405,6 +416,88 @@ type NamedLine = typeof NamedLine.Type;
 
 const decodeNamedLine = Schema.decodeUnknownOption(Schema.fromJsonString(NamedLine));
 
+/** The tokens of a model call. What the CLI did not give stays out. */
+const callTokens = (
+  input: number | undefined,
+  output: number | undefined,
+  cacheRead: number | undefined,
+  cacheWrite: number | undefined,
+) => ({
+  ...(input !== undefined && { inputTokens: input }),
+  ...(output !== undefined && { outputTokens: output }),
+  ...(cacheRead !== undefined && { cacheReadTokens: cacheRead }),
+  ...(cacheWrite !== undefined && { cacheWriteTokens: cacheWrite }),
+});
+
+/** `output`: only the end of a call has the real count. */
+const claudeTokens = (usage: typeof ClaudeUsage.Type | undefined, output?: number) =>
+  callTokens(
+    usage?.input_tokens,
+    output,
+    usage?.cache_read_input_tokens,
+    usage?.cache_creation_input_tokens,
+  );
+
+/** The start and the end of a model call of Claude Code, in its partial messages. */
+const callOfPartial = (line: Line): ReadonlyArray<AgentEvent> => {
+  const at = line.farstep_at ?? Date.now();
+  const { message, type, usage } = line.event ?? {};
+
+  if (type === "message_start" && message?.id !== undefined)
+    return [
+      AgentEvent.cases.ModelCall.make({
+        id: message.id,
+        startedAt: at - (line.ttft_ms ?? 0),
+        ...(message.model !== undefined && { model: message.model }),
+        ...claudeTokens(message.usage),
+      }),
+    ];
+
+  if (type === "message_delta" && line.api_message_id !== undefined)
+    return [
+      AgentEvent.cases.ModelCall.make({
+        id: line.api_message_id,
+        endedAt: at,
+        ...claudeTokens(usage, usage?.output_tokens),
+      }),
+    ];
+
+  return [];
+};
+
+/**
+ * What a whole message says of its model call: the tools, and for a subagent, which has no partial
+ * messages, all that is known. The tokens of the answer are not in it: the CLI has the count of the
+ * answer's start there.
+ */
+const callOfMessage = (line: Line): ReadonlyArray<AgentEvent> => {
+  const id = line.message?.id;
+  const blocks = Array.isArray(line.message?.content) ? line.message.content : [];
+
+  const tools = blocks.flatMap(({ id: call, name, type }) =>
+    type === "tool_use" && call !== undefined ? [{ id: call, name: name ?? "tool" }] : [],
+  );
+
+  const helper = (line.parent_tool_use_id ?? null) !== null;
+
+  if (id === undefined || (tools.length === 0 && !helper)) return [];
+
+  const ended = Date.parse(line.timestamp ?? "");
+
+  return [
+    AgentEvent.cases.ModelCall.make({
+      id,
+      tools,
+      ...(helper && {
+        agent: line.subagent_type ?? "Subagent",
+        ...(line.message?.model !== undefined && { model: line.message.model }),
+        ...(!Number.isNaN(ended) && { endedAt: ended }),
+        ...claudeTokens(line.message?.usage),
+      }),
+    }),
+  ];
+};
+
 const usageOf = (usage: typeof NamedUsage.Type | undefined) =>
   AgentEvent.cases.Usage.make({
     inputTokens: usage?.input_tokens ?? 0,
@@ -433,7 +526,22 @@ const eventsOfStep = (step: NonNullable<NamedLine["step_update"]>): ReadonlyArra
   if (step.tool_name === undefined)
     return [
       ...(text === "" ? [] : [AgentEvent.cases.TextDelta.make({ text })]),
-      ...(step.usage === undefined ? [] : [usageOf(step.usage)]),
+      ...(step.usage === undefined
+        ? []
+        : [
+            usageOf(step.usage),
+            AgentEvent.cases.ModelCall.make({
+              id: `${step.conversation_id ?? ""}:${step.step_index ?? ""}`,
+              // The CLI gives no times and no model.
+              endedAt: Date.now(),
+              ...callTokens(
+                step.usage.input_tokens,
+                step.usage.output_tokens,
+                step.usage.cache_read_tokens,
+                undefined,
+              ),
+            }),
+          ]),
     ];
 
   // The number goes on over the turns of a conversation.
@@ -535,6 +643,9 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
       if (line.type === "stream_event") {
         const delta = line.event?.delta;
         const main = parent === null;
+        const call = callOfPartial(line);
+
+        if (call.length > 0) return call;
 
         if (main && line.event?.type === "content_block_start")
           return writesArtifact(line.event.content_block?.name)
@@ -560,6 +671,8 @@ export const eventsOfLine = (raw: string): ReadonlyArray<AgentEvent> =>
       // Synthetic messages (such as a command's answer) report zero; they say nothing of the context.
       if (line.type === "assistant" && used > 0 && parent === null)
         events.push(AgentEvent.cases.Context.make({ usedTokens: used, windowTokens: null }));
+
+      if (line.type === "assistant" && used > 0) events.push(...callOfMessage(line));
 
       if (line.subtype === "compact_boundary")
         events.push(
@@ -821,12 +934,12 @@ interface CommandInput {
  * servers and CLAUDE.md must not load, and the CLI has no tool that writes or runs.
  * The verifier has a shell, because it runs the change.
  */
-const reviewerFlags = (runs: boolean) => [
+const reviewerFlags = (runs: boolean, web: boolean) => [
   "--setting-sources",
   "user",
   "--strict-mcp-config",
   "--tools",
-  runs ? "Bash,Read,Grep,Glob" : "Read,Grep,Glob",
+  [...(runs ? ["Bash"] : []), "Read", "Grep", "Glob", ...(web ? ["WebSearch"] : [])].join(","),
 ];
 
 interface CliSpec {
@@ -907,7 +1020,9 @@ const claudeFlags = ({
   kind,
   runs,
 }: Omit<CommandInput, "prompt" | "sessionId" | "at">) => [
-  ...(kind === "reviewer" ? reviewerFlags(runs) : ["--settings", HOOKS]),
+  ...(kind === "reviewer"
+    ? reviewerFlags(runs, decide(controls, "web_search") !== "deny")
+    : ["--settings", HOOKS]),
   "--output-format",
   "stream-json",
   "--verbose",

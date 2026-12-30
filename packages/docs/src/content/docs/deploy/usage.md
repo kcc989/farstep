@@ -20,6 +20,18 @@ The ring below a message box shows how much of the weekly limit is used, on the 
 
 A run also shows what its container cost on Cloudflare, with the processor time that it used. **Usage** and the ring below a message box show it for the whole thread, with the time that the container waited between turns. It is an estimate at Cloudflare's list prices, before the amounts that your plan includes.
 
+## Look inside a session
+
+To see why an answer was slow, expensive or wrong, open the session of its chat. In a thread, press the three dots at the top and then **Inspect session**. In any chat, press the ring below the message box and then **What fills it**. The tab **Session** has three parts:
+
+- **Context** shows how full the model's context is, and what fills it: messages, tools, instructions and files. A line under the title says if the agent counted the parts or if Farstep estimated them.
+- **Model calls** has each request to the model, by run, with its time and tokens. Press a call to see its model, its cost and what came from the cache.
+- **Prompt** is the text that Farstep gives the agent, by section.
+
+Not each provider reports each number. A Claude plan has no cost for one call, and Antigravity has no times. The page then says **Not reported**. Claude Code and Antigravity also have a prompt of their own, which Farstep does not get.
+
+Farstep keeps the calls of the newest 30 runs of each chat. Everyone who can open the chat can see its session. A shared link does not show it.
+
 ## What Cloudflare bills
 
 Farstep needs the Workers Paid plan, which costs $5 a month. Above the plan's allowance you pay for what you use. The largest part is usually container time while threads work. Storage and requests are smaller. With light use by one person, the bill stays near the base price.

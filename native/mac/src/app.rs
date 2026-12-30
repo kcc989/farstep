@@ -493,6 +493,10 @@ pub struct State {
     pub details: Option<bool>,
     /// The thread's pull requests have the place of the chat, while no review pane or page is open.
     pub pulls: bool,
+    /// The tab with the attempts at its task, in the same place.
+    pub attempts: crate::attempts::Tab,
+    /// The session inspector, also in place of the chat.
+    pub inspector: crate::inspector::Panel,
     /// The run that a reviewer's chat shows; `None`: the newest.
     pub run: Option<crate::reviews::RunAt>,
     /// The widths of the sidebar, the side panel and a thread beside the page.
@@ -519,6 +523,8 @@ pub struct State {
     pub auto_notice: crate::auto_notice::Panel,
     /// The Issues tab of the project chat.
     pub issues: crate::issues::Panel,
+    /// The Workflows tab of the project chat.
+    pub workflows: crate::workflows::Panel,
     pub merging: crate::merging::Panel,
     pub inbox: crate::inbox::Page,
     /// The pages that agents put in the side panel.
@@ -750,6 +756,8 @@ impl Default for State {
             trail: crate::trail::Trail::default(),
             details: None,
             pulls: false,
+            attempts: crate::attempts::Tab::default(),
+            inspector: crate::inspector::Panel::default(),
             run: None,
             widths: crate::config::read().widths.unwrap_or_default(),
             all_steps: crate::config::read().all_steps == Some(true),
@@ -765,6 +773,7 @@ impl Default for State {
             principles: crate::principles::Panel::default(),
             auto_notice: crate::auto_notice::Panel::default(),
             issues: crate::issues::Panel::default(),
+            workflows: crate::workflows::Panel::default(),
             merging: crate::merging::Panel::default(),
             inbox: crate::inbox::Page::default(),
             page: crate::page::Panel::default(),
@@ -878,6 +887,8 @@ pub enum Update {
     AutoNotice(String, Option<crate::generated::contract::AutoNotice>),
     /// What a job of this project's Issues tab brought back.
     Issues(String, crate::issues::News),
+    /// The same of its Workflows tab.
+    Workflows(String, crate::workflows::News),
     Merges(String, crate::merging::News),
     /// What a job of the document on show brought back, by its id.
     Document(String, crate::document::News),
@@ -898,6 +909,10 @@ pub enum Update {
     Explain(crate::explain::News),
     /// What the tab with the thread's changes read.
     Pulls(crate::pulls::News),
+    /// What a job on several attempts at a task brought back.
+    Attempts(crate::attempts::News),
+    /// What the session inspector read.
+    Inspected(crate::inspector::News),
     /// What a job of the review pane brought back.
     Review(crate::review::News),
     Browser(crate::workspace_browser::News),
@@ -1036,6 +1051,8 @@ pub fn setup(s: &mut State, waker: Waker) {
 const ROWS_EVERY: Duration = Duration::from_secs(15);
 /// The limits of the plans are read again after this many reads of the rows: 5 minutes.
 const PLANS_EVERY: u32 = 20;
+/// So many rounds of the rows between two looks at the workflows, while none runs.
+const WORKFLOWS_EVERY: u32 = 2;
 
 /// The Save of a project settings page.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -1115,6 +1132,8 @@ pub fn navigate(s: &mut State, route: Route) {
         s.background_open = false;
         s.details = None;
         s.pulls = false;
+        s.attempts = crate::attempts::Tab::default();
+        s.inspector = crate::inspector::Panel::default();
         s.run = None;
         s.far_up = false;
         s.open_steps.clear();
@@ -1128,6 +1147,7 @@ pub fn navigate(s: &mut State, route: Route) {
         s.principles = crate::principles::Panel::default();
         s.auto_notice = crate::auto_notice::Panel::default();
         s.issues = crate::issues::Panel::default();
+        s.workflows = crate::workflows::Panel::default();
         s.merging = crate::merging::Panel::default();
         crate::document::keep(s);
         s.page = crate::page::Panel::default();
@@ -1201,6 +1221,7 @@ pub fn navigate(s: &mut State, route: Route) {
     if !opened {
         crate::review::read_again(s);
         crate::pulls::read_again(s);
+        crate::inspector::read_again(s);
         crate::workspace_browser::read_again(s);
     }
     if s.route == Route::Usage {
@@ -1414,6 +1435,7 @@ fn follow_rows(
         // Else a call on a dead connection waits for minutes, and nothing says that it is cut.
         let client = client().within(Duration::from_secs(30));
         let mut cut = false;
+        let mut flows = false;
         for round in 0_u32.. {
             // The ring below the message box.
             if (chat.is_some() || shown.is_some()) && round.is_multiple_of(PLANS_EVERY) {
@@ -1424,6 +1446,14 @@ fn follow_rows(
                 && let Some(now) = crate::context::pages(&client, project_id)
             {
                 send(Update::Context(project_id.clone(), crate::context::News::Pages(now)));
+            }
+            // Often only while a run works.
+            if let Some(project_id) = &chat
+                && (flows || round.is_multiple_of(WORKFLOWS_EVERY))
+                && let Some(now) = crate::workflows::list(&client, project_id)
+            {
+                flows = crate::workflows::works(&now);
+                send(Update::Workflows(project_id.clone(), crate::workflows::News::Listed(now)));
             }
             let before = now_ms();
             std::thread::sleep(ROWS_EVERY);
@@ -2091,6 +2121,11 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             crate::issues::take(s, &id, news);
             continue;
         }
+        if let Update::Workflows(id, news) = update {
+            changed = true;
+            crate::workflows::take(s, &id, news);
+            continue;
+        }
         if let Update::Merges(id, news) = update {
             changed = true;
             crate::merging::take(s, &id, news);
@@ -2225,6 +2260,8 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Pulls(news) => crate::pulls::take(s, news),
+            Update::Attempts(news) => crate::attempts::take(s, news),
+            Update::Inspected(news) => crate::inspector::take(s, news),
             Update::Review(news) => crate::review::take(s, news),
             Update::Browser(news) => crate::workspace_browser::take(s, tx, news),
             Update::SideChat(news) => crate::side_chat::take(s, tx, news),
@@ -2250,6 +2287,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             | Update::FormSaved(..)
             | Update::AutoNotice(..)
             | Update::Issues(..)
+            | Update::Workflows(..)
             | Update::Merges(..)
             | Update::Inbox(..) => {}
             Update::GitHubStarted(started) => {
@@ -2417,6 +2455,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed |= crate::screen::track_panel(s, tx);
     crate::edits::track(s);
     crate::pulls::track(s, tx);
+    crate::inspector::track(s, tx);
     // The working time goes on by itself.
     let working = s.data.thread.as_ref().is_some_and(|thread| thread.state == ThreadState::Working);
     // The times in the list of what runs in the background count up, also when the agent rests.
@@ -3111,7 +3150,7 @@ pub fn fork(s: &mut State, up_to: Option<String>) {
     let generation = s.live.generation.load(Ordering::SeqCst);
     let (sender, waker) = (s.live.sender.clone(), s.live.waker.clone());
     crate::config::spawn(move || {
-        let Ok(forked) = client().call::<ForkThread>(&ForkThreadPayload { thread_id, up_to }) else {
+        let Ok(forked) = client().call::<ForkThread>(&ForkThreadPayload { thread_id, up_to, attempts: None }) else {
             eprintln!("Farstep: the Api refused the fork");
             return;
         };
@@ -3624,7 +3663,10 @@ pub fn resolve_thread(s: &mut State, resolved: bool) {
         crate::reviews::change_subject(s, |thread| thread.state = state);
     }
     report(s, "Could not change the thread. Try again.", move |client| {
-        client.call::<ResolveThread>(&ResolveThreadPayload { thread_id, resolved }).map_err(|_| ()).map(|()| None)
+        client
+            .call::<ResolveThread>(&ResolveThreadPayload { thread_id, resolved, keep: None })
+            .map_err(|_| ())
+            .map(|()| None)
     });
 }
 

@@ -1,10 +1,11 @@
 import { ThreadId } from "@farstep/contract/Ids";
 import type { MessageSource, RunOutcome } from "@farstep/contract/Run";
-import { type Author, changesOf, type ThreadSummary } from "@farstep/contract/Thread";
+import { type Author, changesOf, rivalsOf, type ThreadSummary } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy/RuntimeContext";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Attempts from "./Attempts.ts";
 import type * as Kv from "./Kv.ts";
 import type { After } from "./MergeQueue.ts";
 import { NO_CHECKS_MS } from "./MergeTicket.ts";
@@ -67,6 +68,7 @@ export interface Deps {
   readonly kv: Pick<Effect.Success<typeof Kv.make>, "get" | "put" | "list" | "remove">;
   readonly now: () => number;
   readonly thread: (id: ThreadId) => Effect.Effect<ThreadSummary | null, never, RuntimeContext>;
+  readonly threads: Effect.Effect<ReadonlyArray<ThreadSummary>, never, RuntimeContext>;
   readonly checks: (
     thread: ThreadId,
     repository: string,
@@ -157,10 +159,11 @@ const about = (thread: ThreadSummary, lines: ReadonlyArray<string>): Look => ({
 });
 
 /** The turn that the project chat gets. */
-export const newsText = (items: ReadonlyArray<string>) =>
+export const newsText = (items: ReadonlyArray<string>, compares = false) =>
   [
     "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see each thread's report in this chat.",
     ...items,
+    ...(compares ? [Attempts.COMPARE] : []),
     "First take the next step that the owner's words in this chat ask for already, such as a merge or the second part, and start nothing else. Answer a thread that waits for something they said. No message of theirs goes with these calls, so `note` is the whole message. Then write only when something needs the owner (a question, a failure, a finished change that waits for their yes), or when they asked to hear of it: one or two sentences, with the thread's title and your question, such as 'Shall I merge it?'. Else end the turn with `stay_quiet` and no words. That a change merged, or that nothing needs them, is no news to them.",
   ].join("\n\n");
 
@@ -233,6 +236,25 @@ export const make = (deps: Deps) => {
         ...lines,
         ...(merging.held === null ? [] : [`It did not merge by itself: ${merging.held}`]),
       ]);
+    });
+
+  /**
+   * The group of an attempt that ended while the owner still has to choose. `works`: another one is
+   * not at its end. An attempt that waits for the owner is news at once.
+   */
+  const attemptsOf = (item: Pending) =>
+    Effect.gen(function* () {
+      if (item.kind !== "ended") return null;
+
+      const thread = yield* deps.thread(item.threadId);
+
+      if (thread?.attempt === undefined || thread.state === "WaitingOnYou") return null;
+
+      const all = yield* deps.threads;
+
+      return rivalsOf(thread, all).length === 0
+        ? null
+        : { group: thread.attempt.group, works: Attempts.stillTry(thread, all).length > 0 };
     });
 
   const lookAt = (item: Pending): Effect.Effect<Look, never, RuntimeContext> =>
@@ -369,22 +391,43 @@ export const make = (deps: Deps) => {
     /** Tell the project chat what is ready to tell. */
     look: Effect.gen(function* () {
       const items = yield* pending;
-      const ready: Array<{ readonly item: Pending; readonly text: string }> = [];
+
+      let ready: Array<{
+        readonly item: Pending;
+        readonly text: string;
+        /** The attempts at one task that this thread belongs to, while the owner has to choose. */
+        readonly attempts: string | null;
+      }> = [];
+
+      /** Attempts whose news waits, because one of them still works or is still checked. */
+      const early = new Set<string>();
       let waits = false;
 
       for (const item of items) {
         const found = yield* lookAt(item);
+        const attempts = yield* attemptsOf(item);
 
         if (found.kind === "drop") yield* drop(item);
-        else if (found.kind === "tell") ready.push({ item, text: found.text });
-        else {
+        else if (found.kind === "tell") {
+          ready.push({ item, text: found.text, attempts: attempts?.group ?? null });
+
+          if (attempts?.works === true) early.add(attempts.group);
+        } else {
           waits = true;
+
+          if (attempts !== null) early.add(attempts.group);
 
           const failedAt = found.failedAt ?? null;
 
           if (failedAt !== item.failedAt) yield* save({ ...item, failedAt });
         }
       }
+
+      // Attempts at one task are one piece of news, which comes when there is something to compare.
+      const together = ready.filter(({ attempts }) => attempts === null || !early.has(attempts));
+
+      waits ||= together.length < ready.length;
+      ready = together;
 
       // One turn for each person: it runs with their access.
       const groups = new Map<string, { author: Author | undefined; news: typeof ready }>();
@@ -412,7 +455,10 @@ export const make = (deps: Deps) => {
           yield* kv.put(Turns, TURNS, { at: [...lately, now], alone: alone + 1 });
           yield* deps.wake(
             `news:${news.map(({ item }) => `${item.kind}:${item.threadId}:${item.since}`).join()}`,
-            newsText(news.map(({ text }) => text)),
+            newsText(
+              news.map(({ text }) => text),
+              news.some(({ attempts }) => attempts !== null),
+            ),
             author,
           );
         }

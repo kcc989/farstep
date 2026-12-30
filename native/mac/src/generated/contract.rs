@@ -861,6 +861,14 @@ pub struct ThreadFolder {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Attempt {
+    pub group: String,
+    pub number: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<bool>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ThreadSummary {
     pub id: String,
     #[serde(rename = "projectId")]
@@ -920,6 +928,8 @@ pub struct ThreadSummary {
     pub background: Option<Vec<BackgroundTask>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<ThreadFolder>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attempt: Option<Attempt>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1513,6 +1523,8 @@ pub struct ResolveThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     pub resolved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub keep: Option<Option<bool>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2857,12 +2869,161 @@ pub struct ThreadShare {
     pub shared_at: Num,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum PromptSectionChange {
+    #[serde(rename = "changed")]
+    Changed,
+    #[serde(rename = "added")]
+    Added,
+    #[serde(rename = "removed")]
+    Removed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PromptSection {
+    pub key: String,
+    pub text: String,
+    pub tokens: Num,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<PromptSectionChange>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInspectionPrompt {
+    pub sent: bool,
+    pub sections: Vec<PromptSection>,
+    #[serde(default)]
+    pub unseen: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextPartItems {
+    pub name: String,
+    pub tokens: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ContextPart {
+    pub name: String,
+    pub tokens: Num,
+    pub items: Vec<ContextPartItems>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInspectionContext {
+    #[serde(rename = "usedTokens", default)]
+    pub used_tokens: Option<Num>,
+    #[serde(rename = "windowTokens", default)]
+    pub window_tokens: Option<Num>,
+    pub parts: Vec<ContextPart>,
+    #[serde(default)]
+    pub at: Option<Num>,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MessageSource {
+    #[serde(rename = "person")]
+    Person,
+    #[serde(rename = "linear")]
+    Linear,
+    #[serde(rename = "github")]
+    Github,
+    #[serde(rename = "route")]
+    Route,
+    #[serde(rename = "thread")]
+    Thread,
+    #[serde(rename = "schedule")]
+    Schedule,
+    #[serde(rename = "event")]
+    Event,
+    #[serde(rename = "issue")]
+    Issue,
+    #[serde(rename = "auto-fix")]
+    AutoFix,
+    #[serde(rename = "conflict")]
+    Conflict,
+    #[serde(rename = "review")]
+    Review,
+    #[serde(rename = "checks")]
+    Checks,
+    #[serde(rename = "reminder")]
+    Reminder,
+    #[serde(rename = "approval")]
+    Approval,
+    #[serde(rename = "answer")]
+    Answer,
+    #[serde(rename = "reaction")]
+    Reaction,
+    #[serde(rename = "tool-result")]
+    ToolResult,
+    #[serde(rename = "app")]
+    App,
+    #[serde(rename = "outside")]
+    Outside,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CloudflareAccount {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ModelCall {
+    pub id: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<Num>,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    #[serde(rename = "inputTokens", default)]
+    pub input_tokens: Option<Num>,
+    #[serde(rename = "outputTokens", default)]
+    pub output_tokens: Option<Num>,
+    #[serde(rename = "cacheReadTokens", default)]
+    pub cache_read_tokens: Option<Num>,
+    #[serde(rename = "cacheWriteTokens", default)]
+    pub cache_write_tokens: Option<Num>,
+    #[serde(rename = "costUsd", default)]
+    pub cost_usd: Option<Num>,
+    pub tools: Vec<CloudflareAccount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunCalls {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<MessageSource>,
+    pub prompt: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    #[serde(rename = "costUsd", default)]
+    pub cost_usd: Option<Num>,
+    pub calls: Vec<ModelCall>,
+    pub dropped: Num,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ThreadInspection {
+    pub prompt: ThreadInspectionPrompt,
+    pub context: ThreadInspectionContext,
+    pub runs: Vec<RunCalls>,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ForkThreadPayload {
     #[serde(rename = "threadId")]
     pub thread_id: String,
     #[serde(rename = "upTo", default)]
     pub up_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub attempts: Option<Option<Num>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -3271,48 +3432,6 @@ pub enum RunTrigger {
     Approval,
     #[serde(rename = "tool-result")]
     ToolResult,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum MessageSource {
-    #[serde(rename = "person")]
-    Person,
-    #[serde(rename = "linear")]
-    Linear,
-    #[serde(rename = "github")]
-    Github,
-    #[serde(rename = "route")]
-    Route,
-    #[serde(rename = "thread")]
-    Thread,
-    #[serde(rename = "schedule")]
-    Schedule,
-    #[serde(rename = "event")]
-    Event,
-    #[serde(rename = "issue")]
-    Issue,
-    #[serde(rename = "auto-fix")]
-    AutoFix,
-    #[serde(rename = "conflict")]
-    Conflict,
-    #[serde(rename = "review")]
-    Review,
-    #[serde(rename = "checks")]
-    Checks,
-    #[serde(rename = "reminder")]
-    Reminder,
-    #[serde(rename = "approval")]
-    Approval,
-    #[serde(rename = "answer")]
-    Answer,
-    #[serde(rename = "reaction")]
-    Reaction,
-    #[serde(rename = "tool-result")]
-    ToolResult,
-    #[serde(rename = "app")]
-    App,
-    #[serde(rename = "outside")]
-    Outside,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -4728,12 +4847,6 @@ pub struct SaveLinearAppPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct CloudflareAccount {
-    pub id: String,
-    pub name: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CloudflareStatus {
     #[serde(default)]
     pub account: Option<CloudflareAccount>,
@@ -5464,6 +5577,114 @@ pub struct AnswerFolderCallPayload {
     #[serde(rename = "callId")]
     pub call_id: String,
     pub answer: FolderAnswer,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SavedWorkflow {
+    pub name: String,
+    pub description: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkflowRunState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+    #[serde(rename = "stopped")]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum WorkflowAgentState {
+    #[serde(rename = "queued")]
+    Queued,
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "waiting")]
+    Waiting,
+    #[serde(rename = "done")]
+    Done,
+    #[serde(rename = "failed")]
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowAgent {
+    pub id: i64,
+    pub label: String,
+    #[serde(default)]
+    pub phase: Option<String>,
+    pub state: WorkflowAgentState,
+    #[serde(rename = "threadId", default)]
+    pub thread_id: Option<String>,
+    pub change: bool,
+    pub reused: bool,
+    #[serde(rename = "startedAt", default)]
+    pub started_at: Option<Num>,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowRun {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub state: WorkflowRunState,
+    pub phases: Vec<String>,
+    #[serde(default)]
+    pub phase: Option<String>,
+    pub log: Vec<String>,
+    pub agents: Vec<WorkflowAgent>,
+    pub args: String,
+    #[serde(rename = "startedAt")]
+    pub started_at: Num,
+    #[serde(rename = "endedAt", default)]
+    pub ended_at: Option<Num>,
+    pub result: String,
+    #[serde(default)]
+    pub by: Option<String>,
+    pub saved: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowList {
+    pub saved: Vec<SavedWorkflow>,
+    pub runs: Vec<WorkflowRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "_tag")]
+pub enum WorkflowStart {
+    #[serde(rename = "Saved")]
+    Saved { name: String, args: String },
+    #[serde(rename = "Again")]
+    Again {
+        #[serde(rename = "runId")]
+        run_id: String,
+        keep: bool,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RunWorkflowPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub start: WorkflowStart,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StopWorkflowPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    #[serde(rename = "runId")]
+    pub run_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -6247,6 +6468,17 @@ impl Rpc for ShareThread {
     const TAG: &'static str = "ShareThread";
     type Payload = ShareThreadPayload;
     type Success = ThreadShare;
+}
+
+pub type InspectThreadPayload = StopThreadPayload;
+
+/// The `InspectThread` RPC.
+pub struct InspectThread;
+
+impl Rpc for InspectThread {
+    const TAG: &'static str = "InspectThread";
+    type Payload = InspectThreadPayload;
+    type Success = ThreadInspection;
 }
 
 pub type GetThreadSharePayload = StopThreadPayload;
@@ -7747,5 +7979,56 @@ pub struct AnswerFolderCall;
 impl Rpc for AnswerFolderCall {
     const TAG: &'static str = "AnswerFolderCall";
     type Payload = AnswerFolderCallPayload;
+    type Success = ();
+}
+
+pub type ListWorkflowsPayload = GetProjectPayload;
+
+/// The `ListWorkflows` RPC.
+pub struct ListWorkflows;
+
+impl Rpc for ListWorkflows {
+    const TAG: &'static str = "ListWorkflows";
+    type Payload = ListWorkflowsPayload;
+    type Success = WorkflowList;
+}
+
+/// The `RunWorkflow` RPC.
+pub struct RunWorkflow;
+
+impl Rpc for RunWorkflow {
+    const TAG: &'static str = "RunWorkflow";
+    type Payload = RunWorkflowPayload;
+    type Success = WorkflowRun;
+}
+
+/// The `StopWorkflow` RPC.
+pub struct StopWorkflow;
+
+impl Rpc for StopWorkflow {
+    const TAG: &'static str = "StopWorkflow";
+    type Payload = StopWorkflowPayload;
+    type Success = ();
+}
+
+pub type SaveWorkflowPayload = StopWorkflowPayload;
+
+/// The `SaveWorkflow` RPC.
+pub struct SaveWorkflow;
+
+impl Rpc for SaveWorkflow {
+    const TAG: &'static str = "SaveWorkflow";
+    type Payload = SaveWorkflowPayload;
+    type Success = ();
+}
+
+pub type DeleteWorkflowPayload = DeletePreviewKeyPayload;
+
+/// The `DeleteWorkflow` RPC.
+pub struct DeleteWorkflow;
+
+impl Rpc for DeleteWorkflow {
+    const TAG: &'static str = "DeleteWorkflow";
+    type Payload = DeleteWorkflowPayload;
     type Success = ();
 }

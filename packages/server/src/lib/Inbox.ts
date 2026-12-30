@@ -10,9 +10,11 @@ import {
   changesOf,
   isAside,
   type McpInputAnswer,
+  rivalsOf,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
+import * as Attempts from "./Attempts.ts";
 import { LIMIT_TITLE } from "./Fault.ts";
 import { CANCELED } from "./MergeQueue.ts";
 import { waitingReasonOf } from "./Report.ts";
@@ -65,9 +67,13 @@ const NOTHING = {
   later: false,
 };
 
+/** One of several attempts at a task, while the owner has to choose: they are one item together. */
+export const isCompared = (thread: ThreadSummary, threads: ReadonlyArray<ThreadSummary>) =>
+  rivalsOf(thread, threads).length > 0;
+
 /** The threads whose checks and reviews say something in the list. */
 export const reviewed = (threads: ReadonlyArray<ThreadSummary>, merges: Source["merges"]) =>
-  threads.filter((thread) => isForReview(thread, merges.queue));
+  threads.filter((thread) => isForReview(thread, merges.queue) && !isCompared(thread, threads));
 
 const OPEN_THREAD = "Open the thread";
 
@@ -195,6 +201,40 @@ const waitingItem = (thread: ThreadSummary, source: Source): InboxItem => {
   return thread.retry === true ? { ...item, retry: true } : item;
 };
 
+/** The tasks whose attempts all ended. An attempt that waits for an answer has its own item too. */
+const compareItems = ({ projectId, threads }: Source): ReadonlyArray<InboxItem> => {
+  const groups = Map.groupBy(
+    threads.filter((thread) => isCompared(thread, threads)),
+    ({ attempt }) => attempt?.group,
+  );
+
+  return [...groups.values()].flatMap((group): ReadonlyArray<InboxItem> => {
+    const first = group.find(({ state }) => state !== "WaitingOnYou");
+
+    if (first === undefined || Attempts.stillTry(first, group).length > 0) return [];
+
+    if (isAside(first)) return [];
+
+    return [
+      {
+        ...NOTHING,
+        ...Attempts.compareWords(first, group),
+        id: `thread:${first.id}`,
+        version: group
+          .flatMap((thread) => changesOf(thread).map((part) => part.head ?? part.branch))
+          .join(" "),
+        group: "review",
+        kind: "change",
+        projectId,
+        threadId: first.id,
+        opens: "Compare the attempts",
+        threads: group.length,
+        at: Math.max(...group.map(({ updatedAt }) => updatedAt)),
+      },
+    ];
+  });
+};
+
 const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
   ...source.threads
     .filter(
@@ -207,7 +247,8 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       (thread) =>
         thread.reminder?.due === true &&
         thread.state !== "WaitingOnYou" &&
-        !isForReview(thread, source.merges.queue),
+        !isForReview(thread, source.merges.queue) &&
+        !compareItems(source).some(({ threadId }) => threadId === thread.id),
     )
     .map((thread): InboxItem => ({
       ...NOTHING,
@@ -239,6 +280,7 @@ const ofProject = (source: Source, now: number): ReadonlyArray<InboxItem> => [
       ref: record.id,
       at: record.at,
     })),
+  ...compareItems(source),
   ...reviewed(source.threads, source.merges).flatMap((thread): ReadonlyArray<InboxItem> => {
     const change = openChangeOf(thread, source.checks, source.reviews, now);
 
@@ -431,6 +473,7 @@ export const unreadOf = (
         .filter(
           (thread) =>
             isUnread(thread) &&
+            !isCompared(thread, threads) &&
             thread.state !== "WaitingOnYou" &&
             !listed.has(`thread:${thread.id}`),
         )

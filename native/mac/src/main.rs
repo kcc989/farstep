@@ -6,6 +6,7 @@
 
 mod account;
 mod app;
+mod attempts;
 mod audio;
 mod auto_notice;
 mod backups;
@@ -37,6 +38,7 @@ mod folders;
 mod generated;
 mod in_force;
 mod inbox;
+mod inspector;
 mod integrations;
 mod issues;
 mod keys;
@@ -80,6 +82,7 @@ mod version;
 mod web;
 mod web_view;
 mod window;
+mod workflows;
 mod workspace_browser;
 
 use app::{Route, State};
@@ -173,6 +176,20 @@ const SCENES: &[Scene] = &[
     ("pull-requests", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_two".into()));
         pulls::show_now(s, &app::client());
+    }),
+    // Three attempts at one task, of which the owner keeps one.
+    ("attempts", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_search_1".into()));
+        s.attempts.on = true;
+    }),
+    // What a session told its model, what fills its context, and its model calls.
+    ("inspector", |s| {
+        open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
+        inspector::show_now(s, &app::client());
+    }),
+    ("inspector-chat", |s| {
+        open(s, Route::Project("chat_safari".into()));
+        inspector::show_now(s, &app::client());
     }),
     // The diff of that change, and what changed since the last message.
     ("review", |s| {
@@ -269,6 +286,15 @@ const SCENES: &[Scene] = &[
     ("issue-open", |s| {
         open(s, Route::Project("proj_farstep".into()));
         issues::show_now(s, &app::client(), Some("iss_dark"));
+    }),
+    // The project chat with its Workflows tab: a run that works, and one that is done.
+    ("workflows", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        workflows::show_now(s, &app::client(), None);
+    }),
+    ("workflow-done", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        workflows::show_now(s, &app::client(), Some(("wfr_before", "release-notes")));
     }),
     // The project chat with a page of an agent in the side panel.
     ("page", |s| {

@@ -203,15 +203,22 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
     let name = project_name(s);
     // The side chat takes the place of the side panel.
     let shown = !split && !s.panel_hidden && s.side_chat.is_none();
+    let inspecting = crate::inspector::on_show(s);
+    let space = window - sizes::sidebar(s);
+    let width = sizes::panel(s, space);
+    let room = if shown { space - width } else { space };
     let chat = col()
         .grow(1.0)
         .min_w(0.0)
         .h_full()
         .child(header(s, p, split, title_at))
+        .children(inspecting.then(|| super::thread::chat_tabs(s, p, room)).flatten())
         // One width of text beside the panel and beside a thread: it must not wrap again on the way back.
-        .child(row().w_full().grow(1.0).min_h(0.0).child(main(s, p, name, split || shown)));
-    let space = window - sizes::sidebar(s);
-    let width = sizes::panel(s, space);
+        .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
+            super::inspector::view(s, p, room)
+        } else {
+            main(s, p, name, split || shown)
+        }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
         let body = if let Some(id) = page::on_show(s) {
@@ -223,6 +230,8 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
                 .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
                 .border_layout()
                 .child(super::screen::view(p, screen, s.screen.as_deref()))
+        } else if crate::workflows::on_show(s) {
+            super::workflows::panel(s, p, width)
         } else if s.issues.open {
             super::issues::panel(s, p, width)
         } else if s.context.open {
@@ -247,7 +256,10 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
 /// How wide the side panel is, while it shows Context: that part of the page takes files for itself.
 pub fn context_width(s: &State, split: bool, window: f32) -> Option<f32> {
     let shown = has_panel(s) && !split && !s.panel_hidden && s.side_chat.is_none();
-    let covered = page::on_show(s).is_some() || crate::screen::on_show(s).is_some() || s.issues.open;
+    let covered = page::on_show(s).is_some()
+        || crate::screen::on_show(s).is_some()
+        || s.issues.open
+        || crate::workflows::on_show(s);
     (shown && s.context.open && !covered).then(|| sizes::panel(s, window - sizes::sidebar(s)))
 }
 
@@ -298,6 +310,8 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
     let page = page::on_show(s).filter(|id| page::tab_of(s, id).is_some());
     let screen = crate::screen::on_show(s).map(crate::screen::tab_id);
     let added = page.or(screen.as_deref());
+    let flows = crate::workflows::on_show(s) && added.is_none();
+    let has_flows = crate::workflows::has_tab(s);
     let issues = s.issues.open && added.is_none();
     let context = s.context.open && !issues && added.is_none();
     // The pages of agents, then the screens of extensions.
@@ -306,7 +320,7 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .filter_map(|screen| screen.tab.as_ref().map(|tab| (crate::screen::tab_id(screen), &tab.name, tab.icon)));
     let pages: Vec<_> = pages.chain(screens).collect();
     // Added tabs make the row long: on a panel with no room for all names, only the tab on show has one.
-    let short = match pages.len() {
+    let short = match pages.len() + usize::from(has_flows) {
         0 => false,
         1 => width < 522.0,
         2 | 3 => width < 722.0,
@@ -329,12 +343,17 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .gap(2.0)
         .items_center()
         .child(
-            tab(&icons::THREADS, "Threads", !context && !issues && added.is_none(), super::threads::for_person(s))
-                .key("tab-threads")
-                .on_press(move |s: &mut State| {
-                    back(s);
-                    crate::context::show_threads(s);
-                }),
+            tab(
+                &icons::THREADS,
+                "Threads",
+                !context && !issues && !flows && added.is_none(),
+                super::threads::for_person(s),
+            )
+            .key("tab-threads")
+            .on_press(move |s: &mut State| {
+                back(s);
+                crate::context::show_threads(s);
+            }),
         )
         .child(tab(&icons::REPORT, "Issues", issues, 0).key("tab-issues").on_press(move |s: &mut State| {
             back(s);
@@ -343,6 +362,15 @@ pub fn panel_head(s: &State, p: &Palette, width: f32, lead: f32, over: Option<bo
         .child(tab(&icons::BOOK, "Context", context, 0).key("tab-context").on_press(move |s: &mut State| {
             back(s);
             crate::context::show(s);
+        }))
+        .children(has_flows.then(|| {
+            tab(&icons::NUMBER_LIST, "Workflows", flows, 0).key("tab-workflows").on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    back(s);
+                    crate::workflows::show(s);
+                    tx.scroll_into_view("tab-workflows");
+                },
+            )
         }))
         .children(pages.into_iter().map(|(id, name, icon)| {
             let key = format!("tab-page-{id}");

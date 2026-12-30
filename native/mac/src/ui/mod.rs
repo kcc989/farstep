@@ -5,6 +5,7 @@ mod account;
 mod accounts;
 mod app_general;
 pub mod ask;
+mod attempts;
 mod auto_notice;
 mod backups;
 mod cards;
@@ -23,6 +24,7 @@ mod general;
 mod home;
 mod in_force;
 mod inbox;
+mod inspector;
 mod integrations;
 mod issues;
 mod layer;
@@ -68,11 +70,12 @@ mod usage;
 mod user_menu;
 mod version;
 mod window;
+mod workflows;
 mod workspace_browser;
 
 use rune::{Cursor, Cx, El, Tx, col, el, row};
 
-pub use thread::{apps_on_show, cards_on_show, favicon_hosts};
+pub use thread::{apps_on_show, cards_on_show, favicon_hosts, show_attempts};
 
 use self::parts::{icon, icon_button, label};
 use crate::app::{Route, State, stage_files};
@@ -239,8 +242,10 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
     }
     side.on_drop_files(move |s: &mut State, paths: &[std::path::PathBuf], _: &mut Tx| {
         on_side(s, right, |s| {
-            // The files show in the message box, which the tab Pull request does not have.
+            // The files show in the message box, which the tabs in place of the chat do not have.
             s.pulls = false;
+            s.attempts.on = false;
+            s.inspector.open = false;
             stage_files(s, paths);
         });
     })

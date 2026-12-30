@@ -20,6 +20,7 @@ import {
   Author,
   changeKey,
   changesOf,
+  rivalsOf,
   sameRepo,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
@@ -323,6 +324,9 @@ const LOST_MS = 150 * 60_000;
 const NO_CHECKS_MS = 10 * 60_000;
 const WATCH_MS = 60 * 60_000;
 
+/** Why nothing but a person's yes merges one of several attempts at a task. */
+export const ATTEMPTS = "It is one of several attempts at one task: the owner keeps one first.";
+
 const byItself = (allowed: MergeAllowed) =>
   MergeAllowed.guards.Rule(allowed) || MergeAllowed.guards.Grant(allowed);
 
@@ -383,6 +387,12 @@ export const make = (deps: Deps) => {
     thread === null || thread.state === "Resolved"
       ? undefined
       : deps.changesOf(thread).find((change) => change.repository === repository);
+
+  /** Whether the owner still has to choose between this attempt and others. */
+  const isOneOfSeveral = (thread: ThreadSummary) =>
+    thread.attempt === undefined
+      ? Effect.succeed(false)
+      : Effect.map(deps.threads, (all) => rivalsOf(thread, all).length > 0);
 
   /** Leave a change to a person, and say why. `known`: they hear of it in another way. */
   const hold = (
@@ -617,7 +627,7 @@ export const make = (deps: Deps) => {
   /** Put the finished changes of a thread in the queue, when a rule or a grant may allow them. */
   const consider = (thread: ThreadSummary) =>
     Effect.gen(function* () {
-      if (thread.kind !== "worker" || !isDone(thread)) return;
+      if (thread.kind !== "worker" || !isDone(thread) || (yield* isOneOfSeveral(thread))) return;
 
       const all = yield* rules;
       const given = yield* grant;
@@ -763,6 +773,13 @@ export const make = (deps: Deps) => {
 
       if (thread === null || change === undefined) {
         yield* kv.remove(itemKey(item.id));
+
+        return false;
+      }
+
+      // It comes back when the owner keeps it (`consider`).
+      if (byItself(item.allowed) && (yield* isOneOfSeveral(thread))) {
+        if (yield* unchanged(item)) yield* kv.remove(itemKey(item.id));
 
         return false;
       }
@@ -1122,6 +1139,8 @@ export const make = (deps: Deps) => {
         const change = changeOf(thread, repository);
 
         if (thread === null || change === undefined) return "That thread has nothing to merge.";
+
+        if (yield* isOneOfSeveral(thread)) return ATTEMPTS;
 
         const kept = Option.getOrNull(
           yield* kv.get(HeldMerge, heldKey(idOf(threadId, repository))),
@@ -1495,6 +1514,15 @@ export const make = (deps: Deps) => {
         if (item === null || item.ticket !== ticket) return NOT_HERE;
 
         if (byItself(item.allowed)) {
+          const summary = yield* deps.thread(threadId);
+
+          // Other attempts at the task started while it was on its way.
+          if (summary !== null && (yield* isOneOfSeveral(summary))) {
+            if (yield* unchanged(item)) yield* kv.remove(itemKey(id));
+
+            return ATTEMPTS;
+          }
+
           const rule = mergeRuleOf(yield* rules, repository);
           const given = yield* grant;
 
@@ -1761,6 +1789,16 @@ export const make = (deps: Deps) => {
 
         if (mine.length > 0 || (yield* items).some((item) => item.threadId === thread.id))
           yield* deps.later(0);
+      }),
+
+    /** What kept a thread's finished change out of the queue is over: look at it again. */
+    look: (threadId: ThreadId) =>
+      Effect.gen(function* () {
+        const thread = yield* deps.thread(threadId);
+
+        if (thread !== null) yield* consider(thread);
+
+        yield* deps.later(0);
       }),
 
     /** A review of a thread's change ended: what waited for it goes on. */

@@ -41,6 +41,7 @@ Only a person loosens the rule or gives a grant. The server enforces this:
 own. The default is `ask`, as before. With `auto`, a change merges by itself when:
 
 - its thread reported `done`,
+- it is not one of several attempts at a task that the owner still compares ([attempts.md](attempts.md)),
 - no review runs, and none has an open finding of high severity,
 - its checks passed on top of the newest base (`needsChecks`: a change with no checks asks),
 - with `needsProof` (off at first), the verifier ran the commit that the thread finished, and

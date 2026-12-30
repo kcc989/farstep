@@ -88,6 +88,8 @@ export interface Host {
       readonly base: string;
     },
   ) => Answer<{ readonly url: string }>;
+  /** Close a change without a merge. Its branch stays, so it can be opened again. */
+  readonly close: (slug: string, number: number) => Answer<void>;
   /** What was said on a change; with `since` (ISO), at least all that was said after it. */
   readonly remarks: (
     slug: string,

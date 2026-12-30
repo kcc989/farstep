@@ -32,7 +32,7 @@ for what Farstep itself does on an event, such as closing the issue of a merged 
 To add an event: its name, label and facts in the contract. The clients get the list from the
 server (`ListAutomations`), so an older app offers it too.
 
-Sources now: `threadChanged` (threads and changes), `pipelineEnded`, the end of a review,
+Sources now: `threadChanged` (threads and changes), the end of a [workflow](workflows.md), `pipelineEnded`, the end of a review,
 issues, the GitHub App's webhook (`githubEvent`; `Owner.githubProjects` knows which projects have
 the repository), `POST /hooks/{projectId}/{key}` for errors from production, and feedback
 ([feedback.md](feedback.md)).
