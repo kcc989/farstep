@@ -1,6 +1,7 @@
 //! The Issues tab of the project chat (`Issues.ts`), beside the chat in place of the threads:
 //! the project's issues.
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 
 use super::parts::{button, icon, label, quiet_button, state_glyph};
@@ -63,8 +64,8 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     if let Some(open) = &now.form {
         issues_part = issues_part.child(form(p, open, now.notice.as_deref(), now.busy).key("issue-form"));
     } else if let Some(text) = &now.notice {
-        issues_part =
-            issues_part.child(label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap().px(INSET).key("issues-notice"));
+        issues_part = issues_part
+            .child(label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wraps().px(INSET).key("issues-notice"));
     }
     issues_part = issues_part.child(if now.unread {
         col().w_full().px(INSET).child(super::failed::part(p, "The issues did not load", issues::show))
@@ -112,7 +113,7 @@ fn section_label(p: &Palette, text: &str) -> El {
 
 /// `.issues-none`.
 fn none(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap().py(6.0).px(INSET)
+    label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps().py(6.0).px(INSET)
 }
 
 /// `.issue-row`: the row of an issue. It reaches 10px past the text on each side.
@@ -191,7 +192,7 @@ fn feedback(s: &State, p: &Palette, said: &IssueFeedback) -> El {
             .px(10.0)
             .radius(tokens::RADIUS_CONTROL)
             .border(1.0, p.line.c())
-            .child(label(&item.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap())
+            .child(label(&item.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps())
             .child(meta(p, from, false))
     }))
 }
@@ -203,7 +204,7 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>)
     let body = if issue.body.is_empty() {
         label("No description.", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c())
     } else {
-        label(&issue.body, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap()
+        label(&issue.body, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps()
     };
     let link = thread.map(|thread| {
         let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
@@ -297,7 +298,7 @@ fn form(p: &Palette, open: &Form, notice: Option<&str>, busy: bool) -> El {
                 .justify_end()
                 .items_center()
                 .children(notice.map(|text| {
-                    label(text, sans(13.0, 19.5, 400.0), p.danger.c()).grow(1.0).flex_basis(0.0).min_w(0.0).wrap()
+                    label(text, sans(13.0, 19.5, 400.0), p.danger.c()).grow(1.0).flex_basis(0.0).min_w(0.0).wraps()
                 }))
                 .child(quiet_button(p, "Cancel").key("issue-cancel").on_press(issues::close_form))
                 .child(if busy { save.opacity(0.45) } else { save.on_press(issues::save) }),

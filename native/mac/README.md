@@ -59,7 +59,7 @@ call ends with `{"_tag":"Exit","requestId":"1","exit":...}`. The exit is
 ```rust
 let client = rpc::Client::new("https://…workers.dev", Some(token));
 let projects = client.call::<ListProjects>(&())?;
-client.stream::<WatchThread>(&WatchThreadPayload { thread_id, beats: None }, |event| { … })?;
+client.stream::<WatchThread>(&WatchThreadPayload { thread_id, beats: None, part: None }, |event| { … })?;
 ```
 
 ## Install on a Mac
@@ -181,7 +181,8 @@ build needs `libasound2-dev`. `--scene voice` renders the recording bar headless
 
 The app loads each screen on a background thread and follows the open thread with
 `WatchThread`, so replies and state changes show as they happen (`app::navigate`,
-`app::poll`). The composer sends with Return (Shift+Return for a new line): a reply
+`app::poll`). A chat opens at the first message that the person did not read, and older ones
+load as they scroll up (`src/place.rs`). The composer sends with Return (Shift+Return for a new line): a reply
 on a thread, a message in a project chat, or a new conversation from Home.
 
 Project files: the Context tab beside a project chat (`src/context.rs`, `src/ui/context.rs`)
@@ -204,7 +205,7 @@ its scripted check against the dev Api; `--scene issues` and `--scene issue-open
 The lists of projects, chats and threads, and usage, are kept in `cache.json` beside the config
 (`src/cache.rs`): a screen shows the last answer at once, then the Api's new one. The messages
 of the last 200 chats and threads that were open are in `transcripts` beside it
-(`src/transcripts.rs`). Sign out deletes both.
+(`src/transcripts.rs`), each only with the part that it opens with. Sign out deletes both.
 
 The tab Pull requests of a thread has a card for each change, and the earlier ones with their runs
 (`src/ui/pulls.rs`). Changes has a list of them (`parity/flows/changes-earlier.json`), and a
@@ -271,7 +272,14 @@ cargo run -- --scene chat --script parity/flows/reply.json --at 3 --snap out.png
 
 All flows run in CI, and at a desk with `bun scripts/mac-flows.ts` from the root (30 seconds,
 after `cargo build`). A new flow needs a line in that script: its scene, and words that the window
-must hold at the end.
+must hold at the end. A flow also fails when text leaves its box at its end.
+
+`bun scripts/text-fit/mac.ts [scene]` draws every scene with names that are far too long, in three sizes,
+presses each kind of button once, and finds each text that leaves its box ("Text in its box" in
+`DESIGN.md`). CI runs it too.
+
+The rows of a chat are kept until something that they draw changes (`ui/kept.rs`). After a change of a
+row, play the flows with `RUNE_VERIFY_MEMO=panic`: a row that shows something old ends its flow.
 
 ## Pixel parity
 

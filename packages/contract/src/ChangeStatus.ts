@@ -5,9 +5,16 @@ import {
   WAITS_FOR_APPROVAL,
 } from "./Checks.ts";
 import { isRunning, openProblems, type Review } from "./ReviewAgent.ts";
-import type { InboxChange } from "./Inbox.ts";
+import { type InboxChange, isForReview } from "./Inbox.ts";
 import type { QueuedMerge } from "./Merge.ts";
-import { changesOf, type ThreadChange, type ThreadSummary } from "./Thread.ts";
+import {
+  changesOf,
+  isAside,
+  isWait,
+  type ThreadChange,
+  type ThreadStatus,
+  type ThreadSummary,
+} from "./Thread.ts";
 
 /** The reviews of a thread's open changes. */
 const reviewsOf = (thread: ThreadSummary, reviews: ReadonlyArray<Review>) => {
@@ -132,6 +139,69 @@ export const chipStatus = (
   return status === null || (status.tone === "signal" && status.text !== WAITS_FOR_APPROVAL)
     ? null
     : { text: status.text, danger: status.tone === "danger", note: null };
+};
+
+/** The group of a thread in the Threads tab: who has to do something now. */
+const groupOf = (
+  thread: ThreadSummary,
+  change: ReturnType<typeof changeStatus>,
+  queue: ReadonlyArray<QueuedMerge>,
+  now: number,
+): ThreadStatus["group"] => {
+  if (thread.state === "Resolved") return "resolved";
+
+  // Set aside by the person: it asks for nothing until its reminder is due.
+  if (!isAside(thread)) {
+    if (thread.state === "WaitingOnYou" || thread.reminder?.due === true) return "waiting";
+
+    if (isForReview(thread, queue))
+      return isStillChecked(thread, change && { status: change.text }, now) ? "working" : "waiting";
+  }
+
+  return thread.state === "Working" ||
+    thread.state === "Landing" ||
+    queue.some((item) => item.threadId === thread.id)
+    ? "working"
+    : "idle";
+};
+
+/**
+ * The one status of a thread, in the Threads tab, at the top of the thread, in the project chat and
+ * in the search. The words never say something else than the group: a change that merges is not
+ * "Ready for review". The Mac app has the same rules (`thread_status`).
+ */
+export const threadStatus = (
+  thread: ThreadSummary,
+  checks: ReadonlyArray<CheckSummary>,
+  reviews: ReadonlyArray<Review>,
+  queue: ReadonlyArray<QueuedMerge>,
+  now: number,
+): ThreadStatus => {
+  const change = isForReview(thread, queue) ? changeStatus(thread, checks, reviews, now) : null;
+  const group = groupOf(thread, change, queue, now);
+
+  const text = () => {
+    if (group === "resolved") return "Resolved";
+
+    // With no tone the change asks for nothing, but the thread does.
+    if (group === "waiting")
+      return change === null || change.tone === null ? "Waiting on you" : change.text;
+
+    const queued = queue.find((item) => item.threadId === thread.id);
+
+    if (queued !== undefined) return MERGE_WORDS[queued.state];
+
+    if (thread.state === "Landing") return MERGE_WORDS.merging;
+
+    if (change !== null) return change.text;
+
+    // One that runs no turn says what it waits for.
+    if (thread.now !== undefined && isWait(thread.now)) return thread.now.title;
+
+    return group === "working" ? "Working" : "Idle";
+  };
+
+  return { group, text: text() };
 };
 
 /** Where a thread's changes stand: "ready" when only a person's yes is missing. */

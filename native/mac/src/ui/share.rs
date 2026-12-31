@@ -1,6 +1,7 @@
 //! The thread's Share or export sheet (`shareSheet` in `ThreadPage.ts`): make, copy, move or
 //! turn off the read-only link, or save the thread as Markdown or JSON.
 
+use super::parts::Words as _;
 use rune::{El, FileDialogOptions, Tx, col, el, row, text_input};
 
 use super::general::field_box;
@@ -14,13 +15,24 @@ use crate::theme::sans;
 const ABOUT: &str = "Anyone with the link can read the messages up to now, and the names of the tools used. Tool output, thinking and files stay private.";
 
 #[derive(Clone, Copy)]
-enum Format {
+pub enum Format {
     Markdown(Detail),
     Json,
 }
 
 /// Asks where to save the export, then writes it there.
-fn save_export(s: &mut State, tx: &mut Tx, format: Format) {
+pub fn save_export(s: &mut State, tx: &mut Tx, format: Format) {
+    if s.data.part.older {
+        if let Some(sheet) = s.share.as_mut() {
+            sheet.notice = Some("Loading older messages".into());
+        }
+        s.place.export = Some(format);
+        crate::place::load_all(s);
+        return;
+    }
+    if let Some(sheet) = s.share.as_mut() {
+        sheet.notice = None;
+    }
     let title = s.data.thread.as_ref().map(|thread| thread.title.clone()).unwrap_or_default();
     let now = s.now;
     let (name, text) = match format {
@@ -120,7 +132,7 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
         .radius(tokens::RADIUS_WINDOW)
         .fill(p.sheet.c())
         .child(label(title, sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
-        .child(label(ABOUT, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap());
+        .child(label(ABOUT, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps());
     if sheet.loading {
         body = body.child(label("Loading", sans(14.0, 21.0, 400.0), p.ink3.c()));
     } else if sheet.link.is_none() {
@@ -170,7 +182,7 @@ pub fn sheet(s: &State, p: &Palette) -> Option<El> {
     });
     body = body.children(export);
     if let Some(notice) = &sheet.notice {
-        body = body.child(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap());
+        body = body.child(label(notice, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps());
     }
     let panel = elevate(body, p.e2).key("share-sheet").modal(true, |s: &mut State| s.share = None);
     Some(col().pin(Some(0.0), Some(0.0), Some(0.0), Some(0.0)).center().fill(p.scrim.c()).child(panel))

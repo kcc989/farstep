@@ -374,6 +374,12 @@ const macRules: ReadonlyArray<LineRule> = [
     },
     words: edgeWords,
   },
+  {
+    // `parts.rs` has the right way. The tables and code of `prose.rs` scroll sideways.
+    finds: (line) => /\.wrap(?:_anywhere)?\(\)/.test(line),
+    files: /\/(?!parts\.rs$|prose\.rs$)[^/]+$/,
+    words: "text that can leave its box: write `.wraps()` (ui/parts.rs)",
+  },
 ];
 
 const isComment = (line: string) => /^\s*(?:\/\/|\/?\*|<!--)/.test(line);

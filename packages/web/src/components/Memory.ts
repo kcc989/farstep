@@ -352,8 +352,16 @@ const changeRow = (
               h.strong.children(title),
               exists ? null : h.span.class("mem-change-gone").children(" (deleted)"),
             ),
-          h.span.class("mem-change-meta").children(`${change.who} · ${ago(change.at, now)}`),
+          changeMeta(h, change.who, ago(change.at, now)),
         ),
+    );
+
+const changeMeta = <M>(h: Html.H<M>, who: string, when: string) =>
+  h.span
+    .class("mem-change-meta")
+    .children(
+      h.span.class("mem-change-who").children(who),
+      h.span.class("mem-change-when").children(` · ${when}`),
     );
 
 const emptyState = (h: H, scoped: boolean) =>
@@ -1012,9 +1020,7 @@ const FileHistory = Html.component({
                                 ? h.span.class("mem-tag").children("Current")
                                 : null,
                             ),
-                          h.span
-                            .class("mem-change-meta")
-                            .children(`${version.who} · ${ago(version.at, now)} ago`),
+                          changeMeta(h, version.who, `${ago(version.at, now)} ago`),
                         ),
                     ),
                 ),

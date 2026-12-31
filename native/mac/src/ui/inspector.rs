@@ -1,6 +1,7 @@
 //! The tab Session of a chat (`Inspector.ts` in the web app). Gray only, because nothing here asks
 //! for an action.
 
+use super::parts::Words as _;
 use rune::{Color, El, ScrollSpec, col, el, row};
 
 use super::composer::{money, token_count};
@@ -65,7 +66,7 @@ fn meta(p: &Palette, text: impl Into<String>) -> El {
 }
 
 fn note(p: &Palette, text: &str) -> El {
-    meta(p, text).wrap().w_full()
+    meta(p, text).wraps().w_full()
 }
 
 fn heading(p: &Palette, text: &str, about: Option<&str>) -> El {
@@ -269,7 +270,7 @@ fn section_row(s: &State, p: &Palette, section: &PromptSection) -> El {
         .py(12.0)
         .radius(tokens::RADIUS_CARD)
         .fill(p.sunken.c())
-        .child(text.wrap_anywhere().selectable(true).w_full());
+        .child(text.wraps().selectable(true).w_full());
     let key = format!("section-{}-{}", section.key, change.unwrap_or_default());
     fold(s, p, key, false, head, Some(el().w_full().pt(2.0).pb(12.0).child(text)))
 }

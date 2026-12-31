@@ -5,6 +5,7 @@
 //! `src/generated` from the TypeScript sources by `scripts/native-gen.ts`.
 
 mod account;
+mod ages;
 mod app;
 mod attempts;
 mod audio;
@@ -28,6 +29,7 @@ mod dock;
 mod document;
 mod drafts;
 mod edits;
+mod entries;
 mod environment;
 mod explain;
 mod export;
@@ -56,6 +58,7 @@ mod notices;
 mod once;
 mod page;
 mod pictures;
+mod place;
 mod plugins;
 mod preview;
 mod principles;

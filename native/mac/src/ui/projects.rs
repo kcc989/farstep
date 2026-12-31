@@ -1,6 +1,7 @@
 //! The project list (`ProjectsPage` in `Pages.ts`), the New project dialog (`NewProject.ts`) and the
 //! first screen of a project's chat (`projectStart` in `ThreadPage.ts`).
 
+use super::parts::Words as _;
 use rune::{El, Icon, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::context::format_bytes;
@@ -70,12 +71,15 @@ fn card(p: &Palette, project: &Project) -> El {
         .gap(4.0)
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c());
-    let body =
-        elevate(body, p.card)
-            .child(row().gap(9.0).items_center().child(project_icon(p, project, 18.0)).child(
-                label(&project.name, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()).wrap().shrink().min_w(0.0),
-            ))
-            .child(label(repos, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap());
+    let body = elevate(body, p.card)
+        .child(
+            row()
+                .gap(9.0)
+                .items_center()
+                .child(project_icon(p, project, 18.0))
+                .child(label(&project.name, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()).wraps().min_w(0.0)),
+        )
+        .child(label(repos, sans(13.0, 19.5, 400.0), p.ink3.c()).wraps());
     link(body, Route::Project(project.id.clone()))
 }
 
@@ -94,7 +98,7 @@ fn empty(p: &Palette) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(label("Start your first project", sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0), p.ink.c()))
-        .child(label(what, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().align(rune::Align::Center).max_w(480.0))
+        .child(label(what, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps().align(rune::Align::Center).max_w(480.0))
 }
 
 /// `.field-label`, with "(optional)" after it.
@@ -104,7 +108,7 @@ fn field_label(p: &Palette, text: &str, optional: bool) -> El {
 }
 
 fn hint(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()
+    label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps()
 }
 
 /// `.np-item`: a repository or a file of the new project, with a button to take it out.
@@ -319,7 +323,7 @@ pub fn dialog(s: &State, p: &Palette, form: &Form, height: f32) -> El {
         .justify_between()
         .child(label("New project", sans(tokens::TYPE_CARD_TITLE, 30.0, 600.0).tracking(-0.42), p.ink.c()).mt(4.0))
         .child(icon_button(p, &icons::CLOSE).help("Close").key("new-project-close").on_press(close));
-    let error = form.error.as_ref().map(|error| label(error, sans(14.0, 21.0, 400.0), p.danger.c()).wrap());
+    let error = form.error.as_ref().map(|error| label(error, sans(14.0, 21.0, 400.0), p.danger.c()).wraps());
     // The head and the foot take 124px, and 24px stay free over and under the sheet.
     let body = col()
         .key("new-project-body")
@@ -437,6 +441,6 @@ pub fn start(s: &State, p: &Palette, project: &Project) -> El {
         .w_full()
         .pt(8.0)
         .gap(14.0)
-        .child(label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wrap())
+        .child(label(text, sans(14.0, 21.0, 400.0), p.ink.c()).wraps())
         .child(row().w_full().flex_wrap().gap(8.0).children(ways).children(repository).children(instructions))
 }

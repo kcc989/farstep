@@ -1,5 +1,6 @@
 //! Settings > General (`General.ts`): updates, and how Farstep looks and works on this Mac.
 
+use super::parts::Words as _;
 use rune::{Color, El, col, el, row};
 
 use super::controls::switch;
@@ -106,7 +107,7 @@ fn notifications(p: &Palette) -> El {
             switch(p, notices::wants(kind)).key(key).label(name).on_press(move |_: &mut State| notices::flip(kind));
         line(p, None, name, "", [on])
     });
-    let about = label("They also come while the window is closed, until you quit Farstep.", SUB, p.ink3.c()).wrap();
+    let about = label("They also come while the window is closed, until you quit Farstep.", SUB, p.ink3.c()).wraps();
     section(p, "Notifications", None, [about, rows(p, lines)])
 }
 

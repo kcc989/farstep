@@ -2,6 +2,7 @@
 //! one: its name, a card with where it stands and the merge, then what it is (`ChangeDetails.ts`).
 //! Below them are the changes that newer work replaced.
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, Span, Tx, col, el, rich, row};
 
 use super::controls::switch;
@@ -84,7 +85,7 @@ fn surface(p: &Palette) -> El {
 fn title(p: &Palette, name: &str, number: Option<String>, size: f32) -> El {
     let number = number.map(|number| format!(" #{number}")).unwrap_or_default();
     let gray = Span::new(name.len(), name.len() + number.len()).weight(400.0).color(p.ink3.c());
-    rich(format!("{name}{number}"), vec![gray]).font(sans(size, size * 1.3, 600.0)).color(p.ink.c()).wrap()
+    rich(format!("{name}{number}"), vec![gray]).font(sans(size, size * 1.3, 600.0)).color(p.ink.c()).wraps()
 }
 
 /// The title of the thread. Beside a reviewer's chat it goes to the thread that made the change.
@@ -128,7 +129,7 @@ fn head(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
         .items_center()
         .gap(12.0)
         .child(state)
-        .child(label(from, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).min_w(0.0).max_w_full().wrap_anywhere())
+        .child(label(from, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).min_w(0.0).max_w_full().wraps())
         .children(alone.then(|| label(&change.repository, small, p.ink3.c())))
         .children(reviews::stats(p, change));
     let top = row()
@@ -140,12 +141,17 @@ fn head(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange, a
     col().w_full().gap(10.0).child(top).child(facts)
 }
 
-/// How the change stands against newer work on its base (`baseNote`).
-fn base_note(change: &ThreadChange) -> Option<String> {
+/// How the change stands against newer work on its base (`baseNote`). `press`: `merging::press_name`.
+fn base_note(change: &ThreadChange, press: Option<&Option<String>>) -> Option<String> {
     let base = &change.base;
     match change.base_state.filter(|_| changes::is_open(change))? {
         ChangeRequestBaseState::Conflict => {
-            Some(format!("Conflicts with newer work on {base}. Your agent fixes them when you press Merge."))
+            let what = format!("Conflicts with newer work on {base}.");
+            Some(match press {
+                None => what,
+                Some(None) => format!("{what} Your agent fixes them before the merge."),
+                Some(Some(name)) => format!("{what} Your agent fixes them when you press “{name}”."),
+            })
         }
         ChangeRequestBaseState::Behind => Some(format!("{base} has newer work. The merge puts the two together.")),
         ChangeRequestBaseState::Current => None,
@@ -157,7 +163,10 @@ fn standing(s: &State, p: &Palette, thread: &ThreadSummary, all: &[ThreadChange]
     let open = changes::has_open(thread);
     let merged = all.iter().any(|change| change.state == ChangeRequestState::Merged);
     let queue = s.data.merges.as_ref().map(|merges| merges.queue.as_slice()).unwrap_or_default();
-    let (glyph, ink, text) = if open {
+    let (glyph, ink, text) = if open && super::thread::own_status(s, thread).is_none() {
+        // Without its checks, reviews and merges a change looks ready when it is not.
+        (&icons::CLOCK_W2, p.ink2, "Loading".to_owned())
+    } else if open {
         let (text, stands) = changes::standing(thread, &s.data.change_checks, &s.data.reviews, queue, s.now);
         match stands {
             Standing::Danger => (&icons::FAILED_W2, p.danger, text),
@@ -173,11 +182,12 @@ fn standing(s: &State, p: &Palette, thread: &ThreadSummary, all: &[ThreadChange]
         [only] if !open => merged_line(s, p, thread, only),
         _ => None,
     };
+    let press = super::merging::press_name(s, thread);
     let notes = all.iter().filter_map(|change| {
-        let note = base_note(change)?;
+        let note = base_note(change, press.as_ref())?;
         let ink = if change.base_state == Some(ChangeRequestBaseState::Conflict) { p.ink } else { p.ink2 };
         let note = if all.len() == 1 { note } else { format!("{}: {note}", change.repository) };
-        Some(label(note, sans(tokens::TYPE_META, 18.75, 400.0), ink.c()).wrap())
+        Some(label(note, sans(tokens::TYPE_META, 18.75, 400.0), ink.c()).wraps())
     });
     let words = col()
         .grow(1.0)
@@ -185,7 +195,7 @@ fn standing(s: &State, p: &Palette, thread: &ThreadSummary, all: &[ThreadChange]
         .min_w(0.0)
         .pt(6.0)
         .gap(2.0)
-        .child(label(text, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()).wrap())
+        .child(label(text, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink.c()).wraps())
         .children(past)
         .children(notes);
     row()
@@ -242,7 +252,7 @@ fn section_name(p: &Palette, name: &str, count: usize) -> El {
 
 /// `.pull-none`.
 fn quiet(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap()
+    label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps()
 }
 
 /// `.pull-more`: the rest of a long list.
@@ -430,7 +440,7 @@ fn host_link(s: &State, p: &Palette, url: &str) -> El {
 
 /// Who or what allowed the merge of a change, and how the default branch is after it (`mergedLine`).
 fn merged_line(s: &State, p: &Palette, thread: &ThreadSummary, change: &ThreadChange) -> Option<El> {
-    let line = |text: String| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wrap();
+    let line = |text: String| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).wraps();
     // An older merge, or one on the Git host, has no record in the project.
     let Some(record) = changes::record_of(s.data.merges.as_ref(), thread, change) else {
         return change.merged_by.clone().map(line);
@@ -618,7 +628,7 @@ fn preview_row(s: &State, p: &Palette, preview: &Preview) -> Option<El> {
         .justify_between()
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
         .border_layout();
-    let hint = |text: String, color| label(text, sans(tokens::TYPE_META, 18.75, 400.0), color).wrap();
+    let hint = |text: String, color| label(text, sans(tokens::TYPE_META, 18.75, 400.0), color).wraps();
     if preview.state == PreviewState::None && preview.addresses.is_empty() {
         return preview.note.clone().map(|note| line.child(hint(note, p.ink2.c())));
     }

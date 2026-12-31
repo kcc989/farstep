@@ -25,6 +25,9 @@ body {
   font-size: var(--text-ui);
   line-height: var(--leading-ui);
   -webkit-font-smoothing: antialiased;
+  /* A name or an address with no space breaks at the edge of its place, and does not leave it. In a
+     row it also needs "min-width: 0". Not "anywhere", which breaks short words beside a long one. */
+  overflow-wrap: break-word;
   text-rendering: optimizelegibility;
 }
 
@@ -467,16 +470,24 @@ button.side-row {
   place-items: center;
 }
 
+.side-account-who {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: baseline;
+}
+
 .side-account-name {
   overflow: hidden;
   min-width: 0;
-  flex: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .side-account-meta {
+  flex: none;
   color: var(--side-ink-3);
+  white-space: pre;
   font-size: 13px;
 }
 
@@ -496,6 +507,7 @@ button.side-row {
 /* ---------- Buttons ---------- */
 
 .button {
+  max-width: 100%;
   display: inline-flex;
   height: 36px;
   flex: none;
@@ -514,6 +526,13 @@ button.side-row {
     background-color var(--duration) var(--easing),
     opacity var(--duration) var(--easing);
   white-space: nowrap;
+}
+
+/* The name of a button that a person or an agent chose, which can be too long. */
+.button-name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .button:hover {
@@ -584,13 +603,15 @@ button.side-row {
 
 .page-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-end;
   gap: 12px;
 }
 
+/* With less room than this beside it, the buttons go to a line of their own. */
 .page-head-text {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 260px;
 }
 
 .page-title {
@@ -676,7 +697,9 @@ button.side-row {
 
 .page-head-actions {
   display: flex;
+  max-width: 100%;
   flex-shrink: 0;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }
@@ -700,10 +723,16 @@ button.side-row {
   gap: 10px;
 }
 
+/* The title after it needs the width more. */
 .crumb {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 20%;
+  flex: none;
   color: var(--ink-3);
   font-size: 13px;
   text-decoration: none;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
@@ -922,6 +951,7 @@ button.side-row {
 .pull-merge {
   display: flex;
   min-width: 0;
+  max-width: 100%;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-end;
@@ -1174,7 +1204,7 @@ button.side-row {
 
 /* The review agent keeps its name: the run beside it gives way. */
 .run-bar > .dropdown:has(+ .dropdown, + .run-bar-name) {
-  max-width: 100%;
+  max-width: 60%;
   flex: none;
 }
 
@@ -1182,6 +1212,10 @@ button.side-row {
   .run-bar {
     flex-wrap: wrap;
     row-gap: 8px;
+  }
+
+  .run-bar > .dropdown:has(+ .dropdown, + .run-bar-name) {
+    max-width: 100%;
   }
 }
 
@@ -1256,7 +1290,8 @@ button.side-row {
 
 /* The path needs the room of the thread's state here. The thread's own tabs show it. */
 @media (width < 1100px) {
-  .thread-title-block:has(+ .thread-leaf-sep) .pill {
+  .thread-title-block:has(+ .thread-leaf-sep) .pill,
+  .thread-head:has(> .thread-leaf) > :is(.crumb, .crumb-sep) {
     display: none;
   }
 }
@@ -1323,11 +1358,18 @@ button.side-row {
   --transcript-gap: 16px;
 }
 
-/* Out of the flow, so that it adds no gap (client/Older.ts). */
+/* Out of the flow, so that it adds no gap: its words stand over the first row (client/Older.ts). */
 .transcript-older {
   position: absolute;
   top: 0;
+  right: 0;
+  left: 0;
   height: 1px;
+  color: var(--ink-3);
+  font-size: var(--type-meta);
+  line-height: 18px;
+  text-align: center;
+  translate: 0 -26px;
 }
 
 /* One turn reads as one piece: its steps and its text stand closer than two turns do. */
@@ -1551,8 +1593,13 @@ button.side-row {
   background: var(--sunken);
 }
 
+/* The name of a tool of an MCP server can be long. */
 .step-verb {
+  overflow: hidden;
+  max-width: 60%;
   flex: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--ink-3);
 }
 
@@ -2023,7 +2070,7 @@ button.side-row {
 
 .working-line {
   display: flex;
-  height: 24px;
+  min-height: 24px;
   align-items: center;
   color: var(--ink-3);
   font-size: 14px;
@@ -2032,8 +2079,8 @@ button.side-row {
 
 .banner {
   display: flex;
-  align-items: center;
-  padding: 10px 14px;
+  align-items: flex-start;
+  padding: 12px 14px;
   border-radius: var(--radius-card);
   background: var(--sunken);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -2041,8 +2088,22 @@ button.side-row {
   gap: 10px;
 }
 
+.banner > .glyph {
+  height: 21px;
+}
+
 .banner-text {
+  min-width: 0;
   flex: 1;
+}
+
+.banner-title {
+  font-weight: 600;
+  line-height: 21px;
+}
+
+.banner .prose {
+  font-size: var(--text-ui);
 }
 
 .thread-empty {
@@ -2223,7 +2284,10 @@ button.side-row {
 }
 
 .composer-input::placeholder {
+  overflow: hidden;
   color: var(--ink-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* The plus, the text, and the buttons, on one line until the text needs more. */
@@ -2245,6 +2309,7 @@ button.side-row {
   display: flex;
   max-width: var(--composer-width);
   min-height: 28px;
+  flex-wrap: wrap;
   align-items: center;
   margin: 6px auto 0;
   padding: 0 8px;
@@ -2325,6 +2390,14 @@ button.side-row {
   text-decoration: none;
 }
 
+.usage-line > :first-child {
+  min-width: 0;
+}
+
+.usage-line > :last-child {
+  flex: none;
+}
+
 .usage-inspect {
   align-items: center;
   padding: 0;
@@ -2379,6 +2452,10 @@ a.usage-line:hover {
 }
 
 .composer-button {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 30px;
   padding: 0 12px;
   border: 0;
@@ -2754,6 +2831,7 @@ button.model-picker {
 }
 
 .change-base {
+  min-width: 0;
   color: var(--ink-2);
   font-size: var(--text-meta);
 }
@@ -3138,6 +3216,11 @@ button.model-picker {
   font-size: var(--text-meta);
   gap: 4px;
   white-space: nowrap;
+}
+
+.rail-thread-failed {
+  color: var(--ink-3);
+  font-size: var(--text-meta);
 }
 
 .rail-thread-step {
@@ -3698,6 +3781,7 @@ textarea:focus,
 }
 
 .save-notice {
+  min-width: 0;
   color: var(--ink-3);
   font-size: var(--text-meta);
 }
@@ -3794,6 +3878,8 @@ textarea:focus,
 /* While a review runs: the merge that waits for it, and a small menu with the one that does not. */
 .merge-split {
   display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
   flex: none;
   border-radius: var(--radius-button);
   background: var(--raised);
@@ -3822,6 +3908,8 @@ textarea:focus,
 }
 
 .merge-split > .button {
+  min-width: 0;
+  flex: 0 1 auto;
   padding-right: 10px;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -3829,6 +3917,7 @@ textarea:focus,
 
 .merge-now {
   display: inline-flex;
+  flex: none;
   border-radius: inherit;
 }
 
@@ -3970,13 +4059,15 @@ textarea:focus,
 
 .cred-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
 
+/* In a narrow place the buttons get a line of their own. */
 .cred-name {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 130px;
 }
 
 .cred-title {
@@ -4064,6 +4155,13 @@ textarea:focus,
   background: var(--sunken);
   box-shadow: inset 0 0 0 1px var(--line);
   gap: 12px;
+}
+
+.cred-code-row .button {
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  white-space: normal;
 }
 
 .cred-code {
@@ -4555,6 +4653,17 @@ textarea:focus,
   border-top: 0;
 }
 
+/* On a phone the name keeps its room, and the buttons that have none go below it. */
+@media (width <= 760px) {
+  .set-row:has(> .set-row-name) {
+    flex-wrap: wrap;
+  }
+
+  .set-row > .set-row-name {
+    flex: 1 1 120px;
+  }
+}
+
 .set-row-button {
   cursor: pointer;
 }
@@ -4593,6 +4702,20 @@ textarea:focus,
 .models-browse-list {
   max-height: 320px;
   overflow-y: auto;
+}
+
+/* The long name of a model gives way to its short one. */
+.models-browse-list .set-row-name {
+  max-width: 70%;
+  flex: 1 0 auto;
+}
+
+.models-browse-list .set-row-meta {
+  overflow: hidden;
+  min-width: 0;
+  flex: 0 1 auto;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-moves {
@@ -4878,8 +5001,22 @@ textarea:focus,
 }
 
 .mem-change-meta {
+  display: flex;
   color: var(--ink-3);
   font-size: var(--text-meta);
+}
+
+/* The name gives way, and the time stays. */
+.mem-change-who {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mem-change-when {
+  flex: none;
+  white-space: pre;
 }
 
 .mem-pane {
@@ -6452,6 +6589,7 @@ a.workflow-agent:hover .issue-row-title {
 
 .ctx-dropzone {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 72px;
   padding: 10px;
   border: 1px dashed var(--ink-3);
@@ -6948,10 +7086,20 @@ a.workflow-agent:hover .issue-row-title {
   place-items: center;
 }
 
+.thread-title-block > .pill {
+  max-width: 50%;
+}
+
+/* In a narrow place "Open" gets a line of its own. */
+.artifact-card,
+.sent-comments-head {
+  flex-wrap: wrap;
+}
+
 .artifact-card-text {
   display: flex;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 75px;
   flex-direction: column;
   gap: 1px;
 }
@@ -7554,6 +7702,7 @@ a.workflow-agent:hover .issue-row-title {
 
 .doc-side-foot {
   display: flex;
+  flex-wrap: wrap;
   flex: none;
   align-items: center;
   padding: 8px 10px;
@@ -7843,6 +7992,10 @@ a.workflow-agent:hover .issue-row-title {
   color: var(--ink-3);
   gap: 12px;
   text-align: center;
+}
+
+.browser-empty > p {
+  max-width: 100%;
 }
 
 @media (width <= 900px) {
@@ -8809,6 +8962,7 @@ a.workflow-agent:hover .issue-row-title {
 
 .msg-shared .attach-thumb,
 .msg-agent .attach-thumb {
+  grid-template-columns: minmax(0, 1fr);
   width: auto;
   max-width: 100%;
   height: auto;
@@ -8817,6 +8971,7 @@ a.workflow-agent:hover .issue-row-title {
 .msg-shared .attach-wait,
 .msg-agent .attach-wait {
   width: 360px;
+  max-width: 100%;
   height: 240px;
 }
 
@@ -10500,6 +10655,18 @@ summary.inspect-row:hover .inspect-name {
   left: 0;
 }
 
+/* A long name puts its button at the right edge. The name has room enough for the menu. */
+@media (width <= 1000px) {
+  .project-menu {
+    right: 0;
+    left: auto;
+  }
+
+  .thread-title-block:has(+ .thread-menu-anchor) {
+    min-width: 64px;
+  }
+}
+
 .folder-mark {
   display: inline-flex;
   align-items: center;
@@ -10982,8 +11149,13 @@ summary.inspect-row:hover .inspect-name {
   color: var(--ink-3);
   font-size: var(--text-meta);
   gap: 8px;
-  text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.review-sub-text {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
 }
 
 .review-counts {
@@ -11204,6 +11376,19 @@ button.review-row:focus-visible .review-add-mark {
   gap: 8px;
 }
 
+/* In a narrow panel the buttons get a line of their own. */
+.review-foot-row {
+  flex-wrap: wrap;
+}
+
+.review-foot-row > .review-hint {
+  flex: 1 1 140px;
+}
+
+.review-foot-row > .spacer {
+  display: none;
+}
+
 .review-input,
 .review-note-input {
   width: 100%;
@@ -11217,6 +11402,7 @@ button.review-row:focus-visible .review-add-mark {
 }
 
 .review-hint {
+  min-width: 0;
   color: var(--ink-3);
   font-size: var(--text-meta);
 }
@@ -11472,6 +11658,14 @@ button.review-row:focus-visible .review-add-mark {
   display: flex;
   height: 148px;
   background: color-mix(in srgb, var(--sky-bottom) 70%, black);
+  container: weather-days / inline-size;
+}
+
+/* A day has no room for the drop and its number: the number stays. */
+@container weather-days (width < 330px) {
+  .weather-day .icon-drop {
+    display: none;
+  }
 }
 
 .weather-curve {
@@ -12181,6 +12375,10 @@ button.ask-head {
   color: var(--danger);
 }
 
+.ask-stopped > span {
+  min-width: 0;
+}
+
 .ask-stopped-by {
   color: var(--danger);
   font-weight: 500;
@@ -12832,6 +13030,7 @@ button.ask-choice:hover {
 
 .pr-chip {
   display: flex;
+  max-width: 100%;
   height: 36px;
   flex: none;
   align-items: center;
@@ -12928,6 +13127,35 @@ button.ask-choice:hover {
 
 .pr-chip:hover {
   background: color-mix(in srgb, var(--ink) 5%, var(--raised));
+}
+
+/* A thread beside the project chat, with the diff open: its message box is very narrow. */
+.beside .thread-body-artifact .composer-tab {
+  display: none;
+}
+
+.beside .thread-body-artifact .dock-status > .pr-chips {
+  max-width: 100%;
+}
+
+.beside .thread-body-artifact .pr-chip {
+  padding: 0 8px;
+}
+
+/* The name gives way first, but never the number of a change. */
+.pr-chip > span:not(.pr-chip-status) {
+  min-width: 3ch;
+  flex: 0 1000 auto;
+}
+
+.pr-chip > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pr-chip svg {
+  flex: none;
 }
 
 .pr-chip svg,
@@ -13297,6 +13525,19 @@ button.ask-choice:hover {
   z-index: 4;
   top: 7px;
   left: 8px;
+}
+
+/* No room for two: the changes or the artifact take the chat's place, as in the Mac app. */
+@container beside (width <= 660px) {
+  .thread-body:is(.thread-body-review, .thread-body-artifact) .thread-main {
+    display: none;
+  }
+
+  .thread-body-review .review,
+  .thread-body-artifact .artifact {
+    width: 100%;
+    border-left: 0;
+  }
 }
 
 /* The names need room: on a narrow thread only the tab on show keeps its own. */
@@ -13727,6 +13968,7 @@ button.ask-choice:hover {
 
 .inbox-actions {
   display: flex;
+  max-width: 60%;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
@@ -13753,6 +13995,7 @@ button.ask-choice:hover {
 
 .inbox-wide .inbox-actions {
   width: 100%;
+  max-width: none;
   padding-left: 32px;
 }
 
@@ -13822,6 +14065,7 @@ button.ask-choice:hover {
 
   .inbox-actions {
     width: 100%;
+    max-width: none;
     padding-left: 32px;
   }
 
@@ -14421,6 +14665,8 @@ button.ask-choice:hover {
 }
 
 .working-time {
+  flex: none;
+  white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
 
@@ -15001,6 +15247,7 @@ button.ask-choice:hover {
 
 /* Its end can say that the app did not run, so a narrow line wraps it and does not cut it. */
 .review-agent-state {
+  min-width: 72px;
   flex: 0 1000 auto;
   color: var(--ink-3);
   font-size: var(--text-meta);
@@ -15164,6 +15411,7 @@ button.ask-choice:hover {
 
 .review-found-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
 }

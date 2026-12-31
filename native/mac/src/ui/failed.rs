@@ -3,7 +3,7 @@
 
 use rune::{El, IntoPressHandler, col, row};
 
-use super::parts::{button, icon, label, link};
+use super::parts::{Words as _, button, icon, label, link};
 use crate::app::{Link, Route, State, load_again};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -30,8 +30,8 @@ pub fn frame(p: &Palette, body: El, beside: Option<El>) -> El {
 
 fn said(p: &Palette, title: &str, hint: &str, action: El) -> El {
     let body = col()
-        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().w_full())
-        .child(label(hint, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap().w_full());
+        .child(label(title, sans(14.0, 21.0, 500.0), p.ink.c()).wraps().w_full())
+        .child(label(hint, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps().w_full());
     frame(p, body, Some(action))
 }
 

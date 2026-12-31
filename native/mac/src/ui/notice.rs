@@ -1,5 +1,6 @@
 //! A line from Farstep, or the card of an error (`noticeLine` and `faultCard` in `ThreadPage.ts`).
 
+use super::parts::Words as _;
 use rune::{El, col, row};
 
 use super::merging::waits_while;
@@ -52,7 +53,7 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
     let Some(fault) = notice.fault else {
         let style = sans(tokens::TYPE_META, tokens::TYPE_META * 1.5, 400.0);
         let text = if notice.times > 1 { notice.text.trim_end_matches('.') } else { notice.text };
-        return label(format!("{text}{times}"), style, p.ink3.c()).wrap_anywhere().w_full().selectable(true);
+        return label(format!("{text}{times}"), style, p.ink3.c()).wraps().w_full().selectable(true);
     };
     let hint = sans(14.0, 21.0, 400.0);
     let said = match fault.resets_at {
@@ -93,8 +94,8 @@ pub fn view(s: &State, p: &Palette, id: &str, notice: Notice<'_>, last: bool) ->
         row().pt(12.0).gap(8.0).child(other).child(again)
     });
     let body = col()
-        .child(label(format!("{}{times}", fault.title), sans(14.0, 21.0, 500.0), p.ink.c()).wrap().w_full())
-        .child(label(said, hint, p.ink2.c()).wrap_anywhere().w_full().selectable(true))
+        .child(label(format!("{}{times}", fault.title), sans(14.0, 21.0, 500.0), p.ink.c()).wraps().w_full())
+        .child(label(said, hint, p.ink2.c()).wraps().w_full().selectable(true))
         .children(details)
         .children(actions);
     super::failed::frame(p, body, beside)

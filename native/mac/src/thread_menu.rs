@@ -296,7 +296,7 @@ pub fn act(s: &mut State, act: &Act, tx: &mut Tx) {
             },
             Act::PublicLink => open_share_of(s, id),
             Act::Read => {
-                let payload = WarmThreadPayload { thread_id: id.clone(), read: thread.unread };
+                let payload = WarmThreadPayload { thread_id: id.clone(), read: thread.unread, read_to: None };
                 change(
                     s,
                     &id,

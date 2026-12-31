@@ -1,6 +1,7 @@
 //! What agents changed in how agents work (`AgentEdits.ts`): the card in a chat, and the list on
 //! Plugins. Each one shows why, the changed lines, and the way back.
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, col, row};
 
 use super::parts::{button, elevate, label, quiet_button};
@@ -23,7 +24,7 @@ fn lines(p: &Palette, id: &str, patch: &str) -> El {
             )
             .child(
                 label(if hunk { "…" } else { text }, mono(tokens::TYPE_CODE, 21.0, 400.0), p.ink.c())
-                    .wrap()
+                    .wraps()
                     .grow(1.0)
                     .min_w(0.0),
             );
@@ -63,7 +64,7 @@ fn actions(p: &Palette, edit: &AgentEdit, at: &AgentEditRef) -> Vec<El> {
 /// One change. `text` stands in until it is read, and when it is no longer kept.
 pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
     let meta = sans(tokens::TYPE_META, 18.75, 400.0);
-    let Some(edit) = edits::find(s, at) else { return label(text, meta, p.ink3.c()).wrap() };
+    let Some(edit) = edits::find(s, at) else { return label(text, meta, p.ink3.c()).wraps() };
     let waits = edit.state == AgentEditState::Proposed;
     // The title says it for one that took effect.
     let state = match edit.state {
@@ -86,13 +87,15 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
     let head = row()
         .w_full()
         .gap(12.0)
+        .flex_wrap()
         .items_center()
         .child(
+            // In a narrow chat the buttons go under the words.
             col()
                 .grow(1.0)
-                .flex_basis(0.0)
-                .min_w(0.0)
-                .child(label(&edit.title, sans(14.0, 21.0, 500.0), p.ink.c()).wrap())
+                .flex_basis(180.0)
+                .shrink()
+                .child(label(&edit.title, sans(14.0, 21.0, 500.0), p.ink.c()).wraps())
                 .child(sub),
         )
         .children(actions(p, edit, at));
@@ -111,9 +114,9 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c())
         .child(head)
-        .child(label(&edit.reason, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap())
-        .children(edit.asks.as_ref().filter(|_| waits).map(|asks| label(asks, meta, p.ink3.c()).wrap()))
-        .children(failed.map(|(_, reason)| label(reason, meta, p.danger.c()).wrap()))
+        .child(label(&edit.reason, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps())
+        .children(edit.asks.as_ref().filter(|_| waits).map(|asks| label(asks, meta, p.ink3.c()).wraps()))
+        .children(failed.map(|(_, reason)| label(reason, meta, p.danger.c()).wraps()))
         .child(row().w_full().child(more))
         .children(open.then(|| lines(p, &edit.id, &edit.patch)));
     elevate(card, p.group)
@@ -124,7 +127,7 @@ pub fn view(s: &State, p: &Palette, project_id: Option<&str>) -> Vec<El> {
     let scope = project_id.unwrap_or(GENERAL_SCOPE);
     let muted = |text: &str| label(text, sans(14.0, 21.0, 400.0), p.ink3.c());
     let about = "Agents propose better skills, commands, instructions and buttons as they learn how you work, and hosts that their work needs. Each one waits for you. Controls, keys, people and spending limits are only yours to change.";
-    let mut parts = vec![label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap()];
+    let mut parts = vec![label(about, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps()];
     match s.edits.scopes.get(scope) {
         None => parts.push(muted("Loading")),
         Some(Err(())) => {

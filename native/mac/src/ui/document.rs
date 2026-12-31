@@ -2,6 +2,7 @@
 //! that formats it, each comment under the passage that it is about, and the comments that wait at
 //! the foot.
 
+use super::parts::Words as _;
 use std::cell::RefCell;
 
 use rune::{
@@ -29,7 +30,7 @@ const TEXT_WIDTH: f32 = 680.0;
 pub fn body(s: &State, p: &Palette, pane: &Pane, view: &ArtifactView) -> El {
     let Some(edit) = &pane.edit else { return el() };
     let notice = pane.notice.as_ref().map(|notice| {
-        el().w_full().py(8.0).px(16.0).child(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).wrap())
+        el().w_full().py(8.0).px(16.0).child(label(notice, sans(13.0, 19.5, 400.0), p.danger.c()).wraps())
     });
     col()
         .w_full()
@@ -62,7 +63,7 @@ fn gone_bar(p: &Palette) -> El {
         .fill(p.sunken.c())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(says.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(says.wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
         .child(close.on_press(|s: &mut State| s.page.sought = None))
 }
 
@@ -84,7 +85,7 @@ fn save_bar(p: &Palette, pane: &Pane, behind: bool) -> El {
         .fill(p.sunken.c())
         .border_sides([0.0, 0.0, 1.0, 0.0], p.line.c())
         .border_layout()
-        .child(label(says, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(label(says, sans(13.0, 19.5, 400.0), p.ink2.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
         .child(quiet_button(p, drop).h(30.0).key("doc-discard").on_press(document::stop_editing))
         .child(if pane.busy { save.opacity(0.45) } else { save.on_press(document::save) })
 }
@@ -384,8 +385,8 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
     let doc = &edit.doc;
     let field = &doc.body;
     let titled = field.blocks().first() == Some(&Block::Heading(1));
-    let title =
-        (!titled).then(|| label(&view.current.title, sans(tokens::TYPE_TITLE, 31.2, 600.0), p.ink.c()).wrap().mb(20.0));
+    let title = (!titled)
+        .then(|| label(&view.current.title, sans(tokens::TYPE_TITLE, 31.2, 600.0), p.ink.c()).wraps().mb(20.0));
     let comments = pane.comments.as_deref().filter(|_| !pane.hidden).unwrap_or_default();
     let writing = pane.writing.as_ref().filter(|_| !pane.hidden);
     let (closed, open): (Vec<_>, Vec<_>) = comments.iter().partition(|comment| comment.resolved);
@@ -601,7 +602,7 @@ fn table_view(s: &State, p: &Palette, table: &Table, island: usize, marked: &dyn
                     })
                 });
             let breaks = has_long_word(&cell.text);
-            let input = if breaks { input.wrap_anywhere() } else { input };
+            let input = if breaks { input.wraps() } else { input };
             table_cell(p, row_at, column, breaks, input).role(TEXT_BOX).key(format!("cell-{row_at}-{column}"))
         })
     });
@@ -621,7 +622,7 @@ fn said(by: Option<&str>, text: &str, ink: rune::Color, quiet: rune::Color) -> E
     col()
         .w_full()
         .children(by.map(|by| label(by, META, quiet)))
-        .child(label(text, sans(14.0, 21.0, 400.0), ink).wrap_anywhere().selectable(true).w_full())
+        .child(label(text, sans(14.0, 21.0, 400.0), ink).wraps().selectable(true).w_full())
 }
 
 /// One comment with its answers (`card`).
