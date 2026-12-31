@@ -44,6 +44,7 @@ import {
   untilOpened,
 } from "./components/Lazy.ts";
 import { Sidebar } from "./components/Sidebar.ts";
+import { phoneBar } from "./ui/PhoneBar.ts";
 import { ConnectAgentPage } from "./components/ConnectAgent.ts";
 import { SignInOnPage } from "./components/SignInOn.ts";
 import {
@@ -262,12 +263,12 @@ export const App = Html.component({
       query: NotificationFeed,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
     },
-    // On a phone the sidebar is closed, so its button says that something waits.
+    // The names in the title, and which threads are the chat of a project.
     projects: {
       query: ListProjects,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
     },
-    // The number of the sidebar, for the icon of the tab and of the installed app.
+    // The number of the sidebar, for the bar of a phone and the icon of the tab and the installed app.
     inbox: {
       query: GetInbox,
       args: ({ model }) => (model.session === "ready" ? {} : undefined),
@@ -925,9 +926,7 @@ export const App = Html.component({
             ),
       });
 
-      const waits = AsyncResult.getOrElse(h.queries.projects, () => []).some(
-        (project) => project.state === "WaitingOnYou",
-      );
+      const inbox = AsyncResult.getOrElse(h.queries.inbox, () => null);
 
       return h.div
         .class(
@@ -941,16 +940,17 @@ export const App = Html.component({
           h.header.class("topbar").children(
             h.button
               .class("icon-button")
-              .attr("aria-label", waits ? "Open menu. Something needs you" : "Open menu")
+              .attr("type", "button")
+              .attr("aria-label", "Open menu")
               .attr("aria-expanded", model.drawer ? "true" : "false")
               .on("click", AppMessage.ToggledDrawer())
-              .children(icon(h, "menu", 18), waits ? h.span.class("dot-signal") : null),
-            h.a.class("topbar-brand").attr("href", AppRoute.Home.href()).children("Farstep"),
-            h.a
-              .class("icon-button topbar-new")
-              .attr("href", AppRoute.Home.href())
-              .attr("aria-label", "New chat")
-              .children(icon(h, "plus", 18)),
+              .children(icon(h, "menu", 18)),
+            h.button
+              .class("icon-button")
+              .attr("type", "button")
+              .attr("aria-label", "Search")
+              .on("click", AppMessage.OpenedSearch())
+              .children(icon(h, "search", 18)),
           ),
           h.aside.class("sidebar").children(
             Sidebar(h, {
@@ -1006,6 +1006,7 @@ export const App = Html.component({
                     }),
                   ),
           ),
+          phoneBar(h, focus.section, inbox === null ? 0 : inboxCount(inbox)),
           isNewProject(model.route)
             ? NewProjectDialog(h, {
                 fallback: untilOpened(h),

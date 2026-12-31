@@ -78,7 +78,7 @@ Tell the chat when you want less news, such as "only write when something needs 
 
 ## See what needs you in all projects
 
-**Inbox** in the sidebar lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, finished changes to merge, and unread messages. Something that needs you and is also unread counts once. An item goes away by itself when it is done.
+**Inbox**, in the sidebar or in the bar at the bottom on a phone, lists everything that waits for you, from every project and chat. Its number counts questions, approvals, sign-ins to renew, merges that broke something, finished changes to merge, and unread messages. Something that needs you and is also unread counts once. An item goes away by itself when it is done.
 
 You also see it from outside Farstep. The icon of the browser tab has a blue dot while the number is not zero. The Dock icon of the Mac app shows the number, and so does the icon of the installed web app where the browser supports it.
 

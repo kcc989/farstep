@@ -9,6 +9,8 @@ All the apps show the same projects and threads. Everything is on your server, s
 
 Open your deployment's address in any current browser. On a phone, add it to the home screen to use it like an app and to [get notifications](/use/threads/#get-notified).
 
+On a phone, **New chat**, **Projects** and **Inbox** are in the bar at the bottom. The menu at the top left has your projects and chats, and search is at the top right.
+
 ## Mac
 
 The Mac app is a native app for macOS 13 or later.
