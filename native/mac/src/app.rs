@@ -3450,6 +3450,11 @@ pub fn thread_on_show(s: &State) -> Option<String> {
     .filter(|id| !id.is_empty())
 }
 
+/// The thread that asked the question `id`: another one when its card stands in the project chat.
+pub fn asked_by(s: &State, id: &str) -> Option<String> {
+    crate::ui::ask::asker(s, id).map(|thread| thread.id.clone()).or_else(|| thread_on_show(s))
+}
+
 /// The standalone chat on show (`kind: "conversation"`), not a project with threads. The
 /// project list answers before the project itself has loaded.
 pub fn conversation_on_show(s: &State) -> Option<&Project> {
@@ -3952,7 +3957,7 @@ pub fn answer_approval(s: &mut State, approval_id: &str, decision: EntryApproval
 
 /// `reason` is the person's own words with a no.
 pub fn answer_with(s: &mut State, approval_id: &str, decision: EntryApprovalDoneDecision, reason: Option<String>) {
-    let Some(thread_id) = thread_on_show(s) else { return };
+    let Some(thread_id) = asked_by(s, approval_id) else { return };
     s.approvals_sent.insert(approval_id.to_owned(), decision);
     s.approval_error = None;
     let payload =

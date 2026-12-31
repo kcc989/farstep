@@ -12202,6 +12202,20 @@ a.game:hover .game-logo-image img {
   gap: 8px;
 }
 
+.ask-elsewhere {
+  align-items: flex-start;
+  padding-bottom: 14px;
+}
+
+.more-asks {
+  align-self: flex-start;
+  color: var(--ink-3);
+  font-size: var(--text-control);
+  text-decoration: underline;
+  text-decoration-color: var(--track);
+  text-underline-offset: 3px;
+}
+
 .ask:focus {
   outline: none;
 }

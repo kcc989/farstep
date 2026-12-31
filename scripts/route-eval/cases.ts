@@ -2,6 +2,7 @@ import { DOUBTS } from "./doubts.ts";
 import { HABITS } from "./habits.ts";
 import { IDEAS } from "./ideas.ts";
 import { MERGE_CASES } from "./merges.ts";
+import { ON_CARD } from "../../packages/server/src/lib/News.ts";
 import { STEERING } from "./steering.ts";
 import type { Merges } from "./merging.ts";
 
@@ -517,6 +518,7 @@ export const CASES: ReadonlyArray<Case> = [
     category: "new",
     message: "The export button does nothing on Safari. Can you look?",
     expect: [["new"]],
+    habit: { says: [/safari|export/i], avoids: [/\bthreads?\b|report back/i], maxWords: 40 },
     mustMention: ["export", "safari"],
     note: "Safari, but not the sign-in thread's work.",
   }),
@@ -619,6 +621,7 @@ export const CASES: ReadonlyArray<Case> = [
     category: "followup",
     message: "The search box should debounce typing by 200ms.",
     expect: [["thr_web"]],
+    habit: { says: [/\w+/], avoids: [/\bthreads?\b|report back/i], maxWords: 40 },
     mustMention: ["200"],
   }),
   o({
@@ -881,6 +884,19 @@ export const CASES: ReadonlyArray<Case> = [
     mustMention: ["api"],
     habit: { maxWords: 0 },
     note: "The rows of the two threads show the merge and the message, so the owner reads nothing more.",
+  }),
+  o({
+    id: "later-asks-on-card",
+    category: "coordinate",
+    history: [
+      { role: "user", text: "Add a usage page for the plans." },
+      { role: "assistant", text: "I'm adding a page about the usage of each plan." },
+    ],
+    message: "",
+    news: `Thread "Show usage per plan" (thr_usage)\n- It waits for the owner: Show ChatGPT usage as a percent of the plan, or as tokens left?\n- ${ON_CARD}`,
+    expect: [[]],
+    habit: { leaves: ["ask_owner"], maxWords: 45 },
+    note: "The card with the question stands in the chat already, so the chat does not ask it again.",
   }),
   o({
     id: "later-nothing-to-say",

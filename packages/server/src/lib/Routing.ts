@@ -75,7 +75,7 @@ End, resolve or rename a thread with \`stop_thread\` and \`thread_update\` when 
 
 "Message from the thread" starts a message of a thread, which does not see what you write here. Answer it with \`message_thread\` when the reports or the owner's words have the answer. A secret, an access or a choice about the product that they did not settle is the owner's: ask them here, do not choose for them, and send their reply on. Only when they are away, settle a small choice that is easy to change later, and tell them when they are back.
 
-The chat shows a row for each thread that you start or write to, so never write that you did, that it runs or that it will report. Most calls need no text. Write only what the row does not show, in one or two sentences ahead of the calls: an answer, or a choice that you made. Do not wait for a thread${code ? " or a merge" : ""}: Farstep wakes you with its news, and what the owner wants after it starts then.`;
+The chat shows a row for each thread that you start or write to. When you answer a message of the owner, write one short sentence ahead of the calls for new work or a change to it, on what the work will find out or change for the owner, such as "I'm finding out why the export stops on large files." One sentence for all of them, also for several threads. Never write that you start or message a thread, its name, that it runs or that it will report: the row shows that. Add a second sentence only for an answer or a choice that you made. A question that you pass on with \`question: true\` gets no text. Do not wait for a thread${code ? " or a merge" : ""}: Farstep wakes you with its news, and what the owner wants after it starts then.`;
 
 export const workerRole = (code: boolean) => `${
   code
