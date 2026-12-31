@@ -8,6 +8,7 @@ import {
 } from "@farstep/contract/Thread";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -18,6 +19,7 @@ import { SendResult } from "./Feeds.ts";
 import { readFile } from "./Files.ts";
 import { FilesTag, ProjectsTag, ThreadsTag } from "./Rpc.ts";
 import * as Session from "./Session.ts";
+import { giveBack } from "./Words.ts";
 
 /**
  * A file the person added to the composer and has not sent yet. The `File`
@@ -285,6 +287,68 @@ export class SendWithFiles extends Command.Service<SendWithFiles>()("farstep/Sen
             onFailure: (cause) => ({ ok: false, error: reasonOf(Cause.squash(cause)) }),
           }),
         );
+    }),
+  );
+}
+
+/**
+ * Take a sent message back with all that came after it, and send another one in its place. A
+ * command ends with its page, but from the first step on the old messages are gone: so the work
+ * goes on without the page, and gives the text back itself when it fails.
+ */
+export class SendInstead extends Command.Service<SendInstead>()("farstep/SendInstead", {
+  args: {
+    projectId: Schema.String,
+    threadId: ThreadId,
+    /** The message that goes. */
+    entryId: Schema.String,
+    /** Bring a worker's files back too. */
+    filesBack: Schema.Boolean,
+    text: Schema.String,
+    files: Schema.Array(StagedFile),
+    requestId: Schema.String,
+  },
+  success: SendResult,
+  invalidates: () => [ThreadsTag, FilesTag],
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const client = yield* ApiClient;
+
+      return ({ projectId, threadId, entryId, filesBack, text, files, requestId }) =>
+        Effect.gen(function* () {
+          let left = false;
+
+          const work = client.RewindThread({ threadId, entryId, files: filesBack }).pipe(
+            // A dead connection gives no answer and no error. To bring files back takes a while.
+            Effect.timeout("2 minutes"),
+            Effect.mapError(() => "The old message could not be taken back."),
+            Effect.andThen(upload(projectId, threadId, files)),
+            Effect.flatMap((attachments) =>
+              client
+                .SendMessage({ threadId, text, requestId, attachments: [...attachments] })
+                .pipe(
+                  Effect.timeout("20 seconds"),
+                  Effect.retry({ times: 2, schedule: Schedule.exponential("300 millis") }),
+                  Effect.mapError(reasonOf),
+                ),
+            ),
+            Effect.matchCause({
+              onSuccess: () => ({ ok: true, error: null }),
+              onFailure: (cause) => ({ ok: false, error: reasonOf(Cause.squash(cause)) }),
+            }),
+            Effect.tap(({ ok }) => (left && !ok ? giveBack(threadId, text) : Effect.void)),
+          );
+
+          return yield* Effect.forkDetach(work).pipe(
+            Effect.flatMap(Fiber.join),
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                left = true;
+              }),
+            ),
+          );
+        });
     }),
   );
 }

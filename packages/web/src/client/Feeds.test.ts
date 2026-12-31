@@ -110,11 +110,15 @@ test("a chat opens with a part, takes older messages above it, and keeps them wh
   // The same page again belongs above another message.
   expect(ids(arrive(longer, page))).toEqual(["3", "4", "5", "6"]);
 
-  // 6 was taken back while the connection was lost, and 7 is new.
+  // 6 was taken back while the connection was lost, and 7 is new. The server names the lowest
+  // message that was ever taken back.
   const again = arrive(longer, {
     ...replay,
     part: { ...part, from: "3", older: false, readTo: "7" },
-    events: ["3", "4", "5", "7"].map((id) => stored(id, `Text ${id}`)),
+    events: [
+      ThreadEvent.cases.Rewound.make({ from: "2" }),
+      ...["3", "4", "5", "7"].map((id) => stored(id, `Text ${id}`)),
+    ],
   });
 
   expect(ids(again)).toEqual(["3", "4", "5", "7"]);

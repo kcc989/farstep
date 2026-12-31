@@ -186,7 +186,8 @@ pub fn apply_replay(data: &mut Data, part: Option<ThreadEventBeatPart>, events: 
         match event {
             ThreadEvent::Appended { entry } => came.push(entry),
             ThreadEvent::Delta { .. } => texts.push(event),
-            // Both come ahead of the entries.
+            // It names the lowest entry that was ever taken back. All that the server sent still stands.
+            ThreadEvent::Rewound { .. } => {}
             _ => apply(data, event),
         }
     }
@@ -542,5 +543,23 @@ mod tests {
         apply_replay(&mut data, None, events(1..=72), true);
         assert_eq!((data.entries.len(), data.part.older), (72, false));
         assert_eq!(ends(&data, ["1", "70", "threads"].into_iter()), [69, 72, 72]);
+    }
+
+    #[test]
+    fn a_rewind_takes_out_only_what_it_took_back() {
+        let rewound = |from: &str| ThreadEvent::Rewound { from: from.into() };
+        let mut data = Data::default();
+        apply_replay(&mut data, part(50, 60, vec![said(1), said(40)]), events(50..=55), false);
+
+        // Rewound at 30 long ago, and at 54 while this Mac was offline.
+        let replay = std::iter::once(rewound("30")).chain(events(50..=53)).chain(events(56..=57)).collect();
+        apply_replay(&mut data, part(50, 60, vec![said(1), said(40)]), replay, true);
+        assert_eq!(ids(&data.entries), ["1", "40", "50", "51", "52", "53", "56", "57"]);
+        assert_eq!(ids(data.part_entries())[0], "50");
+
+        // One above the part, while the chat is open: the message that comes next has a row.
+        apply(&mut data, rewound("20"));
+        apply(&mut data, ThreadEvent::Appended { entry: said(58) });
+        assert_eq!((ids(&data.entries), ids(data.part_entries())), (vec!["1", "58"], vec!["58"]));
     }
 }

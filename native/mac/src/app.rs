@@ -1718,7 +1718,10 @@ pub fn put_back(s: &mut State, reason: String, text: String, files: Vec<Staged>,
     s.staged.truncate(crate::files::MAX_ATTACHMENTS);
     if !text.is_empty() {
         let typed = s.draft.text.trim();
-        s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+        // A retry that fails again finds its text here already.
+        if typed != text && !typed.starts_with(&format!("{text}\n\n")) {
+            s.set_draft(if typed.is_empty() { text } else { format!("{text}\n\n{typed}") });
+        }
     }
 }
 
@@ -2850,6 +2853,8 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
             data.part.above.retain(|known| !later(known));
             if let Some(index) = data.entries.iter().position(later) {
                 data.entries.truncate(index);
+                // Else as many of the next messages would get no row.
+                data.part.skip = data.part.skip.min(index);
             }
         }
     }
@@ -3851,6 +3856,7 @@ pub fn copy(s: &mut State, tx: &mut rune::Tx, id: String, text: String) {
 /// Removes an owner message and everything after it, and sends `text` with its files in its
 /// place: the changed message, or the same one again.
 fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
+    use crate::sending::News;
     let Some(thread_id) = thread_on_show(s) else { return };
     let files = s.data.entries.iter().find_map(|entry| match entry {
         Entry::User { id, attachments, .. } if id == entry_id => Some(attachments.clone()),
@@ -3864,18 +3870,20 @@ fn send_instead(s: &mut State, entry_id: &str, text: String, files_back: bool) {
     let route = s.route.clone();
     run_jobs(s, move |client, send| {
         let payload = RewindThreadPayload { thread_id, entry_id, files: Some(Some(files_back)) };
+        let id = sending.request_id.clone();
         if client.call::<RewindThread>(&payload).is_err() {
-            let reason = "Could not change the message. Try again.";
-            send(Update::SendFailed(reason.into(), String::new(), Vec::new()));
+            // The server can have done it with its answer lost, so the text goes in the message box.
+            let failed = News::Failed(route, "Not sent. The old message could not be taken back.".into());
+            send(Update::Sending(id.clone(), News::Started(Box::new(sending))));
+            send(Update::Sending(id, failed));
             return;
         }
-        let id = sending.request_id.clone();
         let message = SendMessagePayload {
             request_id: id.clone(),
             ..message(payload.thread_id, sending.text.clone(), attachments)
         };
         // The old message is gone, so the new one shows from here on, and its text is not lost.
-        send(Update::Sending(id.clone(), crate::sending::News::Started(Box::new(sending))));
+        send(Update::Sending(id.clone(), News::Started(Box::new(sending))));
         send(Update::Sending(id, crate::sending::sent(route, hand_over(client, &message))));
     });
 }
