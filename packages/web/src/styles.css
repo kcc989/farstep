@@ -145,6 +145,7 @@ button {
 }
 
 .topbar,
+.phone-bar,
 .scrim {
   display: none;
 }
@@ -8077,7 +8078,7 @@ a.workflow-agent:hover .issue-row-title {
 }
 
 @media (width <= 760px) {
-  .shell.route-thread .topbar {
+  .shell.route-thread :is(.topbar, .phone-bar) {
     display: none;
   }
 
@@ -8254,13 +8255,14 @@ a.workflow-agent:hover .issue-row-title {
   .shell,
   .shell.collapsed {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
   .topbar {
     display: flex;
-    height: 60px;
+    min-height: 60px;
     align-items: center;
+    justify-content: space-between;
     padding: 8px 12px;
     padding-top: max(8px, env(safe-area-inset-top));
     background: var(--sheet);
@@ -8277,19 +8279,69 @@ a.workflow-agent:hover .issue-row-title {
     color: var(--ink);
   }
 
-  .topbar .icon-button > .dot-signal {
-    position: absolute;
-    top: 8px;
-    right: 8px;
+  .phone-bar {
+    position: relative;
+    display: flex;
+    justify-content: space-around;
+    padding: 6px 24px max(10px, env(safe-area-inset-bottom));
+    background: var(--sheet);
   }
 
-  .topbar-brand {
-    flex: 1;
+  /* The page fades out just above the bar, as a chat does above its message box. */
+  .phone-bar::before {
+    position: absolute;
+    right: 0;
+    bottom: 100%;
+    left: 0;
+    height: 24px;
+    background: linear-gradient(to bottom, var(--sheet-clear), var(--sheet));
+    content: "";
+    pointer-events: none;
+  }
+
+  .phone-tab {
+    position: relative;
+    display: grid;
+    width: 72px;
+    height: 46px;
+    border-radius: var(--pill);
+    color: var(--ink-3);
+    place-items: center;
+  }
+
+  .phone-tab.selected {
+    background: var(--bubble);
     color: var(--ink);
-    font-size: var(--text-prose);
-    font-weight: 600;
-    text-align: center;
-    text-decoration: none;
+  }
+
+  .phone-tab .side-count {
+    position: absolute;
+    top: 4px;
+    left: calc(50% + 4px);
+  }
+
+  .side-in-bar {
+    display: none;
+  }
+
+  /* As high as a finger needs. */
+  .sidebar .side-row {
+    height: 44px;
+  }
+
+  .sidebar .side-more {
+    top: 0;
+    right: 0;
+    width: 44px;
+    height: 44px;
+  }
+
+  .sidebar .side-chat .side-row {
+    padding-right: 46px;
+  }
+
+  .sidebar .side-chat-menu {
+    top: 42px;
   }
 
   .sidebar {
@@ -8488,7 +8540,21 @@ a.workflow-agent:hover .issue-row-title {
 
 @media (width <= 760px) {
   .new-chat {
-    padding: 12vh 16px 0;
+    padding: 12px 16px;
+  }
+
+  /* The greeting has the middle, and the message box stands at the foot, near the thumb. */
+  .new-chat-mark {
+    margin-top: auto;
+  }
+
+  .new-chat-title {
+    margin-bottom: auto;
+  }
+
+  /* The bar has the projects. */
+  .new-chat-alt {
+    display: none;
   }
 }
 
