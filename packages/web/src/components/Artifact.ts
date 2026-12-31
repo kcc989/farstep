@@ -26,6 +26,7 @@ import { Sought } from "../client/Passage.ts";
 import { pickedTheme } from "../client/Theme.ts";
 import { AppRoute } from "../routes.ts";
 import { icon } from "../ui/Icons.ts";
+import { wordsToAllow } from "./Words.ts";
 import { artifactGone, loadFailed, lastGood } from "./LoadFailed.ts";
 import { ago } from "../ui/View.ts";
 import { DocumentBody, untilLoaded } from "./Lazy.ts";
@@ -228,9 +229,11 @@ const questionCard = (h: H, question: ToolQuestion) =>
               : SENDS,
           ),
         ),
-      h.pre
-        .class("approval-input", question.message !== null && "artifact-message")
-        .children(question.message ?? prettyJson(question.argsJson)),
+      question.message === null
+        ? h.pre.class("approval-input").children(prettyJson(question.argsJson))
+        : h.div
+            .class("approval-input artifact-message")
+            .children(wordsToAllow(h, `question-${question.callId}`, question.message)),
       h.div.class("button-row end").children(
         h.button
           .class("button button-quiet")

@@ -102,6 +102,7 @@ import {
   sameRepo,
   shellCommand,
   fromOutside,
+  snippetOf,
   taskFrom,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -1751,7 +1752,8 @@ This project is shared, so it has no general memory: use only the project scope,
             title: next.title,
             body:
               next.state === "WaitingOnYou"
-                ? (next.waitingReason ?? "Waiting on you")
+                ? // The system shows no Markdown.
+                  snippetOf(next.waitingReason ?? "") || "Waiting on you"
                 : ["Ready for review", ...openPulls].join(openPulls.length === 1 ? ": " : "\n"),
             at: Date.now(),
           };

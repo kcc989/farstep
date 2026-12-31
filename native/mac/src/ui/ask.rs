@@ -5,16 +5,18 @@
 use std::collections::HashMap;
 
 use super::parts::Words as _;
-use rune::{El, ScrollSpec, Tx, col, el, row, text_input};
+use rune::{El, ScrollSpec, TextStyle, Tx, col, el, row, text_input};
 
 use serde_json::Value;
 
 use super::look::project_link;
 use super::merging::grant_asked;
 use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button, underlined, user_message};
-use super::prose::prose;
+use super::prose::{prose, words_to_allow, written_words};
+
 use crate::app::{State, answer_approval, answer_with};
 use crate::beside::{self, on_side};
+use crate::generated::color::Rgba;
 use crate::generated::contract::{
     AskCard, AskCardThread, AskChoice, AskFact, AskFactTone, Entry, EntryApprovalDoneDecision, EntryMcpInputDoneAction,
     McpInputRequest, ProjectRef,
@@ -22,6 +24,7 @@ use crate::generated::contract::{
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::mcp_input::{choose, decline, fields_of};
+use crate::replies::snippet;
 use crate::theme::{mono, sans};
 
 /// The tool name of a plan in chats from before plan mode was removed (`PLAN_KEY`).
@@ -338,27 +341,29 @@ fn code(p: &Palette, key: String, text: &str) -> El {
 /// A longer name, such as an address, stands above its value (`NAME_BESIDE` of `AskCard.ts`).
 const NAME_BESIDE: usize = 24;
 
-/// `.ask-facts`
-pub fn facts(p: &Palette, facts: &[AskFact]) -> Option<El> {
+/// The name of the fact that is the agent's own words (`ApprovalCards.ts` of the server).
+const AGENT_SAYS: &str = "The agent says";
+
+/// `.ask-facts`. `messages`: each value with a name is a message to another project. The others are
+/// exact values.
+pub fn facts(p: &Palette, facts: &[AskFact], messages: bool) -> Option<El> {
     let style = sans(tokens::TYPE_UI, 21.0, 400.0);
-    let line =
-        |fact: &AskFact| {
-            if let Some(name) = fact.label.as_ref().filter(|name| name.chars().count() > NAME_BESIDE) {
-                return col()
-                    .w_full()
-                    .child(label(name, style, p.ink3.c()).wraps().w_full())
-                    .child(label(&fact.text, style, p.ink2.c()).wraps().selectable(true).w_full());
-            }
-            let lead = match (&fact.label, fact.tone) {
-                (Some(name), _) => label(name, style, p.ink3.c()),
-                (None, AskFactTone::Good) => mark(icon(&icons::CHECK_W2, 15.0, p.ink3.c())),
-                (None, AskFactTone::Bad) => mark(icon(&icons::FAILED_W2, 15.0, p.danger.c())),
-                (None, AskFactTone::Plain) => mark(icon(&icons::INFO, 15.0, p.ink3.c())),
-            };
-            row().w_full().gap(8.0).items_start().child(lead).child(
-                label(&fact.text, style, p.ink2.c()).wraps().selectable(true).grow(1.0).flex_basis(0.0).min_w(0.0),
-            )
+    let value = |fact: &AskFact| match &fact.label {
+        Some(name) if messages || name == AGENT_SAYS => words_to_allow(&fact.text, p, style, p.ink2),
+        _ => label(&fact.text, style, p.ink2.c()).wraps().selectable(true),
+    };
+    let line = |fact: &AskFact| {
+        if let Some(name) = fact.label.as_ref().filter(|name| name.chars().count() > NAME_BESIDE) {
+            return col().w_full().child(label(name, style, p.ink3.c()).wraps().w_full()).child(value(fact).w_full());
+        }
+        let lead = match (&fact.label, fact.tone) {
+            (Some(name), _) => label(name, style, p.ink3.c()),
+            (None, AskFactTone::Good) => mark(icon(&icons::CHECK_W2, 15.0, p.ink3.c())),
+            (None, AskFactTone::Bad) => mark(icon(&icons::FAILED_W2, 15.0, p.danger.c())),
+            (None, AskFactTone::Plain) => mark(icon(&icons::INFO, 15.0, p.ink3.c())),
         };
+        row().w_full().gap(8.0).items_start().child(lead).child(value(fact).grow(1.0).flex_basis(0.0).min_w(0.0))
+    };
     (!facts.is_empty()).then(|| col().w_full().gap(4.0).children(facts.iter().map(line)))
 }
 
@@ -458,10 +463,10 @@ fn choice_row(s: &State, p: &Palette, entry: &Entry, index: usize, choice: &AskC
         .gap(8.0)
         .flex_wrap()
         .items_center()
-        .child(label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wraps().max_w_full())
+        .child(label(snippet(&choice.label), sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wraps().max_w_full())
         .children(best);
     let says = (!choice.says.is_empty())
-        .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().w_full());
+        .then(|| label(snippet(&choice.says), sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().w_full());
     let of = entry.clone();
     row()
         .w_full()
@@ -530,13 +535,23 @@ fn rows(s: &State, p: &Palette, entry: &Entry, choices: &[AskChoice], hint: &str
     )
 }
 
-fn question(p: &Palette, text: &str) -> El {
-    label(text, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wraps().selectable(true).w_full()
+/// `.ask-question`: Markdown when an agent wrote it. Farstep's own words have exact names in them.
+fn question(p: &Palette, text: &str, written: bool, font: TextStyle, ink: Rgba) -> El {
+    if written {
+        written_words(text, p, font, ink)
+    } else {
+        label(text, font, ink.c()).wraps().selectable(true).w_full()
+    }
 }
+
+const QUESTION: TextStyle = sans(tokens::TYPE_PROSE, 23.25, 600.0);
+const ASKED: TextStyle = sans(tokens::TYPE_UI, 21.0, 500.0);
 
 /// What a card that has its answer still says of its question.
 struct Asked<'a> {
     text: &'a str,
+    /// An agent wrote it.
+    written: bool,
     /// The command that the question was about.
     ran: Option<&'a str>,
     /// `thread_link`
@@ -546,7 +561,7 @@ struct Asked<'a> {
 /// `answeredCard`: what was asked, and the answer that the person picked or wrote. A press on the
 /// question shows the other answers too.
 fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[AskChoice], said: &str) -> El {
-    let Asked { text, ran, thread } = asked;
+    let Asked { text, written, ran, thread } = asked;
     let picked = choices.iter().position(|choice| choice.label == said);
     let more = choices.len() > usize::from(picked.is_some());
     let key = format!("ask-{id}-answers");
@@ -557,16 +572,20 @@ fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[
             Some(index) => label((index + 1).to_string(), sans(tokens::TYPE_META, 16.0, 400.0), p.ink3.c()),
             None => icon(&icons::PEN, 13.0, p.ink3.c()),
         };
-        let ink = if chosen { p.ink.c() } else { p.ink3.c() };
-        let says = (open && !choice.says.is_empty())
-            .then(|| label(&choice.says, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().w_full());
+        let ink = if chosen { p.ink } else { p.ink3 };
+        let says = (open && !choice.says.is_empty()).then(|| {
+            label(snippet(&choice.says), sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().w_full()
+        });
         let words = col()
             .grow(1.0)
             .flex_basis(0.0)
             .min_w(0.0)
             .pt(1.0)
             .gap(1.0)
-            .child(label(&choice.label, sans(tokens::TYPE_UI, 21.0, 500.0), ink).wraps().selectable(true).w_full())
+            .child(match index {
+                Some(_) => label(snippet(&choice.label), ASKED, ink.c()).wraps().selectable(true).w_full(),
+                None => written_words(&choice.label, p, ASKED, ink),
+            })
             .children(says);
         let row = row()
             .w_full()
@@ -585,10 +604,13 @@ fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[
             p.diff_add_ink.c(),
         )))
     };
-    let head =
-        row().w_full().py(8.0).px(10.0).gap(12.0).items_start().child(
-            label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0),
-        );
+    let head = row()
+        .w_full()
+        .py(8.0)
+        .px(10.0)
+        .gap(12.0)
+        .items_start()
+        .child(question(p, text, written, ASKED, p.ink).grow(1.0).flex_basis(0.0).min_w(0.0));
     let head = if more {
         let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
         head.child(el().size(14.0, 21.0).center().child(icon(glyph, 14.0, p.ink3.c()))).key(s.at(&key)).on_press(
@@ -630,7 +652,7 @@ fn answered_card(s: &State, p: &Palette, id: &str, asked: Asked<'_>, choices: &[
 
 /// `.ask.closed`: only what was asked, for a question with no answer on its card.
 fn closed_card(p: &Palette, asked: Asked<'_>, ended: Option<&str>) -> El {
-    let Asked { text, ran, thread } = asked;
+    let Asked { text, written, ran, thread } = asked;
     let small = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c());
     col()
         .w_full()
@@ -641,7 +663,7 @@ fn closed_card(p: &Palette, asked: Asked<'_>, ended: Option<&str>) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .children(thread)
-        .child(label(text, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wraps().w_full())
+        .child(question(p, text, written, ASKED, p.ink3))
         .children(
             ran.map(|ran| {
                 label(ran, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink3.c()).truncate().max_lines(1).w_full()
@@ -705,9 +727,14 @@ fn project_question(s: &State, p: &Palette, entry: &Entry, card: &AskCard, proje
             .radius(tokens::RADIUS_CONTROL)
             .fill(p.sunken.c())
             .scroll(ScrollSpec { stick_bottom: false })
-            .child(col().w_full().py(12.0).px(14.0).child(label(name, small, p.ink3.c()).wraps()).child(
-                label(&fact.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps().selectable(true).w_full(),
-            )),
+            .child(
+                col().w_full().py(12.0).px(14.0).child(label(name, small, p.ink3.c()).wraps()).child(words_to_allow(
+                    &fact.text,
+                    p,
+                    sans(tokens::TYPE_UI, 21.0, 400.0),
+                    p.ink,
+                )),
+            ),
         None => label(&fact.text, small, p.ink3.c()).wraps().w_full(),
     });
     let answers = answers_of(card);
@@ -744,7 +771,7 @@ fn approval(
     let Entry::Approval { approval_id, tool, input, reason, card, .. } = entry else { return None };
     let words = card.clone().unwrap_or_else(|| plain_card(tool, reason.is_some()));
     let thread = thread_of(s, p, approval_id, &words);
-    let asked = |thread| Asked { text: &words.question, ran: words.code.as_deref(), thread };
+    let asked = |thread| Asked { text: &words.question, written: false, ran: words.code.as_deref(), thread };
     if let Some(said) = said {
         let choices: Vec<AskChoice> = answers_of(&words).into_iter().map(|(_, choice)| choice).collect();
         return Some(answered_card(s, p, approval_id, asked(thread), &choices, said));
@@ -767,7 +794,7 @@ fn approval(
                 .flex_basis(0.0)
                 .min_w(0.0)
                 .child(label("Auto mode stopped this.", sans(tokens::TYPE_UI, 21.0, 500.0), p.danger.c()))
-                .child(label(reason, style, p.ink.c()).wraps().w_full()),
+                .child(written_words(reason, p, style, p.ink)),
         )
     });
     let shown = plan.then(|| {
@@ -804,10 +831,10 @@ fn approval(
     Some(
         open_card(p)
             .children(thread)
-            .child(question(p, &words.question))
+            .child(question(p, &words.question, false, QUESTION, p.ink))
             .children(stopped)
             .children(shown)
-            .children(if in_row { None } else { facts(p, &told) })
+            .children(if in_row { None } else { facts(p, &told, false) })
             .children(words.code.as_ref().map(|text| code(p, s.at(&format!("ask-{approval_id}-code")), text)))
             .children(beside)
             .children(input_open.then(|| code(p, s.at(&format!("{input_key}-code")), &exact(input))))
@@ -826,7 +853,7 @@ fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, sa
         return Some(super::secrets::prompt(s, p, input_id, &request.message, secret, saved));
     }
     let choices = choices_of(request);
-    let asked = Asked { text: &request.message, ran: None, thread: None };
+    let asked = Asked { text: &request.message, written: true, ran: None, thread: None };
     if let Some(said) = said {
         return Some(answered_card(s, p, input_id, asked, &choices, said));
     }
@@ -841,7 +868,7 @@ fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, sa
     let hint = if choices.is_empty() { "Write your answer" } else { "Something else" };
     Some(
         open_card(p)
-            .child(question(p, &request.message))
+            .child(question(p, &request.message, true, QUESTION, p.ink))
             .child(rows(s, p, entry, &choices, hint, Some(skip)))
             .children(error.map(|text| failed(p, text))),
     )

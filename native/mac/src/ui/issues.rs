@@ -5,6 +5,7 @@ use super::parts::Words as _;
 use rune::{El, ScrollSpec, TextEdit, Tx, col, el, row, text_input};
 
 use super::parts::{button, icon, label, quiet_button, state_glyph};
+use super::prose::{prose_sized, written_words};
 use crate::app::{State, ago};
 use crate::beside;
 use crate::generated::contract::{Issue, IssueFeedback, IssueState, ThreadState, ThreadSummary};
@@ -192,7 +193,7 @@ fn feedback(s: &State, p: &Palette, said: &IssueFeedback) -> El {
             .px(10.0)
             .radius(tokens::RADIUS_CONTROL)
             .border(1.0, p.line.c())
-            .child(label(&item.text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps())
+            .child(written_words(&item.text, p, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink))
             .child(meta(p, from, false))
     }))
 }
@@ -204,7 +205,7 @@ fn detail(s: &State, p: &Palette, issue: &Issue, thread: Option<&ThreadSummary>)
     let body = if issue.body.is_empty() {
         label("No description.", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c())
     } else {
-        label(&issue.body, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps()
+        prose_sized(&issue.body, p, tokens::TYPE_UI)
     };
     let link = thread.map(|thread| {
         let (project_id, thread_id) = (thread.project_id.clone(), thread.id.clone());
