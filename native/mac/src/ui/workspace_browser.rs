@@ -4,6 +4,7 @@ use super::parts::Words as _;
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, text_input};
 
 use super::parts::{TEXT_BOX, button, comment_card, icon, icon_button, label, quiet_button, spinner};
+use super::prose::written_words;
 use crate::app::State;
 use crate::beside::on_side;
 use crate::generated::contract::{BrowserComment, BrowserController, BrowserElement};
@@ -141,7 +142,7 @@ fn waiting_card(p: &Palette, comment: &BrowserComment) -> El {
         .key(format!("browser-remove-{id}"))
         .on_press(move |s: &mut State| browser::remove_comment(s, &id));
     card(p, &comment.element)
-        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wraps())
+        .child(written_words(&comment.text, p, crate::theme::UI, p.ink))
         .child(row().gap(8.0).items_center().child(edit).child(remove))
 }
 

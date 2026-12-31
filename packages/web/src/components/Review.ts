@@ -11,6 +11,7 @@ import {
   ReviewComment,
   rowsOf,
 } from "@farstep/contract/Review";
+import { snippetOf } from "@farstep/contract/Thread";
 import {
   type Finding,
   isAbout,
@@ -32,6 +33,7 @@ import { Dropdown } from "./Dropdown.ts";
 import { FocusText } from "./Focus.ts";
 import { AFTER_REVIEW_TITLE, MergeNow } from "./Merging.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { writtenWords } from "./Words.ts";
 import { ChangeExplanation } from "./Explain.ts";
 import { severityMark } from "./ReviewAgents.ts";
 import { loadFailed, lastGood } from "./LoadFailed.ts";
@@ -210,7 +212,7 @@ const commentBox = (h: H, text: string) =>
 
 const savedComment = (h: H, comment: ReviewComment) =>
   h.div.class("review-comment").children(
-    h.div.class("review-comment-text").children(comment.text),
+    h.div.class("review-comment-text").children(writtenWords(h, commentKey(comment), comment.text)),
     h.div.class("review-comment-foot").children(
       h.button
         .class("button-quiet")
@@ -244,7 +246,9 @@ const foundBox = (h: H, { agent, finding }: Found) =>
           h.span.class("spacer"),
           h.span.class("review-hint").children(agent),
         ),
-      h.div.class("review-comment-text").children(finding.explanation),
+      h.div
+        .class("review-comment-text")
+        .children(writtenWords(h, `found-${finding.id}`, finding.explanation)),
     );
 
 type Drafts = {
@@ -763,7 +767,7 @@ export const ReviewPanel = Html.component({
                       h.span
                         .class("review-orphan-where")
                         .children(`${comment.path}:${comment.line}`),
-                      h.span.class("review-orphan-text").children(comment.text),
+                      h.span.class("review-orphan-text").children(snippetOf(comment.text)),
                       h.button
                         .class("button-quiet")
                         .attr("type", "button")

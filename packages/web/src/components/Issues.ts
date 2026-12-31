@@ -23,6 +23,7 @@ import {
 import { AppRoute } from "../routes.ts";
 import { icon, stateGlyph } from "../ui/Icons.ts";
 import { ago, field } from "../ui/View.ts";
+import { writtenWords } from "./Words.ts";
 import { pictureLinks } from "./Picture.ts";
 
 const FormField = Schema.Literals(["title", "body"]);
@@ -80,7 +81,7 @@ const statusGlyph = (h: H, status: IssueStatus, thread: ThreadSummary | undefine
       : stateGlyph(h, thread.state);
 
 /** What people outside said, in their own words. */
-const feedbackWords = (h: H, { count, latest }: IssueFeedback, now: number) =>
+const feedbackWords = (h: H, id: string, { count, latest }: IssueFeedback, now: number) =>
   h.div.class("issue-feedback").children(
     h.span
       .class("issue-feedback-title")
@@ -92,7 +93,7 @@ const feedbackWords = (h: H, { count, latest }: IssueFeedback, now: number) =>
         .key(`${item.at}:${index}`)
         .class("issue-feedback-item")
         .children(
-          h.p.children(item.text),
+          writtenWords(h, `${id}-${index}`, item.text),
           h.span
             .class("issue-feedback-from")
             .children(
@@ -118,7 +119,7 @@ const issueDetail = (h: H, issue: Issue, thread: ThreadSummary | undefined, now:
               { views: pictureLinks() },
             ),
           ),
-    issue.feedback === undefined ? null : feedbackWords(h, issue.feedback, now),
+    issue.feedback === undefined ? null : feedbackWords(h, issue.id, issue.feedback, now),
     thread === undefined
       ? null
       : threadLink(h, thread)

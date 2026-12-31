@@ -3,6 +3,7 @@ import type { Html } from "effect/ui/html";
 import { icon, type IconName } from "../ui/Icons.ts";
 import type { Passage } from "../client/Passage.ts";
 import { bubble } from "./Bubble.ts";
+import { writtenWords } from "./Words.ts";
 
 type Document = NonNullable<SentComments["document"]>;
 
@@ -84,14 +85,20 @@ const card = <Msg>(
           item.place === "" && item.quote === ""
             ? h.p.class("sent-comment-place").children("The whole document")
             : null,
-          h.p.class("bubble").children(item.text),
+          bubble(h, `${id}-${index}`, item.text),
           (item.replies ?? []).map((reply, at) =>
             reply.fromAgent
               ? h.div
                   .key(`reply-${at}`)
                   .class("sent-comment-answer")
-                  .children(h.span.class("doc-by").children("Agent"), h.p.children(reply.text))
-              : h.p.key(`reply-${at}`).class("bubble").children(reply.text),
+                  .children(
+                    h.span.class("doc-by").children("Agent"),
+                    writtenWords(h, `${id}-${index}-${at}`, reply.text),
+                  )
+              : h.div
+                  .key(`reply-${at}`)
+                  .class("sent-comment-reply")
+                  .children(bubble(h, `${id}-${index}-${at}`, reply.text)),
           ),
         );
       }),

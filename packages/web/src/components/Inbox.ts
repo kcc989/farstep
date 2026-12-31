@@ -11,7 +11,7 @@ import {
   type InboxUnread,
 } from "@farstep/contract/Inbox";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
-import type { ThreadAsk } from "@farstep/contract/Thread";
+import { snippetOf, type ThreadAsk } from "@farstep/contract/Thread";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { Command, Component, UiSchema, type View } from "effect/ui";
@@ -35,6 +35,7 @@ import {
 import { AppRoute, ATTEMPTS_HASH, CHANGES_HASH } from "../routes.ts";
 import { factRows, threadLinks, threadsOf } from "../ui/AskCard.ts";
 import { icon, scene } from "../ui/Icons.ts";
+import { writtenWords } from "./Words.ts";
 import { changeLine } from "../ui/ChangeLine.ts";
 import { segments } from "../ui/Settings.ts";
 import { OpenWindow } from "../ui/ThreadMenu.ts";
@@ -154,7 +155,12 @@ const choiceLines = (h: H, choices: ReadonlyArray<AskChoice>) =>
         .class("inbox-choices")
         .children(
           ...choices.map(({ label, says }) =>
-            h.li.key(label).children(h.span.children(label), says === "" ? null : ` ${says}`),
+            h.li
+              .key(label)
+              .children(
+                h.span.children(snippetOf(label)),
+                says === "" ? null : ` ${snippetOf(says)}`,
+              ),
           ),
         );
 
@@ -172,11 +178,17 @@ const askBody = (h: H, item: InboxItem, ask: ThreadAsk) => {
         ),
     reason === null
       ? null
-      : h.p
+      : h.div
           .key("reason")
           .class("inbox-reason danger")
-          .children(card === undefined ? reason : `Auto mode stopped this. ${reason}`),
-    card === undefined ? null : factRows(h, card.facts),
+          .children(
+            writtenWords(
+              h,
+              `${item.id}-reason`,
+              card === undefined ? reason : `Auto mode stopped this. ${reason}`,
+            ),
+          ),
+    card === undefined ? null : factRows(h, item.id, card.facts, card.project !== undefined),
     detail === null
       ? null
       : h.pre
@@ -458,9 +470,11 @@ const row = (
             item.asks === undefined ? null : h.p.class("inbox-asks").children(item.asks),
             item.text === null
               ? null
-              : h.p
-                  .class("inbox-reason", item.ask?.whole === true && "inbox-note")
-                  .children(item.text),
+              : item.ask?.whole === true
+                ? h.div
+                    .class("inbox-reason inbox-note")
+                    .children(writtenWords(h, `${item.id}-text`, item.text))
+                : h.p.class("inbox-reason").children(snippetOf(item.text)),
             item.note === null ? null : h.p.class("inbox-reason inbox-note").children(item.note),
             ...(item.ask === null ? [] : askBody(h, item, item.ask)),
             item.change === null
@@ -510,7 +524,7 @@ const unreadRow = (
           h.span.class("inbox-from").children(`${from}${ago(at, shown.now)}`),
           unreadDot(h),
         ),
-        text === null ? null : h.p.class("inbox-reason").children(text),
+        text === null ? null : h.p.class("inbox-reason").children(snippetOf(text)),
         shown.error === null
           ? null
           : h.p.class("inbox-reason danger").attr("role", "alert").children(shown.error),
@@ -554,7 +568,7 @@ const pastRow = (
               h.a.class("inbox-title").attr("href", pastHref(item)).children(item.title),
               h.span.class("inbox-from").children(`${from}${ago(endedAt, shown.now)}`),
             ),
-          about === null ? null : h.p.class("inbox-reason").children(about),
+          about === null ? null : h.p.class("inbox-reason").children(snippetOf(about)),
           detail === null ? null : h.pre.class("inbox-detail inbox-past").children(detail),
           item.change === null ? null : changeLine(h, { ...item.change, status: "" }),
           h.p.class("inbox-how").children(how),

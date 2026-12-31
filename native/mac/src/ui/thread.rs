@@ -18,7 +18,7 @@ use super::parts::{
     loading_line, older_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, state_glyph,
     step_link, tool_button, user_message, waiting_messages,
 };
-use super::prose::{live_prose, message_prose, prose_sized};
+use super::prose::{live_prose, message_prose, prose_sized, words_to_allow};
 use super::reactions;
 use super::steps::{self, Call, Results};
 use super::tasks::over_composer;
@@ -315,7 +315,7 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
         .child(el().grow(1.0))
         .child(press(quiet_button(p, "Cancel"), "app-cancel", false))
         .child(press(button(p, "Send", true, 32.0), "app-send", true));
-    let asked = super::page::asked_text(p, text.to_owned(), sans(14.0, 21.0, 400.0));
+    let asked = super::page::asked_text(p, words_to_allow(text, p, sans(14.0, 21.0, 400.0), p.ink));
     col()
         .w_full()
         .padding(14.0)

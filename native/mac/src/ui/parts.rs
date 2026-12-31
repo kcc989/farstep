@@ -22,7 +22,7 @@ use crate::theme::{self, mono, sans};
 use crate::ui::context::format_bytes;
 use crate::ui::controls::chat_effort;
 use crate::ui::look;
-use crate::ui::prose::typed_prose;
+use crate::ui::prose::{typed_prose, written_words};
 use crate::web::duration;
 
 /// A menu over the app: files that are dragged over it go to the chat below.
@@ -735,7 +735,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
             .px(12.0)
             .radius(tokens::RADIUS_CARD)
             .fill(look::bubble(s, p))
-            .child(label(text, WORDS, p.ink.c()).wraps().selectable(true))
+            .child(written_words(text, p, WORDS, p.ink))
     };
     let items = comments.items.iter().enumerate().map(|(at, item)| {
         let whole = item.place.is_empty() && item.quote.is_empty();
@@ -751,7 +751,7 @@ fn sent_comments(s: &State, p: &Palette, comments: &SentComments) -> El {
         });
         let replies = item.replies.iter().flatten().map(|reply| {
             if reply.from_agent {
-                let words = label(&reply.text, WORDS, p.ink.c()).wraps().selectable(true).w_full();
+                let words = written_words(&reply.text, p, WORDS, p.ink);
                 col().w_full().child(label("Agent", META, p.ink3.c())).child(words)
             } else {
                 own(&reply.text)

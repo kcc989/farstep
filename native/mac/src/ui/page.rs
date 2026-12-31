@@ -6,6 +6,7 @@ use rune::{El, ScrollSpec, col, el, row};
 
 use super::look::glyph;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
+use super::prose::words_to_allow;
 use crate::app::{Route, State, ago};
 use crate::document;
 use crate::generated::contract::{ArtifactTabChange, ArtifactTabChangeChange, ArtifactToolGrant, ProjectIcon};
@@ -167,7 +168,11 @@ fn question(p: &Palette, call: &Call) -> El {
     } else {
         format!("This artifact wants to call {} on {}", call.tool, call.server)
     };
-    let words = if sends { sans(14.0, 21.0, 400.0) } else { mono(tokens::TYPE_CODE, 18.75, 400.0) };
+    let asked = if sends {
+        words_to_allow(&args, p, sans(14.0, 21.0, 400.0), p.ink)
+    } else {
+        label(args, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()).wraps().selectable(true).w_full()
+    };
     let press = |button: El, grant: ArtifactToolGrant| button.on_press(move |s: &mut State| page::answer(s, grant));
     col()
         .w_full()
@@ -183,7 +188,7 @@ fn question(p: &Palette, call: &Call) -> El {
                 .child(icon(if sends { &icons::CHAT } else { &icons::LOCK }, 15.0, p.ink.c()))
                 .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wraps().min_w(0.0)),
         )
-        .child(asked_text(p, args, words).key("page-question-args"))
+        .child(asked_text(p, asked).key("page-question-args"))
         .child(
             row()
                 .w_full()
@@ -206,7 +211,7 @@ fn question(p: &Palette, call: &Call) -> El {
 }
 
 /// The text that a question is about. A long one scrolls.
-pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
+pub fn asked_text(p: &Palette, text: El) -> El {
     col()
         .w_full()
         .max_h(180.0)
@@ -215,7 +220,7 @@ pub fn asked_text(p: &Palette, text: String, font: rune::TextStyle) -> El {
         .radius(tokens::RADIUS_CONTROL)
         .fill(p.sunken.c())
         .scroll(ScrollSpec { stick_bottom: false })
-        .child(label(text, font, p.ink.c()).wraps().selectable(true).w_full())
+        .child(text)
 }
 
 /// An agent saved a page or a document. The chat says what a press does. `id` is the entry's.

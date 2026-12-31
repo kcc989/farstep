@@ -1,19 +1,23 @@
-import { isWebUrl, sourcesOf } from "@farstep/contract/Web";
+import { hostOf, isWebUrl, sourcesOf } from "@farstep/contract/Web";
 import * as Schema from "effect/Schema";
 import type { Prompt } from "./SmallModel.ts";
 
 /**
- * Which web pages an agent may read outside its network access: the exact addresses that a
- * person wrote, a search found, or a page that was read holds. An address that the agent wrote
- * itself could carry the project's data to its host, so it does not count. Nor does the output
- * of a command or a connected server, which can repeat what the agent wrote.
+ * Which web pages an agent may read outside its network access with no check: the exact addresses
+ * that a person wrote, a search found, or a page that was read has of its own site. An address
+ * that the agent wrote itself could carry the project's data to its host, so auto mode checks it
+ * first (`openPage` in Approvals.ts). So it does for the output of a command or a connected
+ * server, which can repeat what the agent wrote. These are the rules of Claude's web fetch.
  */
 
 /** Addresses that a project keeps; the oldest go first. */
 export const KEPT = 3000;
 
-/** Addresses one page or message adds. */
+/** Addresses one page adds. */
 const FROM_ONE = 300;
+
+/** Addresses one message of a person adds. */
+const FROM_PERSON = 100;
 
 const MAX_LENGTH = 2000;
 
@@ -51,12 +55,26 @@ const addresses = (urls: ReadonlyArray<string>) => [
   ...new Set(urls.flatMap((url) => addressOf(url) ?? [])),
 ];
 
-/** The addresses in a text that a person wrote, or in a page. */
+const linksOf = (text: string) =>
+  addresses([...text.matchAll(/https?:\/\/[^\s<>"'`\]\\]+/gi)].map(([url]) => trimmed(url)));
+
+/** The addresses in a text that a person wrote. */
 export const linkedIn = (text: string): ReadonlyArray<string> =>
-  addresses([...text.matchAll(/https?:\/\/[^\s<>"'`\]\\]+/gi)].map(([url]) => trimmed(url))).slice(
-    0,
-    FROM_ONE,
-  );
+  linksOf(text).slice(0, FROM_PERSON);
+
+/**
+ * The addresses in a page that are on the site that was `asked` for. None when that address led
+ * to another site: nobody named that one. A subdomain is another site, and only `www.` is not.
+ */
+export const linkedOn = (asked: string, page: { readonly url: string; readonly text: string }) => {
+  const site = hostOf(asked);
+
+  return hostOf(page.url) === site
+    ? linksOf(page.text)
+        .filter((url) => hostOf(url) === site)
+        .slice(0, FROM_ONE)
+    : [];
+};
 
 /** The addresses that a search found. Its output repeats the query, which the agent wrote. */
 export const foundBy = (input: string, output: string): ReadonlyArray<string> =>

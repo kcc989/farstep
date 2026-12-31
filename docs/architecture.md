@@ -758,11 +758,22 @@ sources (`@farstep/contract/Web` reads them from any agent's step).
   hosts. `web_fetch` runs outside the container, so its requests cannot be confused with those of a
   command: a Pi tool in Mode A, and a tool of the `project` MCP server for a CLI. Claude Code's own
   `WebFetch` is denied, because it leaves from the container.
-- `web_fetch` opens the exact addresses that a person wrote, a search found, or a page it read
-  holds (`lib/Pages.ts`; the project keeps them), and any address that the network access allows.
-  Links of a page count only when no command can reach its host, because an agent could have
-  written that page. Redirects of a named address are followed. `webPages: false` turns this tier
-  off, and so does the None level.
+- `web_fetch` follows the rules of Claude's web fetch (`lib/Pages.ts`). It opens at once any address
+  that the network access allows, and the exact addresses that were named. The project keeps those:
+  - what a person wrote in a message (the first 100), in place of a yes on a card, or in the project's
+    instructions. A quote or a comment that goes along does not count.
+  - what an automation's prompt has. When an agent wrote the prompt, only what was named before.
+  - what a search found.
+  - the links of a page that was read, to the site that was asked for (`linkedOn`). None when that
+    address led to another site, or when a command can reach the host, because an agent could have
+    written that page.
+- For any other address, `Egress` refuses with a mark, and `readPage` asks auto mode
+  (`Approvals.openPage`). A stop gives the person a card with the whole address: this page, all pages
+  of the site in this chat (a subdomain is another site), or no. In a run that an automation started
+  by itself nobody is asked, until a person writes in that thread. Run now asks.
+- An Allow of the person for web pages opens any address. Ask puts each page to them first.
+- Redirects of an address with a yes are followed. `webPages: false` turns this tier off, and so
+  does the None level.
 - A site that refuses automated readers, or sends a check for robots, is a failed read at once: no
   model reads it and no browser renders it. Farstep does not look for a way around the check. Signs of
   a check (headers, status, a few words on a short page) find it, not a model. The owner object

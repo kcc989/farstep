@@ -1,7 +1,6 @@
 //! The project chat (`ThreadPage.ts` for the orchestrator, `Chat.ts`): replies with the
 //! threads they started hanging under them, the composer, and the Threads rail.
 
-use super::parts::Words as _;
 use std::hash::{Hash, Hasher};
 
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
@@ -15,7 +14,7 @@ use super::parts::{
     activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, older_line,
     sending_messages, shared_files, tool_button, underlined, user_message, waiting_messages, working_dots,
 };
-use super::prose::{live_prose, message_prose};
+use super::prose::{live_prose, message_prose, written_words};
 use super::reactions;
 use super::tasks::over_composer;
 use super::thread::dock;
@@ -825,8 +824,7 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
                 s.open_steps.insert(key.clone());
             }
         });
-    let words = open
-        .then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().selectable(true).w_full());
+    let words = open.then(|| written_words(text, p, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3));
     col().w_full().gap(4.0).child(head).children(words)
 }
 

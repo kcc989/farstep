@@ -9,6 +9,7 @@ use rune::{El, TextEdit, Tx, col, row};
 use super::flat::{self, field, input, share};
 use super::general::select_box;
 use super::parts::{button, elevate, icon, icon_button, label, quiet_button};
+use super::prose::written_words;
 use crate::app::State;
 use crate::beside::on_side;
 use crate::generated::contract::NetworkSecret;
@@ -214,7 +215,7 @@ pub fn prompt(s: &State, p: &Palette, id: &str, message: &str, secret: &NetworkS
             .radius(tokens::RADIUS_CARD)
             .fill(p.sunken.c())
             .border(1.0, p.line.c())
-            .child(label(question, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3.c()).wraps().w_full())
+            .child(written_words(question, p, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink3))
             .child(
                 row()
                     .gap(6.0)
@@ -280,12 +281,8 @@ pub fn prompt(s: &State, p: &Palette, id: &str, message: &str, secret: &NetworkS
     let failed = s.inputs.get(id).and_then(|answering| answering.error.as_deref()).map(str::to_owned);
     let card = col().w_full().padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).fill(p.raised.c());
     elevate(card, p.card)
-        .child(label(question, sans(tokens::TYPE_PROSE, 21.7, 600.0), p.ink.c()).wraps().selectable(true).w_full())
-        .children(
-            (!reason.is_empty()).then(|| {
-                label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2.c()).wraps().selectable(true).w_full()
-            }),
-        )
+        .child(written_words(question, p, sans(tokens::TYPE_PROSE, 23.25, 600.0), p.ink))
+        .children((!reason.is_empty()).then(|| written_words(reason, p, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2)))
         .child(body)
         .child(safe)
         .children(now.form.problem.clone().or(failed).map(|why| flat::bad(p, why)))

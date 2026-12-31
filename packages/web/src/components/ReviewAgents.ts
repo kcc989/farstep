@@ -38,6 +38,7 @@ import {
 import { SendWithFiles } from "../client/Attachments.ts";
 import { AppRoute, runHash } from "../routes.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { writtenWords } from "./Words.ts";
 import { messageAttachments } from "./Attachments.ts";
 import { workingTime } from "./PendingChat.ts";
 import { ago, duration, money } from "../ui/View.ts";
@@ -152,13 +153,17 @@ const findingRow = (h: H, review: Review, finding: Finding, expanded: boolean) =
         ? h.div
             .class("finding-detail")
             .children(
-              h.p.children(finding.explanation),
+              writtenWords(h, key, finding.explanation),
               finding.note === null
                 ? null
-                : h.p
+                : h.div
                     .class("muted")
                     .children(
-                      `${finding.status === "fixed" ? "Fixed" : "Dismissed"}: ${finding.note}`,
+                      writtenWords(
+                        h,
+                        `${key}-note`,
+                        `${finding.status === "fixed" ? "Fixed" : "Dismissed"}: ${finding.note}`,
+                      ),
                     ),
               findingActions(h, finding, at),
             )
@@ -205,8 +210,8 @@ const proofRow = (
         ),
       expanded
         ? h.div.class("finding-detail").children(
-            h.p.class("muted").children(item.text),
-            h.p.children(item.notes),
+            h.div.class("muted").children(writtenWords(h, `${key}-text`, item.text)),
+            writtenWords(h, `${key}-notes`, item.notes),
             messageAttachments(h, at.projectId, item.shots),
             item.output === "" ? null : h.pre.class("proof-output").children(item.output),
             h.p.class("muted").children(SOURCE[item.source]),
@@ -425,7 +430,9 @@ const reviewBlock = (
         ? h.p.class("review-agent-note").children(review.problem)
         : null,
       unfolded && (review.state === "done" || review.state === "skipped") && review.summary !== ""
-        ? h.p.class("review-agent-note").children(review.summary)
+        ? h.div
+            .class("review-agent-note")
+            .children(writtenWords(h, `${review.id}-summary`, review.summary))
         : null,
       findings.length === 0
         ? null

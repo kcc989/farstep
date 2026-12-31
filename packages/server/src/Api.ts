@@ -2258,11 +2258,17 @@ export default class Api extends Cloudflare.Worker<Api>()(
             ? " If the owner sent this link or named this site, ask them now with the network_request tool."
             : "";
 
+          // `readPage` has it checked, and comes back with a yes.
+          if (props.page === false && policy.webPages)
+            return HttpServerResponse.setHeader(
+              denied("nobody named this address, and it was not checked"),
+              Web.UNNAMED_HEADER,
+              "1",
+            );
+
           if (props.page !== undefined)
             return denied(
-              policy.webPages
-                ? `this address is not from the owner, a search or a page you read, and ${url.hostname} is not in the environment's allowed hosts.${ownersLink} Else open an address exactly as a search gave it, or search for this page by its site and subject. Do not guess what it holds`
-                : `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only.${ownersLink} Else tell the owner which host you need. Do not guess what the page holds`,
+              `host ${url.hostname} is not in the environment's allowed hosts, and this environment lets agents read pages of allowed hosts only.${ownersLink} Else tell the owner which host you need. Do not guess what the page holds`,
             );
 
           if (ownSite)
@@ -4460,10 +4466,20 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return "Fetch failed: give a full https address, with no name or password in it.";
 
         const project = projects.getByName(projectId);
+        const thread = threads.getByName(threadId);
 
-        const got = yield* threads
-          .getByName(threadId)
-          .fetchPage(url, yield* project.knowsPage(url));
+        let got = yield* thread.fetchPage(url, yield* project.knowsPage(url));
+
+        // Asked after the try: only Egress knows what the network access lets through anyway.
+        if (!got.ok && got.unnamed) {
+          const verdict = yield* thread.openPage(url);
+
+          if (!verdict.ok) return `Fetch failed: ${verdict.message}`;
+
+          // The same address again can carry nothing new.
+          yield* project.notePages([url]);
+          got = yield* thread.fetchPage(url, true);
+        }
 
         if (!got.ok) {
           if (got.refused !== null)
@@ -4475,7 +4491,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const { page } = got;
 
         // An agent can write to a host it reaches, and so could name any address there.
-        if (page.outside) yield* project.notePages(Pages.linkedIn(page.text));
+        if (page.outside) yield* project.notePages(Pages.linkedOn(url, page));
 
         const prompt = Pages.readerPrompt(question, page.text);
 
@@ -7516,6 +7532,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
             Effect.gen(function* () {
               const { approvalId, decision, reason, threadId } = payload;
               const { stub, summary } = yield* threadOf(threadId);
+
+              // What they write in place of a yes can name a page too.
+              const pages = Pages.linkedIn(reason ?? "");
+
+              if (pages.length > 0) yield* projects.getByName(summary.projectId).notePages(pages);
+
               const taken = yield* stub.takeApproval(approvalId, decision);
 
               // Another answer came first, and Farstep still does what that one allows.

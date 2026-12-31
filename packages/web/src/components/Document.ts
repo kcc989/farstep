@@ -31,6 +31,7 @@ import {
   SendDocumentComments,
 } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { writtenWords } from "./Words.ts";
 import { Sought } from "../client/Passage.ts";
 import { DocumentEditor, DocumentEvent } from "./DocumentEditor.ts";
 import { FocusText } from "./Focus.ts";
@@ -171,13 +172,13 @@ const eventMessage = (event: DocumentEvent) =>
 
 /* ---------- Comments ---------- */
 
-const reply = (h: H, item: DocumentReply, index: number) =>
+const reply = (h: H, commentId: string, item: DocumentReply, index: number) =>
   h.div
     .key(`reply-${index}`)
     .class("doc-reply")
     .children(
       h.span.class("doc-by").children(item.by === "agent" ? "Agent" : (item.author?.name ?? "You")),
-      h.p.children(item.text),
+      writtenWords(h, `${commentId}-${index}`, item.text),
     );
 
 const composer = (h: H, writing: Writing, busy: boolean) =>
@@ -238,8 +239,8 @@ const card = (
             .on("click", Message.Picked({ id: comment.id }))
             .children(comment.quote),
       comment.author === undefined ? null : h.span.class("doc-by").children(comment.author.name),
-      h.p.children(comment.text),
-      ...comment.replies.map((item, index) => reply(h, item, index)),
+      writtenWords(h, comment.id, comment.text),
+      ...comment.replies.map((item, index) => reply(h, comment.id, item, index)),
       state.writing?.id === comment.id
         ? composer(h, state.writing, busy)
         : h.div.class("doc-card-foot").children(
