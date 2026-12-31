@@ -10,10 +10,13 @@ Press ⌘/ in the app to see this list, or open **Settings > Keyboard shortcuts*
 | Keys      | What it does                            |
 | --------- | --------------------------------------- |
 | ⌘K        | Search, or ask what you typed           |
+| ⌘F        | Find text on the screen                 |
 | ⇧⌘O       | New chat                                |
 | ⌥↑ and ⌥↓ | Previous or next chat or project        |
 | ⌘/        | This list                               |
 | Esc       | Close what is on top, or stop the agent |
+
+⌘F also finds text in the older messages of a chat. In the Mac app, ⌘G goes to the next match and ⇧⌘G to the one before.
 
 ## In a chat
 

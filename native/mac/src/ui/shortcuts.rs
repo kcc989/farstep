@@ -13,6 +13,8 @@ const KEY_GROUPS: [(&str, &[(&str, &str)]); 2] = [
         "Anywhere",
         &[
             ("⌘K", "Search"),
+            ("⌘F", "Find text on the screen"),
+            ("⌘G  ⇧⌘G", "Next or previous match"),
             ("⌘N", "New chat"),
             ("⌥↑  ⌥↓", "Previous or next chat or project"),
             ("⌘,", "Settings"),

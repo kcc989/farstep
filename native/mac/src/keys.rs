@@ -46,6 +46,9 @@ fn escape(s: &mut State, tx: &mut Tx) -> bool {
         tx.blur();
         return true;
     }
+    if crate::find::close(s, tx) {
+        return true;
+    }
     if s.under.is_some() {
         crate::window::close(s);
         tx.blur();
@@ -109,6 +112,8 @@ fn first_here(s: &mut State, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Key::Command(';') if crate::side_chat::ON && s.layer.is_none() => {
             on_side(s, s.beside.is_some(), |s| crate::side_chat::toggle(s, tx));
         }
+        Key::Command('f') if s.layer.is_none() && s.share.is_none() => crate::find::open(s, tx),
+        Key::Command('g') if s.layer.is_none() && s.share.is_none() => crate::find::step(s, tx, ev.mods.shift),
         Key::Command('\'') if chat => flip_detail(s),
         Key::Command('\\') if chat => crate::review::toggle(s),
         Key::Command('.') if chat && !ev.mods.shift => model_menu::toggle(s, Place::Chat),

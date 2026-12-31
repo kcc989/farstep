@@ -16,6 +16,7 @@ use crate::app::State;
 use crate::beside::on_side;
 use crate::doc_text::{self, At, DONE_TASK, Island, OPEN_TASK, Table};
 use crate::document::{self, About, Edit, Format, Pane, TableChange};
+use crate::find;
 use crate::generated::contract::{ArtifactView, DocumentComment, ReactionBy};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -436,6 +437,26 @@ fn text(s: &State, p: &Palette, pane: &Pane, edit: &Edit, view: &ArtifactView) -
             marked.push((at, mark));
         }
     }
+    // A field is not among the texts that `find::mark` sees. They count as they are read.
+    let mut count = 0;
+    let mut look_in = |at: At, text: &str, part: std::ops::Range<usize>| {
+        let found = find::marks_in(s, p, "document", &mut count, text, part);
+        marked.extend(found.into_iter().map(|mark| (at, mark)));
+    };
+    let mut from = 0;
+    for (place, island) in doc.places() {
+        look_in(At::Body, &field.text, from..place.start);
+        from = place.end;
+        if let Island::Table(table) = &doc.islands[island] {
+            for (row, cells) in table.rows.iter().enumerate() {
+                for (column, cell) in cells.iter().enumerate() {
+                    look_in(At::Cell(island, row, column), &cell.text, 0..cell.text.len());
+                }
+            }
+        }
+    }
+    look_in(At::Body, &field.text, from..field.text.len());
+    find::note(s, "document", count);
     let marked_in = |at: At| -> Vec<TextHighlight> {
         marked.iter().filter(|(own, _)| *own == at).map(|(_, mark)| mark.clone()).collect()
     };
