@@ -175,7 +175,9 @@ pub fn marks_in(
         } else {
             TextHighlight::new(range, p.signal.c().alpha(0.2))
         };
-        let mark = mark.radius(2.0).key(key_of(s, part, *count));
+        // Rune paints a mark with a ring over those with none, and the box of inline code has one.
+        let ring = mark.bg;
+        let mark = mark.ring(ring, 0.5).radius(2.0).key(key_of(s, part, *count));
         *count += 1;
         mark
     };
