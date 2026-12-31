@@ -80,9 +80,11 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
    A screen of an extension is the same, and a stranger wrote it. It can only ask for files, and the
    Api gives it those that the owner said yes to at the install, and one that the person opened with
    it ([extensions.md](extensions.md)).
-10. A web page can come from anyone. The web fetch tool opens only addresses that the agent did
-    not write itself, or allowed hosts, and a small model with no tools and no project data reads
-    the page. A host that is open to this tool stays closed to commands and the browser.
+10. A web page can come from anyone. The web fetch tool opens addresses that the agent did not write
+    itself, and allowed hosts. Another address could carry data out, so [auto mode](auto-mode.md)
+    checks it first: that is a model, and it can be wrong. A small model with no tools and no
+    project data reads the page. A host that is open to this tool stays closed to commands and the
+    browser.
 11. The Cloudflare tokens are in the `Vault` Worker and nowhere else. It is a Worker of its own
     (`Vault.ts`, `vault/worker.ts`) with its own key, its own storage and no address. Only the
     Api is bound to it. The Api can ask for the status, the cost or a deploy step's request to be

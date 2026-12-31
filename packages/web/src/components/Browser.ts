@@ -32,6 +32,7 @@ import {
   StartBrowser,
 } from "../client/Rpc.ts";
 import { icon, spinner } from "../ui/Icons.ts";
+import { writtenWords } from "./Words.ts";
 import { FocusText } from "./Focus.ts";
 
 /**
@@ -260,7 +261,9 @@ const waitingComment = (h: H, comment: BrowserComment) =>
         .class("browser-element")
         .attr("title", comment.element.selector)
         .children(comment.element.label),
-      h.div.class("review-comment-text").children(comment.text),
+      h.div
+        .class("review-comment-text")
+        .children(writtenWords(h, comment.element.id, comment.text)),
       h.div.class("review-comment-foot").children(
         h.button
           .class("button-quiet")

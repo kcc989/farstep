@@ -45,6 +45,7 @@ import { segments, settingsRow, settingsSection } from "../ui/Settings.ts";
 import { clockOf } from "./Merging.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { pictureLinks } from "./Picture.ts";
+import { writtenWords } from "./Words.ts";
 import { loadFailed, lastGood } from "./LoadFailed.ts";
 
 /* ---------- Words ---------- */
@@ -837,7 +838,8 @@ export const ApprovalCard = Html.component({
 
       if (said !== null)
         return answeredCard(h, {
-          question: card.question,
+          id: props.approvalId,
+          question: h.span.children(card.question),
           ran: card.code,
           choices: answers.map(({ choice }) => choice),
           said,
@@ -872,6 +874,7 @@ export const ApprovalCard = Html.component({
           .children(
             ...projectQuestion(
               h,
+              props.approvalId,
               card,
               card.project,
               props.projectHref,
@@ -916,13 +919,13 @@ export const ApprovalCard = Html.component({
           head,
           props.reason === null
             ? null
-            : h.p
+            : h.div
                 .class("ask-stopped")
                 .children(
                   icon(h, "failed", 15, 2),
-                  h.span.children(
-                    h.span.class("ask-stopped-by").children("Auto mode stopped this. "),
-                    props.reason,
+                  h.div.children(
+                    h.div.class("ask-stopped-by").children("Auto mode stopped this."),
+                    writtenWords(h, `${props.approvalId}-stopped`, props.reason),
                   ),
                 ),
           plan
@@ -932,11 +935,11 @@ export const ApprovalCard = Html.component({
                 { views: pictureLinks() },
               ).class("prose approval-plan")
             : null,
-          inRow ? null : factRows(h, facts),
+          inRow ? null : factRows(h, props.approvalId, facts),
           card.code === null ? null : h.pre.class("approval-input").children(card.code),
           (inRow && facts.length > 0) || card.link !== null || !whole
             ? h.div.class("ask-row").children(
-                inRow ? factRows(h, facts) : null,
+                inRow ? factRows(h, props.approvalId, facts) : null,
                 card.link === null
                   ? null
                   : h.a

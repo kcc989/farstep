@@ -9,6 +9,7 @@ import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { DecideAgentEdit, ListAgentEdits } from "../client/Rpc.ts";
 import { loadFailed, lastGood } from "./LoadFailed.ts";
+import { writtenWords } from "./Words.ts";
 import { ago } from "../ui/View.ts";
 
 /**
@@ -143,7 +144,7 @@ export const AgentEditCard = Html.component({
               ),
             h.div.class("button-row").children(...actions(h, edit)),
           ),
-        h.p.class("agent-edit-reason").children(edit.reason),
+        h.div.class("agent-edit-reason").children(writtenWords(h, edit.id, edit.reason)),
         edit.state === "proposed" && edit.asks !== null
           ? h.p.class("agent-edit-asks").children(edit.asks)
           : null,

@@ -239,6 +239,24 @@ const builtinCard = ({ input, stopped, tool }: Asked): AskCard | null => {
   };
 };
 
+/**
+ * A page whose address nobody named. The address shows whole, because it can carry data to the
+ * site. `site`: what one yes can open for the rest of the chat.
+ */
+export const pageCard = (url: string, site: string): AskCard => ({
+  question: `Read a page on ${site}?`,
+  link: null,
+  facts: [fact(null, ownerOf(new URL(url).hostname))],
+  code: url,
+  covered: true,
+  once: choice("Read it", "Only this page."),
+  always: choice(
+    `Allow all pages on ${site}`,
+    "Agents in this chat read them without a question from now on.",
+  ),
+  deny: choice("Don't read it", "The agent goes on without the page."),
+});
+
 /** The tool of a connector, or any other tool, with the values that it gets. */
 const toolCard = ({ input, page, stopped, tool }: Asked): AskCard => {
   const [, server = null, name = tool] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];

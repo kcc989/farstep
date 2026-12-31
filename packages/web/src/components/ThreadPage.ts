@@ -298,6 +298,7 @@ import {
 } from "../ui/Slash.ts";
 import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
 import { pictureLinks } from "./Picture.ts";
+import { writtenWords } from "./Words.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { firstName } from "../ui/Greeting.ts";
 import { type IconName, icon, spinner, stateGlyph } from "../ui/Icons.ts";
@@ -4655,7 +4656,7 @@ const transcript = (
             ui.others,
           );
         case "said":
-          return h.div.class("bubble").children(block.text);
+          return bubble(h, block.id, block.text);
         case "approval":
           return approvalCard(h, projectId, currentThreadId, block.entry, block.done);
         case "input":
@@ -4794,7 +4795,7 @@ const projectHref = (project: ProjectRef) =>
   AppRoute.Project.href({ params: { projectId: project.id } });
 
 /** What this project's agent sent to another one. A press on the head hides the words. */
-const sentToProject = (h: H, project: ProjectRef, text: string) =>
+const sentToProject = (h: H, id: string, project: ProjectRef, text: string) =>
   h.details
     .class("to-project")
     .attr("open", "")
@@ -4806,7 +4807,7 @@ const sentToProject = (h: H, project: ProjectRef, text: string) =>
           projectLink(h, project, projectHref(project)),
           icon(h, "chevronDown", 13, 2),
         ),
-      h.p.class("to-project-text").children(text),
+      h.div.class("to-project-text").children(writtenWords(h, id, text)),
     );
 
 /** Copy text; the mark on what was copied goes after a moment. */
@@ -5229,7 +5230,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("msg")
-          .children(sentToProject(h, item.project, item.text));
+          .children(sentToProject(h, item.id, item.project, item.text));
       case "threads":
         return h.div
           .key(item.id)
@@ -5261,7 +5262,7 @@ const chatTranscript = (
         return h.div
           .key(item.id)
           .class("msg msg-user")
-          .children(h.div.class("bubble").children(item.text));
+          .children(bubble(h, item.id, item.text));
       case "approval":
         return h.div
           .key(item.id)

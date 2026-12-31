@@ -48,5 +48,17 @@ export const sourceOf = (item: {
   readonly source?: MessageSource | undefined;
 }): MessageSource => item.source ?? fromId(item.requestId) ?? "person";
 
+/** The start of the id of a run that a person started with Run now. */
+export const BY_HAND = "sched:hand:";
+
+/** Whether an automation started this by itself, so that no person is there to answer. */
+export const isByItself = (item: {
+  readonly requestId: string;
+  /** Also as the transcript keeps it (`relayed`). */
+  readonly source?: string | undefined;
+}) =>
+  ["schedule", "event"].includes(item.source ?? fromId(item.requestId) ?? "person") &&
+  !item.requestId.startsWith(BY_HAND);
+
 /** Whether an id is one that Farstep makes: a person's message may not take it. */
 export const isReserved = (requestId: string) => fromId(requestId) !== undefined;

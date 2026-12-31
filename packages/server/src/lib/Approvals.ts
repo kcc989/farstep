@@ -11,6 +11,7 @@ import {
   serverOn,
   type EffectiveControls,
 } from "@farstep/contract/Controls";
+import { hostOf } from "@farstep/contract/Web";
 import type { ThreadId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, GrantRequest } from "@farstep/contract/Merge";
 import { Entry } from "@farstep/contract/Thread";
@@ -61,6 +62,8 @@ const PendingApproval = Schema.Struct({
   reason: Schema.optionalKey(Schema.String),
   /** The question in plain words. Missing in a question from before this field. */
   card: Schema.optionalKey(AskCard),
+  /** The site of the web page that it is about. An "always" opens all its pages. */
+  site: Schema.optionalKey(Schema.String),
   /** The change that a yes merges. Farstep then does it, and the agent need not call again. */
   merge: Schema.optionalKey(MergeAsked),
   /** The changes that the same yes merges after that one, in this order. */
@@ -93,6 +96,8 @@ export const Grants = Schema.Struct({
   once: Schema.Array(Schema.String),
   /** Calls that auto mode stopped and the owner allowed from now on, with others like them. */
   alike: Schema.optionalKey(Schema.Array(AnsweredCall)),
+  /** Sites whose web pages the owner opened to this chat. */
+  sites: Schema.optionalKey(Schema.Array(Schema.String)),
   /** Calls that the owner denied. Auto mode stops another way to the same end. */
   denied: Schema.optionalKey(Schema.Array(AnsweredCall)),
 });
@@ -144,6 +149,9 @@ const GrantInput = Schema.fromJsonString(GrantRequest);
 
 /** Claude Code's name of the tool that runs a program (code mode). */
 const RUN_PROGRAM = "mcp__farstep__run_program";
+
+/** The controls key of reading a web page. */
+const PAGE_KEY = "web_fetch";
 
 /** Farstep's own web fetch, as Claude Code names it. */
 const WEB_FETCH = `mcp__${ProjectMcp.PROJECT_SERVER}__${ProjectMcp.FETCH_TOOL.name}`;
@@ -411,6 +419,7 @@ export const make = (deps: Deps) => {
     reason: string | null = null,
     about?: AskCard,
     merges: ReadonlyArray<MergeAsked> = [],
+    site?: string,
   ) =>
     Effect.gen(function* () {
       const approvalId = crypto.randomUUID();
@@ -422,7 +431,16 @@ export const make = (deps: Deps) => {
 
       const card = { ...whole, code: whole.code === null ? null : shownOf(whole.code) };
 
-      const asked = { approvalId, tool, input: shown, grant, app, card };
+      const asked = {
+        approvalId,
+        tool,
+        input: shown,
+        grant,
+        app,
+        card,
+        ...(site === undefined ? undefined : { site }),
+      };
+
       const [merge, ...rest] = merges;
 
       const pending =
@@ -455,7 +473,13 @@ export const make = (deps: Deps) => {
     });
 
   /** Auto mode stopped a call: the owner can still allow it, and the agent hears why. */
-  const stop = (tool: string, input: string, reason: string, program: string | undefined) =>
+  const stop = (
+    tool: string,
+    input: string,
+    reason: string,
+    program?: string,
+    page?: { readonly card: AskCard; readonly site: string },
+  ) =>
     Effect.gen(function* () {
       const why = `Auto mode stopped this call. ${reason}`;
 
@@ -479,7 +503,7 @@ export const make = (deps: Deps) => {
         waiting.add(program);
       }
 
-      yield* ask(tool, input, grant, null, reason);
+      yield* ask(tool, input, grant, null, reason, page?.card, [], page?.site);
 
       return refuse(`${why} The owner has been asked and can allow it. ${AFTER_STOP}`);
     });
@@ -522,6 +546,19 @@ export const make = (deps: Deps) => {
 
       if (isSafe(FolderMcp.keyOf(tool), input)) return ALLOW;
 
+      return yield* judged(tool, input, ruledNow(tool, input, program), (reason) =>
+        stop(tool, input, reason, program),
+      );
+    });
+
+  /** Have auto mode judge a call that the owner's rules, `ruled`, say nothing about. */
+  const judged = (
+    tool: string,
+    input: string,
+    ruled: ReturnType<typeof ruledNow>,
+    onStop: (reason: string) => ReturnType<typeof stop>,
+  ) =>
+    Effect.gen(function* () {
       // Outside the lock: calls that run side by side are judged side by side.
       const { alike = [], denied = [] } = yield* deps.grants;
       const single = yield* grantFor(tool, input).pipe(Effect.orDie);
@@ -542,7 +579,7 @@ export const make = (deps: Deps) => {
         if (yield* isAnswered) return refuse(ANSWERED);
 
         // The owner can have changed the rules too.
-        const now = yield* ruledNow(tool, input, program);
+        const now = yield* ruled;
 
         if (now !== null) return now;
 
@@ -561,8 +598,56 @@ export const make = (deps: Deps) => {
           return refuse(NO_ANSWER);
         }
 
-        return yield* stop(tool, input, opinion.reason, program);
+        return yield* onStop(opinion.reason);
       }).pipe(Effect.orDie, Semaphore.withPermit(lock));
+    });
+
+  /** What the owner's rules and earlier yeses say about a page, or null for auto mode. */
+  const ruledPage = (input: string, site: string) =>
+    Effect.gen(function* () {
+      const controls = yield* deps.controls;
+
+      if (decide(controls, PAGE_KEY) === "deny") return refuse(denyText(PAGE_KEY));
+
+      const rule = ruleFor(controls, PAGE_KEY);
+
+      // With Ask, `gate` had a yes to this call before the page was looked for.
+      if (rule === "ask" || (rule === "allow" && !(yield* deps.unattended))) return ALLOW;
+
+      const grants = yield* deps.grants;
+
+      if (grants.always.includes(PAGE_KEY) || grants.sites?.includes(site) === true) return ALLOW;
+
+      const single = yield* grantFor(PAGE_KEY, input);
+
+      if (!grants.once.includes(single)) return null;
+
+      yield* deps.saveGrants({ ...grants, once: grants.once.filter((item) => item !== single) });
+
+      return ALLOW;
+    });
+
+  /**
+   * Whether the agent may read a page whose address nobody named (Pages.ts). `attended`: a
+   * person can answer. Else a stop is final, as in a run that an automation started.
+   */
+  const openPage = (url: string, attended: boolean) =>
+    Effect.gen(function* () {
+      const input = JSON.stringify({ url });
+      const site = hostOf(url);
+      const ruled = ruledPage(input, site);
+      const now = yield* ruled.pipe(Effect.orDie, Semaphore.withPermit(lock));
+
+      if (now !== null) return now;
+
+      return yield* judged(PAGE_KEY, input, ruled, (reason) =>
+        attended
+          ? stop(PAGE_KEY, input, reason, undefined, {
+              card: ApprovalCards.pageCard(url, site),
+              site,
+            })
+          : Effect.succeed(refuse(`Auto mode stopped this page. ${reason} ${NOBODY_THERE}`)),
+      );
     });
 
   /** The answer of the owner's rules and earlier yeses, or null when they leave it to auto mode. */
@@ -889,6 +974,25 @@ export const make = (deps: Deps) => {
       if (decision === "deny" && stopped !== undefined)
         yield* deps.saveGrants({ ...grants, denied: noted(grants.denied, pending.tool, stopped) });
 
+      const { site } = pending;
+
+      if (decision === "always" && site !== undefined) {
+        yield* deps.saveGrants({ ...grants, sites: [...new Set([...(grants.sites ?? []), site])] });
+        yield* closeCards(
+          (yield* waits).flatMap((item) =>
+            item.site === site
+              ? [{ id: item.approvalId, done: true, how: `You allowed ${site}.`, tell: null }]
+              : [],
+          ),
+        );
+
+        return yield* deps.enqueue(
+          `appr-${approvalId}`,
+          `The owner approved all pages on ${site} in this chat. Read the pages there that waited for a yes now, and go on with the task.`,
+          done,
+        );
+      }
+
       // Not the whole tool: a yes to one command is no yes to every command.
       if (decision === "always" && stopped !== undefined)
         yield* deps.saveGrants({
@@ -1054,6 +1158,7 @@ export const make = (deps: Deps) => {
   return {
     gate,
     gateApp,
+    openPage,
     approve,
     answer,
     saidYes,
@@ -1074,6 +1179,10 @@ const NOT_TWICE =
 
 /** What an agent does after auto mode stopped a call. */
 const AFTER_STOP = `Do not retry it now, and do not reach the same result another way. Go on with the work that does not need it. When nothing is left, end your turn: the owner's answer arrives as a message. If the work needs the call, report it as blocked: a report that it is done takes the question back. ${NOT_TWICE}`;
+
+/** An automation started the run, so a question about a page would hold it up. */
+const NOBODY_THERE =
+  "The owner was not asked, because an automation started this run. Go on without the page and do not guess what it holds. At the end, say which page you could not read, and that the owner can add its full address to the automation's prompt.";
 
 /** The agent reports its work as done while the owner still has questions about its calls. */
 export const stillAsks = (questions: ReadonlyArray<string>) =>

@@ -21,6 +21,7 @@ import { AnswerMcpInput, GetMcpApp } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
 import { answeredCard, choiceRows, FocusQuestion, pickedBy, threadLinks } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
+import { writtenWords, wordsToAllow } from "./Words.ts";
 import { Dropdown } from "./Dropdown.ts";
 import { SecretPrompt } from "./SecretPrompt.ts";
 import { loadFailed, lastGood } from "./LoadFailed.ts";
@@ -397,7 +398,8 @@ export const McpInputCard = Html.component({
         });
 
       if (isQuestion(props.tool) && question !== undefined) {
-        const head = h.p.class("ask-question").children(question.message);
+        const asked = writtenWords(h, `${props.inputId}-asked`, question.message);
+        const head = h.div.class("ask-question").children(asked);
 
         const choices =
           question.choices ??
@@ -415,7 +417,8 @@ export const McpInputCard = Html.component({
         if (said !== null)
           return answeredCard(h, {
             thread,
-            question: question.message,
+            id: props.inputId,
+            question: asked,
             ran: null,
             choices,
             said,
@@ -487,7 +490,11 @@ export const McpInputCard = Html.component({
                     .key(request.key)
                     .class("mcp-input-request")
                     .children(
-                      h.p.class("mcp-input-message").children(request.message),
+                      h.div
+                        .class("mcp-input-message")
+                        .children(
+                          wordsToAllow(h, `${props.inputId}-${request.key}`, request.message),
+                        ),
                       request.mode === "sampling"
                         ? h.p
                             .class("field-hint")
@@ -868,7 +875,9 @@ const appQuestion = (h: Html.H<typeof AppEvent.Type>, server: string, text: stri
     .attr("aria-label", says)
     .children(
       h.div.class("mcp-input-head").children(icon(h, "chat", 15), h.span.children(says)),
-      h.pre.class("approval-input artifact-message").children(text),
+      h.div
+        .class("approval-input artifact-message")
+        .children(wordsToAllow(h, "app-question", text)),
       h.div.class("button-row end").children(
         h.button
           .class("button button-quiet")

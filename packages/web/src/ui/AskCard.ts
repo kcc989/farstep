@@ -1,10 +1,11 @@
 import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
 import type { ProjectRef } from "@farstep/contract/Project";
-import type { ThreadSummary } from "@farstep/contract/Thread";
+import { snippetOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { Component, Mount } from "effect/ui";
 import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
+import { writtenWords, wordsToAllow } from "../components/Words.ts";
 import { icon } from "./Icons.ts";
 
 /** The parts of a card that waits for the person: an agent's question, or a call to allow. */
@@ -66,12 +67,12 @@ export const choiceRows = <M>(
               h.span
                 .class("ask-label")
                 .children(
-                  choice.label,
+                  snippetOf(choice.label),
                   choice.recommended === true
                     ? h.span.class("ask-best").children("Recommended")
                     : null,
                 ),
-              choice.says === "" ? null : h.span.class("ask-says").children(choice.says),
+              choice.says === "" ? null : h.span.class("ask-says").children(snippetOf(choice.says)),
             ),
         ),
     ),
@@ -167,7 +168,11 @@ export const askElsewhere = <M>(
     .attr("aria-label", ask.text)
     .children(
       threadLinks(h, [{ id: ask.id, title }], [href]),
-      h.p.class("ask-question").children(ask.text),
+      h.div
+        .class("ask-question")
+        .children(
+          ask.kind === "question" ? writtenWords(h, `away-${ask.id}-asked`, ask.text) : ask.text,
+        ),
       h.a
         .class("button button-small")
         .attr("href", href)
@@ -188,6 +193,7 @@ export const projectLink = <M>(h: Html.H<M>, project: ProjectRef, href: string) 
 /** The question whether two projects may message each other, with the message that waits. */
 export const projectQuestion = <M>(
   h: Html.H<M>,
+  id: string,
   card: AskCard,
   project: ProjectRef,
   href: string,
@@ -210,7 +216,7 @@ export const projectQuestion = <M>(
             h.div
               .key(label)
               .class("ask-project-message")
-              .children(h.span.children(label), h.p.children(text)),
+              .children(h.span.children(label), wordsToAllow(h, `${id}-${label}`, text)),
           ],
     ),
     note.length === 0 ? null : h.p.class("ask-project-note").children(note.join(" ")),
@@ -236,6 +242,7 @@ export const answeredCard = <M>(
   h: Html.H<M>,
   {
     choices,
+    id,
     open,
     question,
     ran,
@@ -243,7 +250,9 @@ export const answeredCard = <M>(
     thread = null,
     toggled,
   }: {
-    readonly question: string;
+    readonly id: string;
+    /** Markdown when an agent wrote it. */
+    readonly question: View.Content<M, never>;
     /** The command that the question was about. */
     readonly ran: string | null;
     readonly choices: ReadonlyArray<AskChoice>;
@@ -257,7 +266,7 @@ export const answeredCard = <M>(
 ) => {
   const picked = choices.findIndex(({ label }) => label === said);
   const more = choices.some((_, index) => index !== picked);
-  const head = h.span.class("ask-question").children(question);
+  const head = h.div.class("ask-question").children(question);
 
   const line = (index: number, choice: AskChoice) =>
     h.li
@@ -271,8 +280,14 @@ export const answeredCard = <M>(
         h.span
           .class("ask-words")
           .children(
-            h.span.class("ask-label").children(choice.label),
-            open && choice.says !== "" ? h.span.class("ask-says").children(choice.says) : null,
+            h.div
+              .class("ask-label")
+              .children(
+                index < 0 ? writtenWords(h, `${id}-said`, choice.label) : snippetOf(choice.label),
+              ),
+            open && choice.says !== ""
+              ? h.span.class("ask-says").children(snippetOf(choice.says))
+              : null,
           ),
         index === picked
           ? h.span
@@ -286,13 +301,22 @@ export const answeredCard = <M>(
   return h.div.class("ask closed answered").children(
     thread,
     more
-      ? h.button
-          .class("ask-head")
-          .attr("type", "button")
-          .attr("aria-expanded", open ? "true" : "false")
-          .attr("title", open ? "Show only your answer" : "Show all answers")
-          .on("click", toggled)
-          .children(head, icon(h, open ? "chevronDown" : "chevronRight", 14, 2))
+      ? // The words can have links, which a button cannot hold. The end of a drag over them is no press.
+        h.div
+          .class("ask-head ask-head-more")
+          .on("click", () =>
+            globalThis.getSelection()?.isCollapsed === false ? undefined : toggled,
+          )
+          .children(
+            head,
+            // For the keyboard: its press goes up to the head.
+            h.button
+              .class("ask-more")
+              .attr("type", "button")
+              .attr("aria-expanded", open ? "true" : "false")
+              .attr("title", open ? "Show only your answer" : "Show all answers")
+              .children(icon(h, open ? "chevronDown" : "chevronRight", 14, 2)),
+          )
       : h.div.class("ask-head").children(head),
     ran === null ? null : h.code.class("ask-ran").children(ran),
     h.ul
@@ -309,6 +333,9 @@ export const answeredCard = <M>(
 /** A longer name, such as an address, stands above its value: beside it the value gets no room. */
 const NAME_BESIDE = 24;
 
+/** The name of the fact that is the agent's own words (`ApprovalCards.ts` of the server). */
+const AGENT_SAYS = "The agent says";
+
 const TONE_ICON = { good: "check", bad: "failed", plain: "info" } as const;
 
 const SHORT_FACT = 60;
@@ -317,7 +344,13 @@ const SHORT_FACT = 60;
 export const inOneRow = (facts: ReadonlyArray<AskFact>) =>
   facts.every(({ label, text }) => label === null && text.length <= SHORT_FACT);
 
-export const factRows = <M>(h: Html.H<M>, facts: ReadonlyArray<AskFact>) =>
+/** `messages`: each value with a name is a message to another project. The others are exact values. */
+export const factRows = <M>(
+  h: Html.H<M>,
+  id: string,
+  facts: ReadonlyArray<AskFact>,
+  messages = false,
+) =>
   facts.length === 0
     ? null
     : h.ul.class("ask-facts").children(
@@ -333,7 +366,13 @@ export const factRows = <M>(h: Html.H<M>, facts: ReadonlyArray<AskFact>) =>
               fact.label === null
                 ? icon(h, TONE_ICON[fact.tone], 15, 2)
                 : h.span.class("ask-name").children(fact.label),
-              h.span.class("ask-value").children(fact.text),
+              h.div
+                .class("ask-value")
+                .children(
+                  fact.label === AGENT_SAYS || (messages && fact.label !== null)
+                    ? wordsToAllow(h, `${id}-fact-${index}`, fact.text)
+                    : fact.text,
+                ),
             ),
         ),
       );

@@ -11,11 +11,12 @@ use rune::{
 };
 
 use super::parts::{TEXT_BOX, button, comment_card, elevate, hide_button, icon, label, quiet_button};
-use super::prose::{has_long_word, prose, side_of, table_cell, table_grid};
+use super::prose::{has_long_word, prose, side_of, table_cell, table_grid, written_words};
 use crate::app::State;
 use crate::beside::on_side;
 use crate::doc_text::{self, At, DONE_TASK, Island, OPEN_TASK, Table};
 use crate::document::{self, About, Edit, Format, Pane, TableChange};
+use crate::generated::color::Rgba;
 use crate::generated::contract::{ArtifactView, DocumentComment, ReactionBy};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -618,16 +619,18 @@ fn frame(p: &Palette, resolved: bool) -> El {
     if resolved { card.fill(p.sheet.c()).border(1.0, p.line.c()) } else { card }
 }
 
-fn said(by: Option<&str>, text: &str, ink: rune::Color, quiet: rune::Color) -> El {
-    col()
-        .w_full()
-        .children(by.map(|by| label(by, META, quiet)))
-        .child(label(text, sans(14.0, 21.0, 400.0), ink).wraps().selectable(true).w_full())
+fn said(p: &Palette, by: Option<&str>, text: &str, ink: Rgba, quiet: rune::Color) -> El {
+    col().w_full().children(by.map(|by| label(by, META, quiet))).child(written_words(
+        text,
+        p,
+        sans(14.0, 21.0, 400.0),
+        ink,
+    ))
 }
 
 /// One comment with its answers (`card`).
 fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: bool) -> El {
-    let ink = if comment.resolved { p.ink3.c() } else { p.ink.c() };
+    let ink = if comment.resolved { p.ink3 } else { p.ink };
     let quiet = if comment.resolved { p.ink3.c() } else { p.comment_ink.c() };
     let hover = if comment.resolved { p.sunken.c() } else { p.comment_mark.c() };
     let quote = if comment.quote.is_empty() { "The whole document" } else { &comment.quote };
@@ -638,7 +641,7 @@ fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: b
             (_, Some(author)) => author.name.as_str(),
             _ => "You",
         };
-        said(Some(by), &reply.text, ink, quiet).mt(10.0)
+        said(p, Some(by), &reply.text, ink, quiet).mt(10.0)
     });
     let small = |text: &str, key: &str| {
         let button = quiet_button(p, text).h(28.0).px(8.0).hover_fill(hover).key(format!("doc-{key}-{}", comment.id));
@@ -676,7 +679,7 @@ fn card(s: &State, p: &Palette, pane: &Pane, comment: &DocumentComment, names: b
     frame(p, comment.resolved)
         .key(format!("doc-card-{}", comment.id))
         .children(names.then(|| label(one_line(quote), META, quiet).truncate().w_full().mb(4.0)))
-        .child(said(author, &comment.text, ink, quiet))
+        .child(said(p, author, &comment.text, ink, quiet))
         .children(replies)
         .child(if answers { field_of(s, p, pane).mt(10.0) } else { foot })
 }

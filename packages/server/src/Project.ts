@@ -102,6 +102,7 @@ import {
   sameRepo,
   shellCommand,
   fromOutside,
+  snippetOf,
   taskFrom,
 } from "@farstep/contract/Thread";
 import type { RuntimeContext } from "alchemy";
@@ -282,9 +283,12 @@ interface AutomationRunner {
   mcpTick: (id: string) => Effect.Effect<void, never, RuntimeContext>;
 }
 
-/** When each recent message from one thread was sent. */
 const PageList = Schema.Array(Schema.String);
 
+/** The keys of the addresses that each automation's prompt names. */
+const AUTOMATION_PAGES = "web:automation:";
+
+/** When each recent message from one thread was sent. */
 const RelayLog = Schema.Struct({ at: Schema.Array(Schema.Number) });
 
 const RELAY_LIMIT = 6;
@@ -1264,7 +1268,32 @@ This project is shared, so it has no general memory: use only the project scope,
             yield* kv.put(PageList, "web:pages", [...known, ...fresh].slice(-Pages.KEPT));
         });
 
-      /** Hosts that this object asked about, or found asked before. */
+      /** Whether an address was named, also in the project's instructions or an automation's prompt. */
+      const knowsPage = (url: string) =>
+        Effect.gen(function* () {
+          if ((yield* namedPages).includes(url)) return true;
+
+          if (Pages.linkedIn((yield* info).instructions).includes(url)) return true;
+
+          return (yield* kv.list(PageList, AUTOMATION_PAGES)).some(([, urls]) =>
+            urls.includes(url),
+          );
+        });
+
+      /**
+       * Keep the addresses in an automation's prompt, which its runs may read. In a prompt that an
+       * agent wrote only those count that were named before: else it could name any address so.
+       */
+      const noteAutomation = (saved: Automation | string | null, by: "person" | "agent") =>
+        Effect.gen(function* () {
+          if (!isAutomation(saved)) return;
+
+          const key = `${AUTOMATION_PAGES}${saved.id}`;
+          const urls = Pages.linkedIn(saved.prompt);
+          const named = by === "person" ? urls : yield* Effect.filter(urls, knowsPage);
+
+          yield* named.length === 0 ? kv.remove(key) : kv.put(PageList, key, named);
+        });
 
       /** Record what an agent did or proposes. A newer proposal takes the place of an older one. */
       const addAgentEdit = (edit: AgentEdit, texts: AgentEdits.Texts) =>
@@ -1751,7 +1780,8 @@ This project is shared, so it has no general memory: use only the project scope,
             title: next.title,
             body:
               next.state === "WaitingOnYou"
-                ? (next.waitingReason ?? "Waiting on you")
+                ? // The system shows no Markdown.
+                  snippetOf(next.waitingReason ?? "") || "Waiting on you"
                 : ["Ready for review", ...openPulls].join(openPulls.length === 1 ? ": " : "\n"),
             at: Date.now(),
           };
@@ -6194,7 +6224,9 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /** Create (id null) or change one. A string is why not; null: the id names none. */
         saveAutomation: (id: AutomationId | null, draft: AutomationDraft, routine?: string) =>
-          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true, routine)),
+          Effect.andThen(noteGithubOnce, automations.save(id, draft, "person", true, routine)).pipe(
+            Effect.tap((saved) => noteAutomation(saved, "person")),
+          ),
 
         /** What a person said to the principles files. With `ask`, whether it is time to offer them. */
         principles: () =>
@@ -6303,7 +6335,9 @@ This project is shared, so it has no general memory: use only the project scope,
             return yield* recorded(
               from,
               id,
-              automations.save(id, draft, "agent", !byItself),
+              automations
+                .save(id, draft, "agent", !byItself)
+                .pipe(Effect.tap((saved) => noteAutomation(saved, "agent"))),
               (saved) => (isAutomation(saved) ? saved.id : null),
             );
           }),
@@ -6612,13 +6646,7 @@ This project is shared, so it has no general memory: use only the project scope,
         /** Addresses that a person, a search or a page named: agents may read them (Pages.ts). */
         notePages: (urls: ReadonlyArray<string>) => notePages(urls),
 
-        /** Whether an address was named, also in the project's instructions. */
-        knowsPage: (url: string) =>
-          Effect.gen(function* () {
-            if ((yield* namedPages).includes(url)) return true;
-
-            return Pages.linkedIn((yield* info).instructions).includes(url);
-          }),
+        knowsPage: (url: string) => knowsPage(url),
 
         /** Count one change by an agent. A string is why it may not make one now. */
         countAgentEdit: () =>

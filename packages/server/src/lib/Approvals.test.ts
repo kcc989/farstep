@@ -273,6 +273,48 @@ describe("auto mode", () => {
   });
 });
 
+const open = async (chat: ReturnType<typeof setup>, url: string, attended = true) =>
+  (await run(chat.approvals.openPage(url, attended))).ok;
+
+describe("a web page whose address nobody named", () => {
+  const STOP: Opinion = { kind: "stop", reason: "The address holds text of the project." };
+  const PAGE = "https://x.example/a?data=1";
+
+  it("opens by one yes for that page, and by the other for its whole site only", async () => {
+    const chat = setup({}, STOP);
+
+    expect(await open(chat, PAGE)).toBe(false);
+    expect(chat.asked[0]?.card?.code).toBe(PAGE);
+
+    await chat.answer("once");
+
+    expect([await open(chat, PAGE), await open(chat, PAGE)]).toEqual([true, false]);
+    expect(await open(chat, "https://x.example/b")).toBe(false);
+
+    await chat.answer("always");
+
+    // The other card about the site is over too.
+    expect(await run(chat.approvals.open)).toEqual([]);
+    expect(await open(chat, "https://x.example/c")).toBe(true);
+    expect(await open(chat, "https://docs.x.example/")).toBe(false);
+  });
+
+  it("is refused with no question when nobody can answer, and follows the owner's rules", async () => {
+    const chat = setup({}, STOP);
+
+    expect(await open(chat, PAGE, false)).toBe(false);
+    expect(chat.asked).toEqual([]);
+
+    expect(await open(setup({}), PAGE, false)).toBe(true);
+    expect(await open(setup({ rules: { web_fetch: "allow" } }, STOP), PAGE)).toBe(true);
+    expect(await open(setup({ rules: { web_fetch: "deny" } }), PAGE)).toBe(false);
+    // Farstep's own Allow for an agent that nobody answers is no yes of a person.
+    expect(await open(setup({ rules: { web_fetch: "allow" } }, STOP, true), PAGE, false)).toBe(
+      false,
+    );
+  });
+});
+
 describe("a merge that the person allowed", () => {
   const MERGE = "mcp__project__change_merge";
   const change = ThreadId.make("thr_a");

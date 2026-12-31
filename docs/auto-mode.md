@@ -25,6 +25,12 @@ a card: run it once (exactly this call), allow calls like this in this chat, or 
 reads the last two for later calls. The card says "Auto mode stopped this" with the reason, and
 never recommends a choice. See "Cards that ask" in [the architecture](architecture.md).
 
+### Web pages
+
+`web_fetch` is on the safe list, because most addresses are named. For one that nobody named, the tool
+itself goes through steps 1, 3 and 4 (`Approvals.openPage`), with a card of its own. See "Web search
+and fetch" in [the architecture](architecture.md).
+
 ### Allow from before the check
 
 Before the check there was no Auto, so a person who wanted no questions picked Allow, and Allow

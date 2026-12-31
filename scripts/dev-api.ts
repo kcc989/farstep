@@ -2019,7 +2019,13 @@ const addAsking = (
   threadId: string,
   title: string,
   task: string,
-  call: { readonly tool: string; readonly input: string; readonly card: AskCard },
+  call: {
+    readonly tool: string;
+    readonly input: string;
+    readonly card: AskCard;
+    /** Why auto mode stopped it. */
+    readonly reason?: string;
+  },
   more: Partial<ThreadSummary> = {},
 ) => {
   const approvalId = `appr_${threadId}`;
@@ -2102,6 +2108,17 @@ addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.",
     page: false,
   }),
 });
+
+const PAGE_URL = "https://prices.example.net/v2/list?shop=acme&customer=4182&since=2025-12-31";
+
+// Only on request, as for `thr_extension` below.
+if (process.env["FARSTEP_DEV_EXTENSION"] === "1")
+  addAsking("thr_page", "Compare the plans of other shops", "See what other shops charge.", {
+    tool: "web_fetch",
+    input: JSON.stringify({ url: PAGE_URL }),
+    reason: "The address has a customer number in it, and you did not name this site.",
+    card: ApprovalCards.pageCard(PAGE_URL, "prices.example.net"),
+  });
 
 const HOSTS = {
   hosts: ["api.stripe.com", "shopfiles.blob.core.windows.net"],
@@ -2618,7 +2635,8 @@ const REPORTS_PROJECT = {
   hue: "orange" as const,
 };
 
-const NOTES_QUESTION = "Which port does the sync service use? The firewall here must let it in.";
+const NOTES_QUESTION =
+  "**Which port** does the sync service use? The firewall here must let it in:\n\n- `443` is open\n- all others are closed";
 
 const notesCard = {
   approvalId: "appr_notes",
@@ -2650,7 +2668,15 @@ addThread(
       direction: "out",
       threadId: ThreadId.make("thr_proj_reports"),
       title: REPORTS_PROJECT.name,
-      text: "When does the nightly export run? The backup of the server should start after it.",
+      text: [
+        "**Purpose:** The backup of the server should start after your nightly export.",
+        "**Needed by:** Friday.",
+        "",
+        "1. **When does the export run?**",
+        "   - The log of `backup.sh` shows a lock at 2:10 AM.",
+        "   - Assumed: it is the [export job](https://example.com/jobs/export).",
+        "2. **How long does it take?**",
+      ].join("\n"),
       project: REPORTS_PROJECT,
     }),
     Entry.cases.Message.make({

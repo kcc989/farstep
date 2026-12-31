@@ -16,6 +16,8 @@ export class WebError extends Schema.TaggedError<WebError>()("WebError", {
   message: Schema.String,
   /** The site turned the reader away. `robots`: it was a check for robots, so all its pages do. */
   refused: Schema.optionalKey(Schema.Struct({ url: Schema.String, robots: Schema.Boolean })),
+  /** Egress did not let it through, and would after a yes to this address. */
+  unnamed: Schema.optionalKey(Schema.Boolean),
 }) {}
 
 const SEARCH_INSTRUCTIONS =
@@ -294,6 +296,9 @@ const MAX_CHARS = 60_000;
 /** Set by Egress on a page that only the web page tier let through, not the network access. */
 export const PAGE_HEADER = "x-farstep-page";
 
+/** Set by Egress when it refuses a page only because nobody named its address. */
+export const UNNAMED_HEADER = "x-farstep-unnamed";
+
 export const Page = Schema.Struct({
   url: Schema.String,
   status: Schema.Number,
@@ -367,7 +372,11 @@ export const fetchPage = <R = never>(proxy: Proxy, rawUrl: string, render?: Rend
       );
 
       // Egress refusals say so in plain text: pass them to the agent as they are.
-      if (body.startsWith("farstep egress:")) return yield* new WebError({ message: body.trim() });
+      if (body.startsWith("farstep egress:"))
+        return yield* new WebError({
+          message: body.trim(),
+          unnamed: response.headers[UNNAMED_HEADER] !== undefined,
+        });
 
       const type = response.headers["content-type"] ?? "";
       const html = /html/i.test(type);
