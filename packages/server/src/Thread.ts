@@ -244,7 +244,7 @@ import { MessageSource } from "@farstep/contract/Run";
 import { RunCalls, type ThreadInspection } from "@farstep/contract/Inspect";
 import * as Handover from "./lib/Handover.ts";
 import * as Report from "./lib/Report.ts";
-import { sourceOf } from "./lib/Source.ts";
+import { isByItself, sourceOf } from "./lib/Source.ts";
 import * as Stalled from "./lib/Stalled.ts";
 import * as ShellCommand from "./lib/ShellCommand.ts";
 import * as Team from "./lib/Team.ts";
@@ -7042,6 +7042,28 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
         enqueue: (requestId, text, shown) => enqueue("approval", requestId, text, shown),
       });
 
+      /**
+       * Whether a person can answer a question about a web page now. Not in a run that an
+       * automation started by itself, until a person writes in that thread.
+       */
+      const someoneAnswers = Effect.gen(function* () {
+        const { turn } = yield* meta;
+
+        if (turn !== null && isByItself(turn)) return false;
+
+        const first = (yield* entriesAfter(0, 20)).find(Entry.guards.User);
+
+        if (
+          first?.relayed === undefined ||
+          !isByItself({ requestId: first.requestId ?? "", source: first.relayed })
+        )
+          return true;
+
+        const { said } = yield* evidenceFor({ allowed: [], denied: [] });
+
+        return said.some(({ from }) => from === undefined);
+      });
+
       // The wake jobs are made before what they run, so they read it here.
       const waking: WakeHooks = {
         ring: () => Effect.void,
@@ -11063,9 +11085,14 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ok: false as const,
                 reason: error instanceof Web.WebError ? error.message : String(error),
                 refused: error instanceof Web.WebError ? (error.refused ?? null) : null,
+                unnamed: error instanceof Web.WebError && error.unnamed === true,
               }),
             ),
           ),
+
+        /** Whether the agent may read a page whose address nobody named (Pages.ts). */
+        openPage: (url: string) =>
+          Effect.flatMap(someoneAnswers, (attended) => approvals.openPage(url, attended)),
 
         /** See ProbeContainer in the contract. Runs no agent and needs no credential. */
         probe: (canary: string, listedHost: string, unlistedHost: string, size?: WorkspaceSize) =>

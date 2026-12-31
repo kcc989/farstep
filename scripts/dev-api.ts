@@ -2019,7 +2019,13 @@ const addAsking = (
   threadId: string,
   title: string,
   task: string,
-  call: { readonly tool: string; readonly input: string; readonly card: AskCard },
+  call: {
+    readonly tool: string;
+    readonly input: string;
+    readonly card: AskCard;
+    /** Why auto mode stopped it. */
+    readonly reason?: string;
+  },
 ) => {
   const approvalId = `appr_${threadId}`;
 
@@ -2099,6 +2105,15 @@ addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.",
     stopped: false,
     page: false,
   }),
+});
+
+const PAGE_URL = "https://prices.example.net/v2/list?shop=acme&customer=4182&since=2025-12-31";
+
+addAsking("thr_page", "Compare the plans of other shops", "See what other shops charge.", {
+  tool: "web_fetch",
+  input: JSON.stringify({ url: PAGE_URL }),
+  reason: "The address has a customer number in it, and you did not name this site.",
+  card: ApprovalCards.pageCard(PAGE_URL, "prices.example.net"),
 });
 
 const HOSTS = {
