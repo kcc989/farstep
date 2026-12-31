@@ -263,7 +263,8 @@ const SCENES: &[Scene] = &[
     ("plan", |s| open(s, Route::Thread("proj_farstep".into(), "thr_plan".into()))),
     ("merge-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_land".into()))),
     ("network-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_network".into()))),
-    // The dev Api has it with FARSTEP_DEV_EXTENSION=1.
+    // The dev Api has these two with FARSTEP_DEV_EXTENSION=1.
+    ("page-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_page".into()))),
     ("extension-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_extension".into()))),
     ("tool-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_tool".into()))),
     ("setup-ask", |s| open(s, Route::Thread("proj_farstep".into(), "thr_setup".into()))),

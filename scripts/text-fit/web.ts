@@ -41,7 +41,7 @@ const SIZES = [
 
 const threads = [
   "safari", "csv", "two", "kill", "perm", "auth", "ask", "key", "plan", "land", "network", "tool",
-  "setup", "comment", "extension", "place_wait", "subagents", "fault", "limit", "deploy_wait", "mcp",
+  "page", "setup", "comment", "extension", "place_wait", "subagents", "fault", "limit", "deploy_wait", "mcp",
   "folder", "verifier", "reviewer", "search_1",
 ]; // oxfmt-ignore
 
@@ -244,6 +244,16 @@ const newWindow = async () => {
 
   await page.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, giveFont);
 
+  // A press can go to another site, such as a sign-in. "No content" keeps our own page open, so
+  // that one is measured and not theirs.
+  await page.route(
+    (url) => url.hostname !== "localhost",
+    (route) =>
+      route.request().isNavigationRequest() && route.request().frame() === page.mainFrame()
+        ? route.fulfill({ status: 204 })
+        : route.fallback(),
+  );
+
   // A page starts with nothing that the one before it kept.
   await page.addInitScript((token) => {
     localStorage.clear();
@@ -262,10 +272,19 @@ const open = async (address: string) => {
 
   await page.setViewportSize(FIRST_SIZE);
 
-  const go = () => page.goto(`http://localhost:${WEB_PORT}${address}`);
-
   // The press before this one, such as a sign out, can still load a page, which stops this one.
-  await go().catch(go);
+  const go = async (tries = 4): Promise<void> => {
+    try {
+      await page.goto(`http://localhost:${WEB_PORT}${address}`);
+    } catch (error) {
+      if (tries === 1) throw error;
+
+      await Bun.sleep(300);
+      await go(tries - 1);
+    }
+  };
+
+  await go();
   await rest(page);
 
   return page;

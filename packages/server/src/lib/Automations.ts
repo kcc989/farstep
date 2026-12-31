@@ -32,6 +32,7 @@ import type { Call } from "./ActionCalls.ts";
 import * as Feedback from "./Feedback.ts";
 import type * as Kv from "./Kv.ts";
 import * as Routines from "./Routines.ts";
+import { BY_HAND } from "./Source.ts";
 
 /**
  * The automations of one project: the log of what happened, the work that each event or time
@@ -508,7 +509,7 @@ export const make = (deps: Deps) => {
       });
     });
 
-  /** A schedule's time came, or a person pressed Run now. One minute is one run. */
+  /** A schedule's time came, or a person pressed Run now. One minute is one run of each. */
   const runNow = (automation: Automation, byHand: boolean) => {
     const at = Math.floor(now() / 60_000) * 60_000;
 
@@ -537,7 +538,7 @@ export const make = (deps: Deps) => {
       at,
       {
         source: "schedule",
-        requestId: `sched:${automation.id}:${at}`,
+        requestId: `${byHand ? BY_HAND : "sched:"}${automation.id}:${at}`,
         title: `${automation.title} · ${day}`,
         text: `Automation "${automation.title}" (${cause}), run of ${day}.\n\n${automation.prompt}`,
         notice: `Automation "${automation.title}" started.`,

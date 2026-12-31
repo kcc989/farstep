@@ -1,6 +1,6 @@
 import { formatSearch } from "@farstep/contract/Web";
 import { describe, expect, it } from "vitest";
-import { addressOf, foundBy, readerPrompt } from "./Pages.ts";
+import { addressOf, foundBy, linkedOn, readerPrompt } from "./Pages.ts";
 
 describe("pages an agent may read", () => {
   it("takes no address with a credential, and nothing but web pages", () => {
@@ -16,6 +16,15 @@ describe("pages an agent may read", () => {
 
     expect(foundBy(JSON.stringify({ query }), output)).toEqual(["https://a.dev/news"]);
     expect(foundBy(JSON.stringify({ query: mine }), `No results for ${mine}`)).toEqual([]);
+  });
+
+  it("takes the links of a page to its own site, and none after a redirect to another one", () => {
+    const text = "https://www.a.dev/b https://docs.a.dev/c https://evil.example/?data=1";
+
+    expect(linkedOn("https://a.dev/", { url: "https://www.a.dev/", text })).toEqual([
+      "https://www.a.dev/b",
+    ]);
+    expect(linkedOn("https://a.dev/", { url: "https://evil.example/", text })).toEqual([]);
   });
 
   it("keeps a page inside its block", () => {

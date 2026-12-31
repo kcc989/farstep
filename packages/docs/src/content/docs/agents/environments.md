@@ -87,14 +87,24 @@ Choose the level under **Network access**, or ask in the project chat. Under **L
 
 ### Web pages
 
-Web search works at each level. To open a page, an agent asks a question about it, and a small model reads the page and answers. The agent can open:
+Web search works at each level. To open a page, an agent asks a question about it, and a small model reads the page and answers. The agent opens these at once:
 
-- an address that you wrote in a chat or in the project's instructions
+- an address that you wrote in a chat, in the project's instructions or in an automation
 - an address that a search found
-- a link on a page that it read
+- a link on a page that it read, to the same site
 - any address on an allowed host
 
-It cannot open an address that it made up, because such an address could carry data out.
+Any other address could carry data out, so [auto mode](/agents/controls/#auto-mode) checks it first. Your clear words count, such as "read whatever you need on example.com". When the check stops a page, you get a card with the full address:
+
+- **Read it** opens only this page.
+- **Allow all pages on** the site opens the site for this chat. A subdomain is another site.
+- **Don't read it**: the agent goes on without the page.
+
+A site can send the agent on to another site, and the agent does not ask again.
+
+When an automation starts by itself, nobody is there to answer. The agent then goes on without a page that the check stops, and tells you at the end. To let it read the page, add the full address to the automation's prompt. After **Run now**, or when you write in the thread, the agent can ask.
+
+To be asked about each page, set **Search the web and read pages** to **Ask**. With **Allow**, the agent opens any address with no check.
 
 ### When a host is blocked
 

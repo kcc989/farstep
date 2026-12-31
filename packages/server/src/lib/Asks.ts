@@ -61,6 +61,7 @@ const IN_THREAD: ReadonlyArray<string> = [PLAN_KEY, `mcp__project__${GRANT_TOOL}
 const OPENS = new Map<string, string>([
   ["bash", "Read the command"],
   ["code_mode", "Read the program"],
+  ["web_fetch", "See the whole address"],
   [PLAN_KEY, "Read the plan"],
   [`mcp__project__${GRANT_TOOL}`, "See what it allows"],
 ]);
