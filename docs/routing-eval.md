@@ -245,6 +245,14 @@ failed: `ask-which-pr`, `from-thread-needs-secret`, `habit-keep-and-finish` (the
 `from-thread-owner-decision`. The last one was right in 1 of 5 runs with the old text and with the new: the chat
 asks the owner, and also tells the thread that it does.
 
+### One plain line, and questions on cards (2026-12-31)
+
+The owner showed what the real Claude app does. Ahead of new work the chat now writes one sentence on what the
+work will find out or change, and it does not ask again what the card of a thread asks. New case:
+`later-asks-on-card`. One run of 49 cases with Opus 5.6: 47 were right. `followup-pagination` failed often
+before. `later-asks-on-card` failed because its history named an answer. With a neutral history it was right in
+4 of 4 runs.
+
 ## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 
 | Categories       | Runs | Threads right | All right |

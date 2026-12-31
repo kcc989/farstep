@@ -41,6 +41,8 @@ const FLOWS = {
     shows: "The agent has your comments.",
     data: { FARSTEP_DEV_BROWSER: "sample" },
   },
+  // The project chat answers a question and an approval of two threads. Each thread then works.
+  "chat-asked": { scene: "chat-asked", shows: "Thinking", size: "1440x1000" },
   // A file dropped on the panel goes to the project, not to the message of the chat around it.
   context: { scene: "chat", shows: "Context", size: "1280x1140" },
   "deployment-update": { scene: "home", shows: "Approve the update on Cloudflare" },
@@ -100,7 +102,7 @@ const FLOWS = {
   "review-pane": { scene: "chat", shows: "Small fix only" },
   threads: { scene: "chat", shows: "Write failure-mode table" },
   // One of the four unread answers, one of them in a chat, is marked in the inbox.
-  unread: { scene: "home", shows: "Unread messages · 3" },
+  unread: { scene: "home", shows: "Unread messages · 3", size: "1280x1200" },
   // Words from search go under what was typed in the message box. They are not sent.
   "search-ask": { scene: "home", shows: "half a thought\\n\\nwhy is the export slow" },
   // Picks a model at the foot of the page, and saves from the head that stays in view.

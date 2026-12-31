@@ -5611,8 +5611,13 @@ input.search-input:focus {
 }
 
 .search-meta {
+  overflow: hidden;
+  max-width: 50%;
+  flex-shrink: 0;
   color: var(--ink-3);
   font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .search-empty {

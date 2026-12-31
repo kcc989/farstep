@@ -718,6 +718,11 @@ happens after it. The last row takes the person's own words.
   runs by it. The agent hears of the open question at its first report of a turn, and can say
   that it is blocked. Merges, settings and the other tools in `ALWAYS_ASKED` keep their card.
   `closeLeftOver` does the same for threads that finished before this rule, when the inbox is read.
+- The project chat shows what its threads ask at its end, from `ThreadSummary.ask` (`threadAsks` in
+  `ThreadPage.ts`, `from_threads` in `ui/ask.rs`): the newest three, and a link to the inbox for the
+  rest. The answer goes to the thread that asks. A card has its answers there only when all of it can be
+  read there, as in the inbox; else its button opens the thread. It takes no number keys and no focus, and
+  a thread that stands beside the chat shows its card only there.
 - The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
   all of the call, the person reads it in the thread before they can say yes.
 - A merge says how the checks and the reviews ended, also that a review did not finish.

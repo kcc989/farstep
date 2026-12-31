@@ -2020,6 +2020,7 @@ const addAsking = (
   title: string,
   task: string,
   call: { readonly tool: string; readonly input: string; readonly card: AskCard },
+  more: Partial<ThreadSummary> = {},
 ) => {
   const approvalId = `appr_${threadId}`;
 
@@ -2027,6 +2028,7 @@ const addAsking = (
     summary(threadId, title, "WaitingOnYou", 3, {
       waitingReason: call.card.question,
       ask: Asks.ofApproval({ approvalId, ...call }),
+      ...more,
     }),
     [
       Entry.cases.User.make({ id: `${threadId}1`, at: now - 9 * MINUTE, text: task }),
@@ -3191,6 +3193,50 @@ addThread(
 );
 
 /* Two more projects with something for the inbox. */
+const DRAFTS_INPUT = JSON.stringify({ command: "rm -r notes/drafts/2024" });
+
+addAsking(
+  "thr_drafts",
+  "Remove the drafts of 2024",
+  "Remove the drafts of 2024.",
+  {
+    tool: "bash",
+    input: DRAFTS_INPUT,
+    card: ApprovalCards.cardOf({ tool: "bash", input: DRAFTS_INPUT, stopped: true, page: false }),
+  },
+  { projectId: ProjectId.make("proj_notes") },
+);
+
+// A project chat that shows what its threads ask.
+addThread(
+  {
+    ...summary("thr_proj_notes", "Project chat", "Idle", 30, {
+      projectId: ProjectId.make("proj_notes"),
+    }),
+    kind: "orchestrator",
+    branch: null,
+  },
+  [
+    Entry.cases.User.make({
+      id: "pn1",
+      at: now - 30 * MINUTE,
+      text: "I want my notes on both laptops.",
+    }),
+    Entry.cases.Assistant.make({
+      id: "pn2",
+      at: now - 30 * MINUTE,
+      text: "I'm getting your notes to stay the same on both laptops.",
+    }),
+    Entry.cases.Routed.make({
+      id: "pn3",
+      at: now - 30 * MINUTE,
+      threadId: ThreadId.make("thr_sync"),
+      title: "Sync notes between two laptops",
+      action: "started",
+    }),
+  ],
+);
+
 addThread(
   summary("thr_sync", "Sync notes between two laptops", "WaitingOnYou", 14, {
     projectId: ProjectId.make("proj_notes"),
