@@ -1,7 +1,9 @@
 //! Markdown as the web app's `.prose` sets it: paragraphs, headings, lists, tables, quotes, code,
 //! bold, italics and links.
 
-use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
+use std::ops::Range;
+
+use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream};
 use rune::{Align, El, GridTrack, Link, Span, TextHighlight, Tx, col, el, rich, row};
 
 use super::parts::{icon, label};
@@ -78,6 +80,7 @@ impl Inline {
                     self.links.push(Link::new(start..self.text.len(), url.clone()).href(url));
                 }
             }
+            Event::Text(text) if self.link.is_none() => self.push_linked(&text, p),
             Event::Text(text) => self.push(&text, p, false),
             Event::Code(text) => self.push_code(&text, p),
             Event::SoftBreak => self.push(if look.typed { "\n" } else { " " }, p, false),
@@ -111,6 +114,22 @@ impl Inline {
         let start = self.text.len();
         self.text.push_str("\u{a0}\u{a0}");
         self.spans.push(Span::new(start, self.text.len()).size(10.0));
+    }
+
+    /// Text in which each bare `https://…` address is a link, as in the web app.
+    fn push_linked(&mut self, content: &str, p: &Palette) {
+        let mut at = 0;
+        for range in addresses(content) {
+            self.push(&content[at..range.start], p, false);
+            let url = &content[range.clone()];
+            let start = self.text.len();
+            self.link = Some((start, url.to_owned()));
+            self.push(url, p, false);
+            self.link = None;
+            self.links.push(Link::new(start..self.text.len(), url.to_owned()).href(url.to_owned()));
+            at = range.end;
+        }
+        self.push(&content[at..], p, false);
     }
 
     fn push(&mut self, content: &str, p: &Palette, code: bool) {
@@ -163,6 +182,34 @@ impl Inline {
     }
 }
 
+/// Where the bare addresses are in a text. The stop or the bracket after one is not a part of it.
+fn addresses(text: &str) -> Vec<Range<usize>> {
+    let mut found = Vec::new();
+    let mut at = 0;
+    while let Some(start) = text[at..].find("http").map(|index| at + index) {
+        let rest = &text[start..];
+        let scheme = ["https://", "http://"].into_iter().find(|scheme| rest.starts_with(scheme)).map(str::len);
+        let inside = text[..start].chars().next_back().is_some_and(char::is_alphanumeric);
+        let Some(scheme) = scheme.filter(|_| !inside) else {
+            at = start + 4;
+            continue;
+        };
+        let mut url = &rest[..rest.find(|c: char| c.is_whitespace() || c == '<').unwrap_or(rest.len())];
+        while let Some(last) = url.chars().next_back() {
+            let extra = last == ')' && url.matches(')').count() > url.matches('(').count();
+            if !extra && !"?!.,:;*_~'\"”’".contains(last) {
+                break;
+            }
+            url = &url[..url.len() - last.len_utf8()];
+        }
+        if url.len() > scheme {
+            found.push(start..start + url.len());
+        }
+        at = start + url.len().max(scheme);
+    }
+    found
+}
+
 /// The blocks of `markdown`, stacked with the prose spacing.
 pub fn prose(markdown: &str, p: &Palette) -> El {
     prose_sized(markdown, p, SIZE)
@@ -198,7 +245,9 @@ pub fn code(source: &str, name: &str, p: &Palette) -> El {
 
 fn view(markdown: &str, look: Look<'_>) -> El {
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
-    let (blocks, ends_with_list) = blocks_of(&mut Parser::new_ext(markdown, options), look);
+    // The parser cuts a text at each sign that could have a meaning, also inside an address.
+    let mut events = TextMergeStream::new(Parser::new_ext(markdown, options));
+    let (blocks, ends_with_list) = blocks_of(&mut events, look);
     // A list keeps its last paragraph's margin at the end of the prose.
     let rest = (ends_with_list && !look.typed).then(|| el().h(look.size * 0.75));
     stack(blocks).children(rest)

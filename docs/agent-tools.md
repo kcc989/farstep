@@ -114,7 +114,8 @@ the agent writes the result one time and there is no model call only to say good
 it to the chat when the agent wrote nothing after its last tool call
 (`lacksLastWords`). A note on the way to the next step does not count: Claude Code sends what Claude
 writes to the person between two steps as a thinking block with text, and its reasoning as one with none.
-`Cli.ts` makes the first kind a message with `note`, so the chats show it and later sessions read it. In the project chat, the last `start_thread` or `message_thread` of a turn
+`Cli.ts` makes the first kind a message with `note`, so the chats show it and later sessions read it. Such a
+block can hold only a summary that the API made, without the links of the text, so a long answer goes in `reply`. In the project chat, the last `start_thread` or `message_thread` of a turn
 can have `last: true`, which ends the turn, also when the agent wrote no text: the chat shows a row for
 the thread. Before, it had to write in the same step. When a thread started only at the second try, or
 the step had no text, the model was asked again and wrote "The thread is running and will report

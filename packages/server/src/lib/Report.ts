@@ -78,7 +78,7 @@ export const wordsOf = (report: Complete) => textOf(report.reply) ?? report.summ
 export const TOOL = {
   name: REPORT_TOOL,
   description:
-    'Report the result of your turn, once, after your last commit: Farstep ends the turn there. `summary` tells what the work gives, and `reply` answers the owner in this chat. A first report needs a `summary`. A later turn that did not change the work, such as "Merge it" or a question, needs only a `reply`. When the owner needs a longer answer, write it ahead of the call, in the same step: this chat then shows it in place of both. With "done", Farstep pushes your commits and opens the pull request.',
+    'Report the result of your turn, once, after your last commit: Farstep ends the turn there. `summary` tells what the work gives, and `reply` answers the owner in this chat. A first report needs a `summary`. A later turn that did not change the work, such as "Merge it" or a question, needs only a `reply`. When the owner needs a longer answer or links, put all of it in `reply`, and write nothing ahead of the call: the owner can get that text cut short. With "done", Farstep pushes your commits and opens the pull request.',
   inputSchema: {
     type: "object",
     properties: {
