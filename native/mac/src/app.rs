@@ -536,6 +536,7 @@ pub struct State {
     /// The newest entry when the reader went up.
     pub seen: u64,
     pub place: crate::place::Place,
+    pub find: Option<crate::find::Find>,
     /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
     /// The Cloudflare cost on the Usage page.
@@ -797,6 +798,7 @@ impl Default for State {
             background_open: false,
             far_up: false,
             place: crate::place::Place::default(),
+            find: None,
             seen: 0,
             integrations: crate::integrations::Forms::default(),
             cost: crate::cost::Panel::default(),
@@ -1201,6 +1203,7 @@ pub fn navigate(s: &mut State, route: Route) {
         close_skills_editor(s);
         s.chat_name = None;
         s.copying_chat = false;
+        s.find = None;
         s.suggestion = None;
         s.confirm_delete = None;
         s.editing = None;
@@ -2640,6 +2643,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::layer::suggest(s);
     crate::slash::track(s);
     crate::place::track(s, tx, changed);
+    changed |= crate::find::track(s, tx);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
     if copied {
         s.copied = None;

@@ -38,6 +38,8 @@ export const KEY_GROUPS: ReadonlyArray<{
     title: "Anywhere",
     keys: [
       { keys: `${MOD}K`, does: "Search" },
+      // The browser does this. The chat only loads its older messages for it (`Older.ts`).
+      { keys: `${MOD}F`, does: "Find text on the screen" },
       { keys: NEW_KEYS, does: "New chat" },
       { keys: `${ALT}↑  ${ALT}↓`, does: "Previous or next chat or project" },
       { keys: KEYS_KEYS, does: "This list" },

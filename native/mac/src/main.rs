@@ -34,6 +34,7 @@ mod environment;
 mod explain;
 mod export;
 mod files;
+mod find;
 mod first;
 mod folder_sandbox;
 mod folder_tools;
@@ -96,7 +97,7 @@ use app::{Link, Route, State};
 use generated::contract::DiffScope;
 use generated::tokens;
 use plugins::Part;
-use rune::{App, AppSpec, MenuItem};
+use rune::{App, AppSpec, MenuItem, Tx};
 
 /// Figtree and Geist Mono, as the web app loads them (sans serif only).
 const FONTS: &[&[u8]] = &[
@@ -314,6 +315,11 @@ const SCENES: &[Scene] = &[
         open(s, Route::Project("proj_farstep".into()));
         page::show_now(s, &app::client(), "release", Some("Uncaught ReferenceError: rows is not defined (line 42)"));
     }),
+    // Words that Find looks for in a chat.
+    ("find", |s| {
+        open(s, Route::Project("proj_farstep".into()));
+        find::show_now(s, "retry");
+    }),
     // A document beside the thread that wrote it: its text, and the field that edits it.
     ("document", |s| {
         open(s, Route::Thread("proj_farstep".into(), "thr_safari".into()));
@@ -491,6 +497,15 @@ fn with_look(spec: AppSpec<State>) -> App<State> {
     .on_file_drag(|s: &mut State, near, _| beside::files_near(s, near))
 }
 
+/// A row of the Edit menu, for the side that has the keys. The key goes to `keys.rs` first.
+fn in_edit_menu(name: &str, key: &str, act: fn(&mut State, &mut Tx)) -> MenuItem<State> {
+    let item = MenuItem::with_action(name, move |s: &mut State, tx: &mut Tx| {
+        let right = beside::keys_side(s);
+        beside::on_side(s, right, |s| act(s, tx));
+    });
+    item.menu("Edit").key_equivalent(key.parse().expect("a key")).keys_first()
+}
+
 fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().collect();
     if let Some(index) = args.iter().position(|arg| arg == "--probe") {
@@ -539,6 +554,9 @@ fn main() -> std::process::ExitCode {
         beside::go(s, Route::General);
         version::look(s);
     }))
+    .menu_item(in_edit_menu("Find…", "cmd+f", find::open))
+    .menu_item(in_edit_menu("Find Next", "cmd+g", |s, tx| find::step(s, tx, false)))
+    .menu_item(in_edit_menu("Find Previous", "cmd+shift+g", |s, tx| find::step(s, tx, true)))
     .on_quit(|s: &mut State, _| {
         drafts::save(s);
         cache::save();

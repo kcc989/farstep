@@ -19,6 +19,7 @@ mod edits;
 mod environment;
 mod explain;
 mod failed;
+mod find;
 mod flat;
 mod folders;
 mod general;
@@ -115,6 +116,8 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     let whole = split && (page.panel_full || !room);
     page.whole.set(whole);
 
+    [Some(s), Some(page), second].into_iter().flatten().for_each(crate::find::begin);
+
     // `.shell`: the sidebar on the canvas, then the sheet flush beside it past a hairline.
     // The Tools pop-over sits at the root, out of the sheet's clip.
     let popover = (s.tools_open && crate::app::thread_on_show(s).is_some())
@@ -142,13 +145,16 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
     let full = [Some(page), second].into_iter().flatten().find_map(|s| Some((s, crate::page::in_full(s)?)));
     let sheet = if let Some((s, id)) = full {
         let right = s.right;
-        el().w_full().h_full().child(page::panel(s, &p, space, id, Some(title_at))).on_hover_change(
-            move |s: &mut State, inside, _| {
+        el().key(s.at("full"))
+            .w_full()
+            .h_full()
+            .child(page::panel(s, &p, space, id, Some(title_at)))
+            .children(find::bar(s, &p, tokens::BAR_HEIGHT + 8.0))
+            .on_hover_change(move |s: &mut State, inside, _| {
                 if inside {
                     point(s, right);
                 }
-            },
-        )
+            })
     } else {
         row()
             .w_full()
@@ -235,6 +241,11 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         | Route::Plugins(Some(_), _) => col(),
     };
 
+    // A chat marks its rows and has the bar itself.
+    let (sheet, top) = match &s.route {
+        Route::Project(_) | Route::Thread(..) => (sheet, bar + 8.0),
+        _ => (crate::find::mark(s, p, "page", sheet), 12.0),
+    };
     let side = col()
         .key(s.at("side"))
         .grow(1.0)
@@ -246,7 +257,8 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
                 point(s, right);
             }
         })
-        .child(sheet);
+        .child(sheet)
+        .children(find::bar(s, p, top));
     // Files dropped anywhere on a chat go to its message box, and the chat says so (`drop_hint`).
     let takes = !s.data.denied && !nothing && !crate::reviews::read_only(s);
     if !takes || !matches!(s.route, Route::Home | Route::Project(_) | Route::Thread(..)) {

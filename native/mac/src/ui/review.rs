@@ -1,7 +1,7 @@
 //! The review pane (`Review.ts`): the diff of a thread's change, with comments on its lines.
 
 use super::parts::Words as _;
-use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, text_input};
+use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, rich, row, text_input};
 
 use super::general::select_box;
 use super::parts::{TEXT_BOX, button, comment_card, hide_button, icon, label, quiet_button, segmented, spinner};
@@ -10,6 +10,7 @@ use super::reviews::severity_word;
 use crate::app::State;
 use crate::beside::on_side;
 use crate::code::{language_of_path, pieces};
+use crate::find;
 use crate::generated::contract::{
     BranchDiff, DiffFile, DiffFileStatus, DiffScope, Finding, ReviewComment, ThreadChange,
 };
@@ -262,6 +263,7 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
         .child(el().grow(1.0))
         .child(counts(p, file.additions.0, file.deletions.0))
         .on_press(move |s: &mut State| review::toggle_file(s, &path));
+    let head = find::mark(s, p, &format!("review-head-{}", look.id), head);
     let empty = |text: &str| row().w_full().pt(10.0).px(14.0).pb(12.0).child(hint(text, p).wraps());
     let body = if closed {
         None
@@ -276,13 +278,14 @@ fn file(s: &State, p: &Palette, pane: &Pane, look: &FileLook<'_>, rows: &[Row]) 
         };
         // Only the file with the open comment box is built again while the person types.
         Some(if look.editing.is_some() {
-            lines()
+            find::mark(s, p, &format!("review-rows-{}", look.id), lines())
         } else {
             let comments: Vec<_> =
                 look.comments.iter().map(|item| (item.line.0.to_bits(), item.side, &item.text)).collect();
             let found: Vec<_> = look.found.iter().map(|(_, finding)| (&finding.id, &finding.title)).collect();
             let version = (&file.path, &file.patch, p.sheet.rgb, look.under.to_bits(), look.hidden, comments, found);
-            memo(format!("review-rows-{}", look.id), version, lines)
+            let part = format!("review-rows-{}", look.id);
+            find::kept(s, part.clone(), version, || find::mark(s, p, &part, lines()))
         })
     };
     col().w_full().radius(tokens::RADIUS_CARD).fill(p.sunken.c()).border(1.0, p.line.c()).child(head).children(body)

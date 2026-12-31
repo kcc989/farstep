@@ -293,6 +293,11 @@ fn says(p: &Palette, text: &str) -> El {
     flat::page("window-says", [flat::note(p, text)])
 }
 
+/// The page of a window, with the matches of Find and its bar.
+fn searched(s: &State, p: &Palette, page: El) -> El {
+    col().w_full().h_full().child(crate::find::mark(s, p, "page", page)).children(super::find::bar(s, p, 12.0))
+}
+
 fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
     let page = match &s.route {
         Route::Memory if !s.data.loaded => below(p, "Preferences", Route::Preferences, says(p, "Loading")),
@@ -309,7 +314,7 @@ fn account_view(s: &State, p: &Palette, width: f32, height: f32) -> El {
         Route::Team => team::view(s, p),
         _ => app_general::view(s, p),
     };
-    let window = sheet(p, width, height, "Settings", "", account_nav(s, p), page);
+    let window = sheet(p, width, height, "Settings", "", account_nav(s, p), searched(s, p, page));
     with_service(s, p, height, window)
 }
 
@@ -345,7 +350,7 @@ pub fn view(s: &State, p: &Palette, width: f32, height: f32) -> Option<El> {
     // The list takes the focus when the window opens. Else the first field of the page does, and a
     // stray key changes a setting.
     let nav = nav(p, tabs).focusable(true).tab_index(-1).autofocus();
-    let window = sheet(p, width, height, "Project settings", name, nav, section);
+    let window = sheet(p, width, height, "Project settings", name, nav, searched(s, p, section));
     Some(with_service(s, p, height, window))
 }
 

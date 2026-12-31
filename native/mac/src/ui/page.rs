@@ -105,7 +105,7 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
             el().w_full().grow(1.0).min_h(0.0).native_view(&frame.slot)
         }
     };
-    col()
+    let panel = col()
         .w(width)
         .h_full()
         .border_sides([0.0, 0.0, 0.0, if full.is_some() { 0.0 } else { 1.0 }], p.line.c())
@@ -113,7 +113,8 @@ pub fn panel(s: &State, p: &Palette, width: f32, artifact_id: &str, full: Option
         .child(head)
         .children(frame.and_then(|frame| Some(fault_bar(p, frame.fault.as_deref()?, frame.asked))))
         .child(body)
-        .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)))
+        .children(frame.and_then(|frame| frame.question()).map(|call| question(p, call)));
+    crate::find::mark(s, p, "artifact", panel)
 }
 
 /// The page's code failed: the thread that made it can correct it (`faultBar`).

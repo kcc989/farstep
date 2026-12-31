@@ -4,7 +4,7 @@
 use super::parts::Words as _;
 use std::hash::Hash;
 
-use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row, text_input};
+use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row, text_input};
 
 use super::ask::{self, Asks};
 use super::cards;
@@ -44,7 +44,7 @@ use crate::reviews::{ChatRun, RunAt};
 use crate::sizes;
 use crate::theme::sans;
 use crate::web::steps_live;
-use crate::{changes, place};
+use crate::{changes, find, place};
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
@@ -419,6 +419,20 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
         .border_layout()
         .child(header(s, p, project, thread, room, title_at, details, within).h(bar - 1.0))
         .children(under);
+    let width = super::review::width(room, alone);
+    let aside = find::beside(s, || match (&s.review, &s.browser, page) {
+        _ if s.side_chat.is_some() => side_chat(s, p, width),
+        (Some(pane), ..) => Some(super::review::view(s, p, pane, width)),
+        (None, Some(pane), _) => Some(super::workspace_browser::view(s, p, pane, width)),
+        (None, None, Some(id)) => Some(super::page::panel(s, p, width, id, None)),
+        (None, None, None) => details.then(|| {
+            let rail = find::mark(s, p, "rail", rail(s, p, project, thread));
+            if !over {
+                return rail;
+            }
+            elevate(rail.fill(p.sheet.c()), p.lift).pin(None, Some(0.0), Some(0.0), Some(0.0))
+        }),
+    });
     col().w_full().h_full().child(bars).child(
         row()
             .w_full()
@@ -426,35 +440,24 @@ pub fn view(s: &State, p: &Palette, split: bool, room: f32, title_at: f32, bar: 
             .min_h(0.0)
             .children((!alone).then(|| {
                 if pulls {
-                    super::pulls::view(s, p, thread)
+                    find::mark(s, p, "pulls", super::pulls::view(s, p, thread))
                 } else if attempts {
                     let rail = if details && !over { tokens::RAIL_WIDTH } else { 0.0 };
-                    super::attempts::view(s, p, thread, room - rail)
+                    find::mark(s, p, "attempts", super::attempts::view(s, p, thread, room - rail))
                 } else if crate::inspector::on_show(s) {
-                    super::inspector::view(s, p, if details && !over { room - tokens::RAIL_WIDTH } else { room })
+                    let room = if details && !over { room - tokens::RAIL_WIDTH } else { room };
+                    find::mark(s, p, "inspector", super::inspector::view(s, p, room))
                 } else {
                     main(s, p, "Reply to this thread", split)
                 }
             }))
-            .children(match (&s.review, &s.browser, page) {
-                _ if s.side_chat.is_some() => s
-                    .side_chat
-                    .as_ref()
-                    .map(|pane| super::side_chat::view(s, p, pane, super::review::width(room, alone))),
-                (Some(pane), ..) => Some(super::review::view(s, p, pane, super::review::width(room, alone))),
-                (None, Some(pane), _) => {
-                    Some(super::workspace_browser::view(s, p, pane, super::review::width(room, alone)))
-                }
-                (None, None, Some(id)) => Some(super::page::panel(s, p, super::review::width(room, alone), id, None)),
-                (None, None, None) => details.then(|| {
-                    let rail = rail(s, p, project, thread);
-                    if !over {
-                        return rail;
-                    }
-                    elevate(rail.fill(p.sheet.c()), p.lift).pin(None, Some(0.0), Some(0.0), Some(0.0))
-                }),
-            }),
+            .children(aside),
     )
+}
+
+pub fn side_chat(s: &State, p: &Palette, width: f32) -> Option<El> {
+    let pane = s.side_chat.as_ref()?;
+    Some(find::mark(s, p, "side-chat", super::side_chat::view(s, p, pane, width)))
 }
 
 /// A standalone chat (`conversation` in `ThreadPage.ts`): its title, fork
@@ -490,27 +493,24 @@ pub fn conversation(s: &State, p: &Palette, split: bool, room: f32, title_at: f3
     let alone = (page.is_some() || s.browser.is_some() || s.side_chat.is_some()) && (split || room <= 660.0);
     let inspecting = crate::inspector::on_show(s);
     let tabs = inspecting.then(|| chat_tabs(s, p, room)).flatten();
+    let width = super::review::width(room, alone);
+    let aside = find::beside(s, || {
+        let browser = s.browser.as_ref().map(|pane| super::workspace_browser::view(s, p, pane, width));
+        [browser, side_chat(s, p, width), page.map(|id| super::page::panel(s, p, width, id, None))]
+    });
     col().w_full().h_full().child(head).children(tabs).child(
         row()
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .children(
-                (!alone).then(
-                    || {
-                        if inspecting { super::inspector::view(s, p, room) } else { main(s, p, "Reply", split) }
-                    },
-                ),
-            )
-            .children(
-                s.browser
-                    .as_ref()
-                    .map(|pane| super::workspace_browser::view(s, p, pane, super::review::width(room, alone))),
-            )
-            .children(
-                s.side_chat.as_ref().map(|pane| super::side_chat::view(s, p, pane, super::review::width(room, alone))),
-            )
-            .children(page.map(|id| super::page::panel(s, p, super::review::width(room, alone), id, None))),
+            .children((!alone).then(|| {
+                if inspecting {
+                    find::mark(s, p, "inspector", super::inspector::view(s, p, room))
+                } else {
+                    main(s, p, "Reply", split)
+                }
+            }))
+            .children(aside.into_iter().flatten()),
     )
 }
 
@@ -1095,9 +1095,13 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 }
             })
         });
+        let key = s.at(id);
+        // The time and the buttons under a message are not words of it.
+        let speaks = matches!(block, Block::User(..) | Block::Agent(..));
+        let words = |view: El| find::mark(s, p, &key, view);
         let build = || match block {
             // Before reviewers were read only, a person could write to one: that is a message like any other.
-            Block::User(text, _, _, Some(_), ..) if read_only => brief_card(s, p, id, text),
+            Block::User(text, _, _, Some(_), ..) if read_only => words(brief_card(s, p, id, text)),
             Block::User(text, _, _, relayed, ..) if let Some(origin) = origin_of(relayed, text) => {
                 let tools = [
                     turn_time(p, at_of(id)),
@@ -1107,7 +1111,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 col()
                     .w_full()
                     .hover_group()
-                    .child(origin_card(s, p, &origin))
+                    .child(words(origin_card(s, p, &origin)))
                     .children(reactions::chips(s, p, id, reactions_of(id)).map(|chips| chips.self_end()))
                     .child(turn_tools(false, tools).mt(0.0).pin(None, None, Some(0.0), Some(-28.0)))
             }
@@ -1127,7 +1131,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .w_full()
                             .items_end()
                             .hover_group()
-                            .child(user_message(s, p, text, attachments, reply_to, comments))
+                            .child(words(user_message(s, p, text, attachments, reply_to, comments)))
                             .children(forwarded.map(|forwarded| forwarded_line(s, p, id, forwarded)))
                             .children(reactions::chips(s, p, id, reactions_of(id)))
                             .children((!unsent).then(|| {
@@ -1171,11 +1175,14 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                 } else {
                     tools.ml(-6.0)
                 };
+                let body = col()
+                    .w_full()
+                    .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
+                    .children(shared_files(s, p, attachments));
                 col()
                     .w_full()
                     .hover_group()
-                    .child(if writing { live_prose(text, p) } else { message_prose(s, text, p) })
-                    .children(shared_files(s, p, attachments))
+                    .child(words(body))
                     .children(reactions::chips(s, p, id, reactions_of(id)))
                     .child(tools)
             }
@@ -1234,10 +1241,10 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Ask(entry) => ask::view(s, p, &asks, entry),
             Block::Said(of, text) => ask::said_view(s, p, of, text),
         };
-        let key = s.at(id);
+        let build = || if speaks { build() } else { words(build()) };
         let view = match version {
-            Some(version) => memo(key, version, build),
-            None => build().key(key),
+            Some(version) => find::kept(s, key.clone(), version, build),
+            None => build().key(key.clone()),
         };
         (id.to_owned(), view)
     });
@@ -1251,15 +1258,19 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         + usize::from(loading.is_some())
         + waiting_messages(s, p).len()
         + usize::from(banner.is_some());
+    let own_part = |(id, view): (String, El)| {
+        let view = find::mark(s, p, &id, view);
+        (id, view)
+    };
     // The gaps of `.transcript`. Here each row has its gap in its own height: the stack glides
     // heights as rows grow, come and go, and a gap would jump.
     let rows = transcript
         .chain(activity.map(|line| ("activity".to_owned(), line)))
         .chain(loading.map(|line| ("loading".to_owned(), line)))
-        .chain(waiting_messages(s, p))
+        .chain(waiting_messages(s, p).into_iter().map(own_part))
         // Under the last message, where the person looks for the answer.
         .chain(banner.map(|banner| ("banner".to_owned(), banner)))
-        .chain(sending)
+        .chain(sending.into_iter().map(own_part))
         .enumerate()
         .map(|(index, (id, row))| {
             // After the last block: what goes on, what waits, and what is on its way.
@@ -1293,7 +1304,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let foot = if read_only { super::reviews::reviewer_bar(s, p) } else { composer(s, p, placeholder) };
     let dock = dock(p, split, over_composer(s, p), foot);
     let bar = read_only.then(|| run_bar(s, p, &runs, runs.get(run), past)).flatten();
-    let scroll = row().w_full().grow(1.0).min_h(0.0).child(scroll);
+    let scroll = row().w_full().grow(1.0).min_h(0.0).child(scroll).children(super::find::bar(s, p, 12.0));
     col().grow(1.0).min_w(0.0).h_full().children(bar).child(scroll).child(dock)
 }
 
