@@ -666,7 +666,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: f32) -> El {
     // A narrow box has no place for a name.
     let hint = if room < 340.0 { "Message".to_owned() } else { format!("Message {name}") };
     let composer = composer(s, p, &hint);
-    let bar = super::find::bar(s, p, 12.0);
+    // A narrower chat has no place for the bar of Find: it goes over the whole page (`side`).
+    let bar = (room >= 360.0).then(|| super::find::bar(s, p, 12.0)).flatten();
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer)).children(bar)
 }
 

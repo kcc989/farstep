@@ -553,7 +553,7 @@ fn main() -> std::process::ExitCode {
         beside::go(s, Route::General);
         version::look(s);
     }))
-    .menu_item(in_edit_menu("Find…", "cmd+f", |s, tx| find::open(s, tx)))
+    .menu_item(in_edit_menu("Find…", "cmd+f", find::open))
     .menu_item(in_edit_menu("Find Next", "cmd+g", |s, tx| find::step(s, tx, false)))
     .menu_item(in_edit_menu("Find Previous", "cmd+shift+g", |s, tx| find::step(s, tx, true)))
     .on_quit(|s: &mut State, _| {
