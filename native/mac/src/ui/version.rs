@@ -1,6 +1,7 @@
 //! Settings > General > Updates (`DeploymentUpdate.ts`): one place for the deployment, which an admin
 //! updates, and for this app. One line says what to do now, and two quiet lines say where each is.
 
+use super::parts::Words as _;
 use rune::{El, col, el, row};
 
 use super::controls::switch;
@@ -43,7 +44,7 @@ fn groups(p: &Palette, changes: &[UpdateChange]) -> El {
         col()
             .w_full()
             .gap(2.0)
-            .child(label(&change.title, sans(tokens::TYPE_META, 18.75, 400.0), p.ink.c()).wrap())
+            .child(label(&change.title, sans(tokens::TYPE_META, 18.75, 400.0), p.ink.c()).wraps())
             .children(change.text.iter().flatten().map(|text| note(p, text.clone())))
     };
     let some = kinds.into_iter().filter_map(|(kind, heading)| {
@@ -136,7 +137,7 @@ fn running(s: &State, p: &Palette, update: &DeploymentUpdate, run: &UpdateRun, b
             ];
             let detail = run.detail.as_ref().map(|detail| {
                 fold(s, p, DETAIL, "Details", || {
-                    let text = label(detail, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).wrap();
+                    let text = label(detail, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).wraps();
                     col().w_full().py(10.0).px(12.0).radius(tokens::RADIUS_BUTTON).fill(p.bubble.c()).child(text)
                 })
             });

@@ -2,6 +2,7 @@
 //! and the Linear app agents act as, and the Cloudflare account projects deploy to. Pages that they
 //! serve open in the browser.
 
+use super::parts::Words as _;
 use rune::{El, Tx, col, row};
 
 use super::flat::{
@@ -45,7 +46,7 @@ pub fn external(p: &Palette, text: &str, primary: bool, url: String) -> El {
 
 /// `.st-dialog-text`: what this step is about.
 fn text(p: &Palette, words: impl Into<String>) -> El {
-    label(words, sans(14.0, 21.0, 400.0), p.ink2.c()).wrap()
+    label(words, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps()
 }
 
 /// What is connected: its name, a line about it, and buttons at its right.

@@ -101,6 +101,7 @@ pub fn start(
     message.answering = answering;
     message.folder = folder;
     s.sending.push(message.clone());
+    s.place.to_foot = true;
     s.now = now_ms();
     let route = s.route.clone();
     run_jobs(s, move |client, send| {

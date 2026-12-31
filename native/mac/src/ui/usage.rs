@@ -1,6 +1,7 @@
 //! Settings > Usage (`Usage.ts`): how much is left on each plan, then tokens and cost
 //! over the last `USAGE_DAYS` days by day, project and model.
 
+use super::parts::Words as _;
 use rune::{El, col, el, row};
 
 use super::cost;
@@ -170,7 +171,7 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
                         .justify_between()
                         .flex_wrap()
                         .gaps(0.0, 8.0)
-                        .child(label(&window.label, sans(13.0, 19.5, 400.0), p.ink2.c()))
+                        .child(label(&window.label, sans(13.0, 19.5, 400.0), p.ink2.c()).wraps().max_w_full())
                         .child(label(format!("{left}% left{resets}"), sans(13.0, 19.5, 400.0), p.ink3.c())),
                 )
                 .child(meter),
@@ -195,7 +196,7 @@ fn plan_card(p: &Palette, plan: &PlanUsage, now: f64) -> El {
         .flatten()
         .collect::<Vec<_>>()
         .join(" ");
-    body.child(label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap())
+    body.child(label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps())
 }
 
 fn plans_section(s: &State, p: &Palette) -> El {
@@ -205,7 +206,7 @@ fn plans_section(s: &State, p: &Palette) -> El {
         let text = if s.usage_refreshing { "Checking…" } else { "Check now" };
         head = head.child(quiet_button(p, text).key("usage-check").on_press(refresh_plan_usage));
     }
-    let note = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap();
+    let note = |text: &str| label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps();
     let body = match plans {
         None if s.data.loaded => super::failed::load(p, "Your plans did not load"),
         None => note("Checking your plans…"),

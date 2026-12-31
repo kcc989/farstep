@@ -1,5 +1,6 @@
 //! The Inbox page (`Inbox.ts`): what needs the person, of all projects.
 
+use super::parts::Words as _;
 use rune::{El, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
 use super::ask;
@@ -33,7 +34,7 @@ struct Shown {
     tight: bool,
 }
 
-/// Opens what an item is about: a thread in its project, at its end.
+/// Opens what an item is about: a thread in its project. A question is at its end.
 fn open(s: &mut State, tx: &mut Tx, item: &InboxItem) {
     match (item.kind, &item.thread_id, &item.url) {
         (InboxKind::Edit, ..) => {
@@ -46,8 +47,10 @@ fn open(s: &mut State, tx: &mut Tx, item: &InboxItem) {
         (_, Some(thread_id), _) => {
             beside::open(s, item.project_id.clone(), thread_id.clone());
             on_side(s, true, |s| {
-                tx.scroll_to_bottom(s.at("thread-scroll"));
-                if item.kind != InboxKind::Ask {
+                if item.kind == InboxKind::Ask {
+                    // The question stands there.
+                    s.place.to_foot = true;
+                } else {
                     tx.focus(s.at("composer"), false);
                 }
             });
@@ -192,8 +195,8 @@ fn choice_lines(p: &Palette, ask: &ThreadAsk) -> Vec<El> {
                 .w_full()
                 .gap(6.0)
                 .items_start()
-                .child(label(&choice.label, style(500.0), p.ink2.c()))
-                .child(label(&choice.says, style(400.0), p.ink3.c()).wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+                .child(label(&choice.label, style(500.0), p.ink2.c()).wraps().max_w_frac(0.4))
+                .child(label(&choice.says, style(400.0), p.ink3.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
         })
         .collect()
 }
@@ -226,13 +229,13 @@ fn headline(s: &State, p: &Palette, title: &str, project: Option<&Project>, gene
         .gap(8.0)
         .flex_wrap()
         .items_center()
-        .child(label(title, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wrap())
-        .child(label(from, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
+        .child(label(title, sans(tokens::TYPE_UI, 21.0, 500.0), p.ink.c()).wraps().max_w_full())
+        .child(label(from, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps().max_w_full())
 }
 
 /// The words of an item: its title and place, what it asks, and its change.
 fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) -> El {
-    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wraps();
     let head = head(s, p, item, project, item.at.0).children(inbox::is_new(s, item).then(|| unread_dot(p)));
     let ask = item.ask.as_ref();
     // All of a question shows when it can be answered here.
@@ -253,7 +256,7 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) ->
             .px(10.0)
             .radius(tokens::RADIUS_CONTROL)
             .fill(p.sunken.c())
-            .child(label(shown, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()).wrap_anywhere())
+            .child(label(shown, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink.c()).wraps())
     });
     let answer = inbox::answer_of(item).map(|(thread_id, at)| inbox::unread_key(thread_id, at).0);
     let failed = s.inbox.failed.as_ref().filter(|(id, _)| *id == item.id || Some(id) == answer.as_ref());
@@ -348,7 +351,7 @@ fn open_past(s: &mut State, tx: &mut Tx, item: &InboxItem) {
 fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
     let item = &past.item;
     let project = s.data.projects.iter().find(|project| project.id == item.project_id);
-    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wraps();
     let about = item.text.as_ref().or(item.asks.as_ref());
     let detail = item.ask.as_ref().and_then(detail_of).map(|detail| {
         col()
@@ -359,7 +362,7 @@ fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
             .px(10.0)
             .radius(tokens::RADIUS_CONTROL)
             .fill(p.sunken.c())
-            .child(label(detail, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).wrap_anywhere().max_lines(3))
+            .child(label(detail, mono(tokens::TYPE_CODE, 18.75, 400.0), p.ink2.c()).wraps().max_lines(3))
     });
     let words = col()
         .grow(1.0)
@@ -421,7 +424,7 @@ fn history(s: &State, p: &Palette, items: &[&InboxItem], shown: Shown) -> El {
             .child(title(format!("Dismissed, still open · {}", away.len())))
             .children(away.iter().map(|(_, item)| item_row(s, p, item, shown)))
     });
-    let quiet = |words: &str| label(words, sans(14.0, 21.0, 400.0), p.ink3.c()).wrap();
+    let quiet = |words: &str| label(words, sans(14.0, 21.0, 400.0), p.ink3.c()).wraps();
     let past = match &s.inbox.past {
         _ if s.inbox.no_past => Some(quiet("Update your deployment to see the history.")),
         None if s.inbox.past_failed => {
@@ -473,7 +476,10 @@ fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
             .gap(14.0)
             .items_center()
             .child(col().grow(1.0).flex_basis(0.0).min_w(0.0).child(main))
-            .child(row().gap(8.0).items_center().children(put).children(actions))
+            // Long answers take a line each, and leave half of the row to the words.
+            .child(
+                row().max_w_frac(0.5).gap(8.0).flex_wrap().justify_end().items_center().children(put).children(actions),
+            )
     };
     let (of, menu_of) = (item.clone(), item.clone());
     col()
@@ -492,7 +498,7 @@ fn item_row(s: &State, p: &Palette, item: &InboxItem, shown: Shown) -> El {
 fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
     let project = s.data.projects.iter().find(|project| project.id == one.project_id);
     let (id, _) = inbox::unread_key(&one.thread_id, one.at);
-    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap();
+    let text = |words: &str, color| label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wraps();
     let failed = s.inbox.failed.as_ref().filter(|(failed, _)| *failed == id);
     let words = col()
         .grow(1.0)
@@ -557,7 +563,7 @@ fn nothing(s: &State, p: &Palette) -> El {
 /// `.inbox-none`
 fn blank(p: &Palette, picture: Option<El>, title: &str, did: Option<String>, about: String) -> El {
     let line = |words: String, color| {
-        label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wrap().align(rune::Align::Center).max_w(420.0)
+        label(words, sans(tokens::TYPE_UI, 21.0, 400.0), color).wraps().align(rune::Align::Center).max_w(420.0)
     };
     col()
         .w_full()
@@ -635,7 +641,7 @@ pub fn view(s: &State, p: &Palette, width: f32) -> El {
     let top =
         row().w_full().gap(12.0).items_center().child(title).child(row().grow(1.0)).children(read_all).child(tabs);
     let failed = s.inbox.failed.as_ref().filter(|(id, _)| id == inbox::ALL_READ);
-    let failed = failed.map(|(_, reason)| label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.danger.c()).wrap());
+    let failed = failed.map(|(_, reason)| label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.danger.c()).wraps());
     let page = col().w_full().max_w(824.0).gap(28.0).child(top).children(failed).child(groups);
     let page = if shown.narrow { page.pt(24.0).px(16.0).pb(48.0) } else { page.pt(48.0).px(32.0).pb(72.0) };
     col()

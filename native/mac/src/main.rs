@@ -58,6 +58,7 @@ mod notices;
 mod once;
 mod page;
 mod pictures;
+mod place;
 mod plugins;
 mod preview;
 mod principles;

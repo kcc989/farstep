@@ -1,6 +1,7 @@
 //! Pages that explain a change (`Explain.ts`): their line on the change's card and in the review
 //! pane.
 
+use super::parts::Words as _;
 use rune::{El, col, el, row};
 
 use super::parts::{icon, label, quiet_button};
@@ -12,7 +13,7 @@ use crate::generated::tokens::{self, Palette};
 use crate::theme::sans;
 
 fn note(text: &str, danger: bool, p: &Palette) -> El {
-    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wrap()
+    label(text, sans(tokens::TYPE_META, 18.125, 400.0), if danger { p.danger.c() } else { p.ink2.c() }).wraps()
 }
 
 /// `.explanation`: the page of one change, or the button that asks for it.

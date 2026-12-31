@@ -1,6 +1,7 @@
 //! The tab with the attempts at one task side by side (`AttemptsPanel` in `Attempts.ts`), where the
 //! owner keeps one.
 
+use super::parts::Words as _;
 use rune::{El, GridTrack, ScrollSpec, col, el, row};
 
 use super::composer::money;
@@ -27,12 +28,12 @@ pub fn view(s: &State, p: &Palette, thread: &ThreadSummary, room: f32) -> El {
     let wide = room.min(1080.0) - 48.0;
     let columns = (((wide + GAP) / (LEAST + GAP)) as usize).clamp(1, all.len().max(1));
     let error = (s.attempts.error.as_ref())
-        .map(|error| label(error, sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()).wrap());
+        .map(|error| label(error, sans(tokens::TYPE_META, 18.75, 400.0), p.danger.c()).wraps());
     let head = col()
         .w_full()
         .gap(6.0)
-        .child(label(task_title(thread), sans(tokens::TYPE_CARD_TITLE, 26.0, 600.0), p.ink.c()).wrap())
-        .child(label(lead(&all), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).max_w(620.0).wrap())
+        .child(label(task_title(thread), sans(tokens::TYPE_CARD_TITLE, 26.0, 600.0), p.ink.c()).wraps())
+        .child(label(lead(&all), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c()).max_w(620.0).wraps())
         .children(error);
     let cards = all.iter().map(|one| card(s, p, one, rivals(one, &all)));
     let grid = el().w_full().grid_columns(&vec![GridTrack::fr(1.0); columns]).gap(GAP).children(cards);
@@ -121,7 +122,7 @@ fn card(s: &State, p: &Palette, thread: &ThreadSummary, rivals: usize) -> El {
         .child(label(format!("Attempt {}", number(thread)), sans(13.0, 19.5, 600.0), p.ink.c()))
         .child(el().grow(1.0))
         .child(label(word(thread), sans(13.0, 19.5, 400.0), p.ink3.c()));
-    let quiet = |text: &str| label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap();
+    let quiet = |text: &str| label(text, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps();
     let report = match (&thread.report, &thread.doing) {
         (Some(report), _) => message_prose(s, &clipped(&report.summary), p),
         (None, Some(doing)) if thread.state == ThreadState::Working => quiet(doing),

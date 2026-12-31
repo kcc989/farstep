@@ -1,5 +1,6 @@
 //! The browser of a thread's workspace beside its chat (`BrowserPanel` in `Browser.ts`).
 
+use super::parts::Words as _;
 use rune::{Cursor, El, Key, ScrollSpec, SurfaceFit, TextEdit, Tx, col, el, row, text_input};
 
 use super::parts::{TEXT_BOX, button, comment_card, icon, icon_button, label, quiet_button, spinner};
@@ -140,7 +141,7 @@ fn waiting_card(p: &Palette, comment: &BrowserComment) -> El {
         .key(format!("browser-remove-{id}"))
         .on_press(move |s: &mut State| browser::remove_comment(s, &id));
     card(p, &comment.element)
-        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wrap_anywhere())
+        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wraps())
         .child(row().gap(8.0).items_center().child(edit).child(remove))
 }
 
@@ -194,7 +195,7 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
         .items_center()
         .border_sides([1.0, 0.0, 0.0, 0.0], p.line.c())
         .border_layout()
-        .child(says.wrap().grow(1.0).flex_basis(0.0).min_w(0.0))
+        .child(says.wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
         .children(send)
 }
 
@@ -206,9 +207,9 @@ fn idle(s: &State, p: &Palette, pane: &Pane) -> El {
     };
     let open = button(p, if pane.starting { "Opening" } else { "Open the browser" }, false, 36.0);
     let open = open.key(s.at("browser-start")).on_press(browser::start);
-    body.child(label(&state.reason, crate::theme::UI, p.ink3.c()).wrap())
+    body.child(label(&state.reason, crate::theme::UI, p.ink3.c()).wraps())
         .child(if pane.starting { open.opacity(0.45) } else { open })
-        .children(pane.notice.as_ref().map(|notice| label(notice, META, p.danger.c()).wrap()))
+        .children(pane.notice.as_ref().map(|notice| label(notice, META, p.danger.c()).wraps()))
 }
 
 pub fn view(s: &State, p: &Palette, pane: &Pane, width: f32) -> El {

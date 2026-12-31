@@ -1,5 +1,6 @@
 //! Every pop-up menu of the app (`.msg-menu`), in the look of the model menu.
 
+use super::parts::Words as _;
 use rune::{Align, El, PopupAnchor, PopupItem, ScrollSpec, Side as Edge, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label};
@@ -48,7 +49,7 @@ fn live(p: &Palette, item: &PopupItem, body: El, lit: bool) -> El {
 fn line(p: &Palette, item: &PopupItem, lit: bool) -> El {
     if item.id() == WARN {
         let text = label(item.title(), sans(tokens::TYPE_META, 18.75, 400.0), p.ink2.c());
-        return text.wrap().pt(4.0).px(10.0).pb(6.0);
+        return text.wraps().pt(4.0).px(10.0).pb(6.0);
     }
     let ink = match (item.is_enabled(), item.is_destructive()) {
         (false, _) => p.ink3.c(),

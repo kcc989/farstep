@@ -1,6 +1,7 @@
 //! One worker thread (`ThreadPage.ts` for a worker): its transcript as blocks, the reply
 //! composer, and the rail with the thread's facts.
 
+use super::parts::Words as _;
 use std::hash::Hash;
 
 use rune::{El, GrowthSpec, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row, text_input};
@@ -14,8 +15,8 @@ use super::mcp_input;
 use super::notice::Notice;
 use super::parts::{
     TEXT_BOX, activity_line, bar_tab, button, clock_time, copy_button, elevate, icon, icon_button, label, link,
-    loading_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link, tool_button,
-    user_message, waiting_messages,
+    loading_line, older_line, quiet_button, scrolling_field, sending_messages, shared_files, spinner, step_link,
+    tool_button, user_message, waiting_messages,
 };
 use super::prose::{live_prose, message_prose, prose_sized};
 use super::reactions;
@@ -25,13 +26,12 @@ use crate::app::{Route, State, ago, delete_thread, fork, model_name, provider_na
 use crate::app::{entry_at, open_share, resolve_thread, retry, submit_edit};
 use crate::beside::on_side;
 use crate::card::{Card, card_of, is_card_tool};
-use crate::changes;
 use crate::entries::Facts;
 use crate::generated::color::Rgba;
 use crate::generated::contract::EntryMcpInputDoneAction;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, Review, ReviewState, ThreadKind,
-    ThreadNow, ThreadNowKind, ThreadState, ThreadSummary,
+    ThreadState, ThreadStatus, ThreadStatusGroup, ThreadSummary,
 };
 use crate::generated::contract::{Forwarded, ProjectRef, ReplyTo, SentComments};
 use crate::generated::icons;
@@ -44,6 +44,7 @@ use crate::reviews::{ChatRun, RunAt};
 use crate::sizes;
 use crate::theme::sans;
 use crate::web::steps_live;
+use crate::{changes, place};
 
 /// The transcript as the web app groups it (`blocksOf`).
 enum Block<'a> {
@@ -307,7 +308,7 @@ fn app_question(s: &State, p: &Palette, app_id: &str, server: &str, text: &str) 
         .gap(10.0)
         .items_center()
         .child(icon(&icons::CHAT, 15.0, p.ink.c()))
-        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wrap().shrink().min_w(0.0));
+        .child(label(says, sans(14.0, 21.0, 500.0), p.ink.c()).wraps().min_w(0.0));
     let buttons = row()
         .w_full()
         .gap(8.0)
@@ -338,21 +339,12 @@ pub fn favicon_hosts(s: &State) -> Vec<String> {
         .collect()
 }
 
-/// The state in words (`labelOf`). A thread that runs no turn says what it waits for.
-fn said_state(thread: &ThreadSummary) -> &str {
-    let waits = |now: &&ThreadNow| !matches!(now.kind, ThreadNowKind::Task | ThreadNowKind::Command);
-    thread.now.as_ref().filter(waits).map_or(state_label(thread.state), |now| now.title.as_str())
-}
-
-pub fn state_label(state: ThreadState) -> &'static str {
-    match state {
-        ThreadState::WaitingOnYou => "Waiting on you",
-        ThreadState::ReadyForReview => "Ready for review",
-        ThreadState::Working => "Working",
-        ThreadState::Landing => "Landing",
-        ThreadState::Idle => "Idle",
-        ThreadState::Resolved => "Resolved",
-    }
+/// Where the thread on show stands. `None`: not known yet. The Merge button beside it has the same facts.
+pub fn own_status(s: &State, thread: &ThreadSummary) -> Option<ThreadStatus> {
+    let read = s.data.loaded || !s.data.reviews.is_empty() || !changes::has_open(thread);
+    let queue = s.data.merges.as_ref().map(|merges| merges.queue.as_slice()).unwrap_or_default();
+    (read && crate::app::state_known(s, thread))
+        .then(|| changes::thread_status(thread, &s.data.change_checks, &s.data.reviews, queue, s.now))
 }
 
 /// If the thread's own panel is on show, in a thread `room` wide. It stands beside the chat where
@@ -546,29 +538,40 @@ fn header(
     tabs: Option<El>,
 ) -> El {
     let project_id = &thread.project_id;
-    let glyph = match thread.state {
-        ThreadState::WaitingOnYou => el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()),
-        ThreadState::ReadyForReview => icon(&icons::READY_W22, 12.0, p.ink2.c()),
-        _ => icon(&icons::CLOCK_W22, 12.0, p.ink2.c()),
+    let pill = |status: ThreadStatus| {
+        let waits = status.group == ThreadStatusGroup::Waiting;
+        let ink = if waits { p.signal.c() } else { p.ink2.c() };
+        let glyph = if waits {
+            el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(ink)
+        } else {
+            icon(&icons::CLOCK_W22, 12.0, ink)
+        };
+        row()
+            .h(24.0)
+            .px(9.0)
+            .gap(6.0)
+            .items_center()
+            .radius(tokens::RADIUS_PILL)
+            .fill(p.sunken.c())
+            .border(1.0, p.line.c())
+            .child(glyph)
+            .max_w(room * 0.25)
+            .child(label(status.text.clone(), sans(tokens::TYPE_META, 18.75, 500.0), ink).truncate())
+            .help(status.text)
     };
-    let pill_ink = if thread.state == ThreadState::WaitingOnYou { p.signal.c() } else { p.ink2.c() };
-    let pill = row()
-        .h(24.0)
-        .px(9.0)
-        .gap(6.0)
-        .items_center()
-        .radius(tokens::RADIUS_PILL)
-        .fill(p.sunken.c())
-        .border(1.0, p.line.c())
-        .child(glyph)
-        .child(label(said_state(thread), sans(tokens::TYPE_META, 18.75, 500.0), pill_ink));
     let right = s.right;
     // The thread beside the page has its Close button there, and no way up to the project.
     let look = s.data.project.as_ref().filter(|project| !is_chat(project));
-    let crumb = (!right).then(|| {
+    // In a narrow window the title of the thread needs the width more.
+    let tight = room < 720.0;
+    let crumb = (!right && !tight).then(|| {
         [
             row().pr(10.0).children(look.map(|project| project_icon(p, project, 17.0))),
-            link(label(project, sans(13.0, 19.5, 400.0), p.ink3.c()), Route::Project(project_id.clone())),
+            link(
+                label(project, sans(13.0, 19.5, 400.0), p.ink3.c()).truncate().max_w(room * 0.2),
+                Route::Project(project_id.clone()),
+            )
+            .help(project),
             el().w(10.0),
             icon(&icons::FORWARD_W2, 12.0, p.ink3.c()),
             el().w(10.0),
@@ -631,7 +634,12 @@ fn header(
             None => title(500.0, p.ink.c()).help(&thread.title),
         })
         // Beside another chat the width goes to the title.
-        .children((!right && crate::app::state_known(s, thread)).then(|| row().pl(10.0).child(pill)))
+        .children(
+            (!right && !(tight && reviewer.is_some()))
+                .then(|| own_status(s, thread))
+                .flatten()
+                .map(|status| row().pl(10.0).child(pill(status))),
+        )
         .children(super::folders::badge(s, p, thread, right).map(|badge| row().pl(6.0).child(badge)))
         .children(leaf.into_iter().flatten())
         .child(el().grow(1.0));
@@ -924,7 +932,7 @@ fn edit_box(s: &State, p: &Palette, text: &rune::TextEdit) -> El {
         .items_center()
         .child(
             label(note, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c())
-                .wrap()
+                .wraps()
                 .pl(4.0)
                 .grow(1.0)
                 .flex_basis(0.0)
@@ -964,29 +972,56 @@ fn gap(above: Turn, below: Turn) -> f32 {
     }
 }
 
+/// The height under the transcript, where the message box stands.
+const FOOT: f32 = 190.0;
+
+type Blocks<'a> = Vec<(&'a str, Block<'a>)>;
+
+/// The cards that wait for the person, and all other blocks of `shown`. A card over the part that is
+/// here, in the first `skip` entries of `all`, has no other row.
+fn parted<'a>(all: Shown<'a>, shown: Shown<'a>, skip: usize, asks: &Asks<'a>) -> (Blocks<'a>, Blocks<'a>) {
+    let over = all.part(0..skip);
+    let open: std::collections::HashSet<&str> =
+        over.entries.iter().chain(shown.entries).filter(|entry| asks.waits(entry)).map(steady_id).collect();
+    let waits = |(id, _): &(&str, Block<'_>)| open.contains(id);
+    let (here, blocks): (Vec<_>, Vec<_>) = blocks_of(shown, asks).into_iter().partition(waits);
+    (blocks_of(over, asks).into_iter().filter(waits).chain(here).collect(), blocks)
+}
+
+/// The rows of the thread on show, by the entry that each starts at (`place.rs`).
+fn thread_row_ids(s: &State) -> Vec<String> {
+    let all = Shown::all(&s.data.entries);
+    let skip = s.data.part.skip;
+    let (waits, blocks) = parted(all, all.part(skip..all.entries.len()), skip, &Asks::of(all.entries));
+    blocks.into_iter().chain(waits).map(|(id, _)| id.to_owned()).collect()
+}
+
+/// The same for the chat on show, of a project too.
+pub fn row_ids(s: &State) -> Vec<String> {
+    let project = matches!(s.route, Route::Project(_)) && crate::app::conversation_on_show(s).is_none();
+    if project { super::chat::row_ids(s) } else { thread_row_ids(s) }
+}
+
 /// `.thread-scroll` pinned to the newest entry, with the composer dock floating over its foot.
 fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
     let right = s.right;
     let read_only = crate::reviews::read_only(s);
     let title_of = |id: &str| s.data.threads.iter().find(|thread| thread.id == id).map(|thread| thread.title.as_str());
-    let shown = shown(&s.answer, &s.data.entries);
+    let all = shown(&s.answer, &s.data.entries);
     let runs = if read_only { runs_here(s) } else { Vec::new() };
     let (run, part) = crate::reviews::pick_run(&runs, s.data.entries.len(), s.run.as_ref());
     // The chat shows a run that ended, also while a newer one works.
     let past = run + 1 < runs.len();
     // The text that is written now can still be held back at the end.
-    let shown = shown.part(part);
+    let shown = all.part(part.start.max(s.data.part.skip)..part.end);
     let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries).filter(|_| !past);
     let results = results_of(entries);
     let facts = step_facts(s, entries);
-    let asks = Asks::of(entries);
+    let asks = Asks::of(if read_only { entries } else { all.entries });
     let reacted = reactions::by_id(entries);
     let reactions_of = |id: &str| reacted.get(id).copied().unwrap_or_default();
-    let open: std::collections::HashSet<&str> =
-        entries.iter().filter(|entry| asks.waits(entry)).map(steady_id).collect();
-    let (waits, mut blocks): (Vec<_>, Vec<_>) =
-        blocks_of(shown, &asks).into_iter().partition(|(id, _)| open.contains(id));
+    let (waits, mut blocks) = parted(all, shown, s.data.part.skip, &asks);
     let unsent = crate::first::unsent(s);
     let working = !past
         && (crate::first::waits(s)
@@ -1027,6 +1062,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         })
         .collect();
     let look = kept::look(s, p);
+    let ends = place::ends(&s.data, blocks.iter().map(|(id, _)| *id));
     let transcript = blocks.into_iter().enumerate().map(|(index, (id, block))| {
         // Pictures come later, the answer in progress grows, and other blocks are few.
         let keeps = match &block {
@@ -1147,11 +1183,10 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             Block::Card { card, at, input } => cards::view(s, p, id, &card, at, input),
             Block::Message { incoming, thread_id, title, text, project } => {
                 let meta = sans(tokens::TYPE_META, 18.75, 400.0);
-                let routed = el().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(label(
-                    title_of(thread_id).unwrap_or(title),
-                    sans(tokens::TYPE_META, 18.75, 500.0),
-                    p.ink.c(),
-                ));
+                let routed = row().shrink().border_sides([0.0, 0.0, 1.0, 0.0], p.line.c()).child(
+                    label(title_of(thread_id).unwrap_or(title), sans(tokens::TYPE_META, 18.75, 500.0), p.ink.c())
+                        .truncate(),
+                );
                 col()
                     .w_full()
                     .py(14.0)
@@ -1162,6 +1197,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                     .border(1.0, p.line.c())
                     .child(
                         row()
+                            .w_full()
                             .gap(6.0)
                             .items_center()
                             .child(icon(
@@ -1173,7 +1209,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
                             .child(match project {
                                 Some(project) => {
                                     let key = s.at(&format!("project-of-{id}"));
-                                    project_link(p, key, project, tokens::TYPE_META, 18.75)
+                                    project_link(p, key, project, tokens::TYPE_META, 18.75).shrink()
                                 }
                                 None => link(
                                     routed,
@@ -1230,25 +1266,27 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             let rest = if index < ahead { Turn::Other } else { Turn::User };
             let kind = |index: usize| kinds.get(index).copied().unwrap_or(rest);
             let above = if index == 0 { 0.0 } else { gap(kind(index - 1), kind(index)) };
-            col().key(format!("row-{id}")).w_full().pt(above).child(row)
+            let end = ends.get(index).filter(|_| !read_only).map(|end| place::end_mark(s, *end, FOOT));
+            col().key(s.at(&format!("row-{id}"))).w_full().pt(above).child(row).children(end)
         });
     let column = col()
         .key(if s.data.entries.is_empty() { "transcript-empty" } else { "transcript" })
         .w_full()
         .max_w(tokens::READING_WIDTH)
+        .children(older_line(s, p).map(|line| line.mb(16.0)))
         .children(rows);
     // A thread that opens shows its newest text at once; what comes after that glides in.
     let column = if s.opening.is_done() { column.growth(GrowthSpec::default()) } else { column };
 
     // `.transcript`: at most the reading width, centred in a wide sheet.
-    let scroll = col()
+    let scroll = place::watched(s, col())
         .key(s.at(&if past { format!("thread-scroll-{}", runs[run].id) } else { "thread-scroll".into() }))
         .w_full()
         .h_full()
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(190.0)
+        .pb(FOOT)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
@@ -1394,7 +1432,7 @@ fn waiting_banner(s: &State, p: &Palette) -> Option<El> {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(el().size(7.0, 7.0).radius(tokens::RADIUS_PILL).fill(p.signal.c()))
-        .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wrap().grow(1.0).flex_basis(0.0));
+        .child(label(reason, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink.c()).wraps().grow(1.0).flex_basis(0.0));
     if let Some(url) = thread.reauth_url.clone() {
         banner = banner.child(
             button(p, "Sign in again", false, 32.0)
@@ -1441,7 +1479,7 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
     });
     let parts = brief.parts.iter().filter(|_| open).map(|part| {
         let heading = part.heading.map(|heading| {
-            el().pb(6.0).child(label(heading, sans(tokens::TYPE_PROSE, 24.025, 600.0), p.ink.c()).wrap())
+            el().pb(6.0).child(label(heading, sans(tokens::TYPE_PROSE, 24.025, 600.0), p.ink.c()).wraps())
         });
         col().w_full().pt(12.0).children(heading).child(message_prose(s, &part.text, p))
     });
@@ -1454,12 +1492,7 @@ fn brief_card(s: &State, p: &Palette, id: &str, text: &str) -> El {
         .fill(p.sunken.c())
         .border(1.0, p.line.c())
         .child(label("Task from Farstep", sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-        .child(
-            label(brief.title, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c())
-                .wrap_anywhere()
-                .w_full()
-                .selectable(true),
-        )
+        .child(label(brief.title, sans(tokens::TYPE_PROSE, 24.025, 400.0), p.ink.c()).wraps().w_full().selectable(true))
         .children(toggle)
         .children(parts)
 }

@@ -1,6 +1,7 @@
 //! Memory (`Memory.ts`): the browser of one scope's topics (list, reader, editor, history,
 //! activity), the review of worker changes, and the Memory page of Settings.
 
+use super::parts::Words as _;
 use rune::{El, col, el, row, text_input};
 
 use super::controls::switch;
@@ -85,7 +86,7 @@ fn topic_row(p: &Palette, path: &str, topic: &Topic, change: Option<&Change>, se
         .gap(2.0)
         .radius(tokens::RADIUS_BUTTON)
         .child(title)
-        .child(label(&topic.description, sans(tokens::TYPE_META, 18.125, 400.0), p.ink3.c()).wrap().max_lines(2))
+        .child(label(&topic.description, sans(tokens::TYPE_META, 18.125, 400.0), p.ink3.c()).wraps().max_lines(2))
         .on_press(move |s: &mut State| memory::pick_topic(s, picked.clone()));
     let body = if selected { body.fill(p.bubble.c()) } else { body.hover_fill(p.sunken.c()) };
     if topic.is_index {
@@ -112,11 +113,13 @@ fn change_row(p: &Palette, change: &Change, title: &str, selected: bool, exists:
     if !exists {
         line = line.child(label(" (deleted)", sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()));
     }
-    let text = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(1.0).child(line).child(label(
-        format!("{} · {}", change.who, ago(change.at, now)),
-        sans(META, 18.0, 400.0),
-        p.ink3.c(),
-    ));
+    let text = col().grow(1.0).flex_basis(0.0).min_w(0.0).gap(1.0).child(line).child(
+        row().w_full().child(label(&change.who, sans(META, 18.0, 400.0), p.ink3.c()).truncate()).child(label(
+            format!(" · {}", ago(change.at, now)),
+            sans(META, 18.0, 400.0),
+            p.ink3.c(),
+        )),
+    );
     let body = row()
         .key(format!("mem-change-{}", change.commit))
         .w_full()
@@ -131,19 +134,18 @@ fn change_row(p: &Palette, change: &Change, title: &str, selected: bool, exists:
 }
 
 fn list_note(p: &Palette, text: impl Into<String>) -> El {
-    el().py(16.0).px(12.0).child(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wrap())
+    el().py(16.0).px(12.0).child(label(text, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).wraps())
 }
 
 fn hint(p: &Palette, text: impl Into<String>, bad: bool) -> El {
     label(text, sans(tokens::TYPE_META, 18.75, 400.0), if bad { p.danger.c() } else { p.ink3.c() })
         .grow(1.0)
         .flex_basis(0.0)
-        .shrink()
-        .wrap()
+        .wraps()
 }
 
 fn note(p: &Palette, text: &str) -> El {
-    label(text, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap()
+    label(text, sans(13.0, 19.5, 400.0), p.ink3.c()).wraps()
 }
 
 /// `.mem-action`: a 32px icon button in the reader's head.
@@ -178,7 +180,7 @@ fn pane_meta(p: &Palette, path: &str, rest: String) -> El {
         .mt(-6.0)
         .mb(4.0)
         .items_center()
-        .child(label(path, mono(tokens::TYPE_CODE, 19.531, 400.0), p.ink3.c()))
+        .child(label(path, mono(tokens::TYPE_CODE, 19.531, 400.0), p.ink3.c()).truncate())
         .child(label(rest, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()).shrink().truncate())
 }
 
@@ -387,7 +389,7 @@ fn empty_state(p: &Palette, scoped: bool) -> El {
                 .child(icon(&icons::BOOK, 20.0, p.ink2.c())),
         )
         .child(label("Nothing remembered yet", sans(14.0, 21.0, 600.0), p.ink.c()))
-        .child(label(sub, sans(13.0, 19.5, 400.0), p.ink3.c()).wrap().align(rune::Align::Center).mb(10.0))
+        .child(label(sub, sans(13.0, 19.5, 400.0), p.ink3.c()).wraps().align(rune::Align::Center).mb(10.0))
         .child(add_button(p))
 }
 
@@ -447,7 +449,7 @@ fn browser(s: &State, p: &Palette) -> El {
                 .radius(tokens::RADIUS_CONTROL)
                 .fill(p.sunken.c())
                 .border(1.0, p.line.c())
-                .child(label(format!("Deleted “{}”.", deleted.title), sans(13.0, 19.5, 400.0), p.ink2.c()))
+                .child(label(format!("Deleted “{}”.", deleted.title), sans(13.0, 19.5, 400.0), p.ink2.c()).truncate())
                 .child(
                     super::parts::underlined("Undo", sans(13.0, 19.5, 500.0), p.ink.c())
                         .key("mem-undo")
@@ -571,7 +573,8 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
         .min_w(0.0)
         .child(label(&change.thread_title, strong, p.ink.c()).shrink().truncate())
         .child(label(format!(" wants to {verb} "), body, p.ink2.c()))
-        .child(label(title, strong, p.ink.c()).shrink().truncate());
+        // The name of the thread, which can be long, gives way first.
+        .child(label(title, strong, p.ink.c()).truncate().max_w_frac(0.5).shrink_by(0.0));
     let head = row().w_full().gap(12.0).items_center().child(line).child(label(
         format!("{} ago", ago(change.at.0, s.now)),
         sans(META, 18.0, 400.0),
@@ -588,11 +591,11 @@ fn review_card(s: &State, p: &Palette, change: &PendingMemory) -> El {
             Some(true) => line
                 .fill(mix(p.ink, p.raised, 0.04))
                 .child(label("+", mono(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).w(10.0))
-                .child(label(text, style, p.ink.c()).grow(1.0).flex_basis(0.0).shrink().wrap()),
+                .child(label(text, style, p.ink.c()).grow(1.0).flex_basis(0.0).wraps()),
             Some(false) => {
                 let end = text.len();
                 line.child(label("−", mono(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).w(10.0)).child(
-                    label(text, style, p.ink3.c()).grow(1.0).flex_basis(0.0).shrink().wrap().strike(
+                    label(text, style, p.ink3.c()).grow(1.0).flex_basis(0.0).wraps().strike(
                         0,
                         end,
                         Some(mix(p.ink3, p.raised, 0.6)),

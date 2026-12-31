@@ -186,7 +186,7 @@ export const projectQuestion = <M>(
           .attr("type", "button")
           .attr("title", choice.says)
           .on("click", message)
-          .children(choice.label),
+          .children(h.span.class("button-name").children(choice.label)),
       ),
     ),
   ];

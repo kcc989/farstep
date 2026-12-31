@@ -297,7 +297,7 @@ const smallButton = (h: H, text: string, title: string, message: Msg) =>
     .attr("title", title)
     .disabled(h.isRunning(StartReview))
     .on("click", message)
-    .children(text);
+    .children(h.span.class("button-name").children(text));
 
 const reviewButton = (h: H, text: string) =>
   smallButton(h, text, "Review the newest commit now", Message.ClickedReview());

@@ -1,5 +1,6 @@
 //! The notice about tools that still run with no check (`AutoNotice.ts`).
 
+use super::parts::Words as _;
 use rune::{El, col, row};
 
 use super::parts::{button, elevate, label, quiet_button};
@@ -37,8 +38,8 @@ pub fn card(s: &State, p: &Palette) -> Option<El> {
         .flex_basis(0.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(label("Let auto mode check these tools?", sans(tokens::TYPE_UI, 21.0, 600.0), p.ink.c()).wrap())
-        .child(label(about, sans(13.0, 19.5, 400.0), p.ink2.c()).wrap());
+        .child(label("Let auto mode check these tools?", sans(tokens::TYPE_UI, 21.0, 600.0), p.ink.c()).wraps())
+        .child(label(about, sans(13.0, 19.5, 400.0), p.ink2.c()).wraps());
     let buttons = row()
         .gap(6.0)
         .items_center()

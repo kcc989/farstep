@@ -1,5 +1,6 @@
 //! The Workflows tab of the project chat (`Workflows.ts`), beside the chat in place of the threads.
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, col, el, row, text_input};
 
 use super::parts::{button, icon, label, quiet_button, spinner};
@@ -25,7 +26,7 @@ pub fn panel(s: &State, p: &Palette, width: f32) -> El {
     let notice = now
         .notice
         .as_ref()
-        .map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wrap().px(INSET).key("workflows-notice"));
+        .map(|text| label(text, sans(13.0, 19.5, 400.0), p.danger.c()).wraps().px(INSET).key("workflows-notice"));
     let runs_part = (!runs.is_empty()).then(|| {
         section(p, "Runs", runs.iter().map(|run| run_row(s, p, run, open == Some(run.id.as_str()))))
             .key("workflows-runs")
@@ -166,12 +167,13 @@ fn run_detail(s: &State, p: &Palette, run: &WorkflowRun) -> El {
     let steps = std::iter::once(None).chain(run.phases.iter().map(|name| Some(name.as_str()))).filter_map(step);
     let result = (!run.result.is_empty()).then(|| {
         if run.state == WorkflowRunState::Failed {
-            label(&run.result, sans(tokens::TYPE_UI, 21.0, 400.0), p.danger.c()).wrap()
+            label(&run.result, sans(tokens::TYPE_UI, 21.0, 400.0), p.danger.c()).wraps()
         } else {
             prose_sized(&run.result, p, tokens::TYPE_UI)
         }
     });
-    let log = (!run.log.is_empty()).then(|| col().w_full().children(run.log.iter().map(|words| meta(p, words).wrap())));
+    let log =
+        (!run.log.is_empty()).then(|| col().w_full().children(run.log.iter().map(|words| meta(p, words).wraps())));
 
     let works = run.state == WorkflowRunState::Running;
     let kept = run.agents.iter().any(|agent| agent.state == WorkflowAgentState::Done);
@@ -211,7 +213,7 @@ fn run_detail(s: &State, p: &Palette, run: &WorkflowRun) -> El {
 }
 
 fn about(p: &Palette, words: &str) -> El {
-    label(words, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wrap()
+    label(words, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink3.c()).wraps()
 }
 
 fn saved_row(s: &State, p: &Palette, flow: &SavedWorkflow, open: bool) -> El {
@@ -255,7 +257,7 @@ fn saved_detail(s: &State, p: &Palette, flow: &SavedWorkflow) -> El {
         .pl(34.0)
         .gap(10.0)
         .children((!flow.description.is_empty()).then(|| about(p, &flow.description)))
-        .children(flow.file.as_ref().map(|file| meta(p, file).wrap()))
+        .children(flow.file.as_ref().map(|file| meta(p, file).wraps()))
         .child(col().w_full().gap(6.0).child(label("Input", sans(14.0, 21.0, 600.0), p.ink.c())).child(input))
         .child(row().pt(4.0).gap(8.0).child(run).children(delete))
 }

@@ -450,6 +450,14 @@ export const Attempt = Schema.Struct({
 
 export type Attempt = typeof Attempt.Type;
 
+/** What a list shows of a thread: the group that it is in, and its state in a few words. */
+export const ThreadStatus = Schema.Struct({
+  group: Schema.Literals(["waiting", "working", "idle", "resolved"]),
+  text: Schema.String,
+});
+
+export type ThreadStatus = typeof ThreadStatus.Type;
+
 export const ThreadSummary = Schema.Struct({
   id: ThreadId,
   projectId: ProjectId,
@@ -512,6 +520,11 @@ export const ThreadSummary = Schema.Struct({
   /** The folder on a person's Mac that the thread works in, in place of a workspace. */
   folder: Schema.optionalKey(ThreadFolder),
   attempt: Schema.optionalKey(Attempt),
+  /**
+   * `threadStatus`, only in the list of the threads of all projects: who reads that has not the
+   * checks, reviews and merges of each project. Missing on an older deployment.
+   */
+  status: Schema.optionalKey(ThreadStatus),
   /** A person or Farstep stopped its work, and nothing ran since. Missing: no, or an older deployment. */
   stopped: Schema.optionalKey(Schema.Boolean),
 });
@@ -1127,10 +1140,57 @@ export const ThreadEvent = Schema.TaggedUnion({
      * server, which does not say when it has sent all.
      */
     replay: Schema.optionalKey(Schema.Literals(["started", "ended"])),
+    /** On the first beat, when only a part of the transcript comes (`part` of `WatchThread`). */
+    part: Schema.optionalKey(
+      Schema.Struct({
+        /** The oldest entry that comes. */
+        from: Schema.String,
+        /** There are older ones. */
+        older: Schema.Boolean,
+        /** The newest entry that the person read. Missing: not known. */
+        readTo: Schema.optionalKey(Schema.String),
+        /**
+         * Older entries that the part is not right without: the first message, the message that is
+         * worked on, the questions that wait, and the tasks. They have no row of their own.
+         */
+        above: Schema.Array(Entry),
+      }),
+    ),
   },
 });
 
 export type ThreadEvent = typeof ThreadEvent.Type;
+
+/** How many messages a chat has above the place where the person stopped, when it opens. */
+export const MESSAGES_ABOVE = 20;
+
+/** With more messages of one turn than this many times that, a part starts within the turn. */
+const LONG_TURN = 3;
+
+/**
+ * Where a part of a transcript starts that has `above` messages: at the start of a turn, so that no
+ * step is without the call that it belongs to. 0 when there are not so many.
+ */
+export const partStart = (entries: ReadonlyArray<Entry>, above = MESSAGES_ABOVE) => {
+  let said = 0;
+
+  for (let index = entries.length - 1; index > 0; index -= 1) {
+    const entry = entries[index];
+
+    if (entry === undefined) continue;
+
+    const starts =
+      Entry.guards.User(entry) ||
+      Entry.guards.Report(entry) ||
+      (Entry.guards.Message(entry) && entry.direction === "in");
+
+    if (starts || Entry.guards.Assistant(entry) || Entry.guards.Message(entry)) said += 1;
+
+    if (said >= above && (starts || said >= above * LONG_TURN)) return index;
+  }
+
+  return 0;
+};
 
 /** How often a `Beat` comes. */
 export const BEAT_EVERY_MS = 10_000;

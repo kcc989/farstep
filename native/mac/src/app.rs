@@ -28,8 +28,8 @@ use crate::generated::contract::{
     CheckSummary, Credential, Entry, GetProject, GetProjectPayload, ListCredentials, ListMemory, ListMemoryPayload,
     ListPendingMemory, ListProjects, ListPullRequestChecks, ListPullRequestChecksPayload, MemoryFile, ModelChoice,
     PendingMemory, Project, ProjectKind, Provider, PullRequestCheck, ResolvePendingMemory, ResolvePendingMemoryPayload,
-    SendMessage, SendMessagePayload, ThreadEvent, ThreadEventBeatReplay, ThreadSummary, WatchThread,
-    WatchThreadPayload,
+    SendMessage, SendMessagePayload, ThreadEvent, ThreadEventBeatPart, ThreadEventBeatReplay, ThreadSummary,
+    WatchThread, WatchThreadPayload, WatchThreadPayloadPart,
 };
 use crate::generated::contract::{ControlsPatch, ControlsScope, Effort, SetControls, SetControlsPayload};
 use crate::generated::contract::{
@@ -183,6 +183,8 @@ pub struct Data {
     pub merges: Option<crate::generated::contract::Merges>,
     /// The transcript of the thread on show (the project chat on a project screen).
     pub entries: crate::entries::Entries,
+    /// Which part of it is here.
+    pub part: crate::place::Part,
     /// The title of the page that the agent writes now: the answer shows none of it.
     pub making: Option<String>,
     pub thread: Option<ThreadSummary>,
@@ -531,8 +533,9 @@ pub struct State {
     pub background_open: bool,
     /// The newest message is far below what is on show.
     pub far_up: bool,
-    /// How much of the transcript there was when the reader went up.
-    pub seen: usize,
+    /// The newest entry when the reader went up.
+    pub seen: u64,
+    pub place: crate::place::Place,
     /// The forms on Settings > Tools.
     pub integrations: crate::integrations::Forms,
     /// The Cloudflare cost on the Usage page.
@@ -679,7 +682,7 @@ impl State {
     /// Remembers how much there was to read when the reader left the newest message.
     pub fn set_far_up(&mut self, far: bool) {
         if far && !self.far_up {
-            self.seen = self.data.entries.len();
+            self.seen = crate::place::left_foot(self);
         }
         self.far_up = far;
     }
@@ -793,6 +796,7 @@ impl Default for State {
             tasks_open: false,
             background_open: false,
             far_up: false,
+            place: crate::place::Place::default(),
             seen: 0,
             integrations: crate::integrations::Forms::default(),
             cost: crate::cost::Panel::default(),
@@ -882,12 +886,16 @@ pub enum Update {
     Connected(String, Result<(), String>),
     Loaded(Box<Data>),
     Event(Box<ThreadEvent>),
+    /// All that a connection sends at its start.
+    Replay(Option<ThreadEventBeatPart>, Vec<ThreadEvent>),
+    /// Older messages; `None`: they could not be read.
+    Older(Option<crate::place::Older>),
     /// The server sent all that the thread on show holds.
     Settled,
     /// The connection of the thread on show works, or not.
     Link(Link),
     /// The sidebar's projects, and the threads of the project on show, read again.
-    Rows(Vec<Project>, Option<(Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>)>),
+    Rows(Vec<Project>, Option<ThreadRows>),
     /// The threads of every project, for search.
     /// `None`: they could not be read.
     AllThreads(Option<Vec<ThreadSummary>>),
@@ -1172,6 +1180,7 @@ pub fn navigate(s: &mut State, route: Route) {
         save_preferences(s);
     }
     crate::beside::page_goes(s, &route);
+    crate::place::leave(s);
     crate::transcripts::keep(s);
     let generation = s.live.generation.fetch_add(1, Ordering::SeqCst) + 1;
     crate::drafts::swap(s, &route);
@@ -1277,7 +1286,13 @@ pub fn navigate(s: &mut State, route: Route) {
     // The thread's summary from the list shows its header and rail before the load lands.
     let shown = thread_on_show(s);
     s.data.thread = shown.and_then(|id| s.data.threads.iter().find(|thread| thread.id == id).cloned());
-    s.data.entries = crate::transcripts::of_shown(s).into();
+    let kept = crate::transcripts::of_shown(s);
+    // The same chat again: the older messages that the reader loaded stay.
+    if opened || kept.is_none() {
+        let (part, entries) = kept.unwrap_or_default();
+        s.data.set_part(part, entries);
+        crate::place::reset(s);
+    }
     crate::first::show(s);
     crate::sending::settle(s);
     if crate::first::unmade(s) {
@@ -1312,18 +1327,20 @@ pub fn navigate(s: &mut State, route: Route) {
     };
     // Each connection that follows the messages takes the place of the one before.
     let connection = Arc::new(AtomicU64::new(0));
+    crate::place::starts_at(s);
+    let from = s.place.from.clone();
     let follow = {
         let send = send.clone();
         move |thread_id: String| {
             let current = current_screen.clone();
             let on_page = move || current.load(Ordering::SeqCst) == generation;
-            follow_alive(thread_id, connection.clone(), on_page, send.clone());
+            follow_alive(thread_id, from.clone(), connection.clone(), on_page, send.clone());
         }
     };
     // One that the list does not have yet was just made.
     let new = |id: &str| s.data.projects.iter().find(|project| project.id == id).is_none_or(crate::layer::awaits_icon);
     let soon = matches!(&route, Route::Project(id) if new(id));
-    follow_rows(&route, soon, s.right, s.live.back.clone(), send.clone(), follow.clone());
+    follow_rows(&route, s.right, soon, s.live.back.clone(), send.clone(), follow.clone());
     // Only the page has the sidebar, which shows the inbox's number.
     if !s.right {
         s.inbox.failed = None;
@@ -1358,10 +1375,15 @@ const SILENT_AFTER: Duration = Duration::from_secs(25);
 /// before `Beat` says nothing while a thread is quiet.
 type Heard = std::sync::Mutex<Option<std::time::Instant>>;
 
+/// The entry that the part of the thread here starts at, once that is known: a connection that is
+/// made again asks for the same part.
+type From = Arc<std::sync::Mutex<Option<String>>>;
+
 /// Follows a thread, and connects again when the connection goes silent: a Mac that changes its
 /// network can hold a dead connection that never ends by itself.
 fn follow_alive(
     thread_id: String,
+    from: From,
     connection: Arc<AtomicU64>,
     on_page: impl Fn() -> bool + Clone + Send + 'static,
     send: impl Fn(Update) -> bool + Clone + Send + 'static,
@@ -1378,9 +1400,9 @@ fn follow_alive(
             let heard = Arc::new(Heard::new(Some(std::time::Instant::now())));
             {
                 let (client, thread_id, send) = (client.clone(), thread_id.clone(), send.clone());
-                let (on_show, heard) = (on_show.clone(), heard.clone());
+                let (on_show, heard, from) = (on_show.clone(), heard.clone(), from.clone());
                 crate::config::spawn(move || {
-                    follow_thread(&client, &thread_id, &on_show, &heard, |event| on_show() && send(event));
+                    follow_thread(&client, &thread_id, &from, &on_show, &heard, |event| on_show() && send(event));
                 });
             }
             let silent = || last(&heard).is_some_and(|at| at.elapsed() >= SILENT_AFTER);
@@ -1416,11 +1438,12 @@ pub enum Link {
     Gone,
 }
 
-/// Sends what the thread holds, then its news, while it is on show. A connection that ends (a
-/// deploy restarts the server) is made again, and the server then sends the thread once more.
+/// Sends the part of the thread that the person reads, then its news, while it is on show. A connection that ends (a
+/// deploy restarts the server) is made again, and the server then sends that part once more.
 fn follow_thread(
     client: &Client,
     thread_id: &str,
+    from: &From,
     on_show: impl Fn() -> bool,
     heard: &Heard,
     send: impl Fn(Update) -> bool,
@@ -1429,9 +1452,13 @@ fn follow_thread(
     const LATEST: Duration = Duration::from_secs(10);
     let mut wait = SOONEST;
     while on_show() {
-        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true) };
+        let start = from.lock().unwrap_or_else(|broken| broken.into_inner()).clone();
+        let part = Some(WatchThreadPayloadPart { from: start, before: None });
+        let payload = WatchThreadPayload { thread_id: thread_id.to_owned(), beats: Some(true), part };
         *last(heard) = Some(std::time::Instant::now());
         let mut first = true;
+        // What came since the server said that it starts to send what it holds.
+        let mut replay = None;
         let ended = client.stream::<WatchThread>(&payload, |event| {
             wait = SOONEST;
             let first = std::mem::take(&mut first);
@@ -1444,15 +1471,35 @@ fn follow_thread(
             *last(heard) = beats.then(std::time::Instant::now);
             // An older server does not say when it has sent all, so what is here counts at once.
             let told = match &event {
-                ThreadEvent::Beat { replay } => {
+                ThreadEvent::Beat { replay, .. } => {
                     *replay == Some(ThreadEventBeatReplay::Ended) || first && replay.is_none()
                 }
                 _ => first,
             };
+            match &event {
+                ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Started), part } => {
+                    replay = Some((part.clone(), Vec::new()));
+                }
+                ThreadEvent::Beat { replay: Some(ThreadEventBeatReplay::Ended), .. } => {
+                    if let Some((part, events)) = replay.take()
+                        && !send(Update::Replay(part, events))
+                    {
+                        return false;
+                    }
+                }
+                _ => {}
+            }
             if told && !send(Update::Settled) {
                 return false;
             }
-            if beat { on_show() } else { send(Update::Event(Box::new(event))) }
+            match replay.as_mut() {
+                _ if beat => on_show(),
+                Some((_, events)) => {
+                    events.push(event);
+                    on_show()
+                }
+                None => send(Update::Event(Box::new(event))),
+            }
         });
         // The server says no: to ask again gives the same.
         if matches!(ended, Err(RpcError::Api(_) | RpcError::Denied(_))) {
@@ -1493,15 +1540,25 @@ fn show_kept(data: &mut Data, kept: Data) {
     data.usage = data.usage.take().or(kept.usage);
 }
 
+/// The threads of a project, with the checks and the reviews of their changes.
+pub type ThreadRows = (Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>);
+
+pub fn thread_rows(client: &Client, project_id: &str) -> Option<ThreadRows> {
+    let threads = client.threads(project_id).ok()?;
+    let checks = crate::issues::change_checks(client, project_id, &threads);
+    let reviews = crate::reviews::of_project(client, project_id, &threads);
+    Some((threads, checks, reviews))
+}
+
 /// Keeps the states in the sidebar and the Threads panel fresh while a screen is on show. `follow`
 /// connects to a thread's messages again: a Mac that slept or lost its network can hold a dead
-/// connection that never ends by itself. `soon`: a new project still gets its icon. `beside`: the
-/// page next to this side has the same project, so it reads the lists for both and counts in `back`
-/// when to connect again.
+/// connection that never ends by itself. `beside`: the page next to this side has the same project,
+/// so it reads the lists for both and counts in `back` when to connect again.
+/// `soon`: a new project still gets its icon.
 fn follow_rows(
     route: &Route,
-    mut soon: bool,
     beside: bool,
+    mut soon: bool,
     back: Arc<AtomicU64>,
     send: impl Fn(Update) -> bool + Send + 'static,
     follow: impl Fn(String) + Send + 'static,
@@ -1563,12 +1620,7 @@ fn follow_rows(
                 let chat = projects.iter().find(|project| Some(&project.id) == chat.as_ref())?;
                 Some(chat.orchestrator_id.clone())
             });
-            let threads = project_id.as_ref().and_then(|project_id| {
-                let threads = client.threads(project_id).ok()?;
-                let checks = crate::issues::change_checks(&client, project_id, &threads);
-                let reviews = crate::reviews::of_project(&client, project_id, &threads);
-                Some((threads, checks, reviews))
-            });
+            let threads = project_id.as_ref().and_then(|project_id| thread_rows(&client, project_id));
             crate::cache::save();
             if !send(Update::Rows(projects, threads)) {
                 return;
@@ -2078,6 +2130,7 @@ pub fn poll(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     let viewer = crate::screen::track_layer(s, tx);
     crate::beside::arrive(s, tx);
     crate::trail::note(s);
+    crate::place::note(s, tx);
     let read = note_read(s);
     crate::dock::show(s);
     read || sides || closed || viewer || under || signed_in || version || backups
@@ -2138,26 +2191,18 @@ fn poll_sides(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     changed
 }
 
-type Lists = (Vec<ThreadSummary>, Vec<CheckSummary>, Vec<crate::generated::contract::Review>);
-
-/// The project on show as the list has it, when it has another icon there.
-fn new_icon<'a>(data: &Data, projects: &'a [Project]) -> Option<&'a Project> {
-    let open = data.project.as_ref()?;
-    projects.iter().find(|project| project.id == open.id && project.icon != open.icon)
-}
+type Lists = ThreadRows;
 
 fn show_rows(data: &mut Data, projects: Vec<Project>, threads: Option<Lists>) {
     // The page's head shows the same icon as the sidebar.
-    if let Some(now) = new_icon(data, &projects)
-        && let Some(open) = &mut data.project
+    if let Some(open) = &mut data.project
+        && let Some(now) = projects.iter().find(|project| project.id == open.id)
     {
         open.icon = now.icon;
     }
     data.projects = projects;
-    if let Some((threads, checks, reviews)) = threads {
-        data.threads = threads;
-        data.change_checks = checks;
-        data.change_reviews = reviews;
+    if let Some(rows) = threads {
+        crate::merging::show_threads(data, rows);
     }
 }
 
@@ -2171,9 +2216,7 @@ fn is_known(s: &State, update: &Update) -> bool {
                     && side.data.change_checks == *checks
                     && side.data.change_reviews == *reviews
             };
-            side.data.projects == *projects
-                && new_icon(&side.data, projects).is_none()
-                && threads.as_ref().is_none_or(same)
+            side.data.projects == *projects && threads.as_ref().is_none_or(same)
         }),
         Update::Merges(id, crate::merging::News::Listed(now)) => sides()
             .filter(|side| side.route.project_id() == Some(id.as_str()))
@@ -2336,11 +2379,13 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                 // the project, the person may not see them any more.
                 if s.data.project.is_some() {
                     s.data.entries = before.entries;
+                    s.data.part = before.part;
                     s.data.making = before.making;
                     if s.read {
                         s.data.thread = before.thread.or(s.data.thread.take());
                     }
                 }
+                crate::merging::mark(&mut s.data);
                 crate::window::tell_page(s);
                 fill_forms(s);
                 crate::review::open_asked(s);
@@ -2365,6 +2410,14 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
                     crate::merging::refresh(s);
                 }
             }
+            Update::Replay(part, events) => {
+                s.read = true;
+                let again = s.settled;
+                crate::place::apply_replay(&mut s.data, part, events, again);
+                crate::place::starts_at(s);
+                crate::review::open_asked(s);
+            }
+            Update::Older(page) => crate::place::take(s, tx, page),
             Update::Rows(projects, threads) => {
                 // The thread beside the page does not ask for the same lists.
                 if let Some(other) = s.beside.as_mut().filter(|other| other.right) {
@@ -2583,6 +2636,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     crate::sending::settle(s);
     crate::layer::suggest(s);
     crate::slash::track(s);
+    crate::place::track(s, tx, changed);
     let copied = s.copied.as_ref().is_some_and(|(_, at)| now_ms() - at > COPIED_MS);
     if copied {
         s.copied = None;
@@ -2763,12 +2817,16 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
                 *known = thread.clone();
             }
             data.thread = Some(thread);
+            crate::merging::mark(data);
         }
         ThreadEvent::Appended { entry } => {
             // An entry that is here already comes again in a replay, or when its reactions changed.
             // A kept one may have its long texts cut.
             if let Some(known) = data.entries.iter_mut().find(|known| entry_id(known) == entry_id(&entry)) {
                 *known = entry;
+                return;
+            }
+            if crate::place::is_older(data, &entry) {
                 return;
             }
             if !matches!(entry, Entry::User { .. }) {
@@ -2785,7 +2843,12 @@ pub fn apply(data: &mut Data, event: ThreadEvent) {
         }
         // A rewind drops its entry and every later one.
         ThreadEvent::Rewound { from } => {
-            if let Some(index) = data.entries.iter().position(|known| entry_id(known) == from) {
+            // The message itself can be above the part that is here.
+            let start = from.parse::<u64>().ok();
+            let later =
+                |known: &Entry| entry_id(known) == from || start.is_some() && crate::place::seq_of(known) >= start;
+            data.part.above.retain(|known| !later(known));
+            if let Some(index) = data.entries.iter().position(later) {
                 data.entries.truncate(index);
             }
         }
@@ -2966,8 +3029,10 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
     data_out.thread =
         thread_id.as_ref().and_then(|id| data_out.threads.iter().find(|thread| &thread.id == id).cloned());
     if let Some(thread_id) = thread_id.filter(|_| transcript) {
-        let events =
-            client.snapshot::<WatchThread>(&WatchThreadPayload { thread_id, beats: None }, Duration::from_millis(400));
+        let events = client.snapshot::<WatchThread>(
+            &WatchThreadPayload { thread_id, beats: None, part: None },
+            Duration::from_millis(400),
+        );
         for event in events {
             apply(&mut data_out, event);
         }
@@ -3403,7 +3468,7 @@ pub fn warm_thread(s: &mut State) {
     s.warmed = Some((thread_id.clone(), std::time::Instant::now()));
     crate::config::spawn(move || {
         // A start that fails here is tried again by the message itself.
-        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None });
+        let _ = client().call::<WarmThread>(&WarmThreadPayload { thread_id, read: None, read_to: None });
     });
 }
 
@@ -3626,6 +3691,7 @@ mod tests {
         follow_thread(
             &client,
             "t",
+            &super::From::default(),
             || came.borrow().len() < 2,
             &super::Heard::default(),
             |update| {

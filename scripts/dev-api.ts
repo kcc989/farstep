@@ -5,10 +5,12 @@
  *
  *   bun scripts/dev-api.ts            # listens on :8787
  *   FARSTEP_DEV_FRESH=1 bun scripts/dev-api.ts   # no model and no chat: the welcome flow
+ *   FARSTEP_DEV_LONG=1 bun scripts/dev-api.ts    # names that are too long for their places
  *   token "<owner token>:u2" is Ana, a second person, to look at shared projects
  *   VITE_API_URL=http://localhost:8787 bun run --cwd packages/web vite
  */
 import { inspectionOf } from "./dev-inspect.ts";
+import { longAnswer, shortRequest } from "./dev-long.ts";
 import { agentOfFile, REVIEW_PRESETS, VERIFIER } from "@farstep/contract/AgentFile";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -38,6 +40,7 @@ import {
   EMPTY_MERGES,
   MergeAllowed,
   type Merges,
+  withMerged,
 } from "@farstep/contract/Merge";
 import { addressIn, addressProblem, type GitHostInfo } from "@farstep/contract/GitHosts";
 import type { GitHubRepository, GitHubStatus } from "@farstep/contract/GitHub";
@@ -117,6 +120,7 @@ import {
 } from "@farstep/contract/Workflow";
 import * as Asks from "../packages/server/src/lib/Asks.ts";
 import * as Fault from "../packages/server/src/lib/Fault.ts";
+import { storedCommits, threadStatus } from "@farstep/contract/ChangeStatus";
 import * as Inbox from "../packages/server/src/lib/Inbox.ts";
 import { Card, formatCard } from "@farstep/contract/Card";
 import * as Reactions from "../packages/server/src/lib/Reactions.ts";
@@ -189,6 +193,7 @@ import {
   type Notification,
   sharedEntriesOf,
   shellCommand,
+  partStart,
   ThreadEvent,
   type ThreadShare,
   type ThreadSummary,
@@ -4014,6 +4019,9 @@ const sampleMerges = (key: string): Merges => {
 
 const inboxLater = new Map<string, Inbox.Later>();
 
+/** The newest entry that a person read, by person and thread. */
+const readTos = new Map<string, string>();
+
 let inboxSeen: ReadonlyArray<Inbox.Seen> = [];
 
 let inboxEnded: ReadonlyArray<Inbox.Ended> = [];
@@ -5375,11 +5383,17 @@ const mainHandlers = MainApi.toLayer({
         ),
       );
 
-      return [...threads.values()].flatMap((thread) =>
-        thread.summary.kind === "worker" && open.has(thread.summary.projectId)
-          ? [thread.summary]
-          : [],
-      );
+      return [...threads.values()].flatMap(({ summary: item }) => {
+        if (item.kind !== "worker" || !open.has(item.projectId)) return [];
+
+        const checks = storedCommits(item).map(({ repository, sha }) => devChecks(repository, sha));
+        const { queue, records } = mergesOf(item.projectId);
+
+        return withMerged([item], records).map((thread) => ({
+          ...thread,
+          status: threadStatus(thread, checks, devReviews, queue, Date.now()),
+        }));
+      });
     }),
   GetInbox: (_, { headers }) =>
     Effect.sync(() => {
@@ -5471,9 +5485,49 @@ const mainHandlers = MainApi.toLayer({
         ]),
       ),
     })),
-  WatchThread: ({ beats, threadId }) =>
+  WatchThread: ({ beats, part, threadId }, { headers }) =>
     Effect.gen(function* () {
       const thread = yield* threadOf(threadId);
+      const { entries } = thread;
+      // Some samples have words for ids, and such a thread has no parts.
+      const numbered = entries.every((entry) => Number(entry.id) > 0);
+      const upTo = (last: number) => entries.filter((entry) => Number(entry.id) <= last);
+
+      const startOf = (near: ReadonlyArray<Entry>, above?: number) =>
+        near[partStart(near, above)]?.id ?? entries[0]?.id ?? "1";
+
+      const partFrom = (from: string, above: ReadonlyArray<Entry> = []) => ({
+        from,
+        older: entries.some((entry) => Number(entry.id) < Number(from)),
+        above,
+      });
+
+      if (part?.before !== undefined) {
+        const end = Number(part.before) - 1;
+
+        const page = partFrom(
+          part.from === undefined ? startOf(upTo(end), 40) : startOf(upTo(Number(part.from))),
+        );
+
+        return Stream.fromIterable<ThreadEvent>([
+          ThreadEvent.cases.Beat.make({ replay: "started", part: page }),
+          ...upTo(end)
+            .filter((entry) => Number(entry.id) >= Number(page.from))
+            .map((entry) => ThreadEvent.cases.Appended.make({ entry })),
+          ThreadEvent.cases.Beat.make({ replay: "ended" }),
+        ]);
+      }
+
+      const readTo = readTos.get(`${callerId(headers)} ${threadId}`);
+
+      const shown =
+        part === undefined || thread.summary.kind === "reviewer" || !numbered
+          ? null
+          : partFrom(
+              part.from ?? startOf(readTo === undefined ? entries : upTo(Number(readTo))),
+              entries.filter(Entry.guards.User).slice(0, 1),
+            );
+
       const beat: ThreadEvent = ThreadEvent.cases.Beat.make({});
 
       const events = Stream.fromPubSub(hub).pipe(
@@ -5490,9 +5544,20 @@ const mainHandlers = MainApi.toLayer({
           : events;
 
       const replay: Array<ThreadEvent> = [
-        ...(beats === true ? [ThreadEvent.cases.Beat.make({ replay: "started" })] : []),
+        ...(beats === true
+          ? [
+              ThreadEvent.cases.Beat.make({
+                replay: "started",
+                ...(shown !== null && {
+                  part: { ...shown, ...(readTo !== undefined && { readTo }) },
+                }),
+              }),
+            ]
+          : []),
         ThreadEvent.cases.Summary.make({ thread: thread.summary }),
-        ...thread.entries.map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
+        ...entries
+          .filter((entry) => shown === null || Number(entry.id) >= Number(shown.from))
+          .map((entry): ThreadEvent => ThreadEvent.cases.Appended.make({ entry })),
         ...(beats === true ? [ThreadEvent.cases.Beat.make({ replay: "ended" })] : []),
       ];
 
@@ -5520,11 +5585,22 @@ const mainHandlers = MainApi.toLayer({
       return interrupt(threadId);
     }),
   // The dev server has no workspaces to start.
-  WarmThread: ({ read, threadId }) =>
+  WarmThread: ({ read, readTo, threadId }, { headers }) =>
     Effect.gen(function* () {
       const thread = threads.get(threadId);
 
-      if (thread === undefined || read === undefined) return;
+      if (readTo !== undefined) {
+        const key = `${callerId(headers)} ${threadId}`;
+
+        if (Number(readTo) > Number(readTos.get(key) ?? 0)) readTos.set(key, readTo);
+      }
+
+      if (
+        thread === undefined ||
+        read === undefined ||
+        asRead(thread.summary, read) === thread.summary
+      )
+        return;
 
       thread.summary = asRead(thread.summary, read);
       yield* publish(threadId, ThreadEvent.cases.Summary.make({ thread: thread.summary }));
@@ -7505,6 +7581,22 @@ const withCors = (response: Response) => {
 const accessNow = process.env["FARSTEP_DEV_ACCESS"] ?? null;
 let accessLinked: string | null = null;
 
+// FARSTEP_DEV_LONG=1: names and titles that are too long for their places (scripts/text-fit).
+const devLong = process.env["FARSTEP_DEV_LONG"] === "1";
+
+// The page of a shared thread needs one, at an address that the check of the text knows.
+const longShared = devLong ? threads.get("thr_csv") : undefined;
+
+if (longShared !== undefined)
+  shares.set(longShared.summary.id, {
+    token: "0".repeat(36),
+    projectId: longShared.summary.projectId,
+    threadId: longShared.summary.id,
+    title: longShared.summary.title,
+    upTo: longShared.entries.length,
+    sharedAt: DEV_T0,
+  });
+
 const port = Number(process.env["PORT"] ?? 8787);
 
 Bun.serve({
@@ -7556,15 +7648,16 @@ Bun.serve({
       const share = [...shares.values()].find((item) => item.token === sharedToken);
       const thread = share === undefined ? undefined : threads.get(share.threadId);
 
-      return withCors(
+      const answer =
         share === undefined || thread === undefined
           ? new Response("Not found\n", { status: 404 })
           : Response.json({
               title: share.title,
               sharedAt: share.sharedAt,
               entries: sharedEntriesOf(thread.entries.slice(0, share.upTo)),
-            }),
-      );
+            });
+
+      return withCors(devLong ? longAnswer(answer) : answer);
     }
 
     if (url.pathname === MCP_SANDBOX_PATH)
@@ -7661,6 +7754,8 @@ Bun.serve({
             }),
       );
     }
+
+    if (devLong) return withCors(longAnswer(await handler(await shortRequest(request))));
 
     return withCors(await handler(request));
   },

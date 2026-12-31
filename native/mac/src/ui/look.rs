@@ -91,6 +91,7 @@ pub fn project_link(p: &Palette, key: String, project: &ProjectRef, size: f32, l
         .gap(5.0)
         .items_center()
         .min_w(0.0)
+        .max_w_full()
         .child(icon(glyph(project.icon), 15.0, color(p, project.hue).c()))
         .child(label(&project.name, sans(size, line, 500.0), p.ink.c()).truncate().max_lines(1).min_w(0.0))
         .help(format!("Open the project “{}”", project.name));

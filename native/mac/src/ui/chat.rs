@@ -1,6 +1,7 @@
 //! The project chat (`ThreadPage.ts` for the orchestrator, `Chat.ts`): replies with the
 //! threads they started hanging under them, the composer, and the Threads rail.
 
+use super::parts::Words as _;
 use std::hash::{Hash, Hasher};
 
 use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row};
@@ -11,8 +12,8 @@ use super::kept::{self, Seen};
 use super::look::{glyph, project_icon, project_link};
 use super::notice::Notice;
 use super::parts::{
-    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, sending_messages,
-    shared_files, tool_button, underlined, user_message, waiting_messages, working_dots,
+    activity_line, bar_tab, copy_button, elevate, icon, icon_button, label, link, loading_line, older_line,
+    sending_messages, shared_files, tool_button, underlined, user_message, waiting_messages, working_dots,
 };
 use super::prose::{live_prose, message_prose};
 use super::reactions;
@@ -23,17 +24,17 @@ use crate::app::{Route, State, ago, entry_at, send_text};
 use crate::beside;
 use crate::generated::contract::{
     ArtifactFormat, ArtifactTabChange, Attachment, Entry, EntryMessageDirection, ProjectButton, ProjectRef, Reaction,
-    ReplyTo, SentComments, ThreadState, ThreadSummary, WorkerReport,
+    ReplyTo, SentComments, ThreadState, ThreadStatusGroup, ThreadSummary, WorkerReport,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
 use crate::layer::{is_chat, is_pinned, pin};
-use crate::page;
 use crate::replies::{self, Answering};
 use crate::reveal::{Shown, shown, steady_id, writing};
 use crate::sizes::{self, Part};
 use crate::theme::sans;
 use crate::web::steps_live;
+use crate::{page, place};
 
 /// A thread row under a message.
 struct Link<'a> {
@@ -199,6 +200,36 @@ fn items_of<'a>(shown: Shown<'a>, asks: &Asks<'a>) -> Vec<Item<'a>> {
     items
 }
 
+impl Item<'_> {
+    /// The entry it starts at, or nothing when it stands with the item before it.
+    fn id(&self) -> &str {
+        match self {
+            Item::User(at, ..) | Item::Agent(at, ..) | Item::FromThread { at, .. } => at.id,
+            Item::ToProject(id, ..) | Item::Notice(id, ..) | Item::Tab(id, ..) | Item::Artifact { id, .. } => id,
+            Item::Ask(entry) => steady_id(entry),
+            Item::Threads(_) | Item::Said(..) => "",
+        }
+    }
+}
+
+/// The cards that wait for the person, and all other items. A card over the part that is here, the
+/// first `skip` entries, has no other row.
+fn parted<'a>(all: Shown<'a>, skip: usize, asks: &Asks<'a>) -> (Vec<Item<'a>>, Vec<Item<'a>>) {
+    let waits = |item: &Item| matches!(item, Item::Ask(entry) if asks.waits(entry));
+    let over = items_of(all.part(0..skip), asks).into_iter().filter(waits);
+    let (here, items): (Vec<_>, Vec<_>) =
+        items_of(all.part(skip..all.entries.len()), asks).into_iter().partition(waits);
+    (over.chain(here).collect(), items)
+}
+
+/// The rows of the project chat, by the entry that each starts at (`place.rs`).
+pub fn row_ids(s: &State) -> Vec<String> {
+    let all = Shown::all(&s.data.entries);
+    let (waiting, mut items) = parted(all, s.data.part.skip, &Asks::of(all.entries));
+    items.extend(waiting);
+    items.iter().map(|item| item.id().to_owned()).collect()
+}
+
 pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
     if crate::app::conversation_on_show(s).is_some() {
         return super::thread::conversation(s, p, split, window - sizes::sidebar(s), title_at);
@@ -220,7 +251,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
             super::inspector::view(s, p, room)
         } else {
-            main(s, p, name, split || shown)
+            main(s, p, name, split || shown, room)
         }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
@@ -448,7 +479,7 @@ fn project_menu(s: &mut State, tx: &mut Tx) {
     });
 }
 
-fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
+fn main(s: &State, p: &Palette, name: &str, split: bool, room: f32) -> El {
     let right = s.right;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
@@ -456,8 +487,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
         let (project_id, thread_id) = (project_id.clone(), thread_id.to_owned());
         row.on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()))
     };
-    let row_of = |link_to: &Link| opens(thread_row(p, link_to, by_id(link_to.thread_id)), link_to.thread_id);
-    let shown = shown(&s.answer, &s.data.entries);
+    let row_of = |link_to: &Link| opens(thread_row(s, p, link_to, by_id(link_to.thread_id)), link_to.thread_id);
+    let all = shown(&s.answer, &s.data.entries);
+    let shown = all.part(s.data.part.skip..all.entries.len());
     let entries = shown.entries;
     let live = writing(&s.answer, &s.data.entries);
     let reacted = reactions::by_id(entries);
@@ -466,9 +498,8 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let last = entries.iter().rposition(is_out);
     // The answer that is being written is the last one there is.
     let live = live.is_some_and(|id| last.is_some_and(|index| steady_id(&entries[index]) == id));
-    let asks = Asks::of(entries);
-    let (waiting, mut items): (Vec<Item>, Vec<Item>) =
-        items_of(shown, &asks).into_iter().partition(|item| matches!(item, Item::Ask(entry) if asks.waits(entry)));
+    let asks = Asks::of(all.entries);
+    let (waiting, mut items) = parted(all, s.data.part.skip, &asks);
     let newest = items.iter().rposition(|item| matches!(item, Item::Agent(..)));
     let activity = match entries.last() {
         _ if s.data.making.is_some() => crate::web::MAKING,
@@ -486,9 +517,11 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     // Until all of the chat is here, a question that has an answer looks open.
     items.extend(waiting.into_iter().filter(|_| s.settled));
     let look = kept::look(s, p);
+    // The rows as `place.rs` knows them.
+    let ids: Vec<String> = items.iter().map(|item| item.id().to_owned()).collect();
+    let ends = place::ends(&s.data, ids.iter().map(String::as_str));
     let transcript = items.into_iter().enumerate().map(|(index, item)| {
         let written = live && newest == Some(index);
-        let state_of = |thread_id: &str| by_id(thread_id).map(|thread| (thread.title.as_str(), Seen(thread.state)));
         // Pictures come later, the answer in progress grows, and other items are few.
         let version = |at: &At, parts: &dyn Fn(&mut dyn Hasher)| {
             let version = kept::hash_of(|mut state| {
@@ -501,10 +534,10 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
             Item::User(at, text, [], reply_to, comments) => {
                 version(at, &|mut state| (1, text, Seen(reply_to), Seen(comments)).hash(&mut state))
             }
-            Item::Agent(at, text, [], links) if !written => version(at, &|mut state| {
-                (2, text, links.len()).hash(&mut state);
-                links.iter().for_each(|link| (link.thread_id, link.title, state_of(link.thread_id)).hash(&mut state));
-            }),
+            // The row of a thread shows all that goes on there.
+            Item::Agent(at, text, [], links) if !written && links.is_empty() => {
+                version(at, &|mut state| (2, text).hash(&mut state))
+            }
             Item::FromThread { at, thread_id, title, text, project, report, attachments: [] } => {
                 version(at, &|mut state| {
                     let title = by_id(thread_id).map_or(*title, |thread| &thread.title);
@@ -572,6 +605,20 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
             None => build(),
         }
     });
+    let foot = if s
+        .data
+        .project
+        .as_ref()
+        .is_some_and(|project| project.buttons.as_ref().and_then(Option::as_ref).is_some_and(|all| !all.is_empty()))
+    {
+        216.0
+    } else {
+        170.0
+    };
+    let transcript = transcript.zip(&ids).zip(ends).map(|((row, id), end)| {
+        let row = col().w_full().child(row).child(place::end_mark(s, end, foot));
+        if id.is_empty() { row } else { row.key(s.at(&format!("row-{id}"))) }
+    });
 
     let project = s.data.project.as_ref().filter(|_| empty && !working);
     let start = project.map(|project| super::projects::start(s, p, project));
@@ -579,13 +626,13 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
     let buttons = project_buttons(s, p);
 
     // The transcript runs under the dock, pinned to its newest message.
-    let scroll = col()
+    let scroll = place::watched(s, col())
         .key(s.at("thread-scroll"))
         .w_full()
         .h_full()
         .pt(31.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(if buttons.is_some() { 216.0 } else { 170.0 })
+        .pb(foot)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(
@@ -593,6 +640,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
                 .w_full()
                 .gap(30.0)
                 .children(start)
+                .children(older_line(s, p))
                 .children(transcript)
                 .children((working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity)))
                 .children(loading_line(s, p))
@@ -604,7 +652,9 @@ fn main(s: &State, p: &Palette, name: &str, split: bool) -> El {
                 ),
         );
     let over = over_composer(s, p).into_iter().chain(buttons).collect();
-    let composer = composer(s, p, &format!("Message {name}"));
+    // A narrow box has no place for a name.
+    let hint = if room < 340.0 { "Message".to_owned() } else { format!("Message {name}") };
+    let composer = composer(s, p, &hint);
     col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer))
 }
 
@@ -615,13 +665,14 @@ fn project_buttons(s: &State, p: &Palette) -> Option<El> {
         let message = button.message.clone();
         row()
             .h(30.0)
+            .max_w_full()
             .px(12.0)
             .center()
             .radius(tokens::RADIUS_PILL)
             .fill(p.raised.c())
             .border(1.0, p.line.c())
             .hover_fill(p.sunken.c())
-            .child(label(&button.label, sans(13.0, 16.0, 500.0), p.ink2.c()))
+            .child(label(&button.label, sans(13.0, 16.0, 500.0), p.ink2.c()).truncate())
             .help(button.message.clone())
             .key(s.at(&format!("project-button-{}", button.label)))
             .on_press(move |s: &mut State| send_text(s, message.clone(), Vec::new()))
@@ -694,8 +745,8 @@ fn curve(p: &Palette, up: bool) -> El {
     }
 }
 
-/// `.thread-row`: curve, bubble mark, title, and the thread's state (`threadStatus`).
-fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
+/// `.thread-row`: curve, bubble mark, title, and where the thread stands (`threadMark`).
+fn thread_row(s: &State, p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
     let title = thread.map(|thread| thread.title.as_str()).unwrap_or(link.title);
     let mut r = row()
         .h(32.0)
@@ -705,12 +756,13 @@ fn thread_row(p: &Palette, link: &Link, thread: Option<&ThreadSummary>) -> El {
         .child(el().w(11.0))
         .child(icon(&icons::THREAD, 15.0, p.ink3.c()))
         .child(el().w(7.0))
-        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()));
-    let mark = thread.and_then(|thread| match thread.state {
-        ThreadState::Working | ThreadState::Landing => Some(working_dots(p.ink3.c())),
-        ThreadState::Resolved | ThreadState::ReadyForReview => Some(icon(&icons::READY, 14.0, p.ink3.c())),
-        ThreadState::WaitingOnYou => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
-        ThreadState::Idle => None,
+        .child(label(title, sans(tokens::TYPE_PROSE, 23.25, 400.0), p.ink3.c()).truncate());
+    let known = thread.filter(|thread| crate::app::state_known(s, thread));
+    let mark = known.and_then(|thread| match super::threads::status(s, thread).group {
+        ThreadStatusGroup::Working => Some(working_dots(p.ink3.c())),
+        ThreadStatusGroup::Resolved => Some(icon(&icons::READY, 14.0, p.ink3.c())),
+        ThreadStatusGroup::Waiting => Some(el().size(6.0, 6.0).radius(tokens::RADIUS_PILL).fill(p.signal.c())),
+        ThreadStatusGroup::Idle => None,
     });
     if let Some(mark) = mark {
         r = r.child(el().w(7.0)).child(mark);
@@ -728,7 +780,7 @@ fn from_thread_head(p: &Palette, title: &str) -> El {
         .child(el().w(11.0))
         .child(icon(&icons::THREAD, 14.0, p.ink3.c()))
         .child(el().w(7.0))
-        .child(label(title, sans(14.0, 21.0, 400.0), p.ink3.c()))
+        .child(label(title, sans(14.0, 21.0, 400.0), p.ink3.c()).truncate())
 }
 
 /// `.project-line`: which other project a message came from or went to.
@@ -737,7 +789,7 @@ fn project_line(s: &State, p: &Palette, id: &str, word: &str, project: &ProjectR
         .gap(5.0)
         .items_center()
         .child(label(word, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()))
-        .child(project_link(p, s.at(&format!("project-of-{id}")), project, tokens::TYPE_CONTROL, 19.5))
+        .child(project_link(p, s.at(&format!("project-of-{id}")), project, tokens::TYPE_CONTROL, 19.5).shrink())
 }
 
 /// `sentToProject`: what this project's agent sent to another one. A press on the head hides the words.
@@ -747,6 +799,7 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
     let glyph = if open { &icons::CHEVRON_DOWN_W2 } else { &icons::CHEVRON_RIGHT_W2 };
     let head = project_line(s, p, id, "Sent to", project)
         .self_start()
+        .max_w_full()
         .child(icon(glyph, 13.0, p.ink3.c()))
         .key(s.at(&key))
         .help(if open { "Hide the message" } else { "Show the message" })
@@ -757,9 +810,8 @@ fn sent_to_project(s: &State, p: &Palette, id: &str, project: &ProjectRef, text:
                 s.open_steps.insert(key.clone());
             }
         });
-    let words = open.then(|| {
-        label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wrap_anywhere().selectable(true).w_full()
-    });
+    let words = open
+        .then(|| label(text, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps().selectable(true).w_full());
     col().w_full().gap(4.0).child(head).children(words)
 }
 
@@ -779,7 +831,7 @@ fn more_pictures(report: &WorkerReport) -> Option<String> {
 /// `.from-thread-meta`: the pull request link and the test count under a report.
 fn report_meta(p: &Palette, report: &WorkerReport) -> El {
     let style = sans(tokens::TYPE_META, 18.75, 400.0);
-    let mut meta = row().mt(8.0).gap(14.0);
+    let mut meta = row().w_full().flex_wrap().mt(8.0).gap(14.0);
     if let Some(url) = &report.pr_url {
         let number = url.rsplit('/').next().unwrap_or("");
         meta = meta.child(underlined(format!("PR #{number}"), style, p.ink2.c()));

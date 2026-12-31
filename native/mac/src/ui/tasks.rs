@@ -1,6 +1,7 @@
 //! What stands over the message box while the agent works or waits: its task list, the pull
 //! request, and the button to the latest message (`Tasks.ts`).
 
+use super::parts::Words as _;
 use rune::{El, ScrollSpec, Tx, col, el, row};
 
 use super::parts::{elevate, icon, label, spinner};
@@ -58,7 +59,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
             Progress::Waiting => (mark.border(1.5, p.ink3.c()), p.ink2.c(), 400.0),
         };
         let title =
-            label(&task.title, sans(tokens::TYPE_UI, 21.0, weight), ink).wrap().grow(1.0).flex_basis(0.0).min_w(0.0);
+            label(&task.title, sans(tokens::TYPE_UI, 21.0, weight), ink).wraps().grow(1.0).flex_basis(0.0).min_w(0.0);
         row().w_full().py(4.0).gap(9.0).child(mark).child(title)
     });
     let list = s.tasks_open.then(|| {
@@ -75,7 +76,7 @@ fn task_list(s: &State, p: &Palette) -> Option<El> {
 /// `.jump-latest`: shown when the newest message is far below. Blue when more came since.
 fn jump(s: &State, p: &Palette) -> El {
     let transcript = s.at("thread-scroll");
-    let fresh = s.data.entries.len() > s.seen;
+    let fresh = crate::place::newest(&s.data.entries) > s.seen;
     let button = if fresh {
         row()
             .h(36.0)
