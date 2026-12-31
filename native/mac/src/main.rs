@@ -150,6 +150,8 @@ const SCENES: &[Scene] = &[
     }),
     // What needs the person, of all projects.
     ("inbox", |s| open(s, Route::Inbox)),
+    // The project chat with the question of one of its threads.
+    ("chat-asked", |s| open(s, Route::Project("proj_notes".into()))),
     ("projects", |s| open(s, Route::Projects)),
     ("new-project", |s| {
         open(s, Route::Projects);

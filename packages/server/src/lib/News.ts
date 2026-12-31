@@ -142,6 +142,10 @@ const askedKey = (id: string) => `news-asked:${id}`;
 
 const TURNS = "news-turns";
 
+/** The question of a thread shows in the project chat with its answers. */
+export const ON_CARD =
+  "The owner can answer on its card, which stands at the end of this chat. So do not ask it again on a card or in words: say in one sentence what they need to know for the answer that the card does not say, else `stay_quiet`.";
+
 const cut = (text: string) => {
   const trimmed = text.trim();
 
@@ -430,6 +434,7 @@ export const make = (deps: Deps) => {
       if (thread.state === "WaitingOnYou")
         return about(thread, [
           `It waits for the owner: ${cut(thread.waitingReason ?? "no reason given")}`,
+          ...(thread.ask === undefined ? [] : [ON_CARD]),
           ...(report === null || report.summary === thread.waitingReason
             ? []
             : [`Its last report (${report.outcome}): ${cut(report.summary)}`]),

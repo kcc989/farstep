@@ -273,7 +273,7 @@ import {
   runIn,
 } from "../routes.ts";
 import { groupsOf, isMine } from "../ui/Reactions.ts";
-import { projectLink, threadsOf } from "../ui/AskCard.ts";
+import { askElsewhere, askingThreads, projectLink, THREAD_ASKS, threadsOf } from "../ui/AskCard.ts";
 import { shareSheet } from "../ui/ShareSheet.ts";
 import {
   type ApprovalDone,
@@ -4237,6 +4237,95 @@ const approvalCard = (
     },
   });
 
+/** The question of a thread in the project chat, with the answers when all of it is here. */
+const threadAsk = (
+  h: H,
+  projectId: string,
+  asking: ReturnType<typeof askingThreads>[number],
+): TranscriptContent => {
+  const { ask, id, title } = asking;
+  const href = AppRoute.Thread.href({ params: { projectId, threadId: id } });
+
+  if (ask.whole && ask.kind === "question")
+    return McpInputCard(h, {
+      key: `away-${ask.id}`,
+      props: {
+        threadId: id,
+        inputId: ask.id,
+        server: "Farstep",
+        tool: "ask_owner",
+        requests: [
+          {
+            key: "answer",
+            mode: "form",
+            message: ask.text,
+            url: null,
+            schema: null,
+            choices: ask.choices ?? ask.options.map((label) => ({ label, says: "" })),
+          },
+        ],
+        done: null,
+        said: null,
+        from: { title, href },
+      },
+    });
+
+  // An older server writes no card, and then only the thread shows what runs.
+  if (ask.whole && ask.kind === "approval" && ask.card?.covered === true)
+    return ApprovalCard(h, {
+      key: `away-${ask.id}`,
+      props: {
+        threadId: id,
+        approvalId: ask.id,
+        tool: "",
+        input: "",
+        reason: ask.reason,
+        card: { ...ask.card, threads: [{ id, title }] },
+        threadHrefs: [href],
+        projectHref: ask.card.project === undefined ? null : projectHref(ask.card.project),
+        done: null,
+        over: null,
+        said: null,
+        away: true,
+      },
+    });
+
+  return askElsewhere(h, asking, href);
+};
+
+/** What threads ask, at the end of the project chat. */
+const threadAsks = (
+  h: H,
+  projectId: string,
+  threads: ReadonlyArray<ThreadSummary>,
+  beside: string | null,
+) => {
+  const all = askingThreads(threads, beside);
+  const more = all.length - THREAD_ASKS;
+
+  return [
+    ...(more > 0
+      ? [
+          h.a
+            .key("more-asks")
+            .class("more-asks")
+            .attr("href", AppRoute.Inbox.href())
+            .children(
+              more === 1
+                ? "1 more thread asks you something. See it in the inbox"
+                : `${more} more threads ask you something. See them in the inbox`,
+            ),
+        ]
+      : []),
+    ...all.slice(-THREAD_ASKS).map((asking) =>
+      h.div
+        .key(`away-${asking.ask.id}`)
+        .class("msg")
+        .children(threadAsk(h, projectId, asking)),
+    ),
+  ];
+};
+
 const modelPicker = (
   h: H,
   summary: ThreadSummary,
@@ -7129,6 +7218,9 @@ export const ThreadPageNoDeps = Html.component({
                                   ? activityLine(h, activityOf(value), turnStart(allKnown))
                                   : activityLine(h, step.title, step.startedAt, step.usualMs)
                                 : null,
+                              ...(orchestrator && !conversation && value.settled && !past
+                                ? threadAsks(h, h.props.projectId, threads, h.props.split ?? null)
+                                : []),
                               past || pending !== null ? null : loadingLine(h, value),
                               ...waitingMessages(
                                 h,

@@ -15,7 +15,17 @@ Each task of its own gets its own thread, and all of them start together: up to 
 
 A thread starts with your own message and its files, marked **Forwarded from project chat**. The project chat adds a short note when the thread needs one: press the line to read it.
 
-Small questions get an answer in the chat, with no thread.
+The project chat says in one sentence what the work will find out or change. The row below it is the thread: press it to open the thread.
+
+Small questions get an answer in the chat, with no thread. New work in an area where a thread already works goes to that thread.
+
+You decide how the project chat hands out work. Tell it, for example:
+
+- "Propose threads first, and wait for my yes."
+- "Run at most two threads at a time."
+- "Answer that here, with no thread."
+
+It remembers what you want for later work too. These are instructions that the agent follows, not a fixed limit.
 
 You can also ask how a thread's work goes, for example "How is the login fix going?". The thread answers in the project chat, under its own title, and goes on with its work. It answers after its current step, so a long command can delay the answer.
 
@@ -105,7 +115,9 @@ Write to a thread at any time. You do not need to stop it first: the agent reads
 - **A plan.** Approve it, or write what to change.
 - **A sign-in to renew.** Sign in again, or choose another credential.
 
-Threads can also message each other when one depends on another's work. You see these messages in both threads. An agent can read what was written in another thread of the same project. When an agent needs the result of a thread that it started, it goes on by itself as soon as that thread ends.
+The card of a question or an approval is also at the end of the project chat, under the name of its thread. Answer it there, and the thread goes on. When there is more to read first, its button opens the thread. The chat shows the newest three, with a link to the inbox for the others.
+
+Threads can also message each other when one depends on another's work. When a thread finds other work, it says so in its report and does not start a thread for it. You see these messages in both threads. An agent can read what was written in another thread of the same project. When an agent needs the result of a thread that it started, it goes on by itself as soon as that thread ends.
 
 ## Choose a model for a thread
 

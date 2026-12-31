@@ -212,7 +212,7 @@ pub fn decline(s: &mut State, input_id: &str, requests: &[McpInputRequest]) {
 }
 
 fn send(s: &mut State, input_id: &str, answers: BTreeMap<String, McpInputAnswer>) {
-    let Some(thread_id) = crate::app::thread_on_show(s) else { return };
+    let Some(thread_id) = crate::app::asked_by(s, input_id) else { return };
     let answering = s.inputs.entry(input_id.to_owned()).or_default();
     if answering.sent {
         return;

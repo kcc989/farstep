@@ -229,7 +229,9 @@ pub fn row_ids(s: &State) -> Vec<String> {
     items.iter().map(|item| item.id().to_owned()).collect()
 }
 
-pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> El {
+/// `next`: the thread that stands beside the chat.
+pub fn view(s: &State, p: &Palette, next: Option<&str>, window: f32, title_at: f32) -> El {
+    let split = next.is_some();
     if crate::app::conversation_on_show(s).is_some() {
         return super::thread::conversation(s, p, split, window - sizes::sidebar(s), title_at);
     }
@@ -282,7 +284,7 @@ pub fn view(s: &State, p: &Palette, split: bool, window: f32, title_at: f32) -> 
         .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
             find::mark(s, p, "inspector", super::inspector::view(s, p, room))
         } else {
-            main(s, p, name, split || shown, room)
+            main(s, p, name, next, split || shown, room)
         }));
     let handle = (shown && !full)
         .then(|| sizes::handle(p, Part::Panel, width, space).pin(None, Some(0.0), Some(width - 4.0), Some(0.0)));
@@ -480,7 +482,7 @@ fn project_menu(s: &mut State, tx: &mut Tx) {
     });
 }
 
-fn main(s: &State, p: &Palette, name: &str, split: bool, room: f32) -> El {
+fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, room: f32) -> El {
     let right = s.right;
     let by_id = |id: &str| s.data.threads.iter().find(|thread| thread.id == id);
     let project_id = s.route.project_id().unwrap_or_default().to_owned();
@@ -653,6 +655,7 @@ fn main(s: &State, p: &Palette, name: &str, split: bool, room: f32) -> El {
                 .children(older_line(s, p))
                 .children(transcript)
                 .children((working && (s.settled || crate::first::waits(s))).then(|| activity_line(s, p, activity)))
+                .children(if s.settled { ask::from_threads(s, p, next) } else { Vec::new() })
                 .children(loading_line(s, p))
                 .children(
                     waiting_messages(s, p)

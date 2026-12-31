@@ -780,6 +780,8 @@ export const ApprovalCard = Html.component({
     over: Schema.NullOr(Schema.String),
     /** The person's answer: the words on the button, or their own. */
     said: Schema.NullOr(Schema.String),
+    /** The card stands in the project chat and says all of the call, with no exact input. */
+    away: Schema.optional(Schema.Boolean),
   }),
   model: Schema.Struct({
     sent: Schema.NullOr(Decision),
@@ -891,16 +893,18 @@ export const ApprovalCard = Html.component({
       const facts = [...card.facts, ...grantFacts(props.tool, props.input)];
       const inRow = inOneRow(facts);
       // A command shows already, with all that the call sets.
-      const whole = plan || (card.code !== null && card.covered);
+      const whole = plan || props.away === true || (card.code !== null && card.covered);
       // Open from the start when the card does not say all of it.
       const inputOpen = !whole && model.inputTurned === card.covered;
 
-      return h.div
+      const box = h.div
         .class("ask")
         .attr("role", "group")
         .attr("aria-label", card.question)
-        .attr("tabindex", "-1")
-        .onMount(FocusQuestion())
+        .attr("tabindex", "-1");
+
+      // A card of another thread must not take the keys from the chat.
+      return (props.away === true ? box : box.onMount(FocusQuestion()))
         .on(
           "keydown",
           ({ key }) => {

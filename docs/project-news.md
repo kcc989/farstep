@@ -5,6 +5,9 @@ The owner should not have to ask how the work stands. When a thread ends, `lib/N
 asked for already ("merge it when it passes"), and says what needs them, if anything does. The
 message to the agent is not shown in the chat; its answer is.
 
+The card of a thread's question stands in the chat too, so the agent hears not to ask it again
+(`ON_CARD`). It adds only what the card does not say.
+
 ## When
 
 | A thread…                               | The chat hears of it…                                                                  |
