@@ -1635,11 +1635,11 @@ button.side-row {
   background: var(--sunken);
 }
 
-/* The name of a tool of an MCP server can be long. */
+/* The name of a tool of an MCP server can be long. It gives way only when the target is at its least. */
 .step-verb {
   overflow: hidden;
+  min-width: 0;
   max-width: 60%;
-  flex: none;
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--ink-3);
@@ -1647,7 +1647,8 @@ button.side-row {
 
 .step-target {
   overflow: hidden;
-  min-width: 0;
+  min-width: 40px;
+  flex-shrink: 1000;
   color: var(--ink);
   font: var(--text-code) var(--font-mono);
   text-overflow: ellipsis;
