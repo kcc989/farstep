@@ -3,7 +3,7 @@
 
 use std::hash::{Hash, Hasher};
 
-use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, memo, row};
+use rune::{El, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row};
 
 use super::ask::{self, Asks};
 use super::composer::composer;
@@ -33,7 +33,7 @@ use crate::reveal::{Shown, shown, steady_id, writing};
 use crate::sizes::{self, Part};
 use crate::theme::sans;
 use crate::web::steps_live;
-use crate::{page, place};
+use crate::{find, page, place};
 
 /// A thread row under a message.
 struct Link<'a> {
@@ -242,39 +242,29 @@ pub fn view(s: &State, p: &Palette, next: Option<&str>, window: f32, title_at: f
     let space = window - sizes::sidebar(s);
     let width = sizes::panel(s, space);
     let room = if shown { space - width } else { space };
-    let chat = col()
-        .grow(1.0)
-        .min_w(0.0)
-        .h_full()
-        .child(header(s, p, split, title_at))
-        .children(inspecting.then(|| super::thread::chat_tabs(s, p, room)).flatten())
-        // One width of text beside the panel and beside a thread: it must not wrap again on the way back.
-        .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
-            super::inspector::view(s, p, room)
-        } else {
-            main(s, p, name, next, split || shown, room)
-        }));
     let full = shown && s.panel_full;
     let panel = shown.then(|| {
         let listed = Listed::of(s);
-        let body = if let Some(id) = page::on_show(s) {
-            super::page::panel(s, p, width, id, None)
-        } else if let Some(screen) = crate::screen::on_show(s) {
-            col()
-                .w(width)
-                .h_full()
-                .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
-                .border_layout()
-                .child(super::screen::view(p, screen, s.screen.as_deref()))
-        } else if crate::workflows::on_show(s) {
-            super::workflows::panel(s, p, width)
-        } else if s.issues.open {
-            super::issues::panel(s, p, width)
-        } else if s.context.open {
-            super::context::panel(s, p, width)
-        } else {
-            super::threads::panel(s, p, width, &listed)
-        };
+        let body = find::beside(s, || {
+            if let Some(id) = page::on_show(s) {
+                super::page::panel(s, p, width, id, None)
+            } else if let Some(screen) = crate::screen::on_show(s) {
+                col()
+                    .w(width)
+                    .h_full()
+                    .border_sides([0.0, 0.0, 0.0, 1.0], p.line.c())
+                    .border_layout()
+                    .child(super::screen::view(p, screen, s.screen.as_deref()))
+            } else if crate::workflows::on_show(s) {
+                find::mark(s, p, "workflows", super::workflows::panel(s, p, width))
+            } else if s.issues.open {
+                find::mark(s, p, "issues", super::issues::panel(s, p, width))
+            } else if s.context.open {
+                find::mark(s, p, "context", super::context::panel(s, p, width))
+            } else {
+                find::mark(s, p, "threads", super::threads::panel(s, p, width, &listed))
+            }
+        });
         let panel = col()
             .w(width)
             .h_full()
@@ -283,9 +273,21 @@ pub fn view(s: &State, p: &Palette, next: Option<&str>, window: f32, title_at: f
             .child(row().w_full().grow(1.0).min_h(0.0).child(body));
         if context_width(s, split, window).is_some() { super::context::takes_files(s, p, panel) } else { panel }
     });
+    let side = find::beside(s, || super::thread::side_chat(s, p, super::review::width(space, false)));
+    let chat = col()
+        .grow(1.0)
+        .min_w(0.0)
+        .h_full()
+        .child(header(s, p, split, title_at))
+        .children(inspecting.then(|| super::thread::chat_tabs(s, p, room)).flatten())
+        // One width of text beside the panel and beside a thread: it must not wrap again on the way back.
+        .child(row().w_full().grow(1.0).min_h(0.0).child(if inspecting {
+            find::mark(s, p, "inspector", super::inspector::view(s, p, room))
+        } else {
+            main(s, p, name, next, split || shown, room)
+        }));
     let handle = (shown && !full)
         .then(|| sizes::handle(p, Part::Panel, width, space).pin(None, Some(0.0), Some(width - 4.0), Some(0.0)));
-    let side = s.side_chat.as_ref().map(|pane| super::side_chat::view(s, p, pane, super::review::width(space, false)));
     row().w_full().h_full().children((!full).then_some(chat)).children(panel).children(side).children(handle)
 }
 
@@ -521,6 +523,7 @@ fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, roo
     // The rows as `place.rs` knows them.
     let ids: Vec<String> = items.iter().map(|item| item.id().to_owned()).collect();
     let ends = place::ends(&s.data, ids.iter().map(String::as_str));
+    let rows = items.len();
     let transcript = items.into_iter().enumerate().map(|(index, item)| {
         let written = live && newest == Some(index);
         // Pictures come later, the answer in progress grows, and other items are few.
@@ -531,6 +534,13 @@ fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, roo
             });
             Some((format!("msg-{}", at.id), version))
         };
+        // Two items have no entry of their own. Older rows that come in above do not change this name.
+        let part = match item.id() {
+            "" => format!("row-{}", rows - index),
+            id => format!("msg-{id}"),
+        };
+        // The time and the buttons over a message are not words of it.
+        let speaks = matches!(item, Item::User(..) | Item::Agent(..) | Item::FromThread { .. });
         let version = match &item {
             Item::User(at, text, [], reply_to, comments) => {
                 version(at, &|mut state| (1, text, Seen(reply_to), Seen(comments)).hash(&mut state))
@@ -602,8 +612,9 @@ fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, roo
             Item::Notice(id, notice) => super::notice::view(s, p, id, notice, index + 1 == count && !working),
         };
         match version {
-            Some((key, version)) => memo(key, version, build),
-            None => build(),
+            Some((key, version)) => find::kept(s, key, version, build),
+            None if speaks => build(),
+            None => find::mark(s, p, &part, build()),
         }
     });
     let foot = if s
@@ -650,14 +661,16 @@ fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, roo
                     waiting_messages(s, p)
                         .into_iter()
                         .chain(sending_messages(s, p))
-                        .map(|(key, message)| message.key(key)),
+                        .map(|(key, message)| find::mark(s, p, &key, message).key(key)),
                 ),
         );
     let over = over_composer(s, p).into_iter().chain(buttons).collect();
     // A narrow box has no place for a name.
     let hint = if room < 340.0 { "Message".to_owned() } else { format!("Message {name}") };
     let composer = composer(s, p, &hint);
-    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer))
+    // A narrower chat has no place for the bar of Find: it goes over the whole page (`side`).
+    let bar = (room >= 360.0).then(|| super::find::bar(s, p, 12.0)).flatten();
+    col().grow(1.0).min_w(0.0).h_full().child(scroll).child(dock(p, split, over, composer)).children(bar)
 }
 
 /// `.composer-buttons`: the project's own buttons. A press sends the button's message.
@@ -726,7 +739,9 @@ fn message(
     .children(again)
     .group_opacity(0.0, 1.0)
     .pin(None, Some(-33.0), Some(0.0), None);
-    col().key(format!("msg-{}", at.id)).w_full().hover_group().child(body).children(chips).child(bar)
+    let part = format!("msg-{}", at.id);
+    let body = find::mark(s, p, &part, body);
+    col().key(part).w_full().hover_group().child(body).children(chips).child(bar)
 }
 
 /// Puts text in the message box before what is typed there.

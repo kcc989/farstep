@@ -360,6 +360,13 @@ pub fn show(s: &mut State, tx: &mut Tx, id: &str) {
     }
 }
 
+impl Place {
+    /// Set it when something else than the reader moves the chat: then it does not go to its place.
+    pub fn holds(&self) -> Rc<Cell<bool>> {
+        self.moved.clone()
+    }
+}
+
 /// Loads all older messages.
 pub fn load_all(s: &mut State) {
     load(s, Some(OLDEST.into()));
@@ -455,12 +462,14 @@ pub fn track(s: &mut State, tx: &mut Tx, changed: bool) {
     }
     let waits = s.place.failed_at.map_or(0.0, |at| at + AGAIN_MS - now_ms());
     let near = s.place.down.get().is_some_and(|down| down < AHEAD);
-    let wanted = near || s.place.show.is_some() || s.place.export.is_some();
+    // Find looks in all messages.
+    let all = s.place.export.is_some() || s.find.is_some();
+    let wanted = near || s.place.show.is_some() || all;
     if wanted && s.data.part.older && !s.place.loading {
         if waits > 0.0 {
             tx.wake_after(Duration::from_millis(waits as u64 + 10));
         } else {
-            let to = if s.place.export.is_some() { Some(OLDEST.into()) } else { s.place.show.clone() };
+            let to = if all { Some(OLDEST.into()) } else { s.place.show.clone() };
             load(s, to);
         }
     }

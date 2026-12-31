@@ -212,7 +212,7 @@ Grays that hold a hint of Forest green, one blue that asks for attention, and no
 
 ### Secondary
 
-- **Signal blue** (#2350E6, dark #7C9BFF): what needs the person. The dot of a waiting project, "Waits for you", links that act at once, and the focus ring.
+- **Signal blue** (#2350E6, dark #7C9BFF): what needs the person. The dot of a waiting project, "Waits for you", links that act at once, the focus ring, and the matches of Find: a light fill, and the full color for the one that the person is at.
 - **Notice blue** (#2F62D9): a fill with white text, for counts and the button "New messages".
 
 ### Tertiary

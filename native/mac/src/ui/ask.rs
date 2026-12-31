@@ -971,7 +971,8 @@ pub fn from_threads(s: &State, p: &Palette, beside: Option<&str>) -> Vec<El> {
             Some(entry) => view(s, p, &none, &entry),
             None => elsewhere(s, p, thread, ask),
         };
-        card.key(s.at(&format!("away-{}", ask.id)))
+        let key = s.at(&format!("away-{}", ask.id));
+        crate::find::mark(s, p, &key, card).key(key)
     });
     line.into_iter().chain(cards).collect()
 }

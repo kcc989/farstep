@@ -154,14 +154,15 @@ pub fn files_near(s: &mut State, near: bool) {
     }
 }
 
-/// The side the keys go to: the one whose message box has the focus, else the one in use. The page
+/// The side the keys go to: the one whose message box or Find has the focus, else the one in use. The page
 /// gets none while the thread has its place.
 pub fn keys_side(s: &State) -> bool {
     let page = if s.right { s.beside.as_deref().unwrap_or(s) } else { s };
     if s.beside.is_some() && page.whole.get() {
         return true;
     }
-    let other = s.beside.as_ref().is_some_and(|other| other.draft.focused) && !s.draft.focused;
+    let types = |s: &State| s.draft.focused || s.find.as_ref().is_some_and(|find| find.field.focused);
+    let other = s.beside.as_ref().is_some_and(|other| types(other)) && !types(s);
     s.right != other
 }
 
