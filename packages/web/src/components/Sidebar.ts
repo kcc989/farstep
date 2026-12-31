@@ -98,10 +98,12 @@ const navRow = (
     readonly fresh?: boolean;
     /** How many things in it need the person or are there to read. */
     readonly count?: number;
+    /** Also in the bar of a phone (`PhoneBar.ts`), so the menu there does without it. */
+    readonly inBar?: boolean;
   },
 ) =>
   h.a
-    .class("side-row", options.active && "selected")
+    .class("side-row", options.active && "selected", options.inBar === true && "side-in-bar")
     .attr("href", options.href)
     .attr("aria-current", options.active ? "page" : undefined)
     .attr("data-new", options.fresh === true ? "" : undefined)
@@ -578,9 +580,10 @@ export const SidebarNoDeps = Html.component({
           glyph: "pen",
           active: section === "home",
           fresh: true,
+          inBar: true,
         }),
         h.button
-          .class("side-row")
+          .class("side-row side-in-bar")
           .on("click", SidebarMessage.ClickedSearch())
           .children(
             h.span.class("side-icon").children(icon(h, "search", 18)),
@@ -592,6 +595,7 @@ export const SidebarNoDeps = Html.component({
           label: "Inbox",
           glyph: "inbox",
           active: section === "inbox",
+          inBar: true,
           count: inbox === null || inbox === undefined ? 0 : inboxCount(inbox),
         }),
         navRow(h, {
@@ -599,6 +603,7 @@ export const SidebarNoDeps = Html.component({
           label: "Projects",
           glyph: "projects",
           active: section === "projects" || section === "newProject",
+          inBar: true,
         }),
         navRow(h, {
           href: AppRoute.Plugins.href(),
