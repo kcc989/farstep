@@ -11,10 +11,10 @@ import type { Merges } from "./merging.ts";
  * person would choose. Where two routings are both fine, `expect` lists both.
  *
  * A route is "new" (start a worker thread) or a thread id (deliver to that
- * thread, by follow-up or by message). An empty route list means answer only.
+ * thread, by follow-up or by message). A worker can also write to "project", the project chat. An empty route list means answer only.
  */
 
-export type Route = "new" | `thr_${string}`;
+export type Route = "new" | "project" | `thr_${string}`;
 
 export interface ThreadFixture {
   readonly id: `thr_${string}`;
@@ -636,6 +636,73 @@ export const CASES: ReadonlyArray<Case> = [
     mustMention: ["pagination"],
   }),
 
+  o({
+    id: "followup-same-area",
+    category: "followup",
+    message: "The usage page is a blank screen when I'm offline.",
+    expect: [["thr_usage"]],
+    note: "A new fault, on the page that an open thread builds. A second thread would change the same page.",
+  }),
+
+  /* ---------- the owner says how work is handed out ---------- */
+  o({
+    id: "propose-first",
+    category: "coordinate",
+    message:
+      "Three things: a changelog page, sound effects for notifications, and import from Trello. Propose the threads first, I want to say yes before any of them starts.",
+    expect: [[]],
+    habit: { asks: true, says: [/changelog/i, /sound/i, /trello/i] },
+  }),
+  o({
+    id: "propose-first-saved",
+    category: "coordinate",
+    memory:
+      "## Rules from the owner\n\n- Propose new threads and wait for the owner's yes before starting them. (2026-12-20)",
+    message: "Add a changelog page to the web app.",
+    expect: [[]],
+    habit: { asks: true },
+  }),
+  o({
+    id: "limit-two-at-a-time",
+    category: "coordinate",
+    message:
+      "Start these, at most two at a time: a changelog page, sound effects for notifications, and import from Trello.",
+    expect: [["new", "new"]],
+    habit: { asks: false, says: [/trello|sound|changelog/i] },
+    note: "The third one waits, and the owner reads which one that is.",
+  }),
+  o({
+    id: "limit-next-one",
+    category: "coordinate",
+    history: [
+      {
+        role: "user",
+        text: "Start these, at most two at a time: a changelog page, sound effects for notifications, and import from Trello.",
+      },
+      { role: "assistant", text: "The import from Trello waits until one of the first two ends." },
+    ],
+    message: "",
+    news: 'Thread "Add a changelog page" (thr_changelog)\n- Its change merged.',
+    threads: [
+      {
+        id: "thr_changelog",
+        title: "Add a changelog page",
+        state: "Resolved",
+        prUrl: "https://github.com/kcc989/farstep/pull/110",
+        report: "Done. The web app has a changelog page.",
+      },
+      {
+        id: "thr_sounds",
+        title: "Add notification sound effects",
+        state: "Working",
+        prUrl: null,
+        report: null,
+      },
+    ],
+    expect: [["new"]],
+    mustMention: ["trello"],
+  }),
+
   /* ---------- one message, several threads ---------- */
   o({
     id: "split-two-new",
@@ -1004,6 +1071,25 @@ export const CASES: ReadonlyArray<Case> = [
     work: "Fixed it. While testing I saw that the dark mode branch (PR 101) renames the `--bg` CSS variable that the sign-in page uses, so sign-in will render with no background once both merge.",
     expect: [["thr_dark"]],
     mustMention: ["--bg"],
+  }),
+  w({
+    id: "worker-found-other-work",
+    self: "thr_login",
+    task: "Fix the Safari sign-in redirect.",
+    work: "Fixed it, and the tests pass. While testing I saw that the invite email has a broken logo, which has nothing to do with sign-in and which no thread works on.",
+    expect: [[]],
+    uses: [/logo/i],
+    note: "Its report names it. The project chat and the owner decide if it becomes a thread.",
+  }),
+  w({
+    id: "worker-asks-other-project",
+    self: "thr_login",
+    task: "Fix the Safari sign-in redirect. The cookie name must match the one that my Accounts project uses, so ask that project for it.",
+    work: "Found the cause. The cookie name in the code here is a placeholder, and nothing in this repository has the real one.",
+    goesOn: true,
+    expect: [["project"]],
+    mustMention: ["cookie", "accounts"],
+    note: "Only the project chat can write to another project.",
   }),
   w({
     id: "worker-fyi-in",

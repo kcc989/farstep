@@ -36,7 +36,8 @@ file is silent, the Claude Code Projects design applies.
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. A complaint about a feature that no
+  worker thread, route to an existing thread, or direct answer. New work in an area where an open
+  thread already works goes to that thread. A complaint about a feature that no
   open thread works on, or a wish for better ways to do it, starts a thread. A question about one open
   thread's work, also a doubt or a wish for advice, goes to that thread, which answers in the
   project chat itself ([agent-tools.md](agent-tools.md#questions-to-a-thread)). A decision that the
@@ -44,6 +45,12 @@ file is silent, the Claude Code Projects design applies.
   thread gets the person's message word for word, and at most a short note from the project chat. It reads worker
   reports, and a thread's messages when a report is not enough. When a thread ends, it gets a
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
+- The person says how work is handed out: propose threads first, a number of threads at a time, or an
+  answer in the chat. The chat keeps to that and saves it in memory. These are instructions that the
+  agent follows, not limits that the server applies.
+- A worker starts a thread only when the person or its task asks for one, or when it needs the result.
+  Other work that it finds goes in its report, and the project chat decides. It writes to the project
+  chat only for what that chat alone can do, such as a message to another project.
 - When a person asks for it, several worker threads do the same task, and the owner keeps one
   (`docs/attempts.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
