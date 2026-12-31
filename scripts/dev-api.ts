@@ -2109,12 +2109,14 @@ addAsking("thr_tool", "Report the export bug", "File the export bug in Linear.",
 
 const PAGE_URL = "https://prices.example.net/v2/list?shop=acme&customer=4182&since=2025-12-31";
 
-addAsking("thr_page", "Compare the plans of other shops", "See what other shops charge.", {
-  tool: "web_fetch",
-  input: JSON.stringify({ url: PAGE_URL }),
-  reason: "The address has a customer number in it, and you did not name this site.",
-  card: ApprovalCards.pageCard(PAGE_URL, "prices.example.net"),
-});
+// Only on request, as for `thr_extension` below.
+if (process.env["FARSTEP_DEV_EXTENSION"] === "1")
+  addAsking("thr_page", "Compare the plans of other shops", "See what other shops charge.", {
+    tool: "web_fetch",
+    input: JSON.stringify({ url: PAGE_URL }),
+    reason: "The address has a customer number in it, and you did not name this site.",
+    card: ApprovalCards.pageCard(PAGE_URL, "prices.example.net"),
+  });
 
 const HOSTS = {
   hosts: ["api.stripe.com", "shopfiles.blob.core.windows.net"],
