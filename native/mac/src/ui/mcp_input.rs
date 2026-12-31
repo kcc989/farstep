@@ -6,6 +6,7 @@ use rune::{El, TextEdit, Tx, col, el, row, text_input};
 
 use super::general::{field_box, select_box};
 use super::parts::{TEXT_BOX, button, elevate, icon, label, quiet_button};
+use super::prose::words_to_allow;
 use crate::app::State;
 use crate::generated::contract::{EntryMcpInputDoneAction, McpInputRequest, McpInputRequestMode};
 use crate::generated::icons;
@@ -119,7 +120,7 @@ fn field(s: &State, p: &Palette, input_id: &str, key: &str, field: &Field, value
 fn part(s: &State, p: &Palette, input_id: &str, request: &McpInputRequest, closed: bool) -> El {
     let none = Answering::default();
     let answering = s.inputs.get(input_id).unwrap_or(&none);
-    let message = label(request.message.clone(), sans(14.0, 21.0, 400.0), p.ink2.c()).wraps().selectable(true).w_full();
+    let message = words_to_allow(&request.message, p, sans(14.0, 21.0, 400.0), p.ink2);
     let sampling = (request.mode == McpInputRequestMode::Sampling)
         .then(|| hint(p, "It runs on this thread's credential and model. The answer goes back to the server only."));
     let page = (request.mode == McpInputRequestMode::Url).then_some(request.url.as_deref()).flatten().map(|url| {

@@ -5,6 +5,7 @@ use rune::{El, col, el, row};
 
 use super::composer::money;
 use super::parts::{button, elevate, icon, label, quiet_button, shared_files, spinner, step_link};
+use super::prose::written_words;
 use crate::app::{State, ago, thread_on_show};
 use crate::changes;
 use crate::generated::contract::{
@@ -34,7 +35,7 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
     };
     let why = finding.note.as_ref().map(|why| {
         let word = if finding.status == FindingStatus::Fixed { "Fixed" } else { "Dismissed" };
-        label(format!("{word}: {why}"), small, p.ink3.c()).wraps().w_full()
+        written_words(&format!("{word}: {why}"), p, small, p.ink3)
     });
     let actions = match finding.status {
         FindingStatus::Open => {
@@ -56,7 +57,7 @@ fn detail(s: &State, p: &Palette, review: &Review, finding: &Finding) -> El {
         .pb(8.0)
         .pl(56.0)
         .gap(8.0)
-        .child(label(&finding.explanation, small, p.ink.c()).wraps().w_full())
+        .child(written_words(&finding.explanation, p, small, p.ink))
         .children(why)
         .children(actions)
 }
@@ -144,8 +145,8 @@ fn proof_detail(s: &State, p: &Palette, open: bool, id: &str, item: &Proof) -> E
         .pb(8.0)
         .pl(56.0)
         .gap(8.0)
-        .child(label(&item.text, small, p.ink3.c()).wraps().w_full())
-        .child(label(&item.notes, small, p.ink.c()).wraps().w_full())
+        .child(written_words(&item.text, p, small, p.ink3))
+        .child(written_words(&item.notes, p, small, p.ink))
         .children(shared_files(s, p, &item.shots))
         .children(output)
         .child(label(source, small, p.ink3.c()).wraps())
@@ -412,7 +413,10 @@ fn review_block(
     part(p)
         .child(head)
         .children(stale)
-        .children(words.map(|text| note(text, false, p)))
+        .children(words.map(|text| match review.state {
+            ReviewState::Failed => note(text, false, p),
+            _ => written_words(text, p, sans(tokens::TYPE_META, 18.125, 400.0), p.ink2),
+        }))
         .children((!rows.is_empty()).then(|| col().w_full().gap(2.0).children(rows)))
         .children(played)
         .children(before)

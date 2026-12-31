@@ -6,6 +6,7 @@ use rune::{El, PointerPress, PopupItem, PopupMenu, ScrollSpec, Tx, col, el, row}
 use super::ask;
 use super::look::project_icon;
 use super::parts::{button, icon, icon_button, label, scene, segmented, unread_dot};
+use super::prose::written_words;
 use super::threads::change_line;
 use crate::app::{GENERAL_SCOPE, Route, State, ago};
 use crate::beside::{self, go, on_side, open_attempts, open_changes};
@@ -18,8 +19,8 @@ use crate::generated::tokens::{self, Palette};
 use crate::inbox::{self, Put};
 use crate::layer::is_chat;
 use crate::plugins::Part;
+use crate::replies::snippet;
 use crate::theme::{mono, sans};
-use crate::web::one_line;
 
 /// The narrowest list that has the answers beside the question.
 const WIDE: f32 = 560.0;
@@ -195,8 +196,10 @@ fn choice_lines(p: &Palette, ask: &ThreadAsk) -> Vec<El> {
                 .w_full()
                 .gap(6.0)
                 .items_start()
-                .child(label(&choice.label, style(500.0), p.ink2.c()).wraps().max_w_frac(0.4))
-                .child(label(&choice.says, style(400.0), p.ink3.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0))
+                .child(label(snippet(&choice.label), style(500.0), p.ink2.c()).wraps().max_w_frac(0.4))
+                .child(
+                    label(snippet(&choice.says), style(400.0), p.ink3.c()).wraps().grow(1.0).flex_basis(0.0).min_w(0.0),
+                )
         })
         .collect()
 }
@@ -241,8 +244,8 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) ->
     // All of a question shows when it can be answered here.
     let whole = ask.is_some_and(|ask| ask.whole);
     let about = item.text.as_ref().map(|words| match whole {
-        true => text(words, p.ink2.c()),
-        false => text(&one_line(words), p.ink2.c()).max_lines(3),
+        true => written_words(words, p, sans(tokens::TYPE_UI, 21.0, 400.0), p.ink2),
+        false => text(&snippet(words), p.ink2.c()).max_lines(3),
     });
     let card = ask.and_then(|ask| ask.card.as_ref());
     let detail = ask.and_then(detail_of);
@@ -274,9 +277,9 @@ fn words(s: &State, p: &Palette, item: &InboxItem, project: Option<&Project>) ->
         )
         .children(ask.and_then(|ask| ask.reason.as_ref()).map(|reason| {
             let words = if card.is_some() { format!("Auto mode stopped this. {reason}") } else { reason.clone() };
-            text(&words, p.danger.c())
+            written_words(&words, p, sans(tokens::TYPE_UI, 21.0, 400.0), p.danger)
         }))
-        .children(card.and_then(|card| ask::facts(p, &card.facts)))
+        .children(card.and_then(|card| ask::facts(p, &card.facts, card.project.is_some())))
         .children(detail)
         .children(
             card.and_then(|card| card.link.as_ref())
@@ -370,7 +373,7 @@ fn past_row(s: &State, p: &Palette, past: &InboxPast, shown: Shown) -> El {
         .min_w(0.0)
         .gap(3.0)
         .child(head(s, p, item, project, past.ended_at.0))
-        .children(about.map(|words| text(&one_line(words), p.ink2.c()).max_lines(3)))
+        .children(about.map(|words| text(&snippet(words), p.ink2.c()).max_lines(3)))
         .children(detail)
         .children(item.change.clone().map(|mut change| {
             change.status.clear();
@@ -506,7 +509,7 @@ fn unread_row(s: &State, p: &Palette, one: &InboxUnread, shown: Shown) -> El {
         .min_w(0.0)
         .gap(3.0)
         .child(headline(s, p, &one.title, project, false, one.at.0).child(unread_dot(p)))
-        .children(one.text.as_ref().map(|words| text(&one_line(words), p.ink2.c()).max_lines(3)))
+        .children(one.text.as_ref().map(|words| text(&snippet(words), p.ink2.c()).max_lines(3)))
         .children(failed.map(|(_, reason)| text(reason, p.danger.c())));
     let main = row().w_full().gap(14.0).items_start().child(place_mark(p, project)).child(words);
     let (thread_id, at) = (one.thread_id.clone(), one.at);

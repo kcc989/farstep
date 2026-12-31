@@ -5,7 +5,7 @@ use rune::{El, Key, ScrollSpec, Span, TextEdit, Tx, col, el, memo, rich, row, te
 
 use super::general::select_box;
 use super::parts::{TEXT_BOX, button, comment_card, hide_button, icon, label, quiet_button, segmented, spinner};
-use super::prose::color_of;
+use super::prose::{color_of, written_words};
 use super::reviews::severity_word;
 use crate::app::State;
 use crate::beside::on_side;
@@ -18,7 +18,6 @@ use crate::generated::tokens::{self, Palette};
 use crate::review::{self, MAX_TEXT, Pane, Place, Row, RowKind, Shown};
 use crate::select::Options;
 use crate::theme::{mono, sans};
-use crate::web::one_line;
 
 /// `--text-meta` in the pane.
 const META: rune::tok::TextStyle = sans(tokens::TYPE_META, 18.75, 400.0);
@@ -81,7 +80,7 @@ fn found_card(p: &Palette, agent: &str, finding: &Finding) -> El {
                 .child(el().grow(1.0))
                 .child(comment_hint(agent, p)),
         )
-        .child(label(&finding.explanation, crate::theme::UI, p.ink.c()).wraps())
+        .child(written_words(&finding.explanation, p, crate::theme::UI, p.ink))
 }
 
 fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
@@ -95,7 +94,7 @@ fn saved_card(p: &Palette, id: &str, comment: &ReviewComment) -> El {
         .key(format!("review-remove-{id}"))
         .on_press(move |s: &mut State| review::remove_comment(s, &removed));
     card(p)
-        .child(label(&comment.text, crate::theme::UI, p.ink.c()).wraps())
+        .child(written_words(&comment.text, p, crate::theme::UI, p.ink))
         .child(row().gap(8.0).items_center().child(edit).child(remove))
 }
 
@@ -412,7 +411,13 @@ fn foot(s: &State, p: &Palette, pane: &Pane) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(label(at, mono(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()))
-                .child(label(one_line(&comment.text), META, p.ink.c()).grow(1.0).flex_basis(0.0).min_w(0.0).truncate())
+                .child(
+                    label(crate::replies::snippet(&comment.text), META, p.ink.c())
+                        .grow(1.0)
+                        .flex_basis(0.0)
+                        .min_w(0.0)
+                        .truncate(),
+                )
                 .child(
                     quiet_button(p, "Remove")
                         .key(s.at(&format!("review-orphan-{index}")))

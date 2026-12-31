@@ -257,9 +257,10 @@ fn step_row(
         .gap(10.0)
         .items_center()
         .hover_fill(p.sunken.c())
-        .child(label(verb, style, p.ink3.c()).truncate().max_w_frac(0.5).shrink_by(0.0));
+        // A long name of a tool gives way only when the target is at its least.
+        .child(label(verb, style, p.ink3.c()).truncate().max_w_frac(0.5).min_w(0.0).shrink_by(1.0));
     if let Some(target) = target {
-        line = line.child(target.shrink().min_w(0.0).truncate());
+        line = line.child(target.shrink_by(1000.0).min_w(40.0).truncate());
     }
     if let Some((text, failed)) = result {
         // `.step-result` has `margin-left: auto`: it and the chevron go to the right edge.

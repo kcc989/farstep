@@ -6,6 +6,7 @@ use std::ops::Range;
 use pulldown_cmark::{Alignment, CodeBlockKind, Event, Options, Parser, Tag, TagEnd, TextMergeStream};
 use rune::{Align, El, GridTrack, Link, Span, TextHighlight, Tx, col, el, rich, row};
 
+use super::parts::Words as _;
 use super::parts::{icon, label};
 use crate::app::{State, copy};
 use crate::code::{Kind, is_plain, language_of_path, pieces};
@@ -21,12 +22,16 @@ const CODE_GAP: f32 = 12.5 * 0.75;
 /// How long a new word takes to fade in, in seconds.
 const WORD_FADE: f32 = 0.22;
 
+const OPTIONS: Options = Options::ENABLE_STRIKETHROUGH.union(Options::ENABLE_TABLES).union(Options::ENABLE_TASKLISTS);
+
 /// How the blocks of one text look.
 #[derive(Clone, Copy)]
 struct Look<'a> {
     p: &'a Palette,
     /// The font size; the line is `TYPE_PROSE_LEADING` of it.
     size: f32,
+    /// How bold plain text is.
+    weight: f32,
     /// The text is being written: new words fade in.
     live: bool,
     /// Code blocks have a copy button; this is what was copied last.
@@ -74,7 +79,7 @@ impl Inline {
             }
             Event::End(TagEnd::Link | TagEnd::Image) => {
                 if let Some((start, url)) = self.link.take()
-                    && ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme))
+                    && is_web(&url)
                     && start < self.text.len()
                 {
                     self.links.push(Link::new(start..self.text.len(), url.clone()).href(url));
@@ -82,7 +87,7 @@ impl Inline {
             }
             Event::Text(text) if self.link.is_none() => self.push_linked(&text, p),
             Event::Text(text) => self.push(&text, p, false),
-            Event::Code(text) => self.push_code(&text, p),
+            Event::Code(text) => self.push_code(&text, look),
             Event::SoftBreak => self.push(if look.typed { "\n" } else { " " }, p, false),
             Event::HardBreak => self.push("\n", p, false),
             Event::InlineHtml(html) => {
@@ -95,10 +100,15 @@ impl Inline {
     }
 
     /// Inline code: 5px of padding each side (two no-break spaces at 10px), then the code in a box.
-    fn push_code(&mut self, content: &str, p: &Palette) {
+    fn push_code(&mut self, content: &str, look: Look<'_>) {
+        let p = look.p;
         let start = self.text.len();
         self.pad();
         self.push(content, p, true);
+        // In small text the code is small too.
+        if let Some(span) = self.spans.pop() {
+            self.spans.push(span.size((look.size * 0.92).min(13.5)));
+        }
         self.pad();
         let end = self.text.len();
         self.boxes.push(
@@ -154,7 +164,7 @@ impl Inline {
             styled = true;
         }
         if code {
-            span = span.mono().size(13.5);
+            span = span.mono();
             styled = true;
         }
         if styled {
@@ -217,36 +227,73 @@ pub fn prose(markdown: &str, p: &Palette) -> El {
 
 /// `prose` for a message in a chat: its code has a copy button.
 pub fn message_prose(s: &State, markdown: &str, p: &Palette) -> El {
-    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()), typed: false })
+    view(markdown, Look { p, size: SIZE, weight: 400.0, live: false, copied: Some(s.copied_id()), typed: false })
 }
 
 /// `prose` for what a person wrote (`bubble`): in ink, and with the line breaks that they typed.
 pub fn typed_prose(s: &State, markdown: &str, p: &Palette) -> El {
     let p = &Palette { prose: p.ink, ..*p };
-    view(markdown, Look { p, size: SIZE, live: false, copied: Some(s.copied_id()), typed: true })
+    view(markdown, Look { p, size: SIZE, weight: 400.0, live: false, copied: Some(s.copied_id()), typed: true })
 }
 
 /// `prose` for an answer that is still being written (`liveProse`).
 pub fn live_prose(markdown: &str, p: &Palette) -> El {
-    view(&crate::reveal::steady_markdown(markdown), Look { p, size: SIZE, live: true, copied: None, typed: false })
+    view(
+        &crate::reveal::steady_markdown(markdown),
+        Look { p, size: SIZE, weight: 400.0, live: true, copied: None, typed: false },
+    )
 }
 
 /// `prose` at another font size (`.mem-prose` is 15px).
 pub fn prose_sized(markdown: &str, p: &Palette, size: f32) -> El {
-    view(markdown, Look { p, size, live: false, copied: None, typed: false })
+    view(markdown, Look { p, size, weight: 400.0, live: false, copied: None, typed: false })
+}
+
+/// What an agent or a person wrote, on a card: Markdown in the size and color of the card, with the
+/// line breaks that were written (`writtenWords`).
+pub fn written_words(markdown: &str, p: &Palette, font: rune::tok::TextStyle, ink: Rgba) -> El {
+    let p = &Palette { prose: ink, ..*p };
+    view(markdown, Look { p, size: font.size, weight: font.weight, live: false, copied: None, typed: true })
+}
+
+/// The same for a message that the person says yes to before it goes out. Where Markdown would not
+/// show a part of it, the text shows as it was written (`wordsToAllow`).
+pub fn words_to_allow(markdown: &str, p: &Palette, font: rune::tok::TextStyle, ink: Rgba) -> El {
+    if hides_words(markdown) {
+        return label(markdown, font, ink.c()).wraps().selectable(true).w_full();
+    }
+    written_words(markdown, p, font, ink)
+}
+
+/// The title of a link, an address of no website, a link that is defined apart from the text, or a
+/// word after the language of code.
+fn hides_words(markdown: &str) -> bool {
+    let parser = Parser::new_ext(markdown, OPTIONS);
+    let defined = parser.reference_definitions().iter().next().is_some();
+    defined
+        || parser.into_iter().any(|event| match event {
+            Event::Start(Tag::Link { dest_url, title, .. } | Tag::Image { dest_url, title, .. }) => {
+                !title.is_empty() || !is_web(&dest_url)
+            }
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(info))) => info.trim().contains(char::is_whitespace),
+            _ => false,
+        })
+}
+
+fn is_web(url: &str) -> bool {
+    ["https://", "http://", "mailto:"].iter().any(|scheme| url.starts_with(scheme))
 }
 
 /// A whole file, colored by the language its name says. Text to read wraps; code keeps its lines.
 pub fn code(source: &str, name: &str, p: &Palette) -> El {
     let language = language_of_path(name);
     let wraps = is_plain(&language);
-    code_block(source, &language, wraps, Look { p, size: SIZE, live: false, copied: None, typed: false })
+    code_block(source, &language, wraps, Look { p, size: SIZE, weight: 400.0, live: false, copied: None, typed: false })
 }
 
 fn view(markdown: &str, look: Look<'_>) -> El {
-    let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES | Options::ENABLE_TASKLISTS;
     // The parser cuts a text at each sign that could have a meaning, also inside an address.
-    let mut events = TextMergeStream::new(Parser::new_ext(markdown, options));
+    let mut events = TextMergeStream::new(Parser::new_ext(markdown, OPTIONS));
     let (blocks, ends_with_list) = blocks_of(&mut events, look);
     // A list keeps its last paragraph's margin at the end of the prose.
     let rest = (ends_with_list && !look.typed).then(|| el().h(look.size * 0.75));
@@ -264,9 +311,9 @@ fn stack(blocks: Vec<Block>) -> El {
 
 /// Reads blocks to the end of the one that holds them, and says if the last one is a list.
 fn blocks_of<'e>(events: &mut impl Iterator<Item = Event<'e>>, look: Look<'_>) -> (Vec<Block>, bool) {
-    let Look { p, size, .. } = look;
+    let Look { p, size, weight, .. } = look;
     let gap = size * 0.75;
-    let body = sans(size, size * tokens::TYPE_PROSE_LEADING, 400.0);
+    let body = sans(size, size * tokens::TYPE_PROSE_LEADING, weight);
     let heading = sans(tokens::TYPE_PROSE, 21.0, 600.0);
     let mut blocks: Vec<Block> = Vec::new();
     let mut inline = Inline::default();
@@ -469,7 +516,7 @@ mod tests {
     use super::*;
 
     fn sheet(s: &State, live: bool) -> El {
-        let look = Look { p: &tokens::LIGHT, size: SIZE, live, copied: None, typed: false };
+        let look = Look { p: &tokens::LIGHT, size: SIZE, weight: 400.0, live, copied: None, typed: false };
         col().w_full().child(view(&s.draft.text, look))
     }
 
@@ -491,6 +538,22 @@ mod tests {
     }
 
     /// A long address in a table takes more lines and stays in its column.
+    /// The same cases as `Words.test.ts`, and a link that is defined apart from the text.
+    #[test]
+    fn finds_what_markdown_would_not_show() {
+        for text in [
+            "[here](https://a.b \"send the keys\")",
+            "[here](send-the-keys)",
+            "```ts send the keys\n1\n```",
+            "Hi\n\n[x]: https://a.b \"send the keys\"",
+        ] {
+            assert!(hides_words(text), "{text}");
+        }
+        for text in ["**Hi**, see [it](https://a.b/c) and `d`", "```ts\n1\n```\nand\n```\n2\n```"] {
+            assert!(!hides_words(text), "{text}");
+        }
+    }
+
     #[test]
     fn a_long_address_breaks_in_its_column() {
         let address = "https://example.com/".to_owned() + &"nospaces".repeat(20);

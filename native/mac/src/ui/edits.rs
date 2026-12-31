@@ -5,6 +5,7 @@ use super::parts::Words as _;
 use rune::{El, ScrollSpec, col, row};
 
 use super::parts::{button, elevate, label, quiet_button};
+use super::prose::written_words;
 use crate::app::{GENERAL_SCOPE, State, ago};
 use crate::edits;
 use crate::generated::contract::{AgentEdit, AgentEditAction, AgentEditRef, AgentEditState};
@@ -114,7 +115,7 @@ pub fn card(s: &State, p: &Palette, at: &AgentEditRef, text: &str) -> El {
         .radius(tokens::RADIUS_CARD)
         .fill(p.raised.c())
         .child(head)
-        .child(label(&edit.reason, sans(14.0, 21.0, 400.0), p.ink2.c()).wraps())
+        .child(written_words(&edit.reason, p, sans(14.0, 21.0, 400.0), p.ink2))
         .children(edit.asks.as_ref().filter(|_| waits).map(|asks| label(asks, meta, p.ink3.c()).wraps()))
         .children(failed.map(|(_, reason)| label(reason, meta, p.danger.c()).wraps()))
         .child(row().w_full().child(more))

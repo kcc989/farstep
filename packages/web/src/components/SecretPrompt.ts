@@ -8,6 +8,7 @@ import { Command, Component, Mount, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { AnswerMcpInput, GiveSecret } from "../client/Rpc.ts";
 import { icon } from "../ui/Icons.ts";
+import { writtenWords } from "./Words.ts";
 import {
   newSecret,
   secretDraft,
@@ -133,7 +134,9 @@ export const SecretPrompt = Html.component({
         return h.div
           .class("ask closed")
           .children(
-            h.p.class("ask-question").children(question),
+            h.div
+              .class("ask-question")
+              .children(writtenWords(h, `${h.props.inputId}-asked`, question)),
             h.p
               .class("secret-ended")
               .children(
@@ -152,8 +155,14 @@ export const SecretPrompt = Html.component({
         .onMount(FocusKey())
         .on("submit", Message.Submitted(), { preventDefault: true })
         .children(
-          h.p.class("ask-question").children(question),
-          reason.length === 0 ? null : h.p.class("secret-reason").children(reason.join("\n\n")),
+          h.div
+            .class("ask-question")
+            .children(writtenWords(h, `${h.props.inputId}-asked`, question)),
+          reason.length === 0
+            ? null
+            : h.div
+                .class("secret-reason")
+                .children(writtenWords(h, `${h.props.inputId}-reason`, reason.join("\n\n"))),
           model.place
             ? secretFields(h, model.draft, changed, { named: false, stored: false })
             : valueFields(h, model.draft, changed, saving),
