@@ -14,7 +14,13 @@ import {
   BackupAsk,
   RESTORING_HEADER,
 } from "@farstep/contract/Backup";
-import { Api as ApiGroup, type AsideTurn, MainApi, WorkflowApi } from "@farstep/contract/Api";
+import {
+  Api as ApiGroup,
+  type AsideTurn,
+  BindingApi,
+  MainApi,
+  WorkflowApi,
+} from "@farstep/contract/Api";
 import type { AskCard } from "@farstep/contract/Ask";
 import {
   authStepKind,
@@ -261,6 +267,7 @@ import * as GitHubApp from "./lib/GitHubApp.ts";
 import * as GitHubHost from "./lib/GitHubHost.ts";
 import * as GitHubMention from "./lib/GitHubMention.ts";
 import * as GitHubDownloads from "./lib/GitHubDownloads.ts";
+import * as DeploymentSecrets from "./lib/DeploymentSecrets.ts";
 import * as CloudflareAccounts from "./lib/CloudflareAccount.ts";
 import * as Linear from "./lib/Linear.ts";
 import * as ChatTitle from "./lib/ChatTitle.ts";
@@ -2052,8 +2059,58 @@ export default class Api extends Cloudflare.Worker<Api>()(
         const pipeline = pipelines.getByName(run.store);
 
         if (props.ci === "deploy") {
-          const response = yield* tokens.forward(request, headers);
+          let upload = request;
           const worker = CloudflareAccounts.uploadedWorker(request.method, new URL(request.url));
+
+          if (worker !== null) {
+            const source = yield* pipeline.productionSource(run.id, run.key);
+
+            if (
+              source === null ||
+              source.projectId !== props.projectId ||
+              source.store !== run.store ||
+              DeploymentSecrets.target(props.ci, run.preview, request, source) !== worker
+            )
+              return new Response("Not a production upload.", { status: 403 });
+
+            const project = projects.getByName(source.projectId);
+            const current = yield* project.get();
+            const repo = current.repositories.find((item) => item.slug === source.repository);
+
+            if (
+              !repo ||
+              repo.defaultBranch !== source.branch ||
+              (yield* storeOf(source.projectId, repo)) !== source.store ||
+              (yield* accountFor(current, repo, source.branch, null)) !== source.accountId
+            )
+              return new Response("Production target changed.", { status: 403 });
+
+            const bindings = yield* project.productionBindings(source, worker);
+
+            if (bindings === null)
+              return new Response("Cannot open production secrets.", { status: 502 });
+
+            if (bindings.length > 0) {
+              const bound = yield* Effect.tryPromise(() =>
+                DeploymentSecrets.bind(request, headers, bindings),
+              );
+
+              if (bound === null)
+                return new Response("Expected Worker upload metadata.", { status: 400 });
+              upload = bound;
+            }
+          }
+
+          const response = yield* tokens.forward(
+            upload,
+            upload === request ? headers : upload.headers,
+          );
+
+          // Never relay an upstream validation error that could quote a rejected binding.
+          if (upload !== request && !response.ok)
+            return new Response("Cloudflare rejected the Worker upload with production secrets.", {
+              status: 502,
+            });
 
           if (worker !== null && response.ok) yield* pipeline.noteDeployed(run.id, run.key, worker);
 
@@ -9232,6 +9289,53 @@ export default class Api extends Cloudflare.Worker<Api>()(
       ),
     );
 
+    const bindingHandlers = BindingApi.toLayer(
+      Guard.guard(
+        {
+          ListDeploymentSecrets: ({ projectId }) =>
+            projectOf(projectId).pipe(
+              Effect.flatMap((stub) => stub.deploymentSecrets()),
+              asApiError,
+            ),
+
+          SaveDeploymentSecret: ({ projectId, repository, worker, name, value }) =>
+            Effect.gen(function* () {
+              const { project, repo, store } = yield* pipelineOf(projectId, repository);
+              const accountId = yield* accountFor(project, repo, repo.defaultBranch, null);
+
+              if (!accountId)
+                return yield* new Invalid({
+                  message: "Connect Cloudflare and enable deployments first.",
+                });
+              const stub = projects.getByName(projectId);
+              yield* mayManage(yield* stub.sharing());
+
+              const problem = yield* stub.saveDeploymentSecret(
+                { projectId, repository, store, accountId, branch: repo.defaultBranch },
+                worker,
+                name,
+                value,
+              );
+
+              if (problem !== null) return yield* new Invalid({ message: problem });
+
+              return yield* stub.deploymentSecrets();
+            }).pipe(asApiError),
+
+          DeleteDeploymentSecret: ({ projectId, ...key }) =>
+            Effect.gen(function* () {
+              const stub = yield* projectOf(projectId);
+              yield* mayManage(yield* stub.sharing());
+              yield* stub.removeDeploymentSecret(key);
+
+              return yield* stub.deploymentSecrets();
+            }).pipe(asApiError),
+        },
+        STREAMS,
+        admit,
+      ),
+    );
+
     const workflowHandlers = WorkflowApi.toLayer(
       Guard.guard(
         {
@@ -9271,7 +9375,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
       ),
     );
 
-    const handlers = Layer.merge(mainHandlers, workflowHandlers);
+    const handlers = Layer.mergeAll(mainHandlers, workflowHandlers, bindingHandlers);
 
     const rpc = RpcServer.toHttpEffect(ApiGroup).pipe(
       Effect.provide(handlers),

@@ -235,6 +235,10 @@ environment for host `api.cloudflare.com` (header `authorization`, template
 `Bearer {secret}`). Use it when one project must deploy to a different account; set
 `CLOUDFLARE_ACCOUNT_ID` in the step's `env` if its token reaches several.
 
+## Production Worker secrets
+
+[Set up a Worker binding](../packages/docs/src/content/docs/connect/cloudflare.md#production-worker-secrets) in Environment. The Project object stores encrypted values separately from the workspace environment and preview keys. The Api checks a live production pipeline and its current project, repository, default branch and account before adding bindings to the exact Worker’s multipart upload. The Vault forwards it. Neither CI nor Alchemy needs the values. The account is a trust boundary: another production deploy with permission to modify that Worker can change its code. Removing a stored value does not revoke a deployed one.
+
 ## Previews
 
 In a project with deploys on, each open change runs at an address of its own before the merge:

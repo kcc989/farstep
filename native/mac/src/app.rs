@@ -39,11 +39,11 @@ use crate::generated::contract::{
 use crate::generated::contract::{
     DeleteThread, DeleteThreadPayload, RenameThread, RenameThreadPayload, StarThread, StarThreadPayload,
 };
-use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{
-    Environment, ListCustomizations, ListEnvironments, ListMcpConnections, McpConnection, ProjectCustomization,
-    UpdateProject, UpdateProjectPayload,
+    DeploymentSecret, Environment, ListCustomizations, ListDeploymentSecrets, ListEnvironments, ListMcpConnections,
+    McpConnection, ProjectCustomization, UpdateProject, UpdateProjectPayload,
 };
+use crate::generated::contract::{EmptyPayload, ListModelEfforts, ModelEfforts, ModelSettings, ProviderModels};
 use crate::generated::contract::{GetPreferences, Preferences, ResponseStyle, SavePreferences, SavePreferencesPayload};
 use crate::generated::contract::{
     GetThreadShare, GetThreadSharePayload, ShareThread, ShareThreadPayload, StopThread, StopThreadPayload, ThreadShare,
@@ -198,6 +198,7 @@ pub struct Data {
     pub project_memory: Vec<MemoryFile>,
     /// The project's environment, on its Environment settings.
     pub environment: Option<Environment>,
+    pub deployment_secrets: Option<Vec<DeploymentSecret>>,
     /// The project's automations, on its General settings.
     pub automations: Option<crate::generated::contract::AutomationList>,
     /// Whether Farstep offers to draft the principles, and the thread that did.
@@ -387,6 +388,7 @@ pub struct State {
     pub project_instructions: rune::TextEdit,
     /// The fields on the project's Environment page.
     pub environment: crate::environment::Form,
+    pub binding: crate::environment::Binding,
     /// What the last Save of a project settings page did, and why the server refused it.
     pub form_save: FormSave,
     pub form_refused: Option<String>,
@@ -757,6 +759,7 @@ impl Default for State {
             parked: Default::default(),
             device_notice: None,
             environment: Default::default(),
+            binding: Default::default(),
             form_save: FormSave::Idle,
             form_refused: None,
             project_name: rune::TextEdit::default(),
@@ -948,6 +951,7 @@ pub enum Update {
     Reviews(crate::reviews::News),
     /// What a job on what holds in the project brought back.
     InForce(crate::in_force::News),
+    Bindings(Result<Vec<DeploymentSecret>, ()>),
     /// What a job on the pages that explain a change brought back.
     Explain(crate::explain::News),
     /// What the tab with the thread's changes read.
@@ -1197,8 +1201,10 @@ pub fn navigate(s: &mut State, route: Route) {
     }
     s.layer = None;
     s.slash = crate::slash::Menu::default();
+    s.binding = Default::default();
     let opened = route != s.route;
     if opened {
+        s.data.deployment_secrets = None;
         // Home has only the general controls. Never show them as the new chat's saved level.
         if s.route == Route::Home {
             s.data.controls = None;
@@ -2476,6 +2482,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
             Update::Edits(news) => crate::edits::take(s, news),
             Update::KeyGiven(id, problem) => crate::secrets::given(s, &id, problem),
             Update::Reviews(news) => crate::reviews::take(s, news),
+            Update::Bindings(result) => crate::environment::bindings(s, result),
             Update::InForce(news) => crate::in_force::take(s, tx, news),
             Update::Explain(news) => crate::explain::take(s, news),
             Update::Pulls(news) => crate::pulls::take(s, news),
@@ -3082,7 +3089,11 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
         }
     }
 
-    if let Route::Environment(_) = route {
+    if let Route::Environment(id) = route {
+        if data_out.project.as_ref().is_some_and(crate::in_force::deploys) {
+            data_out.deployment_secrets =
+                client.call::<ListDeploymentSecrets>(&GetProjectPayload { project_id: id.clone() }).ok();
+        }
         let wanted = data_out.project.as_ref().and_then(|project| project.environment_id.clone());
         let environments = client.call::<ListEnvironments>(&());
         data_out.unread = environments.is_err();

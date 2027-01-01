@@ -50,6 +50,15 @@ export const CLOUDFLARE_TOKEN_URL = `https://dash.cloudflare.com/?to=/:account/a
   JSON.stringify(PERMISSIONS),
 )}&name=${encodeURIComponent("Farstep")}`;
 
+/** Production Worker binding. The value never comes back to the client. */
+export const DeploymentSecret = Schema.Struct({
+  repository: Schema.String,
+  worker: Schema.String,
+  name: Schema.String,
+});
+
+export type DeploymentSecret = typeof DeploymentSecret.Type;
+
 /* ---------- test keys for previews ---------- */
 
 /** `openrouter`: a management key, which makes one key with a spending limit for each preview. */

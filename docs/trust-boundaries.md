@@ -14,7 +14,7 @@ flowchart LR
     A["Api Worker<br/>reads: data key"]
     U["Users DO<br/>reads: hashes of device and outside agent tokens, OAuth client secrets, data key"]
     O["Owner DO<br/>reads: MCP tokens and refresh tokens, data key"]
-    P["Project DO<br/>reads: network secrets (encrypted at rest), data key"]
+    P["Project DO<br/>reads: network secrets, preview keys and production Worker bindings (encrypted at rest), data key"]
     T["Thread DO<br/>reads: the model credential of its turn, never a ChatGPT refresh token; MCP token on call (Mode A)"]
     K["Credential DO<br/>reads: credential + refresh token, data key"]
     V["Vault Worker<br/>reads: Cloudflare tokens, a key of its own"]

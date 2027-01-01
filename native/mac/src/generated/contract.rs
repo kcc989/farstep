@@ -5799,6 +5799,32 @@ pub struct StopWorkflowPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeploymentSecret {
+    pub repository: String,
+    pub worker: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SaveDeploymentSecretPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    pub worker: String,
+    pub name: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DeleteDeploymentSecretPayload {
+    #[serde(rename = "projectId")]
+    pub project_id: String,
+    pub repository: String,
+    pub worker: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "_tag")]
 pub enum ApiError {
     #[serde(rename = "NotFound")]
@@ -8140,4 +8166,33 @@ impl Rpc for DeleteWorkflow {
     const TAG: &'static str = "DeleteWorkflow";
     type Payload = DeleteWorkflowPayload;
     type Success = ();
+}
+
+pub type ListDeploymentSecretsPayload = GetProjectPayload;
+
+/// The `ListDeploymentSecrets` RPC.
+pub struct ListDeploymentSecrets;
+
+impl Rpc for ListDeploymentSecrets {
+    const TAG: &'static str = "ListDeploymentSecrets";
+    type Payload = ListDeploymentSecretsPayload;
+    type Success = Vec<DeploymentSecret>;
+}
+
+/// The `SaveDeploymentSecret` RPC.
+pub struct SaveDeploymentSecret;
+
+impl Rpc for SaveDeploymentSecret {
+    const TAG: &'static str = "SaveDeploymentSecret";
+    type Payload = SaveDeploymentSecretPayload;
+    type Success = Vec<DeploymentSecret>;
+}
+
+/// The `DeleteDeploymentSecret` RPC.
+pub struct DeleteDeploymentSecret;
+
+impl Rpc for DeleteDeploymentSecret {
+    const TAG: &'static str = "DeleteDeploymentSecret";
+    type Payload = DeleteDeploymentSecretPayload;
+    type Success = Vec<DeploymentSecret>;
 }

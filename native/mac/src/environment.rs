@@ -5,10 +5,11 @@ use std::collections::BTreeMap;
 
 use rune::TextEdit;
 
-use crate::app::{FormSave, Route, State, save_form};
+use crate::app::{FormSave, Route, State, Update, run_job, save_form};
 use crate::generated::contract::{
-    ApiFailure, CheckSecrets, CheckSecretsPayload, Environment, NetworkAccess, NetworkSecret, SaveEnvironment,
-    SaveEnvironmentPayload, UpdateProject, UpdateProjectPayload, WorkspaceSize,
+    ApiFailure, CheckSecrets, CheckSecretsPayload, DeleteDeploymentSecret, DeleteDeploymentSecretPayload,
+    DeploymentSecret, Environment, NetworkAccess, NetworkSecret, SaveDeploymentSecret, SaveDeploymentSecretPayload,
+    SaveEnvironment, SaveEnvironmentPayload, UpdateProject, UpdateProjectPayload, WorkspaceSize,
 };
 use crate::rpc::RpcError;
 use crate::secrets::{SecretForm, headers_of, host_problem, needs_new_deployment, value_problem};
@@ -252,4 +253,130 @@ pub fn save(s: &mut State) {
         };
         client.call::<UpdateProject>(&link).map(drop)
     });
+}
+
+/// Separate from the workspace form: never keep a draft or send the value with SaveEnvironment.
+#[derive(Default)]
+pub struct Binding {
+    pub action: Option<Action>,
+    pub repository: String,
+    pub worker: TextEdit,
+    pub name: TextEdit,
+    pub value: TextEdit,
+    pub busy: bool,
+    pub problem: Option<&'static str>,
+    pub notice: Option<&'static str>,
+}
+
+pub enum Action {
+    Add,
+    Replace(DeploymentSecret),
+    Remove(DeploymentSecret),
+}
+
+impl Binding {
+    fn new_secret(&self, saved: &[DeploymentSecret]) -> Result<DeploymentSecret, &'static str> {
+        let worker = self.worker.text.as_str();
+        let name = self.name.text.as_str();
+        if worker.is_empty()
+            || worker.starts_with('-')
+            || !worker.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+        {
+            return Err("Use the exact Worker name, with lowercase letters, digits or hyphens.");
+        }
+        if name.is_empty()
+            || name.as_bytes()[0].is_ascii_digit()
+            || !name.bytes().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == b'_')
+        {
+            return Err("Use uppercase letters, digits or underscores. Start with a letter or underscore.");
+        }
+        let secret =
+            DeploymentSecret { repository: self.repository.clone(), worker: worker.to_owned(), name: name.to_owned() };
+        if saved.contains(&secret) {
+            return Err("This binding already exists. Choose Replace to change it.");
+        }
+        Ok(secret)
+    }
+}
+
+pub fn submit_binding(s: &mut State) {
+    let Route::Environment(project_id) = s.route.clone() else { return };
+    let form = &mut s.binding;
+    if form.busy || s.form_save.runs() {
+        return;
+    }
+    let secret = match &form.action {
+        None => return,
+        Some(Action::Add) => match form.new_secret(s.data.deployment_secrets.as_deref().unwrap_or_default()) {
+            Ok(secret) => secret,
+            Err(why) => {
+                form.problem = Some(why);
+                return;
+            }
+        },
+        Some(Action::Replace(secret) | Action::Remove(secret)) => secret.clone(),
+    };
+    let remove = matches!(form.action, Some(Action::Remove(_)));
+    if !remove
+        && !s
+            .data
+            .project
+            .as_ref()
+            .is_some_and(|project| project.repositories.iter().any(|repo| repo.slug == secret.repository))
+    {
+        form.problem = Some("Choose a repository in this project.");
+        return;
+    }
+    if !remove && form.value.text.is_empty() {
+        form.problem = Some("Enter a secret value.");
+        return;
+    }
+    form.busy = true;
+    form.problem = None;
+    let value = std::mem::take(&mut form.value.text);
+    form.value = TextEdit::default();
+    run_job(s, move |client| {
+        let DeploymentSecret { repository, worker, name } = secret;
+        let result = if remove {
+            client.call::<DeleteDeploymentSecret>(&DeleteDeploymentSecretPayload {
+                project_id,
+                repository,
+                worker,
+                name,
+            })
+        } else {
+            client.call::<SaveDeploymentSecret>(&SaveDeploymentSecretPayload {
+                project_id,
+                repository,
+                worker,
+                name,
+                value,
+            })
+        };
+        // A server error might quote the submitted value.
+        Update::Bindings(result.map_err(drop))
+    });
+}
+
+pub fn bindings(s: &mut State, result: Result<Vec<DeploymentSecret>, ()>) {
+    let remove = matches!(s.binding.action, Some(Action::Remove(_)));
+    match result {
+        Ok(saved) => {
+            s.data.deployment_secrets = Some(saved);
+            let notice = if remove {
+                "Removed from Farstep. Delete the binding in Cloudflare too."
+            } else {
+                "Saved for the next production upload."
+            };
+            s.binding = Binding { notice: Some(notice), ..Default::default() };
+        }
+        Err(()) => {
+            s.binding.busy = false;
+            s.binding.problem = Some(if remove {
+                "Could not remove this binding. Try again."
+            } else {
+                "Could not save this binding. Check the details and re-enter the value."
+            });
+        }
+    }
 }

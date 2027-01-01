@@ -60,6 +60,7 @@ import {
   CloudflareConnected,
   CloudflareCost,
   CloudflareStatus,
+  DeploymentSecret,
   PreviewKey,
   PreviewKeyKind,
 } from "./Cloudflare.ts";
@@ -600,6 +601,24 @@ const StartDeployHelp = Rpc.make("StartDeployHelp", {
 const GetPreview = Rpc.make("GetPreview", {
   payload: { threadId: ThreadId, repository: Schema.optional(Schema.String) },
   success: Schema.NullOr(Preview),
+  error: ApiError,
+});
+
+const ListDeploymentSecrets = Rpc.make("ListDeploymentSecrets", {
+  payload: { projectId: ProjectId },
+  success: Schema.Array(DeploymentSecret),
+  error: ApiError,
+});
+
+const SaveDeploymentSecret = Rpc.make("SaveDeploymentSecret", {
+  payload: { projectId: ProjectId, ...DeploymentSecret.fields, value: Schema.String },
+  success: Schema.Array(DeploymentSecret),
+  error: ApiError,
+});
+
+const DeleteDeploymentSecret = Rpc.make("DeleteDeploymentSecret", {
+  payload: { projectId: ProjectId, ...DeploymentSecret.fields },
+  success: Schema.Array(DeploymentSecret),
   error: ApiError,
 });
 
@@ -2662,6 +2681,12 @@ export const MainApi = RpcGroup.make(
   AnswerFolderCall,
 );
 
+export const BindingApi = RpcGroup.make(
+  ListDeploymentSecrets,
+  SaveDeploymentSecret,
+  DeleteDeploymentSecret,
+);
+
 export const WorkflowApi = RpcGroup.make(
   ListWorkflows,
   RunWorkflow,
@@ -2671,4 +2696,4 @@ export const WorkflowApi = RpcGroup.make(
 );
 
 /** All calls between the server and the apps. */
-export const Api = MainApi.merge(WorkflowApi);
+export const Api = MainApi.merge(WorkflowApi, BindingApi);

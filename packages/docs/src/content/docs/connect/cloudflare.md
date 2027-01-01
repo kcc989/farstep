@@ -38,6 +38,17 @@ If the repository has none of these, ask in the project chat. An agent then prep
 
 With no `.farstep/ci.ts` file, the checks run first. If one fails, the deploy does not start.
 
+## Production Worker secrets
+
+1. Connect Cloudflare and turn on deploys for the project. In a shared project, the person who shared it or an admin manages production secrets.
+2. Open **Project settings > Environment > Production Worker secrets**. Choose **Add a production secret**. Select the repository, enter the exact deployed Worker name (including any Alchemy stage or suffix), and name the binding, for example `MAIL_API_KEY`. Paste the value only in **Value** and save. Do not use chat, Variables or Network secrets.
+3. Read `env.MAIL_API_KEY` in the Worker’s `fetch` handler. With Alchemy, leave the value out of the stack and state. Use your usual Alchemy deploy command in a `deploy: true` step. Farstep adds a Cloudflare `secret_text` binding when Alchemy or Wrangler uploads the script or a version. A binding of the same name in the upload is replaced. A deploy that skips the upload does not apply the change.
+4. **Replace** changes the next upload. **Remove** stops Farstep from adding the value. Delete the binding in Cloudflare too, and revoke the old key at its source. Older Worker versions can still have it.
+
+Unlike GitHub Actions secrets, these are not available to shell commands, even in a deploy. Farstep encrypts values and lists names only. They are tied to the project, repository, default branch, Cloudflare account and Worker. If the target changes, set the secret again. There are two scopes: production and separate [preview test keys](#previews), not arbitrary named environments or GitHub approval rules.
+
+Trust everyone who can change the live Worker or merge to the default branch. Worker code can read and disclose a binding, including in logs. Projects using one Cloudflare account share its deploy permissions: use distinct Worker names and separate accounts for mutually untrusted deployments.
+
 ## Previews
 
 When deploys are on, each open change also runs at an address of its own before you merge it. Press **Open** next to **Preview** on the change's card. Agents open it too, to prove that the change works. This works for changes in Farstep, and for GitHub pull requests from the same repository.
