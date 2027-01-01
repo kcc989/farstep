@@ -6123,6 +6123,39 @@
                           "summary": {
                             "type": "string"
                           },
+                          "handoff": {
+                            "type": "object",
+                            "properties": {
+                              "result": {
+                                "type": "string"
+                              },
+                              "decisions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "openQuestions": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "files": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "result",
+                              "decisions",
+                              "openQuestions",
+                              "files"
+                            ],
+                            "additionalProperties": false
+                          },
                           "prUrl": {
                             "anyOf": [
                               {
@@ -7856,6 +7889,39 @@
                                   },
                                   "summary": {
                                     "type": "string"
+                                  },
+                                  "handoff": {
+                                    "type": "object",
+                                    "properties": {
+                                      "result": {
+                                        "type": "string"
+                                      },
+                                      "decisions": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "openQuestions": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "files": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "result",
+                                      "decisions",
+                                      "openQuestions",
+                                      "files"
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   "prUrl": {
                                     "anyOf": [
@@ -9626,6 +9692,39 @@
                       },
                       "summary": {
                         "type": "string"
+                      },
+                      "handoff": {
+                        "type": "object",
+                        "properties": {
+                          "result": {
+                            "type": "string"
+                          },
+                          "decisions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "openQuestions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "result",
+                          "decisions",
+                          "openQuestions",
+                          "files"
+                        ],
+                        "additionalProperties": false
                       },
                       "prUrl": {
                         "anyOf": [
@@ -12498,6 +12597,26 @@
                             "note": {
                               "type": "string"
                             },
+                            "brief": {
+                              "type": "object",
+                              "properties": {
+                                "goal": {
+                                  "type": "string"
+                                },
+                                "constraints": {
+                                  "type": "string"
+                                },
+                                "done": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "goal",
+                                "constraints",
+                                "done"
+                              ],
+                              "additionalProperties": false
+                            },
                             "question": {
                               "type": "boolean"
                             }
@@ -13055,6 +13174,39 @@
                             },
                             "summary": {
                               "type": "string"
+                            },
+                            "handoff": {
+                              "type": "object",
+                              "properties": {
+                                "result": {
+                                  "type": "string"
+                                },
+                                "decisions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "openQuestions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "files": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "result",
+                                "decisions",
+                                "openQuestions",
+                                "files"
+                              ],
+                              "additionalProperties": false
                             },
                             "prUrl": {
                               "anyOf": [
@@ -14983,6 +15135,39 @@
                             "summary": {
                               "type": "string"
                             },
+                            "handoff": {
+                              "type": "object",
+                              "properties": {
+                                "result": {
+                                  "type": "string"
+                                },
+                                "decisions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "openQuestions": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "files": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                }
+                              },
+                              "required": [
+                                "result",
+                                "decisions",
+                                "openQuestions",
+                                "files"
+                              ],
+                              "additionalProperties": false
+                            },
                             "prUrl": {
                               "anyOf": [
                                 {
@@ -16260,6 +16445,26 @@
                                   "note": {
                                     "type": "string"
                                   },
+                                  "brief": {
+                                    "type": "object",
+                                    "properties": {
+                                      "goal": {
+                                        "type": "string"
+                                      },
+                                      "constraints": {
+                                        "type": "string"
+                                      },
+                                      "done": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "required": [
+                                      "goal",
+                                      "constraints",
+                                      "done"
+                                    ],
+                                    "additionalProperties": false
+                                  },
                                   "question": {
                                     "type": "boolean"
                                   }
@@ -16817,6 +17022,39 @@
                                   },
                                   "summary": {
                                     "type": "string"
+                                  },
+                                  "handoff": {
+                                    "type": "object",
+                                    "properties": {
+                                      "result": {
+                                        "type": "string"
+                                      },
+                                      "decisions": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "openQuestions": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "files": {
+                                        "type": "array",
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      }
+                                    },
+                                    "required": [
+                                      "result",
+                                      "decisions",
+                                      "openQuestions",
+                                      "files"
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   "prUrl": {
                                     "anyOf": [
@@ -18217,6 +18455,26 @@
                                 "note": {
                                   "type": "string"
                                 },
+                                "brief": {
+                                  "type": "object",
+                                  "properties": {
+                                    "goal": {
+                                      "type": "string"
+                                    },
+                                    "constraints": {
+                                      "type": "string"
+                                    },
+                                    "done": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "goal",
+                                    "constraints",
+                                    "done"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 "question": {
                                   "type": "boolean"
                                 }
@@ -18774,6 +19032,39 @@
                                 },
                                 "summary": {
                                   "type": "string"
+                                },
+                                "handoff": {
+                                  "type": "object",
+                                  "properties": {
+                                    "result": {
+                                      "type": "string"
+                                    },
+                                    "decisions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "openQuestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "files": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "result",
+                                    "decisions",
+                                    "openQuestions",
+                                    "files"
+                                  ],
+                                  "additionalProperties": false
                                 },
                                 "prUrl": {
                                   "anyOf": [
@@ -20702,6 +20993,39 @@
                                 "summary": {
                                   "type": "string"
                                 },
+                                "handoff": {
+                                  "type": "object",
+                                  "properties": {
+                                    "result": {
+                                      "type": "string"
+                                    },
+                                    "decisions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "openQuestions": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "files": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    }
+                                  },
+                                  "required": [
+                                    "result",
+                                    "decisions",
+                                    "openQuestions",
+                                    "files"
+                                  ],
+                                  "additionalProperties": false
+                                },
                                 "prUrl": {
                                   "anyOf": [
                                     {
@@ -21979,6 +22303,26 @@
                                       "note": {
                                         "type": "string"
                                       },
+                                      "brief": {
+                                        "type": "object",
+                                        "properties": {
+                                          "goal": {
+                                            "type": "string"
+                                          },
+                                          "constraints": {
+                                            "type": "string"
+                                          },
+                                          "done": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "required": [
+                                          "goal",
+                                          "constraints",
+                                          "done"
+                                        ],
+                                        "additionalProperties": false
+                                      },
                                       "question": {
                                         "type": "boolean"
                                       }
@@ -22536,6 +22880,39 @@
                                       },
                                       "summary": {
                                         "type": "string"
+                                      },
+                                      "handoff": {
+                                        "type": "object",
+                                        "properties": {
+                                          "result": {
+                                            "type": "string"
+                                          },
+                                          "decisions": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "openQuestions": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          },
+                                          "files": {
+                                            "type": "array",
+                                            "items": {
+                                              "type": "string"
+                                            }
+                                          }
+                                        },
+                                        "required": [
+                                          "result",
+                                          "decisions",
+                                          "openQuestions",
+                                          "files"
+                                        ],
+                                        "additionalProperties": false
                                       },
                                       "prUrl": {
                                         "anyOf": [
@@ -23933,6 +24310,26 @@
                               "note": {
                                 "type": "string"
                               },
+                              "brief": {
+                                "type": "object",
+                                "properties": {
+                                  "goal": {
+                                    "type": "string"
+                                  },
+                                  "constraints": {
+                                    "type": "string"
+                                  },
+                                  "done": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "goal",
+                                  "constraints",
+                                  "done"
+                                ],
+                                "additionalProperties": false
+                              },
                               "question": {
                                 "type": "boolean"
                               }
@@ -24490,6 +24887,39 @@
                               },
                               "summary": {
                                 "type": "string"
+                              },
+                              "handoff": {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string"
+                                  },
+                                  "decisions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "openQuestions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "files": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "decisions",
+                                  "openQuestions",
+                                  "files"
+                                ],
+                                "additionalProperties": false
                               },
                               "prUrl": {
                                 "anyOf": [
@@ -26418,6 +26848,39 @@
                               "summary": {
                                 "type": "string"
                               },
+                              "handoff": {
+                                "type": "object",
+                                "properties": {
+                                  "result": {
+                                    "type": "string"
+                                  },
+                                  "decisions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "openQuestions": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "files": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "string"
+                                    }
+                                  }
+                                },
+                                "required": [
+                                  "result",
+                                  "decisions",
+                                  "openQuestions",
+                                  "files"
+                                ],
+                                "additionalProperties": false
+                              },
                               "prUrl": {
                                 "anyOf": [
                                   {
@@ -27695,6 +28158,26 @@
                                     "note": {
                                       "type": "string"
                                     },
+                                    "brief": {
+                                      "type": "object",
+                                      "properties": {
+                                        "goal": {
+                                          "type": "string"
+                                        },
+                                        "constraints": {
+                                          "type": "string"
+                                        },
+                                        "done": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "required": [
+                                        "goal",
+                                        "constraints",
+                                        "done"
+                                      ],
+                                      "additionalProperties": false
+                                    },
                                     "question": {
                                       "type": "boolean"
                                     }
@@ -28252,6 +28735,39 @@
                                     },
                                     "summary": {
                                       "type": "string"
+                                    },
+                                    "handoff": {
+                                      "type": "object",
+                                      "properties": {
+                                        "result": {
+                                          "type": "string"
+                                        },
+                                        "decisions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "openQuestions": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "files": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        }
+                                      },
+                                      "required": [
+                                        "result",
+                                        "decisions",
+                                        "openQuestions",
+                                        "files"
+                                      ],
+                                      "additionalProperties": false
                                     },
                                     "prUrl": {
                                       "anyOf": [
@@ -43900,6 +44416,39 @@
                     "summary": {
                       "type": "string"
                     },
+                    "handoff": {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "string"
+                        },
+                        "decisions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "openQuestions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "result",
+                        "decisions",
+                        "openQuestions",
+                        "files"
+                      ],
+                      "additionalProperties": false
+                    },
                     "prUrl": {
                       "anyOf": [
                         {
@@ -49847,6 +50396,39 @@
                       },
                       "summary": {
                         "type": "string"
+                      },
+                      "handoff": {
+                        "type": "object",
+                        "properties": {
+                          "result": {
+                            "type": "string"
+                          },
+                          "decisions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "openQuestions": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "files": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "result",
+                          "decisions",
+                          "openQuestions",
+                          "files"
+                        ],
+                        "additionalProperties": false
                       },
                       "prUrl": {
                         "anyOf": [
@@ -70385,6 +70967,39 @@
                     "summary": {
                       "type": "string"
                     },
+                    "handoff": {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "string"
+                        },
+                        "decisions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "openQuestions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "result",
+                        "decisions",
+                        "openQuestions",
+                        "files"
+                      ],
+                      "additionalProperties": false
+                    },
                     "prUrl": {
                       "anyOf": [
                         {
@@ -72256,6 +72871,39 @@
                     },
                     "summary": {
                       "type": "string"
+                    },
+                    "handoff": {
+                      "type": "object",
+                      "properties": {
+                        "result": {
+                          "type": "string"
+                        },
+                        "decisions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "openQuestions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "files": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "result",
+                        "decisions",
+                        "openQuestions",
+                        "files"
+                      ],
+                      "additionalProperties": false
                     },
                     "prUrl": {
                       "anyOf": [
