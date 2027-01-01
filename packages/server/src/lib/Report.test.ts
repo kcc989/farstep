@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { Entry } from "@farstep/contract/Thread";
+import { ThreadId } from "@farstep/contract/Ids";
+import { Entry, WorkerReport } from "@farstep/contract/Thread";
+import * as Schema from "effect/Schema";
+import { conversationLines } from "./Recent.ts";
 import {
   askAfter,
   complete,
+  event,
+  handoffOf,
+  Kept,
+  Submitted,
   lacksLastWords,
   reportOf,
   sinceText,
@@ -47,6 +54,68 @@ it("takes the reply as the report when there is none that still holds", () => {
   ).toBe("CSV it is.");
   expect(complete({ outcome: "done", reply: "Fixed." }, null)?.summary).toBe("Fixed.");
   expect(complete({ outcome: "done", summary: " " }, last)).toBeNull();
+});
+
+it("keeps concurrent workers' reports distinct in the coordinator's conversation", async () => {
+  const workers = ["export", "search", "import"];
+
+  const entries = await Promise.all(
+    workers.map(async (task) => {
+      const threadId = ThreadId.make(`thr_${task}`);
+
+      const given = Schema.decodeUnknownSync(Submitted)({
+        outcome: "done",
+        result: `Finished ${task}`,
+        decisions: [`Use ${task} v2`],
+        openQuestions: [`Remove ${task} v1?`],
+        files: [`src/${task}.ts`],
+      });
+
+      const kept = await Schema.decodeUnknownPromise(Kept)({
+        requestId: "turn-1",
+        report: complete(given, null),
+      });
+
+      const saved = Schema.decodeUnknownSync(WorkerReport)(reportOf(kept.report, ""));
+
+      expect(saved.files).toBeUndefined();
+      expect(complete({ outcome: "done", reply: "Merged." }, saved)).toMatchObject(given);
+
+      return Schema.decodeUnknownPromise(Entry)(event(threadId, saved, []));
+    }),
+  );
+
+  const lines = conversationLines(entries);
+
+  expect(lines).toHaveLength(workers.length);
+
+  for (const task of workers) {
+    const line = lines.find((text) => text.includes(`thr_${task}`));
+
+    expect(line).toContain(`Finished ${task}`);
+    expect(line).toContain(`Use ${task} v2`);
+    expect(line).toContain(`Remove ${task} v1?`);
+    expect(line).toContain(`src/${task}.ts`);
+  }
+});
+
+it("reads a stored summary without handoff fields", () => {
+  const legacy = Schema.decodeUnknownSync(WorkerReport)({
+    outcome: "done",
+    summary: "Fixed.",
+    prUrl: null,
+    branch: null,
+    testsPassed: null,
+    testsFailed: null,
+    failureCause: null,
+  });
+
+  expect(handoffOf(legacy)).toEqual({
+    result: "Fixed.",
+    decisions: [],
+    openQuestions: [],
+    files: [],
+  });
 });
 
 it("asks once for a missing report, also when the answer has none again", () => {

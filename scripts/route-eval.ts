@@ -23,6 +23,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { DEFAULT_MERGE_RULES } from "@farstep/contract/Merge";
+import { MERGES_SECTION, mergesPrompt } from "../packages/server/src/lib/ProjectRules.ts";
 import * as Memory from "../packages/server/src/lib/Memory.ts";
 import * as Prompts from "../packages/server/src/lib/Prompt.ts";
 import { newsText } from "../packages/server/src/lib/News.ts";
@@ -88,6 +90,7 @@ const systemOf = (
         text: `# Your role\n${kind === "orchestrator" ? orchestratorRole(code) : workerRole(code)}`,
       },
       { key: "project", text: code ? PROJECT : IDEAS_PROJECT },
+      ...(code ? [{ key: MERGES_SECTION, text: mergesPrompt(DEFAULT_MERGE_RULES, null) }] : []),
       ...(memory === undefined
         ? []
         : [

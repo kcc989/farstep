@@ -145,6 +145,20 @@ const project = () => {
 const says = (thread: ThreadSummary, summary: string): ThreadSummary =>
   thread.report === null ? thread : { ...thread, report: { ...thread.report, summary } };
 
+it("delivers all parallel thread results to the project chat once", async () => {
+  const { turn, look, turns, shown } = project();
+  const tasks = ["export", "search", "import"];
+  await Promise.all(tasks.map((task) => turn(reported(`thr_${task}`, `Finished ${task}`))));
+  await look();
+  await look();
+  expect(shown).toHaveLength(tasks.length);
+
+  for (const task of tasks) {
+    expect(shown).toContainEqual([`Finished ${task}`]);
+    expect(turns.filter((text) => text.includes(`Finished ${task}`))).toHaveLength(1);
+  }
+});
+
 it("shows one report for one piece of work, also when it merges by itself", async () => {
   const { news, shown, world, turn, look, ended } = project();
   const merged = (id: string) => run(news.merged(ThreadId.make(id), `notes@${id}`));

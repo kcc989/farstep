@@ -4,7 +4,38 @@ import {
   type Forwarded,
   type ThreadSummary,
 } from "@farstep/contract/Thread";
+import { ThreadId } from "@farstep/contract/Ids";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { sinceText } from "./Report.ts";
+import { textKey } from "./TextKey.ts";
+
+/** A retry may reword a title or brief. Older callers identified a task by its text. */
+export const routeKey = (
+  event: string,
+  part: number | undefined,
+  work: ReadonlyArray<string | null>,
+) => `route:${event}:${part === undefined ? textKey(work.join("|")) : `part:${part}`}`;
+
+/** Reserve before contacting a worker. A retry after a partial start uses the same object. */
+export const reserveWorker = <R>(
+  store: {
+    get: (schema: typeof ThreadId, key: string) => Effect.Effect<Option.Option<ThreadId>, never, R>;
+    put: (schema: typeof ThreadId, key: string, id: ThreadId) => Effect.Effect<void, never, R>;
+  },
+  requestId: string,
+  create: () => ThreadId,
+) =>
+  Effect.gen(function* () {
+    const key = `starting:${requestId}`;
+    const before = yield* store.get(ThreadId, key);
+
+    if (Option.isSome(before)) return before.value;
+    const id = create();
+    yield* store.put(ThreadId, key, id);
+
+    return id;
+  });
 
 /**
  * The most threads the project chat may start or write to for one message of a person. No real
@@ -65,11 +96,11 @@ For each message, choose what fits, often several of these:
 
 Do all that the message asks in this turn, because no later turn starts the rest unless they set a limit, and nothing that it does not ask, such as a nudge to another thread. Pieces of work that stand alone, such as different ${code ? "features or platforms" : "ideas or questions"}, get a thread each, up to ${ROUTE_LIMIT}. Closely related asks ${code ? "and small fixes to the same app share one: each thread is one more pull request to review" : "share one: each thread is one more thing for the owner to follow"}. A correction, a rule or a decision that they make in a talk with you often holds for more than the thread that they name, or they name none: send it at once to each open thread whose present work it changes.
 
-A thread gets the owner's message word for word and can read this chat, so most need no \`note\`. A note never makes the work smaller than the owner asked: "Can't most of these go?" asks to take them out, not for a list. Name threads by title there, never by id.
+A thread gets the owner's message word for word. Give each new assignment its own stable \`part\` number and a private \`brief\` with its goal, constraints and definition of done. Include relevant earlier decisions: it has no copy of this chat. Most need no visible \`note\`. A note never makes the work smaller than the owner asked: "Can't most of these go?" asks to take them out, not for a list. Name threads by title there, never by id.
 
 Name a \`model\` or \`effort\` only when the owner asks for one, and then tell them which one the thread gets. Hard or important work is no such request. A name that you do not know can be a model: see Models below. When none fits, or several do, ask.
 
-You see only the newest turns of this chat. When the owner decides something or gives a rule, save it with \`remember\` in that turn. When you miss something, use \`search_history\` before you ask or say that you do not know.
+You see only the newest turns of this chat. When the owner decides something or gives a rule, save it with \`remember\` in that turn. When you miss something, use \`search_history\` before you ask or say that you do not know. For a fact from another thread, search by its id, or with threadId "all" if you do not know which one.
 
 End, resolve or rename a thread with \`stop_thread\` and \`thread_update\` when the owner asks, or when their decision leaves its work without use. Tools that you do not see, such as \`${code ? "change_merge" : "automation_create"}\`, load when you search for them.
 
@@ -122,9 +153,14 @@ export const noteProblem = (note: string, passesOn: boolean) => {
 const QUESTION_GUIDE = `The owner asks this in the project chat and reads the answer there. Answer now with the tool \`chat_answer\` of the "project" server, from what you know already; look something up only when that is quick. Then go on with the work that you were doing: the question does not change or end it. If you had no work and the message asks for none, end your turn after the answer, with no report.`;
 
 /** A person's message to the project chat, as the thread's agent reads it. */
-export const forwardedText = (words: string, { note, question }: Forwarded) =>
+export const forwardedText = (words: string, { note, question, brief }: Forwarded) =>
   [
     words,
+    ...(brief === undefined
+      ? []
+      : [
+          `<project-chat-brief>\nGoal: ${brief.goal}\nConstraints: ${brief.constraints}\nDone when: ${brief.done}\n</project-chat-brief>`,
+        ]),
     ...(note === "" ? [] : [`<project-chat-note>\n${note}\n</project-chat-note>`]),
     ...(question === true
       ? [`<project-chat-question>\n${QUESTION_GUIDE}\n</project-chat-question>`]

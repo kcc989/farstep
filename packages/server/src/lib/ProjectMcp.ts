@@ -19,6 +19,7 @@ import * as DeployTools from "./DeployTools.ts";
 import * as WorkflowTools from "./WorkflowTools.ts";
 import * as PreviewTools from "./PreviewTools.ts";
 import * as GitHubWork from "./GitHubWork.ts";
+import { NO_HITS } from "./History.ts";
 import { toolName } from "./Mcp.ts";
 import * as McpServer from "./McpServer.ts";
 import * as Memory from "./Memory.ts";
@@ -78,6 +79,30 @@ const FOR_PROJECT_CHAT = new Map([
         properties: {
           title: { type: "string", description: "Sentence case, 3 to 6 words." },
           note: NOTE,
+          part: {
+            type: "integer",
+            minimum: 1,
+            description:
+              "Number of this assignment in the request, in the owner's order. Use 1 for a single assignment. Reuse the same number on retry.",
+          },
+          brief: {
+            type: "object",
+            description:
+              "For the worker only. Make the assignment self-contained, including decisions from earlier messages. Do not repeat a long specification.",
+            properties: {
+              goal: { type: "string", description: "The outcome wanted from this thread." },
+              constraints: {
+                type: "string",
+                description: "Limits and decisions to follow, or none beyond the request.",
+              },
+              done: {
+                type: "string",
+                description: "What must be true and checked before reporting success.",
+              },
+            },
+            required: ["goal", "constraints", "done"],
+            additionalProperties: false,
+          },
           model: {
             type: "string",
             description:
@@ -97,7 +122,7 @@ const FOR_PROJECT_CHAT = new Map([
           },
           last: LAST,
         },
-        required: ["title"],
+        required: ["title", "part", "brief"],
         additionalProperties: false,
       },
     },
@@ -219,6 +244,16 @@ const CHAT_ONLY_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
+        threadId: {
+          type: "string",
+          description:
+            'Omit for this chat. Give a worker id for its messages, or "all" to search this chat and all worker threads, including resolved ones. To read a hit, give its thread id and event number.',
+        },
+        threadPage: {
+          type: "integer",
+          minimum: 1,
+          description: 'For "all", the next group of threads to search. Starts at 1.',
+        },
         query: {
           type: "string",
           description:
@@ -351,6 +386,7 @@ export interface Deps {
     query: string,
     event: number | null,
     page: number,
+    worker?: string,
   ) => Effect.Effect<string, never, RuntimeContext>;
   readonly change: ChangeTools.Deps;
   readonly preview: PreviewTools.Deps;
@@ -693,9 +729,18 @@ const Args = Schema.Struct({
   text: Schema.optional(Schema.String),
   project: Schema.optional(Schema.String),
   note: Schema.optional(Schema.String),
+  part: Schema.optional(Schema.Int.check(Schema.isGreaterThan(0))),
+  brief: Schema.optional(
+    Schema.Struct({
+      goal: Schema.NonEmptyString,
+      constraints: Schema.NonEmptyString,
+      done: Schema.NonEmptyString,
+    }),
+  ),
   question: Schema.optional(Schema.Boolean),
   before: Schema.optional(Schema.Int),
   event: Schema.optional(Schema.Int),
+  threadPage: Schema.optional(Schema.Int),
   query: Schema.optional(Schema.String),
   page: Schema.optional(Schema.Int),
   action: Schema.optional(ThreadAction),
@@ -745,7 +790,7 @@ export const threadText = (
     ),
     thread.report === null
       ? "No report yet."
-      : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${thread.report.summary}`,
+      : `${thread.report.missing === true ? "The last turn ended with no report. Its last message" : `Last report (${thread.report.outcome})`}:\n${Report.forCoordinator(thread.report)}`,
     ...(since === "" ? [] : [since]),
     `\nMessages, newest last:\n\n${said.text === "" ? "(none)" : said.text}`,
     ...(said.before === null
@@ -753,6 +798,58 @@ export const threadText = (
       : [`\nThere are older messages: read again with before ${said.before}.`]),
   ].join("\n");
 };
+
+// Bound the number of Durable Objects touched by one search. Keep event numbers local
+// to their thread and check membership before looking up an id supplied by the model.
+const searchHistory = (deps: Deps, caller: Caller, args: Args) =>
+  Effect.gen(function* () {
+    const query = args.query?.trim() ?? "";
+    const id = args.threadId ?? "project";
+    const page = args.threadPage ?? 1;
+
+    if (!query && args.event === undefined) return fail("Give a query or an event.");
+
+    if (id === "project" || id === caller.threadId)
+      return ok(yield* deps.history(query, args.event ?? null, args.page ?? 1));
+
+    const workers = (yield* deps.threads).filter((thread) => thread.kind === "worker");
+
+    if (id !== "all") {
+      if (!workers.some((thread) => thread.id === id))
+        return fail("No such worker in this project.");
+
+      return ok(yield* deps.history(query, args.event ?? null, args.page ?? 1, id));
+    }
+
+    if (page < 1 || args.event !== undefined)
+      return fail("Search with a query and a positive threadPage. Read an event by its thread id.");
+
+    const size = 10;
+
+    const group = workers
+      .toSorted((a, b) => a.id.localeCompare(b.id))
+      .slice((page - 1) * size, page * size);
+
+    const results = yield* Effect.forEach(
+      [...(page === 1 ? [undefined] : []), ...group],
+      (thread) =>
+        Effect.gen(function* () {
+          const text = yield* deps.history(query, null, 1, thread?.id);
+
+          return text === NO_HITS
+            ? []
+            : [
+                `${thread === undefined ? "project" : `${thread.id} ${thread.title}`}\n${text.slice(0, 1400)}`,
+              ];
+        }),
+      { concurrency: 4 },
+    );
+
+    const next =
+      page * size < workers.length ? `\nSearch more threads with threadPage ${page + 1}.` : "";
+
+    return ok((results.flat().join("\n\n") || "No matches in this group.") + next);
+  });
 
 const readThread = (deps: Deps, caller: Caller, threadId: string, before: number | null) =>
   Effect.gen(function* () {
@@ -787,7 +884,10 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     if (task === "" && !fromChat) return fail("Give a task.");
 
-    if (task.length > TASK_LIMIT) return fail(`Keep the task under ${TASK_LIMIT} characters.`);
+    const briefSize = args.brief === undefined ? 0 : Object.values(args.brief).join("\n").length;
+
+    if (task.length + briefSize > TASK_LIMIT)
+      return fail(`Keep the task and brief under ${TASK_LIMIT} characters.`);
 
     const attempts = fromChat ? args.attempts : undefined;
     // One attempt is a thread like any other.
@@ -798,6 +898,8 @@ const startThread = (deps: Deps, caller: Caller, args: Args) =>
 
     const wanted: Wanted = fromChat
       ? {
+          part: args.part,
+          brief: args.brief,
           model: named(args.model),
           effort: args.effort,
           ...(several ? { attempts } : undefined),
@@ -1213,10 +1315,7 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
 
     if (call.name === "start_thread") return yield* startThread(deps, caller, args);
 
-    if (call.name === HISTORY_TOOL)
-      return (args.query ?? "").trim() === "" && args.event === undefined
-        ? fail("Give a query or an event.")
-        : ok(yield* deps.history(args.query ?? "", args.event ?? null, args.page ?? 1));
+    if (call.name === HISTORY_TOOL) return yield* searchHistory(deps, caller, args);
 
     if (call.name === STOP_TOOL)
       return yield* updateThread(deps, { threadId: args.threadId, action: "stop" });

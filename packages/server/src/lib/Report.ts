@@ -1,3 +1,4 @@
+import type { ThreadId } from "@farstep/contract/Ids";
 import type { MessageSource } from "@farstep/contract/Run";
 import {
   type Attachment,
@@ -24,6 +25,10 @@ export const Submitted = Schema.Struct({
   outcome: Schema.Literals(["done", "blocked", "failed"]),
   reply: Schema.optional(Schema.NullOr(Schema.String)),
   summary: Schema.optional(Schema.NullOr(Schema.String)),
+  result: Schema.optional(Schema.NullOr(NOT_BLANK)),
+  decisions: Schema.optional(Schema.NullOr(Schema.Array(NOT_BLANK))),
+  openQuestions: Schema.optional(Schema.NullOr(Schema.Array(NOT_BLANK))),
+  files: Schema.optional(Schema.NullOr(Schema.Array(NOT_BLANK))),
   title: Schema.optional(Schema.NullOr(Schema.String)),
   body: Schema.optional(Schema.NullOr(Schema.String)),
   prUrl: Schema.optional(Schema.NullOr(Schema.String)),
@@ -53,7 +58,7 @@ const textOf = (value: string | null | undefined) =>
  * report said about the work. A question or a failure is always news, so its reply is the summary.
  */
 export const complete = (given: Submitted, last: WorkerReport | null): Complete | null => {
-  const summary = textOf(given.summary);
+  const summary = textOf(given.summary) ?? textOf(given.result);
 
   if (summary !== null) return { ...given, summary };
 
@@ -66,6 +71,10 @@ export const complete = (given: Submitted, last: WorkerReport | null): Complete 
   return {
     ...given,
     summary: last.summary,
+    result: last.handoff?.result ?? last.summary,
+    decisions: given.decisions ?? last.handoff?.decisions,
+    openQuestions: given.openQuestions ?? last.handoff?.openQuestions,
+    files: given.files ?? last.handoff?.files,
     prUrl: given.prUrl ?? last.prUrl,
     testsPassed: given.testsPassed ?? last.testsPassed,
     testsFailed: given.testsFailed ?? last.testsFailed,
@@ -78,7 +87,7 @@ export const wordsOf = (report: Complete) => textOf(report.reply) ?? report.summ
 export const TOOL = {
   name: REPORT_TOOL,
   description:
-    'Report the result of your turn, once, after your last commit: Farstep ends the turn there. `summary` tells what the work gives, and `reply` answers the owner in this chat. A first report needs a `summary`. A later turn that did not change the work, such as "Merge it" or a question, needs only a `reply`. When the owner needs a longer answer or links, put all of it in `reply`, and write nothing ahead of the call: the owner can get that text cut short. With "done", Farstep pushes your commits and opens the pull request.',
+    'Report the result of your turn, once, after your last commit: Farstep ends the turn there. `summary` tells what the work gives, and `reply` answers the owner in this chat. Give the project chat `result`, `decisions`, `openQuestions` and `files` (empty lists when none). The result doubles as the summary unless you give both. On a later turn that did not change the work, keep the previous result and lists, and give the new answer in `reply`. When the owner needs a longer answer or links, put all of it in `reply`, and write nothing ahead of the call: the owner can get that text cut short. With "done", Farstep pushes your commits and opens the pull request.',
   inputSchema: {
     type: "object",
     properties: {
@@ -92,6 +101,25 @@ export const TOOL = {
         type: "string",
         description:
           'Your answer in this chat, when you have reported on this work before: only what is new, most often one short sentence, such as "It merges by itself in a few minutes." for "Merge it". What the owner asked to see, such as a plan or a list, goes here whole, also in a first report. Without it, this chat shows the summary.',
+      },
+      result: {
+        type: "string",
+        description: "What the work achieved or what stopped it. Short and plain.",
+      },
+      decisions: {
+        type: "array",
+        items: { type: "string" },
+        description: "Choices that affect the project or another thread, and why.",
+      },
+      openQuestions: {
+        type: "array",
+        items: { type: "string" },
+        description: "Questions still to settle, one per item.",
+      },
+      files: {
+        type: "array",
+        items: { type: "string" },
+        description: "Paths of relevant files changed or produced. This does not share them.",
       },
       summary: {
         type: "string",
@@ -122,7 +150,7 @@ export const TOOL = {
         description: "Only when Farstep says that your context is full: the work that is left.",
       },
     },
-    required: ["outcome"],
+    required: ["outcome", "result", "decisions", "openQuestions", "files"],
     additionalProperties: false,
   },
   annotations: { readOnlyHint: false },
@@ -162,6 +190,12 @@ export const reportOf = (given: Complete | null, text: string): WorkerReport => 
   return {
     outcome: given.outcome,
     summary: given.summary,
+    handoff: {
+      result: given.result ?? given.summary,
+      decisions: given.decisions ?? [],
+      openQuestions: given.openQuestions ?? [],
+      files: given.files ?? [],
+    },
     // A model also writes a branch here.
     prUrl: PR_URL.exec(given.prUrl ?? "")?.[0] ?? linked,
     branch: null,
@@ -169,6 +203,37 @@ export const reportOf = (given: Complete | null, text: string): WorkerReport => 
     testsFailed: given.testsFailed ?? null,
     failureCause: given.failureCause ?? null,
   };
+};
+
+/** A thread saved before structured reports has only its summary. */
+export const handoffOf = (report: WorkerReport) =>
+  report.handoff ?? { result: report.summary, decisions: [], openQuestions: [], files: [] };
+
+export const event = (
+  threadId: ThreadId,
+  report: WorkerReport,
+  attachments: ReadonlyArray<Attachment>,
+) =>
+  Entry.cases.Report.make({
+    id: "",
+    at: 0,
+    threadId,
+    report: report.missing === true ? report : { ...report, handoff: handoffOf(report) },
+    attachments: [...attachments],
+  });
+
+export const forCoordinator = (report: WorkerReport) => {
+  if (report.missing === true) return `No report. Last message: ${report.summary}`;
+
+  const { result, decisions, openQuestions, files } = handoffOf(report);
+
+  return [
+    `Result: ${result}`,
+    `Decisions: ${decisions.join("; ") || "none"}`,
+    `Open questions: ${openQuestions.join("; ") || "none"}`,
+    `Files: ${files.join(", ") || "none"}`,
+    ...(report.summary === result ? [] : [`Summary: ${report.summary}`]),
+  ].join("\n");
 };
 
 /** The files that the agent showed in these entries. */

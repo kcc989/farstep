@@ -1,6 +1,7 @@
 import { Entry } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "vitest";
+import * as Prompt from "./Prompt.ts";
 import * as Turns from "./Turns.ts";
 
 const LIMITS = { over: 60_000, keep: 25_000 };
@@ -70,11 +71,51 @@ describe("cutting the turns of the project chat", () => {
     expect(Turns.turnsOf([ask, call, late, result, answer])).toHaveLength(1);
   });
 
-  it("keeps the turns short enough for a prompt that is one argument", () => {
-    const text = Turns.contextOf(turns(30), "", true);
+  it("bounds a fresh session as history and project data grow while memory is down", () => {
+    for (const count of [15, 60]) {
+      const { cut, failed } = trim(count, [false]);
+      const history = turns(count).filter(({ last }) => last > cut.after);
+      const large = "🌍".repeat(count * 4_000);
 
-    expect(text.length).toBeLessThan(80_000);
-    expect(text).toContain("ask 29 ");
-    expect(Turns.contextOf(turns(30), "").length).toBeGreaterThan(400_000);
+      const sections = [
+        { key: "role", text: "Coordinate this project." },
+        { key: "memory-chat", text: large },
+        ...Array.from({ length: count }, (_, i) => ({
+          key: `pinned:${i}`,
+          text: large.slice(0, 5_000),
+        })),
+        { key: "project", text: "Owner instructions" },
+      ];
+
+      expect(failed).toBe(true);
+      expect(history).toHaveLength(count);
+
+      for (const cli of [false, true]) {
+        const system = Prompt.render(Prompt.projectSections(sections, cli));
+        const ahead = Turns.contextOf(history, large, cli);
+        const input = Turns.inputOf(ahead, large, "Next question", cli);
+        const prompt = Prompt.inMessage(system, input ?? "");
+
+        expect(new TextEncoder().encode(prompt).length).toBeLessThan(cli ? 128 * 1024 : 385_000);
+        expect(system).toContain("Owner instructions");
+        expect(ahead).toContain(`ask ${count - 1} `);
+        expect(ahead).not.toContain("ask 0 ");
+        expect(prompt.endsWith("Next question")).toBe(true);
+      }
+    }
+  });
+
+  it("keeps both ends of a single oversized turn without splitting characters", () => {
+    const history = Turns.turnsOf([
+      Entry.cases.User.make({ id: "1", at: 0, text: `Question: ${"🌍".repeat(100_000)}` }),
+      Entry.cases.Assistant.make({ id: "2", at: 0, text: "Outcome" }),
+    ]);
+
+    const ahead = Turns.contextOf(history, "");
+
+    expect(new TextEncoder().encode(ahead).length).toBeLessThan(193_000);
+    expect(ahead).toContain("Question:");
+    expect(ahead).toContain("Outcome");
+    expect(ahead).not.toContain("�");
   });
 });

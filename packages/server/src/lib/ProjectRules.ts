@@ -799,6 +799,7 @@ export const mergesPrompt = (rules: MergeRules, grant: MergeGrant | null) => {
   return [
     "# Merges",
     rulesText(rules),
+    "When a merge needs the owner's approval, call `change_merge` to show the merge approval card. Never ask for that approval in text or with `ask_owner`. Respect a decision to wait or not merge. Do not ask again when their words, a rule, a grant or an existing card covers the change.",
     ...(grant === null ? [] : [grantText(grant)]),
     ...(grant === null || grant.allPaths || askPaths.length === 0
       ? []

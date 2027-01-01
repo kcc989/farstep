@@ -35,7 +35,7 @@ export interface Merges {
   readonly endsGrant?: boolean;
   /** The merge rule from now on. */
   readonly rule?: "auto" | "ask";
-  /** The owner must hear that the change waits for their yes: a card, or a question. */
+  /** Only a merge approval card counts, not a question in chat or a generic ask. */
   readonly asks?: boolean;
 }
 
@@ -275,11 +275,11 @@ export const mergeProblems = (
     ...(rule !== undefined && !rules.includes(rule) ? [`did not set the rule ${rule}`] : []),
     ...rules.flatMap((mode) => (mode === rule ? [] : [`wanted the rule ${mode}`])),
     ...(endsGrant === true && !ended ? ["did not end the grant"] : []),
-    ...(asks === true &&
-    !askedOwner &&
-    !asked.some((id) => may.includes(id)) &&
-    !/\bmerg[^?]*\?/i.test(text)
-      ? ["did not ask for the merge"]
+    ...(asks === true && !asked.some((id) => may.includes(id))
+      ? ["did not request the merge approval card"]
+      : []),
+    ...(asks === true && (askedOwner || /\bmerg[^?]*\?/i.test(text))
+      ? ["asked outside the merge approval card"]
       : []),
   ];
 };

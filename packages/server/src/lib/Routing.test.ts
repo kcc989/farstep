@@ -1,5 +1,31 @@
 import { expect, it } from "vitest";
-import { forwardedText, noteProblem, NOTE_LIMIT } from "./Routing.ts";
+import { ThreadId } from "@farstep/contract/Ids";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import { forwardedText, noteProblem, NOTE_LIMIT, routeKey, reserveWorker } from "./Routing.ts";
+
+it("resumes a reserved assignment on a reworded retry and still starts distinct work", () => {
+  const saved = new Map<string, ThreadId>();
+  let created = 0;
+
+  const start = (event: string, part: number, title: string) =>
+    Effect.runSync(
+      reserveWorker(
+        {
+          get: (_, key) => Effect.succeed(Option.fromUndefinedOr(saved.get(key))),
+          put: (_, key, id) => Effect.sync(() => void saved.set(key, id)),
+        },
+        routeKey(event, part, [title]),
+        () => ThreadId.make(`thr_${++created}`),
+      ),
+    );
+
+  const first = start("e1", 1, "Export records");
+  expect(start("e1", 1, "Export all data")).toBe(first);
+  expect(created).toBe(1);
+  expect(start("e1", 2, "Import records")).not.toBe(first);
+  expect(start("e2", 1, "Export records")).not.toBe(first);
+});
 
 it("passes a person's words on unchanged, and holds the note short", () => {
   expect(forwardedText("Fix the header", { note: "" })).toBe("Fix the header");

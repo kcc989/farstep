@@ -147,8 +147,12 @@ const excerpt = (text: string, words: ReadonlyArray<string>) => {
 const headOf = (row: Record<string, SqlStorageValue>) =>
   `Event ${row["seq"]}, ${row["kind"] === MORE ? "ToolResult" : row["kind"]}, ${new Date(Number(row["at"])).toISOString()}`;
 
-/** The events that have the most of the words, the newest first among equals. `before`: an event. */
-export const search = (sql: SqlLike, query: string, before: number) => {
+export const NO_HITS = "Nothing in the history has these words. Try other words.";
+
+// Other threads share conversation entries, not private tool output or approvals.
+const MESSAGES = "AND kind IN ('User', 'Assistant', 'Message', 'Report', 'Routed')";
+
+export const search = (sql: SqlLike, query: string, before: number, messagesOnly = false) => {
   const words = [...new Set(query.toLowerCase().match(/[\p{L}\p{N}_-]+/gu) ?? [])]
     .filter((word) => word.length > 2)
     .slice(0, MOST_WORDS);
@@ -159,23 +163,26 @@ export const search = (sql: SqlLike, query: string, before: number) => {
 
   const rows = sql
     .exec(
-      `SELECT seq, kind, at, text, ${found} AS found FROM events WHERE seq < ? AND kind NOT IN ('StateChanged', 'Notice', '${REACTED}') AND NOT ${OF_SEARCH} AND ${STANDS} AND found > 0 ORDER BY found DESC, id DESC LIMIT ${HITS}`,
+      `SELECT seq, kind, at, text, ${found} AS found FROM events WHERE seq < ? AND kind NOT IN ('StateChanged', 'Notice', '${REACTED}') ${messagesOnly ? MESSAGES : `AND NOT ${OF_SEARCH}`} AND ${STANDS} AND found > 0 ORDER BY found DESC, id DESC LIMIT ${HITS}`,
       ...words,
       before,
     )
     .toArray();
 
   return rows.length === 0
-    ? "Nothing in the history has these words. Try other words."
+    ? NO_HITS
     : rows.map((row) => `${headOf(row)}:\n${excerpt(String(row["text"]), words)}`).join("\n\n");
 };
 
 const PAGE = 20_000;
 
 /** One event whole, in pages. */
-export const read = (sql: SqlLike, seq: number, page: number) => {
+export const read = (sql: SqlLike, seq: number, page: number, messagesOnly = false) => {
   const rows = sql
-    .exec(`SELECT seq, kind, at, text FROM events WHERE seq = ? AND ${STANDS} ORDER BY id`, seq)
+    .exec(
+      `SELECT seq, kind, at, text FROM events WHERE seq = ? ${messagesOnly ? MESSAGES : ""} AND ${STANDS} ORDER BY id`,
+      seq,
+    )
     .toArray();
 
   const [first] = rows;

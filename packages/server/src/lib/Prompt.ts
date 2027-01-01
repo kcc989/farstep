@@ -204,6 +204,86 @@ export const sections = (agent: Agent, own: ReadonlyArray<Section>): ReadonlyArr
 export const render = (all: ReadonlyArray<Section>) =>
   all.map((section) => section.text).join("\n\n");
 
+const encoder = new TextEncoder();
+
+export const bytes = (text: string) => encoder.encode(text).length;
+
+/** Keep both ends, without cutting into a UTF-8 character. */
+export const fitted = (text: string, limit: number) => {
+  const data = encoder.encode(text);
+
+  if (data.length <= limit) return text;
+
+  const gap = "\n[Part left out]\n";
+
+  if (limit < gap.length) return "";
+
+  let left = Math.floor((limit - gap.length) / 2);
+  let right = data.length - left;
+  const inside = (at: number) => ((data[at] ?? 0) & 0xc0) === 0x80;
+
+  while (inside(left)) left--;
+
+  while (inside(right)) right++;
+
+  const decoder = new TextDecoder();
+
+  return decoder.decode(data.subarray(0, left)) + gap + decoder.decode(data.subarray(right));
+};
+
+/** Fixed instructions first, then share what remains among the growing sections. A project
+ * can have any number of pinned files: they must not crowd out the rules or memory. */
+const core = new Set([
+  "identity",
+  "work",
+  "writing",
+  "tools",
+  "reactions",
+  "role",
+  "team",
+  "merges",
+  "now",
+]);
+
+export const projectSections = (all: ReadonlyArray<Section>, oneArgument: boolean) => {
+  let room = oneArgument ? 40_000 : 64_000;
+  const sized = all.map((section, index) => ({ section, index, size: bytes(section.text) }));
+
+  if (sized.reduce((n, item) => n + item.size + 2, 0) <= room) return all;
+
+  const kept = new Map<number, Section>();
+  const pinned: typeof sized = [];
+  const rest: typeof sized = [];
+
+  const take = ({ section, index, size }: (typeof sized)[number], limit: number) => {
+    const text = size + 2 <= limit ? section.text : fitted(section.text, limit - 2);
+
+    if (text !== "") {
+      kept.set(index, { ...section, text });
+      room -= bytes(text) + 2;
+    }
+  };
+
+  for (const item of sized) {
+    if (core.has(item.section.key)) take(item, room);
+    else if (item.section.key.startsWith("pinned:")) pinned.push(item);
+    else rest.push(item);
+  }
+
+  // Short sections leave the rest of their share to the longer ones. Pins share one slot.
+  rest.sort((a, b) => a.size - b.size);
+
+  for (const [i, item] of rest.entries())
+    take(item, Math.floor(room / (rest.length - i + Number(pinned.length > 0))));
+
+  for (const item of pinned) {
+    if (room < 20) break;
+    take(item, room);
+  }
+
+  return all.flatMap((_, index) => kept.get(index) ?? []);
+};
+
 const items = (text: string) => text.split("\n").filter((line) => line.startsWith("- "));
 
 /** The id that starts a list line: `- id rest of the line`. */
