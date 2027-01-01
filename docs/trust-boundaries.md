@@ -98,6 +98,12 @@ macOS, and read no secret of Farstep: see [Folders on a Mac](mac-folders.md).
     Vault lets them pass `lib/PreviewGate.ts` first: they reach only names with the preview's own
     prefix, production's storage is replaced by empty storage, and all else is refused. The step
     cannot take the mark off. A preview gets the project's test keys, never a production secret.
+    `Pipeline` issues a random generation for a project, repository and change, tied to one account.
+    The Vault journals creation receipts separately for each generation (`PreviewResources.ts`).
+    Neither an agent nor a deploy script supplies the journal or chooses a cleanup path. For a named
+    Worker or Workflow, the gate checks absence before the first upload. Cleanup and direct step
+    deletes require the recorded ID (creation time for buckets and indexes) and matching name.
+    A prefix is not evidence. See [cleanup limits](checks.md#previews).
 13. A deploy step cannot use the token against Farstep. The Vault refuses a request that names one
     of Farstep's own Workers or buckets, binds to one, takes over its domain, or changes the
     `alchemy-state-store` Worker, its two secrets, the workers.dev subdomain or API tokens

@@ -74,6 +74,7 @@ const RARE_FOR_WORKER: Lists = new Map([
       "issue_read",
       "issue_start",
       "preview_read",
+      "preview_cleanup",
       "reviewer_rule_suggest",
       "reviewer_test_cases",
       "reviewer_test_read",

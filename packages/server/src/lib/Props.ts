@@ -1,3 +1,4 @@
+import { PreviewOwner } from "./Vault.ts";
 import { Run } from "@farstep/contract/Run";
 import { Author, ThreadSummary } from "@farstep/contract/Thread";
 import { ThreadId } from "@farstep/contract/Ids";
@@ -36,6 +37,7 @@ export const InterceptProps = Schema.TaggedUnion({
         id: Schema.String,
         key: Schema.String,
         preview: Schema.NullOr(Schema.String),
+        owner: Schema.optional(Schema.NullOr(PreviewOwner)),
       }),
     ),
     /** Set for a review agent: it reads code hosts, and gets no secret of the project. */

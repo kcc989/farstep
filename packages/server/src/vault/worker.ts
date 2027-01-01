@@ -17,6 +17,7 @@ import { AppUsage } from "../lib/AppUsage.ts";
 import { LiveQuery } from "../lib/LiveSites.ts";
 import * as PreviewGate from "../lib/PreviewGate.ts";
 import type { Send } from "../lib/PreviewGate.ts";
+import { resources, type Receipt } from "../lib/PreviewResources.ts";
 import * as Updates from "../lib/Updates.ts";
 import * as Vault from "../lib/Vault.ts";
 import { type Asked, refusal } from "../lib/VaultGuard.ts";
@@ -73,6 +74,23 @@ const errorsOf = Schema.decodeUnknownSync(Schema.fromJsonString(ErrorQuery));
 const liveOf = Schema.decodeUnknownSync(Schema.fromJsonString(LiveQuery));
 
 export class TokenVault extends DurableObject<Env> {
+  // One separate object per preview generation, never the object called "tokens".
+  getReceipt(path: string) {
+    return this.ctx.storage.get<Receipt>(`made:${path}`);
+  }
+
+  remember(receipt: Receipt) {
+    return this.ctx.storage.put(`made:${receipt.path}`, receipt);
+  }
+
+  async forget(path: string) {
+    await this.ctx.storage.delete(`made:${path}`);
+  }
+
+  async receipts() {
+    return [...(await this.ctx.storage.list<Receipt>({ prefix: "made:" })).values()];
+  }
+
   private readonly vault = Vault.make(
     {
       get: (key) => this.ctx.storage.get<string>(key),
@@ -268,6 +286,18 @@ interface Access {
   readonly accountId: string;
 }
 
+const owned = (env: Env, access: Access, prefix: string, owner: Vault.PreviewOwner) =>
+  access.accountId !== owner.accountId || !PreviewGate.isPrefix(prefix) || !owner.generation
+    ? null
+    : resources(
+        access.accountId,
+        prefix,
+        env.VAULT.getByName(
+          JSON.stringify(["preview", access.accountId, prefix, owner.generation]),
+        ),
+        previewSend(env, access.token),
+      );
+
 /** A preview step's request, as far as its gate lets it go. */
 const forwardPreview = async (
   asked: Asked,
@@ -275,10 +305,14 @@ const forwardPreview = async (
   env: Env,
   access: Access,
 ) => {
+  const journal = owned(env, access, grant.prefix, grant.owner);
+
+  if (!journal) return denied("wrong preview account");
+
   const { response, uploaded, refused, missing } = await PreviewGate.pass(
     asked,
-    { ...grant, accountId: access.accountId },
-    previewSend(env, access.token),
+    { ...grant, accountId: access.accountId, mayBind: journal.mayBind },
+    journal.guarded,
   );
 
   const answer = new Response(response.body, response);
@@ -336,15 +370,12 @@ export default {
         return askUpdater(request, env);
       case "/forward":
         return forward(request, env, access);
-      case "/preview/remove": {
-        const { prefix } = removalOf(await request.text());
+      case "/preview/cleanup": {
+        const { prefix, owner } = removalOf(await request.text());
         const found = await access();
+        const journal = found === null ? null : owned(env, found, prefix, owner);
 
-        // Without the account there is nothing that can be reached, and nothing to wait for.
-        return Response.json(
-          found === null ||
-            (await PreviewGate.remove(found.accountId, prefix, previewSend(env, found.token))),
-        );
+        return Response.json(journal !== null && (await journal.remove()));
       }
 
       case "/production": {

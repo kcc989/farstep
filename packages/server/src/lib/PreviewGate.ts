@@ -22,6 +22,7 @@ import type { Asked } from "./VaultGuard.ts";
  */
 
 export interface Preview {
+  readonly mayBind?: (binding: JsonObject) => Promise<boolean>;
   /** The start of every name the preview has in the account. */
   readonly prefix: string;
   readonly accountId: string;
@@ -740,6 +741,8 @@ const metadataOf = async (
     const next = await bindingOf(binding, worker, preview.prefix, resources);
 
     if (next === null) left.push(`${name} (${text(binding["type"])})`);
+    else if (preview.mayBind && !(await preview.mayBind(next)))
+      throw new Failed("the binding does not belong to this preview");
     else bindings.push(next);
   }
 
@@ -751,7 +754,13 @@ const metadataOf = async (
 
   const migrations = migrationsOf(asked["migrations"]);
   const exports = exportsOf(asked["exports"], preview.prefix);
-  const tags = tagsOf(asked["tags"], preview.prefix, worker);
+
+  const tags = tagsOf(asked["tags"], preview.prefix, worker).filter(
+    (tag) => !tag.startsWith("farstep:preview:"),
+  );
+
+  if (tags.length >= TAG_LIMIT) throw new Failed("the preview needs one free Worker tag");
+  tags.push(`farstep:preview:${preview.prefix}`);
 
   const metadata = {
     ...only(asked, SETTINGS),
@@ -986,9 +995,18 @@ const passOn = async (asked: Asked, preview: Preview, send: Send): Promise<Answe
     const mine = ((await jsonOf(Items, response)) ?? []).flatMap((item) => {
       const name = text(item["id"]);
 
-      return resources.mine(name)
-        ? [{ ...item, id: askedName(preview.prefix, name, item["tags"]) }]
-        : [];
+      if (!resources.mine(name)) return [];
+      const tags = item["tags"];
+
+      return [
+        {
+          ...item,
+          id: askedName(preview.prefix, name, tags),
+          ...(Array.isArray(tags)
+            ? { tags: tags.filter((tag) => tag !== `farstep:preview:${preview.prefix}`) }
+            : undefined),
+        },
+      ];
     });
 
     return answer(reply(mine));
@@ -1568,144 +1586,6 @@ export const pass = async (asked: Asked, preview: Preview, send: Send): Promise<
   const passed = await passOn(asked, preview, token.send);
 
   return { ...passed, missing: await token.missing(passed.refused !== null) };
-};
-
-/* ---------- the end of a preview ---------- */
-
-const Script = Schema.Struct({ id: Schema.String });
-
-const Named = Schema.Struct({ name: Schema.String });
-
-const Buckets = Schema.Struct({ buckets: Schema.Array(Named) });
-
-const StoredObject = Schema.Struct({ key: Schema.String });
-
-/** Rounds of 1000 objects that one removal deletes from a bucket. The next removal goes on. */
-const ROUNDS = 20;
-
-/**
- * Delete all that a preview made, found by its prefix, so that nothing stays when a record was
- * lost. False: something is left, and it must be asked for again.
- */
-export const remove = async (accountId: string, prefix: string, send: Send): Promise<boolean> => {
-  // A prefix that is not a preview's would delete production.
-  if (!isPrefix(prefix)) return false;
-
-  const account = `/accounts/${accountId}`;
-  const mine = (name: string) => name.startsWith(`${prefix}-`);
-  let clean = true;
-
-  const list = async <S extends Schema.Codec<unknown, unknown>>(schema: S, path: string) => {
-    const response = await send(`${account}${path}`, { method: "GET" });
-
-    // The token may not have the product at all: then the preview made nothing there. D1 says 401
-    // for that. Every token has Workers, so there the same answer means a token that ended.
-    if ([401, 403].includes(response.status) && path !== "/workers/scripts") return null;
-
-    const found = response.ok ? await jsonOf(schema, response) : null;
-
-    if (found === null) clean = false;
-
-    return found;
-  };
-
-  const drop = async (path: string) => {
-    const response = await send(`${account}${path}`, { method: "DELETE" });
-
-    await response.body?.cancel();
-
-    if (!response.ok && response.status !== 404) clean = false;
-  };
-
-  for (const { name } of (await list(
-    Schema.Array(Named),
-    `/workflows?per_page=100&search=${prefix}`,
-  )) ?? [])
-    if (mine(name)) await drop(`/workflows/${encodeURIComponent(name)}`);
-
-  const queues = ((await list(Schema.Array(Queue), "/queues?per_page=1000")) ?? []).filter((item) =>
-    mine(item.queue_name),
-  );
-
-  // A Worker cannot go while it reads a queue, and a queue cannot go while a Worker sends to it.
-  for (const { queue_id: id } of queues)
-    for (const consumer of (await list(Schema.Array(Consumer), `/queues/${id}/consumers`)) ?? [])
-      await drop(`/queues/${id}/consumers/${consumer.consumer_id}`);
-
-  for (const { id } of (await list(Schema.Array(Script), "/workers/scripts")) ?? [])
-    if (mine(id)) await drop(`/workers/scripts/${encodeURIComponent(id)}?force=true`);
-
-  for (const { queue_id: id } of queues) await drop(`/queues/${id}`);
-
-  for (const { name } of (await list(Schema.Array(Named), "/vectorize/v2/indexes")) ?? [])
-    if (mine(name)) await drop(`/vectorize/v2/indexes/${name}`);
-
-  for (const { id: store } of (await list(
-    Schema.Array(SecretsStore),
-    "/secrets_store/stores?per_page=100",
-  )) ?? []) {
-    const at = `/secrets_store/stores/${store}/secrets`;
-
-    // All of them are read first: a deletion moves the others to an earlier page.
-    const own: Array<string> = [];
-
-    for (let page = 1; page <= PAGES; page++) {
-      const found = await list(Schema.Array(SecretsStore), `${at}?per_page=100&page=${page}`);
-
-      for (const { id, name } of found ?? [])
-        if (name.startsWith(secretStart(prefix))) own.push(id);
-
-      if (found === null || found.length < 100) break;
-    }
-
-    for (const id of own) await drop(`${at}/${id}`);
-  }
-
-  for (let page = 1; page <= PAGES; page++) {
-    const found = await list(
-      Schema.Array(Namespace),
-      `/storage/kv/namespaces?per_page=1000&page=${page}`,
-    );
-
-    for (const { id, title } of found ?? [])
-      if (mine(title)) await drop(`/storage/kv/namespaces/${id}`);
-
-    if (found === null || found.length < 1000) break;
-  }
-
-  for (const { uuid, name } of (await list(
-    Schema.Array(Database),
-    `/d1/database?per_page=1000&name=${prefix}`,
-  )) ?? [])
-    if (mine(name)) await drop(`/d1/database/${uuid}`);
-
-  for (const { name } of (await list(Buckets, `/r2/buckets?per_page=1000&name_contains=${prefix}`))
-    ?.buckets ?? []) {
-    if (!mine(name)) continue;
-
-    for (let round = 0; round < ROUNDS; round++) {
-      const objects = await list(
-        Schema.Array(StoredObject),
-        `/r2/buckets/${name}/objects?per_page=1000`,
-      );
-
-      if (objects === null || objects.length === 0) break;
-
-      const response = await send(
-        `${account}/r2/buckets/${name}/objects`,
-        json(
-          "DELETE",
-          objects.map(({ key }) => key),
-        ),
-      );
-
-      if (!response.ok) break;
-    }
-
-    await drop(`/r2/buckets/${name}`);
-  }
-
-  return clean;
 };
 
 /* ---------- names ---------- */

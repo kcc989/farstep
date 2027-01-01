@@ -2060,11 +2060,12 @@ export default class Api extends Cloudflare.Worker<Api>()(
           return response;
         }
 
-        if (run.preview === null || props.projectId === null)
+        if (run.preview === null || run.owner == null || props.projectId === null)
           return new Response("this change has no preview\n", { status: 403 });
 
         const answer = yield* tokens.forward(request, headers, {
           prefix: run.preview,
+          owner: run.owner,
           keys: yield* previewKeysOf(props.projectId, run.preview),
         });
 
@@ -2091,7 +2092,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
     /** The workers.dev name of a connected account. It almost never changes. */
     const workersDev = new Map<string, { readonly name: string; readonly until: number }>();
 
-    const workersDevOf = (prefix: string) =>
+    const workersDevOf = (prefix: string, scope: Vault.PreviewOwner) =>
       Effect.gen(function* () {
         const tokens = yield* cloudflareVault;
         const { account } = yield* tokens.status;
@@ -2107,7 +2108,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             `https://api.cloudflare.com/client/v4/accounts/${account.id}/workers/subdomain`,
           ),
           new Headers({ authorization: `Bearer ${Checks.TOKEN_PLACEHOLDER}` }),
-          { prefix, keys: {} },
+          { prefix, owner: scope, keys: {} },
         );
 
         const name = yield* Effect.promise(() => PreviewGate.subdomainIn(answer));
@@ -2138,7 +2139,8 @@ export default class Api extends Cloudflare.Worker<Api>()(
         )
           return request;
 
-        const name = yield* workersDevOf(prefix);
+        if (props.pipeline?.owner == null) return request;
+        const name = yield* workersDevOf(prefix, props.pipeline.owner);
         const own = name === null ? null : PreviewGate.ownAddress(prefix, name, url);
 
         return own === null ? request : new Request(own, request);
@@ -2869,6 +2871,14 @@ export default class Api extends Cloudflare.Worker<Api>()(
           now: () => Date.now(),
           place: placeOfDeploys,
           change,
+          cleanup: (repository, line, branch) =>
+            pipelineOf(info.id, repository).pipe(
+              Effect.flatMap((found) => found.stub.cleanupPreview(info.id, line, branch)),
+              Effect.catchTags({
+                NotFound: () => Effect.succeed("No such repository."),
+                Invalid: () => Effect.succeed("No pipeline for this repository."),
+              }),
+            ),
           previewOf: (repository, line) =>
             pipelineOf(info.id, repository).pipe(
               Effect.flatMap((found) => found.stub.previewOf(line)),
@@ -10101,7 +10111,11 @@ export default class Api extends Cloudflare.Worker<Api>()(
     const ciProjects = new Map<
       string,
       {
-        readonly found: { readonly projectId: string; readonly preview: string | null };
+        readonly found: {
+          readonly projectId: string;
+          readonly preview: string | null;
+          readonly owner: Vault.PreviewOwner | null;
+        };
         readonly until: number;
       }
     >();
@@ -10184,7 +10198,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
                 : step === "preview"
                   ? "preview"
                   : "check",
-            pipeline: { ...run.value, preview: found.preview },
+            pipeline: { ...run.value, preview: found.preview, owner: found.owner },
           }),
         ).pipe(
           Effect.provideService(
