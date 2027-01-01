@@ -1338,13 +1338,8 @@ button.side-row {
   overflow: auto;
   flex: 1;
   flex-direction: column-reverse;
-  padding: 36px 40px 190px;
-}
-
-/* With both lines over the message box, the status line still ends above the fade. */
-/* The project's own buttons are one more line, or two. */
-.thread-main:has(.composer-buttons) .thread-scroll {
-  padding-bottom: 236px;
+  /* Keep the last line clear of the 24px fade above the composer. */
+  padding: 36px 40px 32px;
 }
 
 .transcript {
@@ -2239,10 +2234,8 @@ button.side-row {
   --dock-side: 40px;
   --dock-foot: 10px;
 
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  left: 0;
+  position: relative;
+  flex: none;
   padding: 0 var(--dock-side) var(--dock-foot);
   pointer-events: none;
 }
@@ -8451,7 +8444,7 @@ a.workflow-agent:hover .issue-row-title {
   }
 
   .thread-scroll {
-    padding: 20px 16px 170px;
+    padding: 20px 16px 32px;
   }
 
   .composer-dock {

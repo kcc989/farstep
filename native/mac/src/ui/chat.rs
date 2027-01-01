@@ -617,18 +617,8 @@ fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, roo
             None => find::mark(s, p, &part, build()),
         }
     });
-    let foot = if s
-        .data
-        .project
-        .as_ref()
-        .is_some_and(|project| project.buttons.as_ref().and_then(Option::as_ref).is_some_and(|all| !all.is_empty()))
-    {
-        216.0
-    } else {
-        170.0
-    };
     let transcript = transcript.zip(&ids).zip(ends).map(|((row, id), end)| {
-        let row = col().w_full().child(row).child(place::end_mark(s, end, foot));
+        let row = col().w_full().child(row).child(place::end_mark(s, end));
         if id.is_empty() { row } else { row.key(s.at(&format!("row-{id}"))) }
     });
 
@@ -637,14 +627,13 @@ fn main(s: &State, p: &Palette, name: &str, next: Option<&str>, split: bool, roo
 
     let buttons = project_buttons(s, p);
 
-    // The transcript runs under the dock, pinned to its newest message.
     let scroll = place::watched(s, col())
         .key(s.at("thread-scroll"))
         .w_full()
-        .h_full()
+        .grow(1.0)
+        .min_h(0.0)
         .pt(31.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(foot)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(

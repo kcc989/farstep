@@ -108,7 +108,7 @@ export const ReadingPlace = Mount.makeStream(
 
             if (document.visibilityState !== "visible" || !document.hasFocus()) return;
 
-            // The message box stands over the foot of the scroll box.
+            // Exclude the fade at the foot of the scroll box.
             const foot =
               box.getBoundingClientRect().bottom -
               Number.parseFloat(getComputedStyle(box).paddingBottom);
@@ -153,7 +153,19 @@ export const ReadingPlace = Mount.makeStream(
             lookSoon();
           };
 
-          const sizes = new ResizeObserver(changed);
+          let height = box.clientHeight;
+          const sizes = new ResizeObserver(() => {
+            const next = box.clientHeight;
+
+            // The reversed list measures from the bottom. Keep the same line at the top
+            // when the composer grows or shrinks, unless we are following the latest reply.
+            if (opened && height && next && next !== height && box.scrollTop < -2)
+              box.scrollTop += next - height;
+
+            height = next;
+            changed();
+          });
+          sizes.observe(box);
           const facts = new MutationObserver(changed);
 
           if (transcript !== null) sizes.observe(transcript);

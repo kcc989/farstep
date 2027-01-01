@@ -972,9 +972,6 @@ fn gap(above: Turn, below: Turn) -> f32 {
     }
 }
 
-/// The height under the transcript, where the message box stands.
-const FOOT: f32 = 190.0;
-
 type Blocks<'a> = Vec<(&'a str, Block<'a>)>;
 
 /// The cards that wait for the person, and all other blocks of `shown`. A card over the part that is
@@ -1277,7 +1274,7 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
             let rest = if index < ahead { Turn::Other } else { Turn::User };
             let kind = |index: usize| kinds.get(index).copied().unwrap_or(rest);
             let above = if index == 0 { 0.0 } else { gap(kind(index - 1), kind(index)) };
-            let end = ends.get(index).filter(|_| !read_only).map(|end| place::end_mark(s, *end, FOOT));
+            let end = ends.get(index).filter(|_| !read_only).map(|end| place::end_mark(s, *end));
             col().key(s.at(&format!("row-{id}"))).w_full().pt(above).child(row).children(end)
         });
     let column = col()
@@ -1297,7 +1294,6 @@ fn main(s: &State, p: &Palette, placeholder: &str, split: bool) -> El {
         .items_center()
         .pt(36.0)
         .px(if split { 24.0 } else { 40.0 })
-        .pb(FOOT)
         .scroll(ScrollSpec { stick_bottom: true })
         .on_far_from_bottom(120.0, move |s: &mut State, far| s.side(right).set_far_up(far))
         .child(column);
@@ -1401,8 +1397,7 @@ fn run_bar(s: &State, p: &Palette, runs: &[ChatRun], run: Option<&ChatRun>, past
     Some(bar)
 }
 
-/// `.composer-dock`: the message box over the foot of the transcript, which runs down to the box
-/// and fades out just above it. The cards and chips in `over` float on the transcript.
+/// Keep the dock in the column so the transcript ends above it even when attachments wrap.
 pub fn dock(p: &Palette, split: bool, over: Vec<El>, composer: El) -> El {
     let side = if split { 20.0 } else { 40.0 };
     let line = || col().w_full().px(side).items_center();
@@ -1414,7 +1409,7 @@ pub fn dock(p: &Palette, split: bool, over: Vec<El>, composer: El) -> El {
         Some(0.0),
     );
     col()
-        .pin(Some(0.0), None, Some(0.0), Some(0.0))
+        .w_full()
         .child(line().child(column().children(over)))
         // Takes no room, and stands behind the cards and chips.
         .child(el().w_full().h(0.0).paint_order(-1).child(fade))
