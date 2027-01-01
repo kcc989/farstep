@@ -327,6 +327,7 @@ pub struct State {
     pub deployment: Option<String>,
     /// Home's picked model as `credentialId|model`, kept in config.json between runs.
     pub new_chat_model: Option<String>,
+    pub new_chat_effort: Option<Effort>,
     /// Voice input: the microphone records, or a model writes out what was said.
     pub voice: Voice,
     /// Why the last send failed, shown under the composer.
@@ -845,6 +846,7 @@ impl Default for State {
             left: Vec::new(),
             deployment: None,
             new_chat_model: crate::config::here().new_chat_model,
+            new_chat_effort: None,
             share: None,
             models: crate::models::Page::default(),
             connect: BTreeMap::new(),
@@ -1197,6 +1199,10 @@ pub fn navigate(s: &mut State, route: Route) {
     s.slash = crate::slash::Menu::default();
     let opened = route != s.route;
     if opened {
+        // Home has only the general controls. Never show them as the new chat's saved level.
+        if s.route == Route::Home {
+            s.data.controls = None;
+        }
         crate::forms::leaves(s);
         // The words would go to another chat's message box.
         s.voice = Voice::Idle;
@@ -2921,7 +2927,7 @@ fn controls_payload(route: &Route, project: Option<&Project>) -> Option<GetContr
         Route::Project(id) => (Some(id.clone()), project.map(|project| project.orchestrator_id.clone())),
         Route::Thread(id, thread_id) => (Some(id.clone()), Some(thread_id.clone())),
         Route::Plugins(project_id, Part::Skills) => (project_id.clone(), None),
-        Route::Tools | Route::Models => (None, None),
+        Route::Home | Route::Tools | Route::Models => (None, None),
         _ => return None,
     };
     Some(GetControlsPayload { project_id, thread_id })
@@ -3003,7 +3009,8 @@ pub fn load(client: &Client, route: &Route, transcript: bool) -> Data {
             if shows { crate::models::load(client) } else { None }
         });
         let model_efforts = beside(scope, || {
-            let shows = matches!(route, Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_));
+            let shows =
+                matches!(route, Route::Home | Route::Thread(..) | Route::Project(_) | Route::ProjectSettings(_));
             // Without the list, each model has the levels that almost all have.
             shows.then(|| client.call::<ListModelEfforts>(&EmptyPayload {}).unwrap_or_default())
         });
@@ -4151,6 +4158,12 @@ pub fn new_chat_choice(s: &State) -> Option<ModelChoice> {
     let offer = new_chat_current(s)?;
     let (credential_id, model) = offer.value.split_once('|')?;
     Some(ModelChoice { credential_id: credential_id.to_owned(), model: model.to_owned() })
+}
+
+/// The level for the first message, limited to what the current model supports.
+pub fn new_chat_level(s: &State) -> Option<(Effort, Vec<Effort>)> {
+    let usual = s.data.controls.as_ref()?.general.effort;
+    crate::models::level_of(s, &new_chat_choice(s)?, s.new_chat_effort.or(usual))
 }
 
 /// Keeps Home's pick, here and in config.json.

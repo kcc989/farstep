@@ -161,7 +161,11 @@ pub fn rows(s: &State, menu: &Menu) -> Option<Rows> {
         |side, name: &str, sub: &str| Row { act: Act::Open(side), name: name.into(), sub: sub.into(), on: false };
 
     let mut main: Vec<Row> = options.iter().take(FRONT).map(model).collect();
-    let effort = if menu.place == Place::Chat { chat_effort(s) } else { None };
+    let effort = match menu.place {
+        Place::Chat => chat_effort(s),
+        Place::Home => crate::app::new_chat_level(s),
+        Place::NewProject | Place::Fault => None,
+    };
     main.extend(effort.iter().map(|(level, _)| opener(Side::Effort, "Effort", effort_label(*level))));
     main.extend((options.len() > FRONT).then(|| opener(Side::More, "More models", "")));
 
@@ -192,6 +196,7 @@ pub fn act(s: &mut State, act: &Act) {
     }
     let Some(menu) = s.model_menu.take() else { return };
     on_side(s, menu.right, |s| match (act, menu.place) {
+        (Act::Effort(effort), Place::Home) => s.new_chat_effort = Some(*effort),
         (Act::Effort(effort), _) => set_chat_effort(s, *effort),
         (Act::Model(value), Place::Chat | Place::Fault) => {
             if let Some((id, model)) = value.split_once('|') {

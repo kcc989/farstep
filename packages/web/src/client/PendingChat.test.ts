@@ -23,12 +23,12 @@ const load = () => {
 };
 
 it("gives the first message again after a reload, until the server has it", async () => {
-  (await load()).holdChat("prj_1", { text: "Hello", files: [], choice: "c|m" });
+  (await load()).holdChat("prj_1", { text: "Hello", files: [], choice: "c|m", effort: "high" });
 
   const again = await load();
   const held = again.takeChat("prj_1");
 
-  expect(held).toMatchObject({ text: "Hello", files: [], choice: "c|m" });
+  expect(held).toMatchObject({ text: "Hello", files: [], choice: "c|m", effort: "high" });
   // The same id: the server takes it once, also when the first try did arrive.
   expect((await load()).takeChat("prj_1")?.requestId).toBe(held?.requestId);
   expect(again.takeChat("prj_2")).toBeNull();

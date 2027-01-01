@@ -1,4 +1,10 @@
-import { Effort, EFFORT_LABELS, type Levels } from "@farstep/contract/Controls";
+import {
+  COMMON_EFFORTS,
+  Effort,
+  EFFORT_LABELS,
+  levelOf,
+  type Levels,
+} from "@farstep/contract/Controls";
 import {
   FRONT_MODELS,
   type ModelSettings,
@@ -72,6 +78,21 @@ export const levelsFor = (
   const same = known.filter((item) => item.model === choice?.model);
 
   return same.find((item) => item.provider === provider) ?? same[0];
+};
+
+/** The same supported choices before and after the first message. */
+export const menuEffort = (
+  credentials: ReadonlyArray<Credential>,
+  choice: ModelChoice | null,
+  thinking:
+    | { readonly known: ReadonlyArray<ModelEfforts>; readonly wanted: Effort | null }
+    | undefined,
+) => {
+  if (thinking === undefined || choice === null) return null;
+  const levels = levelsFor(thinking.known, credentials, choice);
+  const current = levelOf(levels, thinking.wanted);
+
+  return current === null ? null : { current, levels: levels?.efforts ?? COMMON_EFFORTS };
 };
 
 /** An option's name, for a menu that has no room for a second line of text. */
