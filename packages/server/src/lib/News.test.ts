@@ -206,6 +206,33 @@ const picture = (name: string) => ({
 const withReport = (thread: ThreadSummary, more: Partial<WorkerReport>): ThreadSummary =>
   thread.report === null ? thread : { ...thread, report: { ...thread.report, ...more } };
 
+const plan = (id: string, city: string, decisions: string[] = []) =>
+  withReport(reported(id, "Updated the delivery plan."), {
+    handoff: { result: `Deliver to ${city}`, decisions, openQuestions: [], files: [] },
+  });
+
+it("delivers a changed handoff once even when both workers keep the same summary", async () => {
+  const { turn, look, turns, shown, ended } = project();
+
+  await turn(plan("thr_a", "Paris"));
+  await turn(plan("thr_b", "Madrid"));
+  await look();
+  expect(turns[0]).toContain("Deliver to Paris");
+  expect(turns[0]).toContain("Deliver to Madrid");
+
+  for (const decisions of [[], ["By train"], ["By train"]]) {
+    await turn(plan("thr_a", "Lisbon", decisions));
+    await ended("thr_a", "route", "completed");
+    await look();
+    await look();
+  }
+
+  expect(shown).toHaveLength(4);
+  expect(turns).toHaveLength(3);
+  expect(turns[1]).toContain("Deliver to Lisbon");
+  expect(turns[2]).toContain("Decisions: By train");
+});
+
 it("shows the answer to a wish from the project chat, also when the work did not change", async () => {
   const { shown, turns, world, turn, look, ended } = project();
 
