@@ -191,7 +191,11 @@ const setup = (
     thread("thr_chat", "orchestrator"),
     thread("thr_a", "worker"),
     { ...thread("thr_busy", "worker"), state: "Working" as const },
-    { ...thread("thr_pr", "worker"), prUrl: "https://github.com/acme/app/pull/9" },
+    {
+      ...thread("thr_pr", "worker"),
+      branch: "search",
+      prUrl: "https://github.com/acme/app/pull/9",
+    },
     {
       ...thread("thr_busy_pr", "worker"),
       state: "Working" as const,
@@ -203,7 +207,7 @@ const setup = (
       state: "Resolved" as const,
       prUrl: "https://github.com/acme/app/pull/9",
     },
-    withChanges(thread("thr_two", "worker"), [
+    withChanges({ ...thread("thr_two", "worker"), branch: "b" }, [
       { ...STORED, repository: "notes", url: null, number: 12 },
       { ...STORED, repository: "acme/app", url: "https://github.com/acme/app/pull/10" },
     ]),
@@ -334,6 +338,12 @@ const setup = (
     preview: {
       now: () => 0,
       change,
+      cleanup: (repository, line, branch) =>
+        Effect.sync(() => {
+          previews.push(`remove ${repository} ${line} ${branch}`);
+
+          return "scheduled";
+        }),
       previewOf: (repository, line) =>
         Effect.sync(() => {
           previews.push(`${repository} ${line}`);
@@ -1032,6 +1042,21 @@ it("a reviewer can only read checks and give its result", () => {
 
 const verifierAt = (head: string) =>
   setup({ threadId: "thr_v", kind: "reviewer", runs: { change: "thr_two:notes", head } });
+
+it("only workers can schedule cleanup, only for their own change, with no resource arguments", async () => {
+  const worker = setup({ threadId: "thr_two", kind: "worker" });
+  await worker.call("preview_cleanup", { change: "#12" });
+  await worker.call("preview_cleanup", { change: "thr_pr" });
+  await worker.call("preview_cleanup", { change: "#12", path: "production" });
+  expect(worker.previews).toEqual(["remove notes thr_two b"]);
+  expect(worker.approvals).toEqual([]);
+  const git = setup({ threadId: "thr_pr", kind: "worker" });
+  await git.call("preview_cleanup");
+  expect(git.previews).toEqual(["remove acme/app search search"]);
+  const reviewer = setup({ threadId: "thr_pr", kind: "reviewer" });
+  await reviewer.call("preview_cleanup");
+  expect(reviewer.previews).toEqual([]);
+});
 
 it("the verifier gets the preview of its own change, only at the commit that it checks", async () => {
   const same = verifierAt(SHA);

@@ -81,7 +81,8 @@ export const make = Effect.map(WorkerEnvironment, (env) => {
     cancelUpdate: call("/update/cancel", DeploymentUpdate).pipe(Effect.orDie),
     adopt: (input: Vault.Adopt) => call("/adopt", Schema.Null, adopt(input)).pipe(Effect.orDie),
     /** Delete all that a preview made. False: something is left. */
-    removePreview: (prefix: string) => call("/preview/remove", Schema.Boolean, removal({ prefix })),
+    removePreview: (prefix: string, owner: Vault.PreviewOwner) =>
+      call("/preview/cleanup", Schema.Boolean, removal({ prefix, owner })),
     /** Workers as they are in production; null: Cloudflare did not say. */
     production: (workers: ReadonlyArray<string>) =>
       call("/production", Schema.NullOr(Schema.Array(Live)), production({ workers })),

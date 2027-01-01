@@ -42,7 +42,7 @@ import type { Wanted } from "./ThreadSetup.ts";
 export const PROJECT_SERVER = "project";
 
 /** The project chat has no branch of its own. */
-const NOT_FOR_PROJECT_CHAT: ReadonlyArray<string> = ["change_open"];
+const NOT_FOR_PROJECT_CHAT: ReadonlyArray<string> = ["change_open", PreviewTools.CLEANUP];
 
 const NOTE = {
   type: "string",
@@ -676,6 +676,7 @@ export const READ_TOOLS: ReadonlyArray<string> = [
   nameOf(Report.REPORT_TOOL),
   // The project turned its review agents on: a run of them needs no other yes.
   nameOf(ChangeTools.REVIEW_TOOL),
+  nameOf(PreviewTools.CLEANUP),
   nameOf(ANSWER_TOOL.name),
   nameOf(REMEMBER_TOOL),
   nameOf(HISTORY_TOOL),
@@ -1238,6 +1239,11 @@ export const callTool = (deps: Deps, caller: Caller, asked: McpServer.ToolCall) 
     if (ofWorkflows !== null) return ofWorkflows;
 
     if (isOneOf(PreviewTools.TOOLS, call.name)) {
+      if (
+        call.name === PreviewTools.CLEANUP &&
+        Object.keys(call.arguments ?? {}).some((key) => key !== "change")
+      )
+        return fail(WRONG_ARGS);
       const given = Schema.decodeUnknownOption(PreviewTools.Args)(call.arguments ?? {});
 
       if (Option.isNone(given)) return fail(WRONG_ARGS);

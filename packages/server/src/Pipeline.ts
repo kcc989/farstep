@@ -17,6 +17,7 @@ import * as Checks from "./lib/Checks.ts";
 import * as CiClient from "./lib/CiClient.ts";
 import * as DeployRisks from "./lib/DeployRisks.ts";
 import * as Kv from "./lib/Kv.ts";
+import { PreviewOwner } from "./lib/Vault.ts";
 import * as PreviewGate from "./lib/PreviewGate.ts";
 import * as VaultClient from "./lib/VaultClient.ts";
 import { OUTPUT_LIMIT } from "./lib/Lifecycle.ts";
@@ -54,6 +55,7 @@ const Actions = Schema.Array(Action);
 
 /** The preview of one change: what it serves, and what its deploy step did so far. */
 const StoredPreview = Schema.Struct({
+  owner: Schema.optionalKey(PreviewOwner),
   /** The start of all its names on Cloudflare. */
   prefix: Schema.String,
   projectId: Schema.String,
@@ -195,17 +197,40 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
       /** Kept before the first request of a preview, so that its end always finds it. */
       const openPreview = (stored: Stored, line: string) =>
         Effect.gen(function* () {
-          const prefix = yield* Effect.promise(() =>
-            PreviewGate.prefixOf(stored.projectId, stored.store, line),
+          if (!stored.accountId) return;
+          const generation = crypto.randomUUID();
+
+          const fresh = yield* Effect.promise(() =>
+            PreviewGate.prefixOf(
+              stored.projectId,
+              stored.store,
+              JSON.stringify([line, generation]),
+            ),
           );
 
           // The change can have ended just now, and its pipeline with it.
           if ((yield* load(stored.pipeline.id))?.pipeline.state !== "running") return;
 
-          const known = yield* previewAt(line);
+          const previous = yield* previewAt(line);
+
+          const known =
+            previous?.removeAt === null &&
+            previous.projectId === stored.projectId &&
+            previous.owner?.accountId === stored.accountId
+              ? previous
+              : null;
+
+          // A new push must not adopt a preview that is still being removed.
+          if (previous !== null && known === null) {
+            yield* kv.put(StoredPreview, `ending:${previous.prefix}`, {
+              ...previous,
+              removeAt: previous.removeAt ?? Date.now(),
+            });
+          }
 
           yield* savePreview(line, {
-            prefix,
+            owner: known?.owner ?? { accountId: stored.accountId, generation },
+            prefix: known?.prefix ?? fresh,
             projectId: stored.projectId,
             branch: stored.pipeline.branch,
             sha: known?.sha ?? "",
@@ -229,31 +254,45 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
         });
 
       const removeEnded = Effect.gen(function* () {
-        for (const { line, preview } of yield* previews) {
+        const rows = [
+          ...(yield* kv.list(StoredPreview, "ending:")),
+          ...(yield* kv.list(StoredPreview, "preview:")),
+        ];
+
+        for (const [key, preview] of rows) {
           if (preview.removeAt === null || preview.removeAt > Date.now()) continue;
 
-          const clean = yield* vault
-            .removePreview(preview.prefix)
-            .pipe(
-              Effect.catchCause((cause) =>
-                Effect.logWarning("ci: preview not removed", cause).pipe(Effect.as(false)),
-              ),
-            );
+          // Legacy previews have no proof of creation. Never sweep their names.
+          const clean =
+            preview.owner === undefined ||
+            (yield* vault
+              .removePreview(preview.prefix, preview.owner)
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("ci: preview not removed", cause).pipe(Effect.as(false)),
+                ),
+              ));
 
           // A new push can have opened it again while Cloudflare worked.
-          const now = yield* previewAt(line);
+          const current = kv.get(StoredPreview, key).pipe(Effect.map(Option.getOrNull));
+          const now = yield* current;
 
-          if (now === null || now.removeAt === null) continue;
+          if (now === null || now.removeAt === null || now.prefix !== preview.prefix) continue;
 
           if (clean && now.gone) {
-            yield* projects
+            const ended = yield* projects
               .getByName(now.projectId)
               .endPreviewKeys(now.prefix)
-              .pipe(Effect.catchCause((cause) => Effect.logWarning("ci: test keys left", cause)));
+              .pipe(
+                Effect.as(true),
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("ci: test keys left", cause).pipe(Effect.as(false)),
+                ),
+              );
 
-            yield* kv.remove(`preview:${line}`);
+            if (ended && (yield* current)?.prefix === now.prefix) yield* kv.remove(key);
           } else
-            yield* savePreview(line, {
+            yield* kv.put(StoredPreview, key, {
               ...now,
               gone: clean,
               removeAt: Date.now() + REMOVE_AGAIN_MS,
@@ -630,7 +669,21 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             const line = stored.previewOf;
             const preview = line === undefined ? null : yield* previewAt(line);
 
-            return { projectId: stored.projectId, preview: preview?.prefix ?? null };
+            const active =
+              preview?.removeAt === null &&
+              preview.projectId === stored.projectId &&
+              preview.owner?.accountId === stored.accountId
+                ? preview
+                : null;
+
+            // A missing or retired preview must never turn into production access.
+            if (line !== undefined && !active) return null;
+
+            return {
+              projectId: stored.projectId,
+              preview: active?.prefix ?? null,
+              owner: active?.owner ?? null,
+            };
           }),
 
         /** A preview step uploaded a Worker, or was refused something. */
@@ -724,6 +777,21 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
             yield* kv.put(Live, "live", { at: Date.now(), addresses: found });
 
             return found;
+          }),
+
+        cleanupPreview: (projectId: string, line: string, branch: string) =>
+          Effect.gen(function* () {
+            if ((yield* all).some((item) => item.previewOf === line && live(item.pipeline.state)))
+              return "The pipeline is still running. Wait for it to end.";
+            const preview = yield* previewAt(line);
+
+            if (preview === null || preview.removeAt !== null) return "No active preview.";
+
+            if (preview.projectId !== projectId || preview.branch !== branch || !preview.owner)
+              return "No proof that this thread owns the preview.";
+            yield* endPreview(line);
+
+            return "Cleanup scheduled. Farstep retries if Cloudflare cannot remove everything.";
           }),
 
         /** The preview of a change; null: it has none. `known`: the newest commit that its thread knows. */
@@ -1022,7 +1090,9 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             for (const item of yield* all) if (item.untold === true) yield* tell(item);
 
-            const ending = (yield* previews).some(({ preview }) => preview.removeAt !== null);
+            const ending =
+              (yield* kv.list(StoredPreview, "ending:")).length > 0 ||
+              (yield* previews).some(({ preview }) => preview.removeAt !== null);
 
             if (
               ending ||

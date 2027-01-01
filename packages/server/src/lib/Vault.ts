@@ -34,7 +34,16 @@ export const FORWARD_URL = "x-farstep-forward-url";
 /** The header that makes the request a preview's: what it may touch, and the test keys it gets. */
 export const FORWARD_PREVIEW = "x-farstep-forward-preview";
 
+export const PreviewOwner = Schema.Struct({
+  accountId: Schema.String,
+  // Issued and held by Pipeline for exactly one project, repository and change.
+  generation: Schema.String,
+});
+
+export type PreviewOwner = typeof PreviewOwner.Type;
+
 export const PreviewGrant = Schema.Struct({
+  owner: PreviewOwner,
   prefix: Schema.String,
   keys: Schema.Record(Schema.String, Schema.String),
 });
@@ -64,7 +73,7 @@ export const MISSING = "x-farstep-missing";
 /** Which Workers of production to read. */
 export const ReadProduction = Schema.Struct({ workers: Schema.Array(Schema.String) });
 
-export const RemovePreview = Schema.Struct({ prefix: Schema.String });
+export const RemovePreview = Schema.Struct({ prefix: Schema.String, owner: PreviewOwner });
 
 export const Connect = Schema.Struct({
   token: Schema.String,

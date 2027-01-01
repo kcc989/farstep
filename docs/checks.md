@@ -284,11 +284,21 @@ gave, and that address is production's, so the Api sends a deploy step's request
   gave five good answers in a row, or after 90 seconds.
 - A new push deploys over the same preview, so its data stays. The `Pipeline` object keeps which
   commit the addresses serve.
-- The preview goes away when the change is merged or closed, the thread is deleted, deploys are
-  turned off, or the repository leaves the project. The alarm of the `Pipeline` object deletes
-  all with its prefix, and looks a second time three minutes later for what a last request made.
-  When a pull request closes, its pipelines that wait or run end too (`closePreview`). News of older
-  commits that comes later starts none, until the pull request opens again.
+- Farstep schedules removal when the change merges or closes, the thread is deleted, deploys are
+  turned off, or the repository leaves the project. When a pull request closes, its pipelines that
+  wait or run end too (`closePreview`). News of older commits starts none until it opens again.
+- A worker can also call `preview_cleanup` on its own change without asking the owner. This ends the
+  whole preview, including test data, not the change. It must wait for the pipeline to stop. A new push
+  after cleanup starts a separate preview. There is no timeout for an idle open change.
+- Both paths use the `Pipeline` alarm. It retries failed removals and checks again three minutes after
+  a clean pass for late requests. The Vault records each successful creation as it happens, not at the
+  end of the deploy. It checks the original account and the resource identity again before deletion.
+  The shared Secrets Store stays. A Worker needs one free tag for the preview marker. No forced deletes.
+- Limits: old previews and creations with no usable response or lost records can leave resources behind.
+  Farstep will not guess by name. A disconnected account, missing permission or changed identity can
+  prevent cleanup. Cloudflare lookups and deletes are separate calls; do not repurpose preview resources
+  or attach production data to them. Separate deployment credentials and resources made outside the
+  preview gate are not covered.
 - An environment with Limited network lets the project's threads reach the project's previews.
 - Everybody who has the address can open it. The prefix cannot be guessed, and that is all.
 - Not in a preview: containers, Hyperdrive, and static assets on Workers for Platforms. An address that

@@ -42,6 +42,11 @@ export interface Deps {
   readonly now: () => number;
   readonly change: ChangeTools.Deps;
   /** The preview of a change: `line` is its thread, or its branch on a Git host. */
+  readonly cleanup: (
+    repository: string,
+    line: string,
+    branch: string,
+  ) => Effect.Effect<string, never, RuntimeContext>;
   readonly previewOf: (
     repository: string,
     line: string,
@@ -68,7 +73,16 @@ const change = {
 
 const USAGE_TOOL = "app_usage";
 
+export const CLEANUP = "preview_cleanup";
+
 export const TOOLS = [
+  ChangeTools.tool(
+    CLEANUP,
+    "Schedule removal of this thread's own preview and its test data when no longer needed. No approval needed. Closing the change already does this. Never for production.",
+    { change },
+    [],
+    false,
+  ),
   ChangeTools.tool(
     "preview_read",
     "Read the preview of a change: the address where it runs, the commit it serves, and why there is none. A preview is a real deployment with its own empty storage and test keys. Open it in the browser or with curl to prove that the change works.",
@@ -357,10 +371,33 @@ const logs = (deps: Deps, name: string, args: Args) =>
     );
   });
 
+const cleanup = (deps: Deps, name: string) =>
+  Effect.gen(function* () {
+    const target = yield* ChangeTools.targetOf(deps.change, name);
+    const thread = target.thread;
+
+    if (!thread?.branch || thread.id !== deps.change.caller || thread.kind !== "worker")
+      return ChangeTools.fail("Only the worker that owns this change can remove its preview.");
+
+    if (target.host === null)
+      return ChangeTools.ok(
+        yield* deps.cleanup(target.change.repository, thread.id, thread.branch),
+      );
+    const pull = yield* target.host.pull(target.slug, target.number);
+
+    if (pull.branch !== thread.branch || pull.state !== "open")
+      return ChangeTools.fail("Not this thread's open branch.");
+
+    return ChangeTools.ok(yield* deps.cleanup(target.slug, thread.branch, thread.branch));
+  });
+
 export const call = (deps: Deps, name: string, args: Args) =>
-  (name === "preview_read" ? read(deps, args.change ?? "") : logs(deps, name, args)).pipe(
-    Effect.catch((error) => Effect.succeed(ChangeTools.fail(error.message))),
-  );
+  (name === CLEANUP
+    ? cleanup(deps, args.change ?? "")
+    : name === "preview_read"
+      ? read(deps, args.change ?? "")
+      : logs(deps, name, args)
+  ).pipe(Effect.catch((error) => Effect.succeed(ChangeTools.fail(error.message))));
 
 /** The same for the verifier, whatever change or app the call names. */
 export const callChecked = (deps: Deps, checked: Checked, name: string, args: Args) =>
