@@ -154,19 +154,24 @@ export const ReadingPlace = Mount.makeStream(
           };
 
           let height = box.clientHeight;
+          let offset = box.scrollTop;
+
           const sizes = new ResizeObserver(() => {
             const next = box.clientHeight;
 
-            // The reversed list measures from the bottom. Keep the same line at the top
-            // when the composer grows or shrinks, unless we are following the latest reply.
-            if (opened && height && next && next !== height && box.scrollTop < -2)
-              box.scrollTop += next - height;
+            // The reversed list measures from the bottom. Use the offset before the resize:
+            // some browsers have already moved the list to keep the same line at the top.
+            if (opened && height > 0 && next > 0 && next !== height && offset < -2)
+              box.scrollTop = offset + next - height;
 
             height = next;
+            offset = box.scrollTop;
             changed();
           });
-          sizes.observe(box);
+
           const facts = new MutationObserver(changed);
+
+          sizes.observe(box);
 
           if (transcript !== null) sizes.observe(transcript);
 
@@ -186,7 +191,14 @@ export const ReadingPlace = Mount.makeStream(
               passive,
             );
 
-          box.addEventListener("scroll", lookSoon, passive);
+          box.addEventListener(
+            "scroll",
+            () => {
+              if (box.clientHeight === height) offset = box.scrollTop;
+              lookSoon();
+            },
+            passive,
+          );
           window.addEventListener("focus", lookSoon, passive);
           changed();
 
