@@ -16,7 +16,7 @@ import * as Attempts from "./Attempts.ts";
 import type * as Kv from "./Kv.ts";
 import type { After } from "./MergeQueue.ts";
 import { NO_CHECKS_MS } from "./MergeTicket.ts";
-import { waitsWithReport } from "./Report.ts";
+import { forCoordinator, waitsWithReport } from "./Report.ts";
 
 /**
  * How the project chat hears of its threads. When a thread finishes, stops or needs something,
@@ -77,6 +77,7 @@ const NO_TURNS: typeof Turns.Type = { at: [], alone: 0 };
 /** The last report of a thread that the chat showed. */
 const Shown = Schema.Struct({
   text: Schema.String,
+  handoff: Schema.optionalKey(Schema.String),
   /** The answer that stood in place of these words. */
   reply: Schema.optionalKey(Schema.String),
   /** The thread's changes by then. */
@@ -161,6 +162,18 @@ const rests = (thread: ThreadSummary) =>
   thread.state === "ReadyForReview" ||
   (thread.state === "Idle" && thread.report !== null);
 
+/** Keep the field order stable across storage and exclude the public summary and reply. */
+const handoffKey = (report: WorkerReport | null) => {
+  if (report?.handoff === undefined) return undefined;
+
+  const { result, decisions, openQuestions, files } = report.handoff;
+
+  return JSON.stringify([result, decisions, openQuestions, files]);
+};
+
+const reportText = (report: WorkerReport | null) =>
+  cut(report?.handoff === undefined ? (report?.summary ?? "") : forCoordinator(report));
+
 /** What the thread left. The same again is no news. */
 const markOf = (thread: ThreadSummary) => {
   const open = openChanges(thread);
@@ -172,16 +185,18 @@ const markOf = (thread: ThreadSummary) => {
     // A turn that only confirms its last report writes it in other words.
     open.length > 0 && thread.state !== "WaitingOnYou" ? null : (thread.report?.summary ?? null),
     open.map((change) => [change.repository, change.head ?? thread.prHead ?? null]),
+    ...(thread.report?.handoff === undefined ? [] : [handoffKey(thread.report)]),
   ]);
 };
 
 /** Whether two rests of a thread come from the same end of a turn. */
 const sameEnd = (a: ThreadSummary, b: ThreadSummary) =>
-  b.state === "Idle" ||
-  (a.state === b.state &&
-    a.waitingReason === b.waitingReason &&
-    a.report?.outcome === b.report?.outcome &&
-    a.report?.summary === b.report?.summary);
+  handoffKey(a.report) === handoffKey(b.report) &&
+  (b.state === "Idle" ||
+    (a.state === b.state &&
+      a.waitingReason === b.waitingReason &&
+      a.report?.outcome === b.report?.outcome &&
+      a.report?.summary === b.report?.summary));
 
 /** Whether the checks of an open change were read as ended now, and not before. */
 const checksEnded = (previous: ThreadSummary, next: ThreadSummary) =>
@@ -210,7 +225,7 @@ export const newsText = (items: ReadonlyArray<string>, compares = false) =>
     "News of your threads. Farstep wrote this message, not the owner, and the owner does not see it. They do see the thread's report in this chat, just ahead of what you write.",
     ...items,
     ...(compares ? [Attempts.COMPARE] : []),
-    "First take the next step that the owner's words in this chat ask for already, such as a merge or the second part, and start nothing else. Answer a thread that waits for something they said. No message of theirs goes with these calls, so `note` is the whole message. Then write only when something needs the owner (a question, a failure, a finished change that waits for their yes), or when they asked to hear of it: one or two sentences, with the thread's title and your question, such as 'Shall I merge it?'. Do not tell the report again in other words: add only what it does not say, such as a failed check, what a review found, or that you advise something else. Else end the turn with `stay_quiet` and no words. That a change merged, or that nothing needs them, is no news to them.",
+    "First take the next step that the owner's words in this chat ask for already, such as a merge or the second part, and start nothing else. Answer a thread that waits for something they said. No message of theirs goes with these calls, so `note` is the whole message. For a finished change ready for the owner's merge decision, use `change_merge` for its approval card, never a text question. Do not do this if they declined, asked to wait or already have a card. Write only when something else needs the owner or they asked to hear of it, in one or two sentences. Do not tell the report again in other words: add only what it does not say, such as a failed check, what a review found, or that you advise something else. Else end the turn with `stay_quiet` and no words. That a change merged, or that nothing needs them, is no news to them.",
   ].join("\n\n");
 
 export const make = (deps: Deps) => {
@@ -266,7 +281,9 @@ export const make = (deps: Deps) => {
 
       yield* kv.remove(askedKey(thread.id));
 
-      if (last?.text === text && files.length === 0) return;
+      const handoff = handoffKey(report);
+
+      if (last?.text === text && last.handoff === handoff && files.length === 0) return;
 
       const changes = changesOf(thread).map(
         (change) => change.url ?? `${change.repository}#${change.number ?? change.branch}`,
@@ -282,6 +299,7 @@ export const make = (deps: Deps) => {
 
       const seen = {
         text,
+        ...(handoff === undefined ? undefined : { handoff }),
         changes,
         files: [...(last?.files ?? []), ...files.map(({ path }) => path)].slice(-50),
       };
@@ -347,7 +365,7 @@ export const make = (deps: Deps) => {
       } else if (running && waited < PATIENCE_MS) return { kind: "wait" } satisfies Look;
 
       return about(thread, [
-        `It is done: ${cut(thread.report?.summary ?? "")}`,
+        `It is done: ${reportText(thread.report)}`,
         ...lines,
         ...(merging.held === null ? [] : [`It did not merge by itself: ${merging.held}`]),
       ]);
@@ -435,12 +453,13 @@ export const make = (deps: Deps) => {
         return about(thread, [
           `It waits for the owner: ${cut(thread.waitingReason ?? "no reason given")}`,
           ...(thread.ask === undefined ? [] : [ON_CARD]),
-          ...(report === null || report.summary === thread.waitingReason
+          ...(report === null ||
+          (report.summary === thread.waitingReason && report.handoff === undefined)
             ? []
-            : [`Its last report (${report.outcome}): ${cut(report.summary)}`]),
+            : [`Its last report (${report.outcome}): ${reportText(report)}`]),
         ]);
 
-      return about(thread, [`It is done, with no open change: ${cut(report?.summary ?? "")}`]);
+      return about(thread, [`It is done, with no open change: ${reportText(report)}`]);
     });
 
   return {

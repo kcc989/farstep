@@ -38,6 +38,33 @@ describe("learning from threads", () => {
     ]);
   });
 
+  it("traces a lesson to its turn and still recognizes the rule after a correction", () => {
+    const read = Learn.add(null, exchange("An older turn."), 0);
+    const { exchanges } = Learn.add(read, { ...exchange("Use Neon."), messages: [12, 18] }, 1);
+    const [change] = parsed([{ turn: 2, path: "MEMORY.md", add: ["Use Neon."] }]) ?? [];
+
+    if (change === undefined) throw new Error("nothing learned");
+
+    const stamp = Learn.stampOf(0, "thr_a", Learn.sourcesOf(exchanges, change));
+    const content = Learn.applyTo(null, change, stamp)?.content ?? "";
+
+    expect(content).toContain("Use Neon. (1970-01-01, thr_a, messages 12, 18)");
+    expect(Learn.sourcesOf(exchanges, { ...change, turn: 99 })).toEqual([]);
+    expect(Learn.applyTo(content, change, Learn.stampOf(0, "thr_b"))).toBeNull();
+    expect(Learn.repeatsIn([{ path: change.path, content }], change.add, "thr_b")).toEqual([
+      { rule: "Use Neon.", first: "1970-01-01" },
+    ]);
+
+    const edit = Learn.rememberedOf({ text: "Use SQLite.", replaces: "Use Neon." });
+
+    if (!("path" in edit)) throw new Error(edit.refused);
+
+    const next = Learn.applyTo(content, edit, Learn.stampOf(0, "thr_b", [7]));
+
+    expect(next?.content).not.toContain("Use Neon.");
+    expect(next?.content).toContain("Use SQLite. (1970-01-01, thr_b, message 7)");
+  });
+
   it("drops secrets, bad paths and what is no JSON", () => {
     expect(Learn.parse("Nothing to save.")).toBeNull();
     expect(

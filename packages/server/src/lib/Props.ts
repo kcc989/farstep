@@ -141,9 +141,18 @@ export const UpcallBody = Schema.TaggedUnion({
     requestId: Schema.String,
   },
   /** A turn finished: what a person wrote in it and the final answer, for memory to learn from. */
-  Turn: { threadId: Schema.String, person: Schema.String, assistant: Schema.String },
+  Turn: {
+    threadId: Schema.String,
+    person: Schema.String,
+    assistant: Schema.String,
+    messages: Schema.optionalKey(Schema.Array(Schema.Number)),
+  },
   /** Save the decisions of these turns to project memory. The answer is `KEPT` when they are there. */
-  Keep: { threadId: Schema.String, turns: Schema.String },
+  Keep: {
+    threadId: Schema.String,
+    turns: Schema.String,
+    sources: Schema.optionalKey(Schema.Array(Schema.Number)),
+  },
   /** A thread wants to start a turn (Places.ts). The answer is the limit when it must wait, else "". */
   TakePlace: { threadId: Schema.String, now: Schema.Boolean, begun: Schema.Boolean },
   /** It has no more turns to run. */

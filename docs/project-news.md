@@ -8,6 +8,10 @@ message to the agent is not shown in the chat; its answer is.
 The card of a thread's question stands in the chat too, so the agent hears not to ask it again
 (`ON_CARD`). It adds only what the card does not say.
 
+When a finished change needs merge approval, project chats and workers use `change_merge`, never
+an ordinary question or `ask_owner`. The tool checks existing permissions and waits for checks and
+reviews before showing the merge card. This is built into the merge instructions for all projects.
+
 ## When
 
 | A thread…                               | The chat hears of it…                                                                  |

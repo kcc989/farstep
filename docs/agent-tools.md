@@ -94,11 +94,15 @@ A worker ends each turn with `work_report` (`lib/Report.ts`). The thread keeps t
 the running turn, and the last call counts. A message that joins the turn drops an earlier
 report. The tool is never asked about.
 
-A report has two texts, because it has two places. `summary` says what the work gives. The project
+The project chat gets a structured handoff with `result`, `decisions`, `openQuestions` and `files`.
+The last field lists paths and is separate from shared attachments. Older reports supply their
+summary as the result, with empty lists. `thread_read` also gives this handoff.
+
+A report has two texts for people, because it has two places. `summary` says what the work gives. The project
 chat, the inbox and the merge commit show it, so the tool asks for plain words about the result, not
 a record of the work or of its tests. `reply` answers the owner in the thread's own chat. A turn that
-changes nothing in the work, such as after "Merge it", gives only a `reply`, and the last summary
-stands (`complete`). With one text for both places, each short turn told the whole work again.
+changes nothing in the work, such as after "Merge it", keeps the result and changes the `reply`.
+For an older agent that gives only a reply, the last summary stands (`complete`). With one text for both places, each short turn told the whole work again.
 Linear gets the thread's own answer (`saidLately`).
 
 A report "done" ends the work: Farstep pushes the commits, opens the pull request with the
@@ -199,7 +203,10 @@ of the code ([explanations.md](explanations.md)). The page is saved with `page_w
 ## The project chat
 
 The project chat hands out work with the same `start_thread` and `message_thread`, with a
-schema of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). It writes no task. The thread
+schema of its own (`FOR_PROJECT_CHAT` in `lib/ProjectMcp.ts`). A new thread gets a `brief` for its
+agent with the goal, constraints and definition of done. The `part` number identifies this assignment
+within the event. The project reserves the worker id before starting it, so a retry of that part
+can reword its title or brief without starting a duplicate. Older callers use the task text as before. The thread
 gets the person's message word for word, with its files and author, and clients show it as
 "Forwarded from project chat" (`forwarded` on the `User` entry). The chat may add a `note` of at
 most 200 characters, folded behind that line: which ask is the thread's part, or a fact from the chat. When a thread's

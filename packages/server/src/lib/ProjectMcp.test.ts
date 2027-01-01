@@ -9,7 +9,14 @@ import {
   type MergeRules,
 } from "@farstep/contract/Merge";
 import { type Review } from "@farstep/contract/ReviewAgent";
-import { type ThreadChange, type ThreadSummary, withChanges } from "@farstep/contract/Thread";
+import * as History from "./History.ts";
+import { memorySql } from "./TestSql.ts";
+import {
+  Entry,
+  type ThreadChange,
+  type ThreadSummary,
+  withChanges,
+} from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import { RuntimeContext } from "alchemy/RuntimeContext";
@@ -174,6 +181,7 @@ const setup = (
     });
 
   const approvals: Array<string> = [];
+  const cards: Array<Parameters<Deps["change"]["approve"]>[2]> = [];
   const landed: Array<string> = [];
   const acts: Array<string> = [];
   const previews: Array<string> = [];
@@ -223,8 +231,9 @@ const setup = (
     ],
     open: () => unused,
     storedDiff: () => unused,
-    approve: (_tool, input) =>
+    approve: (_tool, input, card) =>
       Effect.sync(() => {
+        cards.push(card);
         approvals.push(input);
 
         return approvals.length === 1 ? { ok: false, message: "Asked." } : { ok: true };
@@ -282,6 +291,8 @@ const setup = (
     watch: () => Effect.succeed(null),
   };
 
+  const histories = new Map<string, ReturnType<typeof memorySql>>();
+
   const deps: Deps = {
     keepAttempt: () => Effect.succeed(null),
     remember: ({ text, scope = "project" }) =>
@@ -290,7 +301,17 @@ const setup = (
 
         return { ok: text !== "full", text: "Saved in MEMORY.md." };
       }),
-    history: (query, event, page) => Effect.succeed(`${query} ${event} ${page}`),
+    history: (query, event, page, worker) => {
+      const sql = histories.get(worker ?? "project");
+
+      return Effect.succeed(
+        sql === undefined
+          ? History.NO_HITS
+          : event === null
+            ? History.search(sql, query, 300, worker !== undefined)
+            : History.read(sql, event, page, worker !== undefined),
+      );
+    },
     workflows: {
       list: unused,
       find: () => unused,
@@ -492,7 +513,7 @@ const setup = (
       ),
     );
 
-  return { acts, approvals, call, issues, landed, previews, requests, started };
+  return { acts, approvals, call, cards, histories, issues, landed, previews, requests, started };
 };
 
 it("takes a tool's old name from a session that began before the change", async () => {
@@ -510,11 +531,54 @@ it("lets only the project chat remember and search its history", async () => {
   expect((await chat.call("remember", { text: "Use Neon." })).isError).toBe(false);
   expect(chat.acts).toEqual(["remember project Use Neon."]);
   expect((await chat.call("remember", { text: "full" })).isError).toBe(true);
-  expect((await chat.call("search_history", { query: "neon" })).text).toBe("neon null 1");
-  expect((await chat.call("search_history", { event: 7, page: 2 })).text).toBe(" 7 2");
+  const log = memorySql();
+  History.migrate(log);
+  chat.histories.set("project", log);
+  History.append(
+    log,
+    Entry.cases.User.make({ id: "1", at: 1, text: "The launch database is Neon." }),
+  );
+
+  for (let n = 2; n <= 201; n++)
+    History.append(log, Entry.cases.User.make({ id: String(n), at: n, text: `Other task ${n}` }));
+  expect((await chat.call("search_history", { query: "launch database" })).text).toContain("Neon");
+  expect((await chat.call("search_history", { event: 1, page: 1 })).text).toContain("Neon");
   expect((await chat.call("search_history")).isError).toBe(true);
   expect((await worker.call("remember", { text: "x" })).isError).toBe(true);
   expect((await worker.call("search_history", { query: "x" })).isError).toBe(true);
+});
+
+it("finds the thread for a follow-up without disclosing tool output or starting new work", async () => {
+  const chat = setup({ threadId: "thr_chat", kind: "orchestrator" });
+  const log = memorySql();
+  History.migrate(log);
+  chat.histories.set("thr_a", log);
+  History.append(log, Entry.cases.User.make({ id: "1", at: 1, text: "Add monthly exports" }));
+  History.append(
+    log,
+    Entry.cases.ToolResult.make({
+      id: "2",
+      at: 2,
+      callId: "t",
+      output: "private exports",
+      isError: false,
+    }),
+  );
+  const search = await chat.call("search_history", { threadId: "all", query: "exports" });
+  expect(search.text).toContain("monthly exports");
+  expect(search.text).not.toContain("private");
+  const [to] = search.text.split(" ");
+  expect(to).toBe("thr_a");
+  expect((await chat.call("search_history", { threadId: "thr_a", event: 2 })).text).not.toContain(
+    "private",
+  );
+  expect((await chat.call("search_history", { threadId: "thr_outside", event: 1 })).isError).toBe(
+    true,
+  );
+  expect(
+    (await chat.call("message_thread", { to: to ?? "", note: "Include December." })).isError,
+  ).toBe(false);
+  expect(chat.started).toEqual([]);
 });
 
 it("takes a report from a worker only, and refuses one with a wrong outcome", async () => {
@@ -595,6 +659,25 @@ it("merges only after the owner approved exactly the commit that has green check
   // The change is in the queue now: the owner gets no second card about it.
   expect((await call("change_merge", { change: "thr_pr" })).text).toContain("merge queue");
   expect([approvals.length, landed.length]).toEqual([2, 1]);
+});
+
+it("gives the same merge card to project chat and worker without project instructions", async () => {
+  for (const kind of ["orchestrator", "worker"] as const) {
+    const { call, cards, landed } = setup({
+      kind,
+      threadId: kind === "worker" ? "thr_pr" : "thr_chat",
+    });
+
+    await call("change_merge", { change: "thr_pr" });
+    expect(landed).toEqual([]);
+    expect(cards).toMatchObject([
+      {
+        link: { url: PULL.html_url },
+        once: { said: expect.stringContaining("Add search") },
+        deny: { said: expect.stringContaining("Add search") },
+      },
+    ]);
+  }
 });
 
 it("asks the owner about a merge only when nothing about it runs, but not for its own turn", async () => {
@@ -732,9 +815,12 @@ it("tells an agent whether a change needs the owner's yes, before it asks for on
   const grant = { until: 3_600_000, allPaths: false, by: null, at: 0 };
   const given = mergesPrompt(DEFAULT_MERGE_RULES, grant);
 
-  expect(mergesPrompt(DEFAULT_MERGE_RULES, null)).toBe(
-    "# Merges\nThe owner says yes to each merge.",
-  );
+  const defaults = mergesPrompt(DEFAULT_MERGE_RULES, null);
+  expect(defaults.split("\n").slice(0, 2)).toEqual([
+    "# Merges",
+    "The owner says yes to each merge.",
+  ]);
+  expect(defaults).toContain("`change_merge`");
   expect(given).toContain("Until 1970-01-01T01:00:00.000Z");
   expect(given).toContain(`still needs their yes: ${project.askPaths.join(", ")}`);
   expect(given).toContain("Do not ask the owner for a yes");

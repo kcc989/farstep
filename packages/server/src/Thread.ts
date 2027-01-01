@@ -759,7 +759,7 @@ const NOTHING_TO_COMPACT =
   "This chat starts each message in a new session, from project memory and the recent turns. There is nothing to compact.";
 
 const NOT_SAVED =
-  "The oldest turns of this chat could not be saved to project memory, so the agent still gets all of them. Farstep tries again with the next message.";
+  "The oldest turns could not be saved to project memory. They stay searchable, but the agent may not see them all. Farstep tries again with the next message.";
 
 /** Entries a fork does not copy: MCP inputs and apps belong to the source thread. */
 const forkable = (entry: Entry) =>
@@ -2173,7 +2173,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   summary.projectId,
                   UpcallBody.cases.Keep.make({
                     threadId: summary.id,
-                    turns: recentOf(part.flatMap(({ entries }) => entries)),
+                    turns: part
+                      .map(({ entries }, index) => `Turn ${index + 1}:\n${recentOf(entries)}`)
+                      .join("\n\n"),
+                    sources: part.map(({ entries, last }) => Number(entries[0]?.id ?? last)),
                   }),
                 ),
                 (answer) => answer === KEPT,
@@ -3282,7 +3285,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           { key: "controls", text: controlsPrompt(controls) },
         ];
 
-        return Prompt.sections(
+        const sections = Prompt.sections(
           {
             kind,
             model,
@@ -3296,6 +3299,10 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           },
           own,
         );
+
+        return isProjectChat(current)
+          ? Prompt.projectSections(sections, provider === "antigravity-subscription")
+          : sections;
       };
 
       /** Open (or reuse) the session for the thread's current credential and model. */
@@ -4392,6 +4399,23 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           };
         });
 
+      /** Resolve from the end of the ledger, even for messages queued across a restart. */
+      const memorySources = (turn: Turn) =>
+        Effect.map(ledger, (sql) =>
+          [turn, ...(turn.joined ?? [])].flatMap((item) => {
+            if (sourceOf(item) !== "person") return [];
+
+            const [row] = sql
+              .exec(
+                "SELECT seq FROM events WHERE kind = 'User' AND json_extract(data, '$.requestId') = ? ORDER BY id DESC LIMIT 1",
+                item.requestId,
+              )
+              .toArray();
+
+            return row === undefined ? [] : [Number(row["seq"])];
+          }),
+        );
+
       /** Hand a finished turn in which a person wrote to the project, whose memory learns from it. */
       const learnTurn = (current: Meta, turn: Turn, answer: string) => {
         const person = [turn, ...(turn.joined ?? [])]
@@ -4400,13 +4424,16 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
         return person.trim() === ""
           ? Effect.void
-          : upcall(
-              current.summary.projectId,
-              UpcallBody.cases.Turn.make({
-                threadId: current.summary.id,
-                person,
-                assistant: answer.trim(),
-              }),
+          : Effect.flatMap(memorySources(turn), (messages) =>
+              upcall(
+                current.summary.projectId,
+                UpcallBody.cases.Turn.make({
+                  threadId: current.summary.id,
+                  person,
+                  assistant: answer.trim(),
+                  messages,
+                }),
+              ),
             );
       };
 
@@ -4510,6 +4537,9 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
       ) =>
         Effect.gen(function* () {
           const waits = yield* meta;
+
+          // A project message owns its prompt and route ids. Never join it to another event.
+          if (isProjectChat(waits)) return;
 
           const next = waits.queue.find(
             (item) => mayJoin(item) && (now === null || item.requestId === now),
@@ -5070,11 +5100,22 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               ? ""
               : clockAt(current, grantedAt);
 
+          const message = `${clock}${spoken(turn)}`;
+          const prefix = turn.prefix ?? "";
+
+          const text = fresh
+            ? Turns.inputOf(ahead, prefix, message, provider === "antigravity-subscription")
+            : `${update}${prefix}${message}`;
+
+          if (text === null) {
+            yield* noted("This message is too long for the agent. Send it in parts or as a file.");
+
+            return yield* settleBack(current.summary.report, changesOf(current.summary));
+          }
+
           const input = {
             // A command goes alone: the CLI only reads it at the start of the prompt.
-            text: compacting
-              ? turn.text
-              : `${update}${ahead}${turn.prefix ?? ""}${clock}${spoken(turn)}`,
+            text: compacting ? turn.text : text,
             requestId: turn.requestId,
             attachments: turn.attachments ?? [],
             newContext: fresh,
@@ -8968,7 +9009,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
 
             const report = Report.complete(given, summary.report);
 
-            if (report === null) return "Give a `reply` or a `summary`.";
+            if (report === null) return "Give a `result`, a `summary` or a `reply`.";
 
             if (
               report.picture?.trim() &&
@@ -9044,6 +9085,11 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
               questions: [...(yield* answeredIn(turn)), ...questions],
             });
           }),
+
+        memorySources: () =>
+          Effect.flatMap(meta, ({ turn }) =>
+            turn === null ? Effect.succeed([]) : memorySources(turn),
+          ),
 
         /** The agent's emoji on the message of the running turn. A string is why not. */
         agentReact: (emoji: string, on: boolean) =>
@@ -10616,14 +10662,19 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           }),
 
         /** The tool `search_history`: words to find, or one event to read. */
-        searchHistory: (query: string, event: number | null, page: number) =>
+        searchHistory: (query: string, event: number | null, page: number, messagesOnly = false) =>
           Effect.gen(function* () {
             const sql = yield* ledger;
             const { seq, turn } = yield* meta;
 
             return event === null
-              ? History.search(sql, query, turn?.startSeq ?? seq + 1)
-              : History.read(sql, event, page);
+              ? History.search(
+                  sql,
+                  query,
+                  messagesOnly ? seq + 1 : (turn?.startSeq ?? seq + 1),
+                  messagesOnly,
+                )
+              : History.read(sql, event, page, messagesOnly);
           }),
 
         /** Copy a file from the workspace to project storage, to show it. */

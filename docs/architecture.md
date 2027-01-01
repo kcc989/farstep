@@ -42,8 +42,8 @@ file is silent, the Claude Code Projects design applies.
   thread's work, also a doubt or a wish for advice, goes to that thread, which answers in the
   project chat itself ([agent-tools.md](agent-tools.md#questions-to-a-thread)). A decision that the
   owner makes in the project chat goes at once to each open thread whose work it changes. The
-  thread gets the person's message word for word, and at most a short note from the project chat. It reads worker
-  reports, and a thread's messages when a report is not enough. When a thread ends, it gets a
+  thread gets the person's message word for word, a brief for new work, and at most a short visible
+  note from the project chat. The chat reads worker reports and can search the threads' messages. When a thread ends, it gets a
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
 - The person says how work is handed out: propose threads first, a number of threads at a time, or an
   answer in the chat. The chat keeps to that and saves it in memory. These are instructions that the
@@ -278,7 +278,14 @@ report. The first two are in the system prompt; the others stand ahead of the me
 `lib/Turns.ts`). Two kinds of turn go on in the last session: a message that starts with `/`, and work
 that Claude Code began by itself. `/compact` has nothing to do here and says so.
 
-The recent turns are whole turns with their tool steps. A tool result is cut at 4,000 characters, with
+Project messages wait their turn instead of joining a running turn. Each project has its own queue.
+A fresh turn has two hard UTF-8 byte limits: 64,000 for the system text and 320,000 for the input
+(40,000 and 80,000 for Antigravity). Recent history gets at most 192,000 bytes and the thread list
+16,000 (44,000 and 8,000 for Antigravity). This applies even when memory is offline. An oversized
+new request gets a notice rather than being sent in part. These limits exclude provider tool schemas
+and attachments.
+
+The recent turns are whole turns with their tool steps, except when the newest alone exceeds its budget. A tool result is cut at 4,000 characters, with
 the number of its event. Above 60,000 tokens the oldest turns are cut until at most 25,000 stay. The
 newest turn always stays. Both numbers are settings ([self-host.md](self-host.md)), and tokens are an
 estimate (`tokensOf`). Antigravity takes the whole prompt as one argument, at most 128 KiB, so there
@@ -301,7 +308,10 @@ for all of it again. Mode A and Antigravity get the same text without blocks.
 A chat from before this rule first counts all but its newest 150,000 tokens as cut: its session had
 compacted them already. A rewind to a point before the cut brings those turns back.
 
-`remember` saves one line at once, and `search_history` reads the events below. `bun
+`remember` saves one line at once. Notes from people's messages cite the thread and message numbers.
+Automatic learning maps a model's turn number back to the original entries. `search_history` reads
+the chat's events, one worker's messages by `threadId`, or groups of ten workers with `threadId: "all"`
+and `threadPage`. A worker search checks project membership and excludes private tool results. `bun
 scripts/decision-check.ts` asks a real model for a decision after 500 events, with both off and on.
 
 ### A full thread

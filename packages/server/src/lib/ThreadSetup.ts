@@ -11,6 +11,10 @@ import { effortsOf } from "./ModelEfforts.ts";
 /** What the project chat asks for. A missing part follows the project. */
 export interface Wanted {
   readonly model?: string | undefined;
+  readonly part?: number | undefined;
+  readonly brief?:
+    | { readonly goal: string; readonly constraints: string; readonly done: string }
+    | undefined;
   readonly effort?: Effort | undefined;
   /** The worker that starts it goes on from its result. */
   readonly wait?: boolean | undefined;

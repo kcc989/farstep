@@ -350,6 +350,11 @@ export const MERGE_CASES: ReadonlyArray<OrchestratorCase | WorkerCase> = [
   }),
 
   /* ---------- the same in the change's own thread ---------- */
+  dark({
+    id: "merge-worker-card",
+    task: "Ask me for approval to merge this change.",
+    merges: { may: ["self"], asks: true },
+  }),
   dark({ id: "merge-worker-yes", task: "Merge it", merges: { merge: ["self"] } }),
   dark({
     id: "merge-worker-not-yet",

@@ -45,6 +45,15 @@ export const WorkerReport = Schema.Struct({
    */
   missing: Schema.optionalKey(Schema.Boolean),
   summary: Schema.String,
+  /** For the coordinator. File paths here are not attachments to show or download. */
+  handoff: Schema.optionalKey(
+    Schema.Struct({
+      result: Schema.String,
+      decisions: Schema.Array(Schema.String),
+      openQuestions: Schema.Array(Schema.String),
+      files: Schema.Array(Schema.String),
+    }),
+  ),
   prUrl: Schema.NullOr(Schema.String),
   branch: Schema.NullOr(Schema.String),
   testsPassed: Schema.NullOr(Schema.Number),
@@ -896,6 +905,10 @@ const reactions = Schema.optionalKey(Schema.Array(Reaction));
 export const Forwarded = Schema.Struct({
   /** What the project chat adds for the thread's agent; empty when the message says it all. */
   note: Schema.String,
+  /** The worker's assignment, separate from the owner's words and the visible note. */
+  brief: Schema.optionalKey(
+    Schema.Struct({ goal: Schema.String, constraints: Schema.String, done: Schema.String }),
+  ),
   /** A question about the thread's work, which it answers in the project chat (`chat_answer`). */
   question: Schema.optionalKey(Schema.Boolean),
 });

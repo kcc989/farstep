@@ -3,6 +3,7 @@ import { WorkerEnvironment } from "alchemy/Workers/WorkerEnvironment";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Prompt from "./Prompt.ts";
 import { recentOf, recentParts } from "./Recent.ts";
 
 /** Which turns of the project chat go into its next model session (docs/architecture.md, "Context"). */
@@ -51,9 +52,6 @@ export type Cut = typeof Cut.Type;
 
 /** `agy` takes the whole prompt as one argument, which Linux limits to 128 KiB. */
 export const FOR_ONE_ARGUMENT: Limits = { over: 20_000, keep: 10_000 };
-
-/** The most characters of recent turns there: one long turn stays however long it is. */
-const ONE_ARGUMENT = 70_000;
 
 const PIECES = /(\p{Script=Latin}+)|(\p{N}+)|(\p{L}+)|[^\s\p{L}\p{N}]|\n+/gu;
 
@@ -206,12 +204,26 @@ export const contextOf = (
   threads: string,
   /** The CLI gets it as one argument. */
   oneArgument = false,
-) =>
-  `${
-    oneArgument
-      ? recentOf(
-          turns.flatMap(({ entries }) => entries),
-          ONE_ARGUMENT,
-        )
-      : recentParts(turns.map(({ entries }) => entries))
-  }<threads>\n${threads}\n</threads>\n\n`;
+) => {
+  const recent = recentParts(
+    turns.map(({ entries }) => entries),
+    oneArgument ? 44_000 : 192_000,
+  );
+
+  const list = Prompt.fitted(threads, oneArgument ? 8_000 : 16_000);
+
+  return `${recent}<threads>\n${list}\n</threads>\n\n`;
+};
+
+/** Bound the final input too: retries can carry an older, unbounded context. Never shorten
+ * the current request. Leave room for the system prompt and the CLI's own wrapping. */
+export const inputOf = (ahead: string, prefix: string, message: string, oneArgument: boolean) => {
+  const room = (oneArgument ? 80_000 : 320_000) - Prompt.bytes(message);
+
+  if (room < 0) return null;
+
+  const news = Prompt.fitted(prefix, Math.min(room, oneArgument ? 4_000 : 8_000));
+  const context = Prompt.fitted(ahead, room - Prompt.bytes(news));
+
+  return context + news + message;
+};

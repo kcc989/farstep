@@ -3115,7 +3115,10 @@ export default class Api extends Cloudflare.Worker<Api>()(
               said,
             },
             remember: (asked) => project.remember(threadId, asked),
-            history: (query, event, page) => stub.searchHistory(query, event, page),
+            history: (query, event, page, worker) =>
+              worker === undefined
+                ? stub.searchHistory(query, event, page)
+                : threads.getByName(worker).searchHistory(query, event, page, true),
             submitReview: (result) => project.submitReview(threadId, result),
             submitFailure: (given) =>
               Effect.gen(function* () {
@@ -4119,7 +4122,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
         if (UpcallBody.guards.Keep(body))
           return HttpServerResponse.text(
-            (yield* project.keepDecisions(body.threadId, body.turns)) ? KEPT : "",
+            (yield* project.keepDecisions(body.threadId, body.turns, body.sources)) ? KEPT : "",
           );
 
         if (UpcallBody.guards.TakePlace(body)) {
@@ -4172,6 +4175,7 @@ export default class Api extends Cloudflare.Worker<Api>()(
             project.learnTurn(value.threadId, {
               person: value.person,
               answer: value.assistant,
+              messages: value.messages ?? [],
             }),
         });
 

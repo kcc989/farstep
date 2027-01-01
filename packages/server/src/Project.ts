@@ -178,6 +178,7 @@ import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Replies from "./lib/Replies.ts";
+import * as Report from "./lib/Report.ts";
 import * as Reviews from "./lib/Reviews.ts";
 import * as ReviewAgents from "./lib/ReviewAgents.ts";
 import * as ReviewTests from "./lib/ReviewTests.ts";
@@ -1981,12 +1982,7 @@ This project is shared, so it has no general memory: use only the project scope,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
-          const started = `starting:${requestId}`;
-          const before = yield* kv.get(ThreadId, started);
-          const id = Option.getOrElse(before, () => ThreadId.make(newId("thr")));
-
-          // Kept before the thread exists: a try that fails half way leaves its id to the next.
-          if (Option.isNone(before)) yield* kv.put(ThreadId, started, id);
+          const id = yield* Routing.reserveWorker(kv, requestId, () => ThreadId.make(newId("thr")));
 
           const worker = threads.getByName(id);
 
@@ -3227,13 +3223,15 @@ This project is shared, so it has no general memory: use only the project scope,
         repo: MemoryRepo.Repo,
         thread: ThreadSummary,
         changes: ReadonlyArray<Learn.Change>,
+        sources?: (change: Learn.Change) => ReadonlyArray<number>,
       ) {
         const author = MemoryRepo.threadAuthor(thread.title, thread.id);
-        const stamp = Learn.stampOf(Date.now(), thread.id);
+        const now = Date.now();
         const saved: Array<string> = [];
         const full: Array<string> = [];
 
         for (const change of changes) {
+          const stamp = Learn.stampOf(now, thread.id, sources?.(change));
           let lessons: ReadonlyArray<string> = [];
 
           const commit = yield* repo.change(
@@ -3280,7 +3278,11 @@ This project is shared, so it has no general memory: use only the project scope,
       });
 
       /** Saves the decisions of turns that leave the project chat's context. False: some are not saved. */
-      const keepDecisions = (threadId: string, turns: string) =>
+      const keepDecisions = (
+        threadId: string,
+        turns: string,
+        sources: ReadonlyArray<number> = [],
+      ) =>
         Effect.gen(function* () {
           const thread = yield* summaryOf(threadId);
 
@@ -3299,7 +3301,14 @@ This project is shared, so it has no general memory: use only the project scope,
 
             if (found === null) return false;
 
-            const saved = yield* saveFound(repo, thread, found.changes);
+            const origins = sources.map((message) => ({ messages: [message] }));
+            const from = (change: Learn.Change) => Learn.sourcesOf(origins, change);
+
+            // Never cut a decision whose source the model could not identify.
+            if (sources.length > 0 && found.changes.some((change) => from(change).length === 0))
+              return false;
+
+            const saved = yield* saveFound(repo, thread, found.changes, from);
 
             full = saved.full;
 
@@ -3375,7 +3384,8 @@ This project is shared, so it has no general memory: use only the project scope,
               )
             : MemoryRepo.open(memoryRepos, (yield* info).id, memory);
 
-          const { full, lessons } = yield* saveFound(repo, thread, [change]);
+          const messages = yield* threads.getByName(threadId).memorySources();
+          const { full, lessons } = yield* saveFound(repo, thread, [change], () => messages);
 
           if (full.length > 0)
             return { ok: false, text: `${change.path} is full. Name another file.` };
@@ -3429,9 +3439,18 @@ This project is shared, so it has no general memory: use only the project scope,
 
         if (found === null) return null;
 
+        if (
+          exchanges.every(({ messages }) => messages?.length) &&
+          found.changes.some((change) => Learn.sourcesOf(exchanges, change).length === 0)
+        )
+          return null;
+
         // Read before this pass writes: a line it adds now was not said before.
         const repeats = Learn.repeatsIn(known, found.again, thread.id);
-        const { lessons } = yield* saveFound(repo, thread, found.changes);
+
+        const { lessons } = yield* saveFound(repo, thread, found.changes, (change) =>
+          Learn.sourcesOf(exchanges, change),
+        );
 
         return { lessons, repeats };
       });
@@ -3656,6 +3675,8 @@ This project is shared, so it has no general memory: use only the project scope,
        * as what the chat adds. When no person wrote it, `note` is the whole task. The same
        * call twice is one call.
        */
+      const routing = yield* Semaphore.make(1);
+
       const routeFromChat = (
         /** With no thread, the work starts a new one. */
         to: { readonly threadId: string | null; readonly title: string | null },
@@ -3686,8 +3707,29 @@ This project is shared, so it has no general memory: use only the project scope,
 
           if (!chosen.ok) return refused(chosen.reason);
 
-          const task = passesOn ? asked.words : note;
-          const forwarded = passesOn ? (question ? { note, question } : { note }) : undefined;
+          const brief =
+            to.threadId === null
+              ? (wanted.brief ?? {
+                  goal: to.title ?? titleOf(note),
+                  constraints: note || "Follow the request and project instructions.",
+                  done: "The requested outcome is complete and checked against the request.",
+                })
+              : undefined;
+
+          const task = passesOn
+            ? asked.words
+            : brief === undefined
+              ? note
+              : Routing.forwardedText(note, { note: "", brief });
+
+          const forwarded = !passesOn
+            ? undefined
+            : brief !== undefined
+              ? { note, brief }
+              : question
+                ? { note, question }
+                : { note };
+
           const replyTo = passesOn ? Replies.passedOn(asked.replyTo) : undefined;
 
           const found = to.threadId === null ? undefined : yield* summaryOf(to.threadId);
@@ -3717,7 +3759,7 @@ This project is shared, so it has no general memory: use only the project scope,
             attempts > 1 ? `attempts ${attempts}` : [],
           ].flat();
 
-          const requestId = `route:${asked.requestId}:${textKey(work.join("|"))}`;
+          const requestId = Routing.routeKey(asked.requestId, wanted.part, work);
           const key = `routes:${asked.requestId}`;
           const routes = Option.getOrElse(yield* kv.get(TurnRoutes, key), () => []);
 
@@ -3819,7 +3861,7 @@ This project is shared, so it has no general memory: use only the project scope,
             title: thread.title,
             model: chosen.setup.named,
           };
-        });
+        }).pipe(Semaphore.withPermit(routing));
 
       /** Close the cards of the project chat that a choice about messages answered. */
       const settlePeers = (peers: Pick<Settled.Now["messages"], "allowed" | "off">) =>
@@ -4168,15 +4210,9 @@ This project is shared, so it has no general memory: use only the project scope,
           Effect.gen(function* () {
             const project = yield* info;
 
-            yield* threads.getByName(project.orchestratorId).note(
-              Entry.cases.Report.make({
-                id: "",
-                at: 0,
-                threadId,
-                report,
-                attachments: [...attachments],
-              }),
-            );
+            yield* threads
+              .getByName(project.orchestratorId)
+              .note(Report.event(threadId, report, attachments));
           }),
         wake: (requestId, text, author) =>
           Effect.gen(function* () {

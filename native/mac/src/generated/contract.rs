@@ -569,6 +569,15 @@ pub enum WorkerReportOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkerReportHandoff {
+    pub result: String,
+    pub decisions: Vec<String>,
+    #[serde(rename = "openQuestions")]
+    pub open_questions: Vec<String>,
+    pub files: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Attachment {
     pub path: String,
     pub name: String,
@@ -583,6 +592,8 @@ pub struct WorkerReport {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub missing: Option<bool>,
     pub summary: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<WorkerReportHandoff>,
     #[serde(rename = "prUrl", default)]
     pub pr_url: Option<String>,
     #[serde(default)]
@@ -1161,8 +1172,17 @@ pub struct WatchThreadPayload {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardedBrief {
+    pub goal: String,
+    pub constraints: String,
+    pub done: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Forwarded {
     pub note: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<ForwardedBrief>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub question: Option<bool>,
 }

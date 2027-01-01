@@ -1,6 +1,8 @@
 import { Entry, type Forwarded } from "@farstep/contract/Thread";
 import { abbreviated, resultOf } from "./Abbreviate.ts";
+import * as Prompt from "./Prompt.ts";
 import * as Replies from "./Replies.ts";
+import * as Report from "./Report.ts";
 import * as Speaker from "./Speaker.ts";
 
 /**
@@ -105,7 +107,7 @@ export const conversationLines = (entries: ReadonlyArray<Entry>, limits: LineLim
       ToolResult: (value) => [resultLine(value, limits.result)],
       Routed: (value) => [`You ${value.action} thread "${value.title}".`],
       Report: (value) => [
-        `Report from a thread: ${Speaker.quoted(value.report.summary.slice(0, limits.report))}`,
+        `Report from thread ${value.threadId} (${value.report.outcome}): ${Speaker.quoted(Report.forCoordinator(value.report).slice(0, limits.report))}`,
       ],
       Message: saidIn,
       StateChanged: () => [],
@@ -195,7 +197,7 @@ export const aroundMessage = (entries: ReadonlyArray<Entry>, text: string) => {
 };
 
 const RECENT_HEAD =
-  "These are the recent turns of this chat, oldest first. Older turns are not here: their decisions are in project memory, and `search_history` finds the rest. A long tool result is cut; `search_history` with its event number gives all of it.";
+  "These are the recent turns of this chat, oldest first. Older turns may be missing. Check project memory for decisions or use `search_history`. A long tool result is cut; `search_history` with its event number gives all of it.";
 
 const RECENT: LineLimits = { input: 1_000, result: 4_000, report: 4_000 };
 
@@ -232,16 +234,32 @@ export const PART = "\u001E";
 export const withoutParts = (text: string) => text.replaceAll(PART, "");
 
 /** The same text as `recentOf`, in parts. A part never changes when turns come after it. */
-export const recentParts = (turns: ReadonlyArray<ReadonlyArray<Entry>>) => {
-  const said = turns.flatMap((entries) => {
-    const text = withoutParts(recentLines(entries));
+export const recentParts = (turns: ReadonlyArray<ReadonlyArray<Entry>>, limit: number) => {
+  const head = `<recent-turns>\n${RECENT_HEAD}\n\n`;
+  const tail = "</recent-turns>\n\n";
+  const end = `\n\n${PART}`;
+  const said: Array<string> = [];
+  let room = limit - Prompt.bytes(head + tail);
 
-    return text === "" ? [] : [`${text}\n\n${PART}`];
-  });
+  // Memory can be down for many turns. Stop at the first whole turn that no longer fits,
+  // except that even a single enormous turn should leave its request and outcome.
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const text = withoutParts(recentLines(turns[i] ?? []));
 
-  return said.length === 0
-    ? ""
-    : `<recent-turns>\n${RECENT_HEAD}\n\n${said.join("")}</recent-turns>\n\n`;
+    if (text === "") continue;
+
+    const size = Prompt.bytes(text) + end.length;
+
+    if (size > room) {
+      if (said.length === 0) said.push(Prompt.fitted(text, room - end.length) + end);
+      break;
+    }
+
+    said.push(text + end);
+    room -= size;
+  }
+
+  return said.length === 0 ? "" : head + said.toReversed().join("") + tail;
 };
 
 /** How much of an earlier conversation a new session gets, in characters (about 15K tokens). */
