@@ -249,13 +249,16 @@ pub fn ends<'a>(data: &Data, ids: impl Iterator<Item = &'a str>) -> Vec<u64> {
     ends
 }
 
-/// A line at the end of a row that says when the person sees it. `dock`: the height that the message
-/// box covers. It has another key when more came to its row, so that it says so again.
-pub fn end_mark(s: &State, upto: u64, dock: f32) -> El {
+// Leave the last line clear of the 24px fade above the message box.
+const CLEARANCE: f32 = 32.0;
+
+/// A line at the end of a row that says when the person sees it. It has another key when more
+/// came to its row, so that it says so again.
+pub fn end_mark(s: &State, upto: u64) -> El {
     let right = s.right;
     let mut spec = IntersectionSpec::default();
     spec.root = Some(s.at("thread-scroll"));
-    spec.root_margin = [0.0, 0.0, -dock, 0.0];
+    spec.root_margin = [0.0, 0.0, -CLEARANCE, 0.0];
     let key = if s.place.placed { format!("end-{upto}") } else { format!("early-end-{upto}") };
     el().key(key).w_full().h(0.0).on_intersection(spec, move |s: &mut State, seen: IntersectionEntry, tx: &mut Tx| {
         tx.live_only();
@@ -271,6 +274,7 @@ pub fn end_mark(s: &State, upto: u64, dock: f32) -> El {
 pub fn watched(s: &State, scroll: El) -> El {
     let (moved, down) = (s.place.moved.clone(), s.place.down.clone());
     scroll
+        .pb(CLEARANCE)
         .on_scroll_offset(move |at: ScrollPos| {
             down.set(Some(at.offset[1]));
             if matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum) {
