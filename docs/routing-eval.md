@@ -230,6 +230,29 @@ These cases fail often with Opus 5.6, before the change as after it: `ask-which-
 `followup-pagination` (the thread that uses the API hears of it too), `habit-unclear-offer` (a few words over
 the limit), `from-thread-needs-secret`, `habit-keep-and-finish` and `split-two-new`.
 
+## Who starts threads, and who writes to whom (2026-12-30)
+
+The roles now follow Claude Projects here. New work in an area where an open thread works goes to that thread.
+The chat proposes threads first or keeps to a number at a time when the owner says so. A worker names other
+work in its report and starts no thread for it, and it asks the project chat to write to another project.
+Claude's guide does not say when threads write to each other, so that rule stayed.
+New cases: `followup-same-area`, `propose-first`, `propose-first-saved`, `limit-two-at-a-time`,
+`limit-next-one`, `worker-found-other-work` and `worker-asks-other-project`.
+
+One run of 173 cases with Opus 5.6, all but `merge`: 167 were right, and all the new ones. The six that
+failed: `ask-which-pr`, `from-thread-needs-secret`, `habit-keep-and-finish` (these three failed often before),
+`habit-plain-words` (too many words), `habit-worker-small-last-step` (one fact left out) and
+`from-thread-owner-decision`. The last one was right in 1 of 5 runs with the old text and with the new: the chat
+asks the owner, and also tells the thread that it does.
+
+### One plain line, and questions on cards (2026-12-31)
+
+The owner showed what the real Claude app does. Ahead of new work the chat now writes one sentence on what the
+work will find out or change, and it does not ask again what the card of a thread asks. New case:
+`later-asks-on-card`. One run of 49 cases with Opus 5.6: 47 were right. `followup-pagination` failed often
+before. `later-asks-on-card` failed because its history named an answer. With a neutral history it was right in
+4 of 4 runs.
+
 ## Results (2026-12-24, Sonnet 5.6, `claude` backend)
 
 | Categories       | Runs | Threads right | All right |

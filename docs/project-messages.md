@@ -31,7 +31,7 @@ such a choice answers close by themselves, in this project and in the others.
 
 ## Limits
 
-- Only the project chat has the tool. A thread asks its project chat.
+- Only the project chat has the tool. A thread asks its project chat, and its role says so (`workerRole` in `lib/Routing.ts`).
 - Shared projects and chats outside projects cannot send or get messages: people of a shared project
   could otherwise read a project that they may not open.
 - A project sends 20 messages in an hour at most, each of 4000 characters at most. A longer one is

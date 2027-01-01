@@ -19,7 +19,7 @@ import { MCP_SANDBOX_PATH } from "@farstep/contract/McpSandbox";
 import { ApiClient } from "../client/ApiClient.ts";
 import { AnswerMcpInput, GetMcpApp } from "../client/Rpc.ts";
 import * as Session from "../client/Session.ts";
-import { answeredCard, choiceRows, FocusQuestion, pickedBy } from "../ui/AskCard.ts";
+import { answeredCard, choiceRows, FocusQuestion, pickedBy, threadLinks } from "../ui/AskCard.ts";
 import { icon } from "../ui/Icons.ts";
 import { writtenWords, wordsToAllow } from "./Words.ts";
 import { Dropdown } from "./Dropdown.ts";
@@ -260,6 +260,8 @@ export const McpInputCard = Html.component({
     done: Schema.NullOr(Schema.String),
     /** The answer to a question of the agent's own. */
     said: Schema.NullOr(Schema.String),
+    /** The thread that asks, when the card stands in the project chat. */
+    from: Schema.optional(Schema.Struct({ title: Schema.String, href: Schema.String })),
   }),
   model: Schema.Struct({
     values: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.String)),
@@ -405,8 +407,16 @@ export const McpInputCard = Html.component({
 
         const said = props.said ?? (props.done === null ? model.picked : null);
 
+        const { from } = props;
+
+        const thread =
+          from === undefined
+            ? null
+            : threadLinks(h, [{ id: props.threadId, title: from.title }], [from.href]);
+
         if (said !== null)
           return answeredCard(h, {
+            thread,
             id: props.inputId,
             question: asked,
             ran: null,
@@ -416,17 +426,19 @@ export const McpInputCard = Html.component({
             toggled: InputMessage.Toggled(),
           });
 
-        if (closed) return h.div.class("ask closed").children(head);
+        if (closed) return h.div.class("ask closed").children(thread, head);
 
         const pick = (index: number) =>
           InputMessage.Picked({ option: choices[index]?.label ?? "" });
 
-        return h.div
+        const card = h.div
           .class("ask")
           .attr("role", "group")
           .attr("aria-label", question.message)
-          .attr("tabindex", "-1")
-          .onMount(FocusQuestion())
+          .attr("tabindex", "-1");
+
+        // A card of another thread must not take the keys from the chat.
+        return (from === undefined ? card.onMount(FocusQuestion()) : card)
           .on(
             "keydown",
             ({ key }) => {
@@ -437,6 +449,7 @@ export const McpInputCard = Html.component({
             { preventDefault: true },
           )
           .children(
+            thread,
             head,
             choiceRows(h, choices, pick, {
               hint: choices.length === 0 ? "Write your answer" : "Something else",

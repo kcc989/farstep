@@ -19,7 +19,7 @@ use crate::beside::{self, on_side};
 use crate::generated::color::Rgba;
 use crate::generated::contract::{
     AskCard, AskCardThread, AskChoice, AskFact, AskFactTone, Entry, EntryApprovalDoneDecision, EntryMcpInputDoneAction,
-    McpInputRequest, ProjectRef,
+    McpInputRequest, McpInputRequestMode, ProjectRef, ThreadAsk, ThreadAskKind, ThreadKind, ThreadState, ThreadSummary,
 };
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -808,8 +808,8 @@ fn approval(
     let grant = grant_asked(tool, input).map(|text| AskFact { label: None, text, tone: AskFactTone::Plain });
     let told: Vec<AskFact> = words.facts.iter().cloned().chain(grant).collect();
     let choices: Vec<AskChoice> = answers_of(&words).into_iter().map(|(_, choice)| choice).collect();
-    // A command shows already, with all that the call sets.
-    let whole = plan || (words.code.is_some() && words.covered);
+    // A command shows already, with all that the call sets. The card of a thread comes with no input.
+    let whole = plan || asker(s, approval_id).is_some() || (words.code.is_some() && words.covered);
     let input_key = format!("ask-{approval_id}-input");
     // Open from the start when the card does not say all of it. A press turns it round.
     let input_open = !whole && s.open_steps.contains(&input_key) == words.covered;
@@ -853,7 +853,8 @@ fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, sa
         return Some(super::secrets::prompt(s, p, input_id, &request.message, secret, saved));
     }
     let choices = choices_of(request);
-    let asked = Asked { text: &request.message, written: true, ran: None, thread: None };
+    let thread = asker(s, input_id).and_then(|thread| asker_link(s, p, input_id, thread));
+    let asked = Asked { text: &request.message, written: true, ran: None, thread };
     if let Some(said) = said {
         return Some(answered_card(s, p, input_id, asked, &choices, said));
     }
@@ -868,6 +869,7 @@ fn owner_question(s: &State, p: &Palette, entry: &Entry, ended: Option<&str>, sa
     let hint = if choices.is_empty() { "Write your answer" } else { "Something else" };
     Some(
         open_card(p)
+            .children(asked.thread)
             .child(question(p, &request.message, true, QUESTION, p.ink))
             .child(rows(s, p, entry, &choices, hint, Some(skip)))
             .children(error.map(|text| failed(p, text))),
@@ -888,6 +890,105 @@ pub fn view(s: &State, p: &Palette, asks: &Asks<'_>, entry: &Entry) -> El {
     approval(s, p, entry, ended, said, withdrawn)
         .or_else(|| owner_question(s, p, entry, ended, said))
         .unwrap_or_else(col)
+}
+
+/// The most cards of threads that the project chat shows (`THREAD_ASKS`).
+const THREAD_ASKS: usize = 3;
+
+/// The thread that waits with the question `id`, when it is not the one on show.
+pub fn asker<'a>(s: &'a State, id: &str) -> Option<&'a ThreadSummary> {
+    let on_show = crate::app::thread_on_show(s);
+    (s.data.threads.iter())
+        .find(|thread| thread.ask.as_ref().is_some_and(|ask| ask.id == id) && Some(&thread.id) != on_show.as_ref())
+}
+
+fn asker_link(s: &State, p: &Palette, id: &str, thread: &ThreadSummary) -> Option<El> {
+    let link = AskCardThread { id: thread.id.clone(), title: thread.title.clone() };
+    Some(thread_link(p, s.at(&format!("ask-{id}-thread")), s.route.project_id()?, &link))
+}
+
+/// The card of a thread's question, when all that the person must read is here. Else only the thread
+/// has it.
+fn card_of(thread: &ThreadSummary, ask: &ThreadAsk) -> Option<Entry> {
+    let (id, at) = (ask.id.clone(), thread.updated_at);
+    match ask.kind {
+        _ if !ask.whole => None,
+        ThreadAskKind::Question => {
+            let plain =
+                |label: &String| AskChoice { label: label.clone(), says: String::new(), recommended: None, said: None };
+            let request = McpInputRequest {
+                key: "answer".into(),
+                mode: McpInputRequestMode::Form,
+                message: ask.text.clone(),
+                url: None,
+                schema: None,
+                choices: Some(ask.choices.clone().unwrap_or_else(|| ask.options.iter().map(plain).collect())),
+                secret: None,
+            };
+            let (server, tool) = ("Farstep".into(), "ask_owner".into());
+            Some(Entry::McpInput { id: id.clone(), at, input_id: id, server, tool, requests: vec![request] })
+        }
+        ThreadAskKind::Approval => {
+            let mut card = ask.card.clone().filter(|card| card.covered)?;
+            card.threads = Some(vec![AskCardThread { id: thread.id.clone(), title: thread.title.clone() }]);
+            let (tool, input) = (String::new(), String::new());
+            Some(Entry::Approval {
+                id: id.clone(),
+                at,
+                approval_id: id,
+                tool,
+                input,
+                reason: ask.reason.clone(),
+                card: Some(card),
+            })
+        }
+        ThreadAskKind::Input => None,
+    }
+}
+
+/// `threadAsks`: what threads ask, at the end of the project chat, the newest last. The thread
+/// `beside` the chat shows its own card.
+pub fn from_threads(s: &State, p: &Palette, beside: Option<&str>) -> Vec<El> {
+    let mut all: Vec<(&ThreadSummary, &ThreadAsk)> = (s.data.threads.iter())
+        .filter(|thread| thread.kind == ThreadKind::Worker && thread.state == ThreadState::WaitingOnYou)
+        .filter(|thread| beside != Some(thread.id.as_str()))
+        .filter_map(|thread| Some((thread, thread.ask.as_ref()?)))
+        .collect();
+    all.sort_by(|(left, _), (right, _)| left.updated_at.0.total_cmp(&right.updated_at.0));
+    let more = all.len().saturating_sub(THREAD_ASKS);
+    let words = match more {
+        0 => None,
+        1 => Some("1 more thread asks you something. See it in the inbox".to_owned()),
+        _ => Some(format!("{more} more threads ask you something. See them in the inbox")),
+    };
+    let line = words.map(|words| {
+        let text = underlined(words, sans(tokens::TYPE_CONTROL, 19.5, 400.0), p.ink3.c()).wraps();
+        super::parts::link(row().self_start().max_w_full().child(text), crate::app::Route::Inbox).key(s.at("more-asks"))
+    });
+    let none = Asks::default();
+    let cards = all.into_iter().skip(more).map(|(thread, ask)| {
+        let card = match card_of(thread, ask) {
+            Some(entry) => view(s, p, &none, &entry),
+            None => elsewhere(s, p, thread, ask),
+        };
+        let key = s.at(&format!("away-{}", ask.id));
+        crate::find::mark(s, p, &key, card).key(key)
+    });
+    line.into_iter().chain(cards).collect()
+}
+
+/// `askElsewhere`: a question that only its thread shows whole, such as a long command or a form.
+fn elsewhere(s: &State, p: &Palette, thread: &ThreadSummary, ask: &ThreadAsk) -> El {
+    let project_id = s.route.project_id().unwrap_or_default().to_owned();
+    let thread_id = thread.id.clone();
+    let open = button(p, ask.opens.as_deref().unwrap_or("Answer in the thread"), false, 32.0)
+        .key(s.at(&format!("ask-{}-open", ask.id)))
+        .on_press(move |s: &mut State| beside::open(s, project_id.clone(), thread_id.clone()));
+    open_card(p)
+        .pb(14.0)
+        .children(asker_link(s, p, &ask.id, thread))
+        .child(question(p, &ask.text, ask.kind == ThreadAskKind::Question, QUESTION, p.ink))
+        .child(row().w_full().child(open))
 }
 
 #[cfg(test)]

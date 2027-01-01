@@ -141,6 +141,10 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
         (true, _) => lead + sidebar::CONTROLS + 10.0,
         _ => 24.0,
     };
+    let next = split.then(|| match second.map(|second| &second.route) {
+        Some(Route::Thread(_, thread_id)) => thread_id.as_str(),
+        _ => "",
+    });
     // A page in full screen has the place of both sides.
     let full = [Some(page), second].into_iter().flatten().find_map(|s| Some((s, crate::page::in_full(s)?)));
     let sheet = if let Some((s, id)) = full {
@@ -159,7 +163,7 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
         row()
             .w_full()
             .h_full()
-            .children((!whole).then(|| side(page, &p, split, window, page_room, title_at, tokens::BAR_HEIGHT)))
+            .children((!whole).then(|| side(page, &p, next, window, page_room, title_at, tokens::BAR_HEIGHT)))
             .children(second.map(|second| {
                 // The bar over the thread stands past the buttons that stay when the sidebar hides.
                 let lead = if whole && hidden { title_at } else { 12.0 };
@@ -210,9 +214,9 @@ fn window_view(s: &State, cx: &mut Cx<State>) -> El {
 }
 
 /// One side, `room` wide: its screen, with a chat's title `title_at` from the left, and the pointer
-/// over it puts it in use. `bar`: the height of a thread's bar.
-fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f32, bar: f32) -> El {
-    let right = s.right;
+/// over it puts it in use. `bar`: the height of a thread's bar. `next`: the thread beside it.
+fn side(s: &State, p: &Palette, next: Option<&str>, window: f32, room: f32, title_at: f32, bar: f32) -> El {
+    let (right, split) = (s.right, next.is_some());
     let failed = if s.data.denied { None } else { failed::screen(s, p) };
     // There is no message box to put a file in.
     let nothing = failed.is_some();
@@ -222,7 +226,7 @@ fn side(s: &State, p: &Palette, split: bool, window: f32, room: f32, title_at: f
         Route::Home => home::view(s, p),
         Route::Projects => projects::list(s, p),
         Route::Inbox => inbox::view(s, p, room),
-        Route::Project(_) => chat::view(s, p, split, window, title_at),
+        Route::Project(_) => chat::view(s, p, next, window, title_at),
         Route::Thread(..) => thread::view(s, p, split, room, title_at, bar),
         Route::Plugins(None, part) => plugins::view(s, p, None, *part),
         // These stand over the page (`window.rs`).
@@ -311,7 +315,7 @@ fn beside(page: &State, s: &State, p: &Palette, width: f32, lead: f32, room: boo
         .key("beside-close")
         .on_press(crate::beside::close)
         .pin(Some(8.0), Some(((bar - 1.0 - 30.0) / 2.0).round()), None, None);
-    let thread = side(s, p, true, crate::beside::ROOM, width - 1.0, 44.0, bar);
+    let thread = side(s, p, Some(""), crate::beside::ROOM, width - 1.0, 44.0, bar);
     col()
         .w(width)
         .h_full()

@@ -5652,8 +5652,13 @@ input.search-input:focus {
 }
 
 .search-meta {
+  overflow: hidden;
+  max-width: 50%;
+  flex-shrink: 0;
   color: var(--ink-3);
   font-size: var(--text-meta);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .search-empty {
@@ -11830,7 +11835,7 @@ button.review-row:focus-visible .review-add-mark {
   border-top: 1px solid var(--line);
   background: var(--line);
   gap: 1px;
-  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
 }
 
 .game {
@@ -12295,6 +12300,20 @@ a.game:hover .game-logo-image img {
   background: var(--raised);
   box-shadow: var(--shadow-card);
   gap: 8px;
+}
+
+.ask-elsewhere {
+  align-items: flex-start;
+  padding-bottom: 14px;
+}
+
+.more-asks {
+  align-self: flex-start;
+  color: var(--ink-3);
+  font-size: var(--text-control);
+  text-decoration: underline;
+  text-decoration-color: var(--track);
+  text-underline-offset: 3px;
 }
 
 .ask:focus {

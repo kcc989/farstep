@@ -1,6 +1,6 @@
 import type { AskCard, AskChoice, AskFact } from "@farstep/contract/Ask";
 import type { ProjectRef } from "@farstep/contract/Project";
-import { snippetOf } from "@farstep/contract/Thread";
+import { snippetOf, type ThreadSummary } from "@farstep/contract/Thread";
 import * as Effect from "effect/Effect";
 import { Component, Mount } from "effect/ui";
 import type { View } from "effect/ui";
@@ -139,6 +139,45 @@ export const threadLinks = <M>(
         .children(...links)
     : (links[0] ?? null);
 };
+
+/** The most cards of threads that the project chat shows. More would push the chat itself away. */
+export const THREAD_ASKS = 3;
+
+/**
+ * The threads that wait with a question, for the end of the project chat: the newest last. `beside`
+ * stands next to the chat with its own card.
+ */
+export const askingThreads = (threads: ReadonlyArray<ThreadSummary>, beside: string | null) =>
+  threads
+    .flatMap(({ ask, id, kind, state, title, updatedAt }) =>
+      kind === "worker" && state === "WaitingOnYou" && ask !== undefined && id !== beside
+        ? [{ ask, id, title, updatedAt }]
+        : [],
+    )
+    .toSorted((left, right) => left.updatedAt - right.updatedAt);
+
+/** A question of a thread that only the thread shows whole, such as a long command or a form. */
+export const askElsewhere = <M>(
+  h: Html.H<M>,
+  { ask, title }: ReturnType<typeof askingThreads>[number],
+  href: string,
+) =>
+  h.div
+    .class("ask ask-elsewhere")
+    .attr("role", "group")
+    .attr("aria-label", ask.text)
+    .children(
+      threadLinks(h, [{ id: ask.id, title }], [href]),
+      h.div
+        .class("ask-question")
+        .children(
+          ask.kind === "question" ? writtenWords(h, `away-${ask.id}-asked`, ask.text) : ask.text,
+        ),
+      h.a
+        .class("button button-small")
+        .attr("href", href)
+        .children(h.span.class("button-name").children(ask.opens ?? "Answer in the thread")),
+    );
 
 /** Another project by its icon and name. A press opens it. */
 export const projectLink = <M>(h: Html.H<M>, project: ProjectRef, href: string) =>

@@ -36,7 +36,8 @@ file is silent, the Claude Code Projects design applies.
 
 - A **project** is one orchestrator thread plus the worker threads it starts.
 - The **orchestrator thread** takes the owner's messages. For each message it decides: new
-  worker thread, route to an existing thread, or direct answer. A complaint about a feature that no
+  worker thread, route to an existing thread, or direct answer. New work in an area where an open
+  thread already works goes to that thread. A complaint about a feature that no
   open thread works on, or a wish for better ways to do it, starts a thread. A question about one open
   thread's work, also a doubt or a wish for advice, goes to that thread, which answers in the
   project chat itself ([agent-tools.md](agent-tools.md#questions-to-a-thread)). A decision that the
@@ -44,6 +45,12 @@ file is silent, the Claude Code Projects design applies.
   thread gets the person's message word for word, and at most a short note from the project chat. It reads worker
   reports, and a thread's messages when a report is not enough. When a thread ends, it gets a
   turn to take the next step and to tell the owner what needs them (`docs/project-news.md`).
+- The person says how work is handed out: propose threads first, a number of threads at a time, or an
+  answer in the chat. The chat keeps to that and saves it in memory. These are instructions that the
+  agent follows, not limits that the server applies.
+- A worker starts a thread only when the person or its task asks for one, or when it needs the result.
+  Other work that it finds goes in its report, and the project chat decides. It writes to the project
+  chat only for what that chat alone can do, such as a message to another project.
 - When a person asks for it, several worker threads do the same task, and the owner keeps one
   (`docs/attempts.md`).
 - A **worker thread** has its own context, workspace, branch, and container. It commits and
@@ -711,6 +718,11 @@ happens after it. The last row takes the person's own words.
   runs by it. The agent hears of the open question at its first report of a turn, and can say
   that it is blocked. Merges, settings and the other tools in `ALWAYS_ASKED` keep their card.
   `closeLeftOver` does the same for threads that finished before this rule, when the inbox is read.
+- The project chat shows what its threads ask at its end, from `ThreadSummary.ask` (`threadAsks` in
+  `ThreadPage.ts`, `from_threads` in `ui/ask.rs`): the newest three, and a link to the inbox for the
+  rest. The answer goes to the thread that asks. A card has its answers there only when all of it can be
+  read there, as in the inbox; else its button opens the thread. It takes no number keys and no focus, and
+  a thread that stands beside the chat shows its card only there.
 - The inbox shows only the words of a card (`lib/Asks.ts`), never its raw input. When that is not
   all of the call, the person reads it in the thread before they can say yes.
 - A merge says how the checks and the reviews ended, also that a review did not finish.
