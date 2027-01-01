@@ -91,22 +91,20 @@ pub fn stage(paths: &[PathBuf], already: usize, now_ms: f64) -> (Vec<Staged>, Op
     (kept, error)
 }
 
-/// "Pasted text.txt", then "Pasted text 2.txt": two pastes on one message stay apart.
-fn pasted_name(waiting: &[Staged]) -> String {
-    let taken = |name: &String| waiting.iter().any(|file| file.name == *name);
-    let first = "Pasted text.txt".to_owned();
-    if !taken(&first) {
-        return first;
+/// Keep each paste in its own folder, with a distinct name on the message.
+pub fn write_pasted(bytes: &[u8], image: bool, waiting: &[Staged], id: &str) -> std::io::Result<PathBuf> {
+    let (stem, ext) = if image { ("Pasted image", "png") } else { ("Pasted text", "txt") };
+    let mut name = format!("{stem}.{ext}");
+    for count in 2.. {
+        if !waiting.iter().any(|file| file.name == name) {
+            break;
+        }
+        name = format!("{stem} {count}.{ext}");
     }
-    (2..).map(|count| format!("Pasted text {count}.txt")).find(|name| !taken(name)).unwrap_or(first)
-}
-
-/// Keeps a long pasted text as a file on this Mac, in a folder of its own.
-pub fn write_pasted(text: &str, waiting: &[Staged], now_ms: f64) -> std::io::Result<PathBuf> {
-    let folder = std::env::temp_dir().join(format!("farstep-pasted-{}-{}", std::process::id(), now_ms as u64));
-    std::fs::create_dir_all(&folder)?;
-    let path = folder.join(pasted_name(waiting));
-    std::fs::write(&path, text)?;
+    let folder = std::env::temp_dir().join(format!("farstep-pasted-{}-{id}", std::process::id()));
+    std::fs::create_dir(&folder)?;
+    let path = folder.join(name);
+    std::fs::write(&path, bytes)?;
     Ok(path)
 }
 
