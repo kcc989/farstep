@@ -427,6 +427,8 @@ mod tests {
         crate::app::fill_forms(&mut s);
         s.environment.variables = TextEdit::new("A=1");
         s.environment.values.insert("KEY".into(), "the-value".into());
+        s.binding.action = Some(crate::environment::Action::Add);
+        s.binding.value = TextEdit::new("the-value");
         s.environment.edit_secret(None);
         if let Some(editor) = &mut s.environment.editor {
             editor.headers[0].value = TextEdit::new("the-value");

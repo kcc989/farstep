@@ -14,7 +14,7 @@ use super::parts::{
 };
 use super::secrets::{Place, fields};
 use crate::app::{FormSave, State};
-use crate::environment::{DEFAULT_SIZE, GITHUB, SetupPart, save};
+use crate::environment::{Action, Binding, DEFAULT_SIZE, GITHUB, SetupPart, save, submit_binding};
 use crate::generated::contract::{Environment, NetworkAccess, WorkspaceSize};
 use crate::generated::icons;
 use crate::generated::tokens::{self, Palette};
@@ -81,7 +81,7 @@ fn changed_part(p: &Palette, (part, title, text, code): Changed<'_>) -> El {
 
 pub fn view(s: &State, p: &Palette) -> El {
     let form = &s.environment;
-    let changed = s.data.loaded && form.changed(s.data.environment.as_ref());
+    let changed = s.binding.action.is_none() && s.data.loaded && form.changed(s.data.environment.as_ref());
     let actions = save_actions(s, p, changed, save);
     let head = window_head(
         p,
@@ -159,6 +159,9 @@ pub fn view(s: &State, p: &Palette) -> El {
     ];
     let changed = s.data.environment.as_ref().map(changed_parts).unwrap_or_default();
     items.extend(changed.into_iter().filter(|(part, ..)| !form.back.contains(part)).map(|one| changed_part(p, one)));
+    if s.data.project.as_ref().is_some_and(crate::in_force::deploys) {
+        items.push(production(s, p));
+    }
     window_page(head, items)
 }
 
@@ -372,4 +375,138 @@ fn secret_row(p: &Palette, name: &str, hosts: &[&str], set: bool, pending: bool,
         .child(what)
         .child(row().w(96.0).child(value))
         .child(row().w(74.0).gap(2.0).justify_end().items_center().child(edit).children(remove))
+}
+
+fn production(s: &State, p: &Palette) -> El {
+    let form = &s.binding;
+    let title = setting_head(
+        p,
+        "Production Worker secrets",
+        "Farstep applies each secret on the next production upload of that Worker from the selected repository. Previews never get these values.",
+    );
+    let mut head = row().w_full().items_end().gap(16.0).justify_between().child(title);
+    let section = col().w_full().gap(12.0);
+    let Some(saved) = &s.data.deployment_secrets else {
+        return section.child(head).children(
+            s.data.loaded.then(|| bad(p, "Could not load production secrets. Reopen Environment to try again.")),
+        );
+    };
+    if form.busy {
+        return section.child(head).child(flat::note(p, "Updating production secrets…"));
+    }
+    if let Some(action) = &form.action {
+        return section.child(head).child(binding_editor(p, form, action));
+    }
+    let first = s.data.project.as_ref().and_then(|project| project.repositories.first());
+    if let Some(repo) = first {
+        let slug = repo.slug.clone();
+        head = head.child(button(p, "Add a production secret", false, 36.0).key("binding-new").on_press(
+            move |s: &mut State, tx: &mut Tx| {
+                s.binding = Binding { action: Some(Action::Add), repository: slug.clone(), ..Default::default() };
+                tx.focus("binding-worker", false);
+            },
+        ));
+    }
+    let rows = saved.iter().enumerate().map(|(i, secret)| {
+        let (edit, remove) = (secret.clone(), secret.clone());
+        let what = col()
+            .grow(1.0)
+            .flex_basis(0.0)
+            .min_w(0.0)
+            .child(label(&secret.name, mono(tokens::TYPE_CODE, 19.0, 500.0), p.ink.c()).wraps())
+            .child(flat::note(p, format!("{} · {}", secret.repository, secret.worker)));
+        row()
+            .w_full()
+            .px(16.0)
+            .py(10.0)
+            .gap(12.0)
+            .items_center()
+            .child(what)
+            .child(quiet_button(p, "Replace").key(format!("binding-replace-{i}")).on_press(
+                move |s: &mut State, tx: &mut Tx| {
+                    s.binding = Binding { action: Some(Action::Replace(edit.clone())), ..Default::default() };
+                    tx.focus("binding-value", false);
+                },
+            ))
+            .child(
+                quiet_button(p, "Remove")
+                    .key(format!("binding-remove-{i}"))
+                    .label(format!("Remove {}", secret.name))
+                    .on_press(move |s: &mut State| {
+                        s.binding = Binding { action: Some(Action::Remove(remove.clone())), ..Default::default() };
+                    }),
+            )
+    });
+    section
+        .child(head)
+        .children(first.is_none().then(|| flat::note(p, "Add a repository to this project first.")))
+        .children(form.notice.map(|notice| flat::note(p, notice)))
+        .children((!saved.is_empty()).then(|| list_box(p, rows)))
+}
+
+fn binding_editor(p: &Palette, form: &Binding, action: &Action) -> El {
+    let mut editor = col().w_full().padding(16.0).gap(12.0).radius(tokens::RADIUS_CARD).border(1.0, p.line.c());
+    match action {
+        Action::Add => {
+            let repo = super::general::select_box(p, &form.repository)
+                .key("binding-repo")
+                .label("Repository")
+                .on_press(|s: &mut State, tx: &mut Tx| {
+                    let Some(project) = &s.data.project else { return };
+                    let rows = project.repositories.iter().map(|repo| (&repo.slug, &repo.slug));
+                    let options = crate::select::Options::new(rows, &s.binding.repository);
+                    crate::select::open(s, tx, "binding-repo", options, |s, slug| {
+                        s.binding.repository = slug.to_owned()
+                    });
+                });
+            let worker = input(p, "binding-worker", "Worker", &form.worker, true, "notes-api")
+                .on_edit(|s: &mut State| &mut s.binding.worker);
+            let name = input(p, "binding-name", "Binding", &form.name, true, "MAIL_API_KEY")
+                .on_edit(|s: &mut State| &mut s.binding.name);
+            editor = editor.child(flat::field(p, "Repository", repo)).child(
+                row()
+                    .w_full()
+                    .gap(12.0)
+                    .child(share(flat::field(p, "Exact Worker name (lowercase)", worker)))
+                    .child(share(flat::field(p, "Binding name (uppercase)", name))),
+            );
+        }
+        Action::Replace(secret) | Action::Remove(secret) => {
+            editor = editor.child(
+                label(
+                    format!("{} · {} · {}", secret.repository, secret.worker, secret.name),
+                    mono(tokens::TYPE_CODE, 19.0, 500.0),
+                    p.ink.c(),
+                )
+                .wraps(),
+            );
+        }
+    }
+    let submit = if matches!(action, Action::Remove(_)) {
+        editor = editor.child(flat::note(
+            p,
+            "Remove from Farstep? To stop the Worker using this secret, also delete the binding in Cloudflare.",
+        ));
+        "Remove from Farstep"
+    } else {
+        let value = input(p, "binding-value", "Secret value", &form.value, true, "Paste the value")
+            .secure()
+            .on_edit(|s: &mut State| &mut s.binding.value)
+            .on_submit(|s: &mut State, _| submit_binding(s));
+        editor = editor.child(flat::field(p, "Secret value", value));
+        if matches!(action, Action::Add) { "Save binding" } else { "Replace" }
+    };
+    editor.children(form.problem.map(|why| bad(p, why))).child(
+        row()
+            .w_full()
+            .justify_end()
+            .gap(8.0)
+            .items_center()
+            .child(
+                quiet_button(p, "Cancel")
+                    .key("binding-cancel")
+                    .on_press(|s: &mut State| s.binding = Binding::default()),
+            )
+            .child(button(p, submit, true, 36.0).key("binding-save").on_press(submit_binding)),
+    )
 }

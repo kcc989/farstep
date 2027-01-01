@@ -176,6 +176,7 @@ import * as Places from "./lib/Places.ts";
 import * as MergeSeen from "./lib/MergeSeen.ts";
 import * as HandBack from "./lib/HandBack.ts";
 import * as News from "./lib/News.ts";
+import * as DeploymentSecrets from "./lib/DeploymentSecrets.ts";
 import * as PreviewKeys from "./lib/PreviewKeys.ts";
 import * as Replies from "./lib/Replies.ts";
 import * as Report from "./lib/Report.ts";
@@ -1825,6 +1826,8 @@ This project is shared, so it has no general memory: use only the project scope,
         });
 
       /* ---------- test keys for previews ---------- */
+
+      const production = DeploymentSecrets.make(kv, dataKey);
 
       const previewKeyList = kv.list(PreviewKeys.StoredKey, "preview-key:").pipe(
         Effect.map((rows) =>
@@ -4919,6 +4922,11 @@ This project is shared, so it has no general memory: use only the project scope,
               { concurrency: 4, discard: true },
             );
           }),
+
+        deploymentSecrets: production.list,
+        saveDeploymentSecret: production.save,
+        removeDeploymentSecret: production.remove,
+        productionBindings: production.bindings,
 
         previewKeys: () => previewKeyList,
 

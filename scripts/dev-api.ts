@@ -52,7 +52,7 @@ import {
   parseSettings,
 } from "@farstep/contract/Customization";
 import { type AgentEdit, BUTTONS_TARGET, INSTRUCTIONS_TARGET } from "@farstep/contract/AgentEdit";
-import { Api, type AsideTurn, MainApi, WorkflowApi } from "@farstep/contract/Api";
+import { Api, type AsideTurn, BindingApi, MainApi, WorkflowApi } from "@farstep/contract/Api";
 import {
   type Action,
   CHECKS_ACTION,
@@ -64,6 +64,7 @@ import {
   CloudflareConnected,
   type CloudflareCost,
   type CloudflareStatus,
+  type DeploymentSecret,
   type PreviewKey,
 } from "@farstep/contract/Cloudflare";
 import { billOf, type Usage } from "@farstep/server/lib/CloudflareCost";
@@ -4743,6 +4744,24 @@ const devChecks = (repository: string, sha: string) => {
   return found === undefined ? noChecks(repository, sha) : summaryOf(found);
 };
 
+const devDeploymentSecrets = new Map<ProjectId, ReadonlyArray<DeploymentSecret>>([
+  [projectId, [{ repository: "field-notes", worker: "notes-api", name: "MAIL_API_KEY" }]],
+]);
+
+const changeDeploymentSecret = (key: ProjectId, secret: DeploymentSecret, remove: boolean) => {
+  const next = (devDeploymentSecrets.get(key) ?? []).filter(
+    (item) =>
+      item.repository !== secret.repository ||
+      item.worker !== secret.worker ||
+      item.name !== secret.name,
+  );
+
+  if (!remove) next.push(secret);
+  devDeploymentSecrets.set(key, next);
+
+  return next;
+};
+
 let devPreviewKeys: ReadonlyArray<PreviewKey> = [
   { name: "OPENROUTER_KEY", kind: "openrouter", limitUsd: 2, updatedAt: DEV_T0 },
 ];
@@ -5260,6 +5279,15 @@ const queueMerge = (threadId: ThreadId, on: boolean, note = "Waits for its place
 
 /** `FARSTEP_DEV_SLOW_NEW`: how many milliseconds a new project or chat takes. */
 const SLOW_NEW_PROJECT = Number(process.env["FARSTEP_DEV_SLOW_NEW"] ?? 0);
+
+const bindingHandlers = BindingApi.toLayer({
+  ListDeploymentSecrets: ({ projectId: key }) =>
+    Effect.sync(() => devDeploymentSecrets.get(key) ?? []),
+  SaveDeploymentSecret: ({ projectId: key, repository, worker, name }) =>
+    Effect.sync(() => changeDeploymentSecret(key, { repository, worker, name }, false)),
+  DeleteDeploymentSecret: ({ projectId: key, repository, worker, name }) =>
+    Effect.sync(() => changeDeploymentSecret(key, { repository, worker, name }, true)),
+});
 
 const workflowHandlers = WorkflowApi.toLayer({
   ListWorkflows: ({ projectId: key }) =>
@@ -7624,7 +7652,7 @@ const authorized = (request: Request) => {
 };
 
 const rpcRoutes = RpcServer.layerHttp({ group: Api, path: "/rpc", protocol: "http" }).pipe(
-  Layer.provide([mainHandlers, workflowHandlers, RpcSerialization.layerNdjson]),
+  Layer.provide([mainHandlers, workflowHandlers, bindingHandlers, RpcSerialization.layerNdjson]),
 );
 
 const health = HttpRouter.add("GET", "/health", HttpServerResponse.text("ok"));

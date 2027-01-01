@@ -15569,6 +15569,10 @@ button.ask-choice:hover {
   font-size: var(--text-meta);
 }
 
+.deployment-scope {
+  overflow-wrap: anywhere;
+}
+
 .deploy-state.danger {
   color: var(--danger);
 }

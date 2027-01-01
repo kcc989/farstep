@@ -365,6 +365,39 @@ export class GetPreview extends UiRpc.QueryService<GetPreview>()("farstep/GetPre
   refetchInterval: "10 seconds",
 }) {}
 
+export const DeploymentSecretsTag = Query.Tag("deployment-secrets");
+
+export class ListDeploymentSecrets extends UiRpc.QueryService<ListDeploymentSecrets>()(
+  "farstep/ListDeploymentSecrets",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "ListDeploymentSecrets",
+    tags: [DeploymentSecretsTag],
+    staleTime: "30 seconds",
+  },
+) {}
+
+export class SaveDeploymentSecret extends UiRpc.CommandService<SaveDeploymentSecret>()(
+  "farstep/SaveDeploymentSecret",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "SaveDeploymentSecret",
+    invalidates: () => [DeploymentSecretsTag],
+  },
+) {}
+
+export class DeleteDeploymentSecret extends UiRpc.CommandService<DeleteDeploymentSecret>()(
+  "farstep/DeleteDeploymentSecret",
+  {
+    group: Api,
+    client: ApiClient,
+    tag: "DeleteDeploymentSecret",
+    invalidates: () => [DeploymentSecretsTag],
+  },
+) {}
+
 export const PreviewKeysTag = Query.Tag("preview-keys");
 
 export class ListPreviewKeys extends UiRpc.QueryService<ListPreviewKeys>()(

@@ -15,6 +15,7 @@ import * as Schema from "effect/Schema";
 import * as BackupParts from "./lib/BackupParts.ts";
 import * as Checks from "./lib/Checks.ts";
 import * as CiClient from "./lib/CiClient.ts";
+import * as DeploymentSecrets from "./lib/DeploymentSecrets.ts";
 import * as DeployRisks from "./lib/DeployRisks.ts";
 import * as Kv from "./lib/Kv.ts";
 import { PreviewOwner } from "./lib/Vault.ts";
@@ -728,6 +729,11 @@ export default class Pipeline extends Cloudflare.DurableObject<Pipeline>()(
 
             return preview?.pending.addresses ?? [];
           }),
+
+        productionSource: (id: string, key: string) =>
+          opened(id, key).pipe(
+            Effect.map((stored) => (stored === null ? null : DeploymentSecrets.production(stored))),
+          ),
 
         /** A deploy step put a Worker into the account: its errors are this repository's. */
         noteDeployed: (id: string, key: string, worker: string) =>

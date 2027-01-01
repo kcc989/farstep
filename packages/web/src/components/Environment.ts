@@ -29,6 +29,7 @@ import { GetProject, ListEnvironments, SaveEnvironment, UpdateProject } from "..
 import { icon } from "../ui/Icons.ts";
 import { newSecret, secretDraft, SecretDraft, secretFields, secretOf } from "../ui/SecretForm.ts";
 import { segments, settingsRow, toggle } from "../ui/Settings.ts";
+import { DeploymentSecrets } from "./DeploymentSecrets.ts";
 import { PreviewKeys } from "./Preview.ts";
 import { loadFailed, PROJECT_GONE, lastGood } from "./LoadFailed.ts";
 
@@ -832,6 +833,15 @@ const EnvironmentEditor = Html.component({
             ),
         ),
 
+        h.props.project.deploys === true
+          ? DeploymentSecrets(h, {
+              key: "production",
+              props: {
+                projectId: h.props.project.id,
+                repositories: h.props.project.repositories.map(({ slug }) => slug),
+              },
+            })
+          : null,
         h.props.project.deploys === true
           ? PreviewKeys(h, { key: "previews", props: { projectId: h.props.project.id } })
           : null,
