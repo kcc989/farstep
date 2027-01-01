@@ -1996,17 +1996,45 @@ pub fn stage_files(s: &mut State, paths: &[std::path::PathBuf]) {
     crate::pictures::ask(s);
 }
 
-/// Takes a long pasted text as a file (`filesOfPaste`). False: the text goes in the box, because it
-/// is short, it is part of a `!` command, which takes no files, or there is no room for a file.
-pub fn stage_pasted(s: &mut State, text: &str) -> bool {
-    if text.encode_utf16().count() <= crate::files::PASTED_TEXT_LIMIT
-        || s.draft.text.trim_start().starts_with('!')
-        || s.staged.len() >= crate::files::MAX_ATTACHMENTS
-    {
+/// An image can also have a text or URL representation. Take just the picture.
+/// False leaves ordinary text paste to the editor.
+pub fn stage_pasted(s: &mut State, pasted: &rune::ClipboardContent) -> bool {
+    use crate::files::{MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS, PASTED_TEXT_LIMIT};
+    if s.draft.text.trim_start().starts_with('!') {
         return false;
     }
-    let Ok(path) = crate::files::write_pasted(text, &s.staged, now_ms()) else { return false };
-    stage_files(s, &[path]);
+    // Finder can offer a preview of just the first of several copied images.
+    let paths = pasted.files();
+    if !paths.is_empty()
+        && paths.iter().all(|path| {
+            crate::files::IMAGE_TYPES.contains(&crate::files::content_type(path).as_str()) && path.is_file()
+        })
+    {
+        stage_files(s, paths);
+        return true;
+    }
+    let image = pasted.image();
+    let bytes = if let Some(image) = image {
+        if s.staged.len() >= MAX_ATTACHMENTS {
+            s.send_error = Some(format!("Attach at most {MAX_ATTACHMENTS} files."));
+            return true;
+        }
+        if image.png().len() as u64 > MAX_ATTACHMENT_BYTES {
+            s.send_error = Some(format!("Pasted image is over {} MB.", MAX_ATTACHMENT_BYTES / 1_000_000));
+            return true;
+        }
+        image.png()
+    } else {
+        if s.staged.len() >= MAX_ATTACHMENTS || pasted.text().encode_utf16().count() <= PASTED_TEXT_LIMIT {
+            return false;
+        }
+        pasted.text().as_bytes()
+    };
+    match crate::files::write_pasted(bytes, image.is_some(), &s.staged, &request_id()) {
+        Ok(path) => stage_files(s, &[path]),
+        Err(_) if image.is_none() => return false,
+        Err(e) => s.send_error = Some(format!("Could not paste the image: {e}")),
+    }
     true
 }
 

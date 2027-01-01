@@ -410,6 +410,51 @@ mod tests {
     }
 
     #[test]
+    fn copied_picture_and_screenshot_paste_as_files_beside_text() {
+        let mut state = State::default();
+        state.draft.focused = true;
+        let view = |s: &State, _: &mut rune::Cx<State>| {
+            crate::ui::composer::composer(s, &crate::generated::tokens::LIGHT, "Message")
+        };
+        let mut app = rune::Runtime::new(state, view, (500.0, 300.0), rune::Env::new(true, 1.0));
+        let clipboard = rune::clipboard::memory();
+        app.use_clipboard(&clipboard);
+        app.frame(0.0);
+        app.update(|s, tx| {
+            s.copying = Some(Copying { id: 1, path: "picture".into(), full: Some(Ok(Full(image(255)))), chosen: true });
+            copy(s, tx);
+        });
+        app.frame(0.0);
+        let copied = clipboard.content().unwrap();
+        let picture = copied.image().unwrap().clone();
+        let screenshot = rune::ClipboardImage::from_rgba(1, 1, &[20, 30, 40, 255]).unwrap();
+        let long = "x".repeat(crate::files::PASTED_TEXT_LIMIT + 1);
+        for content in [
+            copied,
+            rune::ClipboardContent::new("fallback").with_image(screenshot.clone()),
+            rune::ClipboardContent::new("caption"),
+            rune::ClipboardContent::new(long.clone()),
+        ] {
+            clipboard.set_content(content);
+            app.update(|_, tx| tx.request_paste());
+            app.frame(0.0);
+        }
+        app.update(move |s, _| {
+            assert_eq!(s.draft.text, "caption");
+            assert_eq!(s.staged.len(), 3);
+            assert_ne!(s.staged[0].name, s.staged[1].name);
+            let expected =
+                [("image/png", picture.png()), ("image/png", screenshot.png()), ("text/plain", long.as_bytes())];
+            for (file, (kind, bytes)) in s.staged.iter().zip(expected) {
+                assert_eq!(file.content_type, kind);
+                assert_eq!(std::fs::read(&file.path).unwrap(), bytes);
+                std::fs::remove_file(&file.path).unwrap();
+                std::fs::remove_dir(file.path.parent().unwrap()).unwrap();
+            }
+        });
+    }
+
+    #[test]
     fn a_failed_picture_loads_again_and_a_missing_one_does_not() {
         let mut all = Pictures::default();
         let list = || vec![wanted("a"), wanted("b"), wanted("c")];
