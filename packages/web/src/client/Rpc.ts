@@ -889,6 +889,11 @@ export class CheckMcpConnection extends UiRpc.CommandService<CheckMcpConnection>
   },
 ) {}
 
+export class FollowMcpSignIn extends UiRpc.CommandService<FollowMcpSignIn>()(
+  "farstep/FollowMcpSignIn",
+  { group: Api, client: ApiClient, tag: "FollowMcpSignIn", invalidates: () => [] },
+) {}
+
 export class StartMcpSignIn extends UiRpc.CommandService<StartMcpSignIn>()(
   "farstep/StartMcpSignIn",
   { group: Api, client: ApiClient, tag: "StartMcpSignIn", invalidates: () => [] },

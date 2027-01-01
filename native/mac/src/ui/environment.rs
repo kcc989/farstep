@@ -166,7 +166,7 @@ pub fn view(s: &State, p: &Palette) -> El {
 }
 
 fn variables(s: &State, p: &Palette) -> El {
-    let text = input(p, "env-vars", "Variables", &s.environment.variables, true, "LOG_LEVEL=debug")
+    let text = flat::textarea(p, "env-vars", "Variables", &s.environment.variables, true, "LOG_LEVEL=debug")
         .min_h(96.0)
         .wraps()
         .on_edit(|s: &mut State| &mut s.environment.variables);

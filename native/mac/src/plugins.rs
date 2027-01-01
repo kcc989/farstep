@@ -7,8 +7,9 @@ use rune::TextEdit;
 use crate::app::{Route, State, Update, run_job};
 use crate::generated::contract::{
     AddMcpConnection, AddMcpConnectionPayload, AddMcpConnectionPayloadClient, AddMcpConnectionPayloadClientSignIn,
-    CheckMcpConnection, McpConnection, McpGateway, McpGatewayServer, Project, RemoveMcpConnection,
-    RemoveMcpConnectionPayload, SetMcpGateway, SetMcpGatewayPayload, StartMcpSignIn,
+    CheckMcpConnection, FollowMcpSignIn, FollowMcpSignInPayload, ListMcpConnections, McpConnection, McpConnectionAuth,
+    McpConnectionStatus, McpGateway, McpGatewayServer, Project, RemoveMcpConnection, RemoveMcpConnectionPayload,
+    SetMcpGateway, SetMcpGatewayPayload, StartMcpSignIn,
 };
 use crate::integrations::error_text;
 
@@ -36,7 +37,11 @@ pub enum Access {
 }
 
 pub const ACCESS: [(Access, &str, &str); 4] = [
-    (Access::Auto, "Sign in with the browser, or none", "Farstep checks what the server needs and offers a sign-in."),
+    (
+        Access::Auto,
+        "Detect automatically",
+        "Farstep checks the URL and offers OAuth sign-in if the server requires it.",
+    ),
     (Access::Token, "Token", "The gateway sends it as a bearer token. It never reaches a thread."),
     (
         Access::Client,
@@ -72,15 +77,27 @@ pub struct Page {
     /// A call runs now: another press waits for its answer.
     pub busy: bool,
     /// The connection to sign in to, and the page that does it.
-    pub sign_in: Option<(String, String)>,
+    pub sign_in: Option<SignIn>,
     /// The server whose tools are in view.
     pub open: Option<String>,
+}
+
+pub struct SignIn {
+    pub id: String,
+    pub url: String,
+    attempt: String,
+    started: std::time::Instant,
+    next: std::time::Instant,
+    reading: bool,
+    cancel: bool,
 }
 
 /// What a call brought back.
 pub enum News {
     Connections(Result<Vec<McpConnection>, String>),
-    SignIn(Result<(String, String), String>),
+    Added(Vec<McpConnection>, Option<String>),
+    SignIn(Result<SignIn, String>),
+    Followed(std::time::Instant, Option<String>, Option<Vec<McpConnection>>),
     Gateway(Result<Box<Project>, String>),
 }
 
@@ -100,8 +117,33 @@ fn call(s: &mut State, job: impl FnOnce(&crate::rpc::Client) -> News + Send + 's
 
 pub fn take(s: &mut State, news: News) {
     let page = &mut s.plugins;
-    page.busy = false;
+    if !matches!(news, News::Followed(..)) {
+        page.busy = false;
+    }
     let failed = match news {
+        News::Followed(started, problem, connections) => {
+            let Some(login) = page.sign_in.as_mut().filter(|login| login.started == started) else { return };
+            login.reading = false;
+            login.next = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            if connections.is_some() || problem.is_some() {
+                page.sign_in = None;
+                page.notice = problem;
+                if let Some(list) = connections {
+                    s.data.connections = Some(list);
+                    s.page_is_old = true;
+                }
+            }
+            return;
+        }
+        News::Added(connections, login) => {
+            page.form = None;
+            s.data.connections = Some(connections);
+            s.page_is_old = true;
+            if let Some(id) = login {
+                start_sign_in(s, id);
+            }
+            return;
+        }
         News::Connections(Ok(connections)) => {
             page.form = None;
             s.data.connections = Some(connections);
@@ -177,15 +219,26 @@ pub fn save_form(s: &mut State) {
     let Some(form) = &s.plugins.form else { return };
     match payload(form) {
         Err(reason) => s.plugins.notice = Some(reason.into()),
-        Ok(payload) => call(s, move |client| {
-            let saved = client.call::<AddMcpConnection>(&payload);
-            News::Connections(saved.map_err(|e| error_text(e, "Could not save")))
+        Ok(payload) => call(s, move |client| match client.call::<AddMcpConnection>(&payload) {
+            Err(e) => News::Connections(Err(error_text(e, "Could not save"))),
+            Ok(list) => {
+                let login = list
+                    .iter()
+                    .find(|c| {
+                        c.name == payload.name
+                            && c.status == McpConnectionStatus::Pending
+                            && c.auth == Some(Some(McpConnectionAuth::Oauth))
+                            && c.app != Some(Some(true))
+                            && c.error.as_ref().and_then(Option::as_ref).is_none()
+                    })
+                    .map(|c| c.id.clone());
+                News::Added(list, login)
+            }
         }),
     }
 }
 
 pub fn check(s: &mut State, connection_id: String) {
-    s.plugins.sign_in = None;
     call(s, move |client| {
         let checked = client.call::<CheckMcpConnection>(&RemoveMcpConnectionPayload { connection_id });
         News::Connections(checked.map_err(|e| error_text(e, "Check failed")))
@@ -203,9 +256,80 @@ pub fn start_sign_in(s: &mut State, connection_id: String) {
     call(s, move |client| {
         let key = RemoveMcpConnectionPayload { connection_id };
         let started = client.call::<StartMcpSignIn>(&key);
-        News::SignIn(
-            started.map(|page| (key.connection_id, page.url)).map_err(|e| error_text(e, "Sign-in could not start")),
-        )
+        News::SignIn(started.map_err(|e| error_text(e, "Sign-in could not start")).map(|page| {
+            let now = std::time::Instant::now();
+            SignIn {
+                id: key.connection_id,
+                url: page.url,
+                attempt: page.attempt.flatten().unwrap_or_default(),
+                started: now,
+                next: now,
+                reading: false,
+                cancel: false,
+            }
+        }))
+    });
+}
+
+pub fn cancel(s: &mut State) {
+    if let Some(login) = &mut s.plugins.sign_in {
+        login.cancel = true;
+    }
+}
+
+/// Only follow the pending attempt. The callback already checked the server and listed its tools.
+pub fn track(s: &mut State, tx: &mut rune::Tx) {
+    if !matches!(s.route, Route::Plugins(None, Part::Connections)) {
+        return;
+    }
+    let Some(login) = &mut s.plugins.sign_in else { return };
+    if login.reading {
+        return;
+    }
+    let wait = login.next.saturating_duration_since(std::time::Instant::now());
+    if !login.cancel && !wait.is_zero() {
+        tx.wake_after(wait);
+        return;
+    }
+    login.reading = true;
+    let key = FollowMcpSignInPayload {
+        connection_id: login.id.clone(),
+        attempt: login.attempt.clone(),
+        // A callback already checking tools cannot be cancelled. Resume the normal interval.
+        cancel: std::mem::take(&mut login.cancel),
+    };
+    let started = login.started;
+    // Older deployments return just a URL. Their callback still updates checked_at.
+    if key.attempt.is_empty() {
+        let checked =
+            s.data.connections.iter().flatten().find(|c| c.id == key.connection_id).and_then(|c| c.checked_at);
+        run_job(s, move |client| {
+            let timeout = started.elapsed().as_secs() >= 900;
+            let list = client
+                .call::<ListMcpConnections>(&())
+                .ok()
+                .filter(|rows| rows.iter().find(|c| c.id == key.connection_id).is_none_or(|c| c.checked_at != checked));
+            let problem = if key.cancel {
+                Some("Sign-in closed.".into())
+            } else if timeout {
+                Some("This sign-in link expired. Sign in again.".into())
+            } else {
+                None
+            };
+            Update::Plugins(News::Followed(started, problem, list))
+        });
+        return;
+    }
+    run_job(s, move |client| {
+        let (error, list) = match client.call::<FollowMcpSignIn>(&key) {
+            Ok(reply) if reply.done => match client.call::<ListMcpConnections>(&()) {
+                Ok(list) => (reply.error, Some(list)),
+                Err(_) => (Some("Could not reload connections. Open Plugins again.".into()), None),
+            },
+            Ok(_) => (None, None),
+            Err(_) => (Some("Could not follow sign-in. Check the connection.".into()), None),
+        };
+        Update::Plugins(News::Followed(started, error, list))
     });
 }
 

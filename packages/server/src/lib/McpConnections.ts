@@ -45,6 +45,20 @@ type OAuthSecret = typeof OAuthSecret.Type;
 const REFRESH_MARGIN = 60_000;
 const PENDING_TTL = 15 * 60_000;
 
+/** One per connection. Only the separate attempt ID goes to the app. */
+const SignIn = Schema.Struct({
+  attempt: Schema.String,
+  nonce: Schema.String,
+  expires: Schema.Number,
+  checking: Schema.Boolean,
+  done: Schema.Boolean,
+  error: Schema.NullOr(Schema.String),
+});
+
+const expired = "This sign-in link expired. Sign in again.";
+const cancelled = "Sign-in cancelled.";
+const changed = "The connection or sign-in changed. Sign in again.";
+
 export class McpConnectionError extends Schema.TaggedError<McpConnectionError>()(
   "McpConnectionError",
   { message: Schema.String },
@@ -232,12 +246,16 @@ export const make = (host: Host) =>
     const updateSame = (connection: McpConnection, patch: Partial<McpConnection>) =>
       Effect.flatMap(isSame(connection), (same) => (same ? update(connection.id, patch) : list));
 
+    const signInFor = (id: string) =>
+      kv.get(SignIn, `mcpsignin:${id}`).pipe(Effect.map(Option.getOrNull));
+
     /** `replaces`: the sealed secret that must still be there. False: nothing was saved. */
     const saveOAuth = (
       connection: McpConnection,
       secret: OAuthSecret,
       own: McpAuth.OwnClient | null,
       replaces?: string,
+      nonce?: string,
     ) =>
       Effect.gen(function* () {
         const key = `mcpoauth:${connection.id}`;
@@ -255,6 +273,15 @@ export const make = (host: Host) =>
         const stored = Option.getOrNull(yield* kv.get(SealedToken, key));
 
         if (replaces !== undefined && stored?.sealed !== replaces) return false;
+
+        // Cancellation or a newer sign-in can land while the provider or seal is working.
+        if (nonce !== undefined) {
+          const current = yield* signInFor(connection.id);
+
+          if (current?.nonce !== nonce || current.done || Date.now() >= current.expires)
+            return false;
+          yield* kv.put(SignIn, `mcpsignin:${connection.id}`, { ...current, checking: true });
+        }
 
         yield* kv.put(SealedToken, key, { sealed });
 
@@ -490,11 +517,14 @@ export const make = (host: Host) =>
 
     /** Drop what is kept of a connection besides its token. */
     const forget = (id: string) =>
-      Effect.forEach(
-        ["mcpoauth", "mcpclient", "mcpscope", "mcpabout"],
-        (kind) => kv.remove(`${kind}:${id}`),
-        { discard: true },
-      );
+      Effect.gen(function* () {
+        const current = yield* signInFor(id);
+
+        if (current !== null) yield* kv.remove(`mcppending:${current.nonce}`);
+
+        for (const kind of ["mcpoauth", "mcpclient", "mcpscope", "mcpabout", "mcpsignin"])
+          yield* kv.remove(`${kind}:${id}`);
+      });
 
     return {
       list,
@@ -582,6 +612,21 @@ export const make = (host: Host) =>
             extraScopes: [...(before?.client.scopes ?? []), ...wanted],
           }).pipe(Effect.mapError((cause) => new McpConnectionError({ message: cause.message })));
 
+          if (!(yield* isSame(connection)))
+            return yield* new McpConnectionError({ message: changed });
+          const previous = yield* signInFor(id);
+
+          if (previous !== null) yield* kv.remove(`mcppending:${previous.nonce}`);
+
+          const attempt = newId("login");
+          yield* kv.put(SignIn, `mcpsignin:${id}`, {
+            attempt,
+            nonce,
+            expires: Date.now() + PENDING_TTL,
+            checking: false,
+            done: false,
+            error: null,
+          });
           yield* kv.put(McpAuth.PendingSignIn, `mcppending:${nonce}`, {
             connectionId: id,
             client: begun.client,
@@ -592,7 +637,24 @@ export const make = (host: Host) =>
             at: Date.now(),
           });
 
-          return { url: begun.url };
+          return { url: begun.url, attempt };
+        }),
+
+      followSignIn: (id: string, attempt: string, cancel: boolean) =>
+        Effect.gen(function* () {
+          const current = yield* signInFor(id);
+
+          if (current?.attempt !== attempt) return { done: true, error: changed };
+
+          if (!current.done && (Date.now() >= current.expires || (cancel && !current.checking))) {
+            yield* kv.remove(`mcppending:${current.nonce}`);
+            const error = cancel ? cancelled : expired;
+            yield* kv.put(SignIn, `mcpsignin:${id}`, { ...current, done: true, error });
+
+            return { done: true, error };
+          }
+
+          return { done: current.done, error: current.error };
         }),
 
       /** The authorization server redirected back. Single use: the record goes either way. */
@@ -606,53 +668,89 @@ export const make = (host: Host) =>
 
           yield* kv.remove(key);
 
-          if (Option.isNone(pending) || Date.now() - pending.value.at > PENDING_TTL) {
-            return yield* new McpConnectionError({ message: "This sign-in link expired." });
-          }
-
-          // Before anything of the redirect is used, its error text included.
-          if (!McpAuth.fromIssuer(pending.value, answer.iss)) {
-            return yield* new McpConnectionError({
-              message: "The answer did not come from the provider that this sign-in began with.",
-            });
-          }
-
-          if (answer.code === null) {
-            return yield* new McpConnectionError({
-              message: answer.error ?? "The provider sent no code.",
-            });
-          }
-
+          if (Option.isNone(pending)) return yield* new McpConnectionError({ message: expired });
           const id = pending.value.connectionId;
+          const login = yield* signInFor(id);
 
-          const replaced = new McpConnectionError({
-            message: "The connection changed after this sign-in began. Sign in again.",
+          if (login?.nonce !== nonce || login.done)
+            return yield* new McpConnectionError({ message: changed });
+
+          const result = yield* Effect.gen(function* () {
+            if (Date.now() >= login.expires)
+              return yield* new McpConnectionError({ message: expired });
+
+            // Before anything of the redirect is used, its error text included.
+            if (!McpAuth.fromIssuer(pending.value, answer.iss)) {
+              return yield* new McpConnectionError({
+                message: "The answer did not come from the provider that this sign-in began with.",
+              });
+            }
+
+            if (!answer.code || answer.error !== null) {
+              return yield* new McpConnectionError({
+                message:
+                  answer.error === "access_denied"
+                    ? cancelled
+                    : "The provider did not approve sign-in. Try again.",
+              });
+            }
+
+            const replaced = new McpConnectionError({
+              message: "The connection changed after this sign-in began. Sign in again.",
+            });
+
+            const connection = (yield* list).find((item) => item.id === id);
+
+            if (
+              connection === undefined ||
+              (pending.value.url ?? connection.url) !== connection.url
+            )
+              return yield* replaced;
+
+            const tokens = yield* McpAuth.exchange(pending.value, answer.code).pipe(
+              Effect.mapError((cause) => new McpConnectionError({ message: cause.message })),
+            );
+
+            const own = yield* loadOwn(id);
+
+            const isKept = yield* saveOAuth(
+              connection,
+              { client: pending.value.client, tokens },
+              own === null ? null : { ...own, issuer: pending.value.client.issuer ?? null },
+              undefined,
+              nonce,
+            );
+
+            if (!isKept) return yield* replaced;
+
+            yield* kv.remove(`mcpscope:${id}`);
+            yield* kv.remove(`mcptoken:${id}`);
+            yield* update(id, { auth: "oauth", status: "pending" });
+
+            const checked = (yield* check(id)).find((item) => item.id === id);
+
+            if (checked === undefined) return yield* replaced;
+
+            if (checked.status !== "active")
+              return yield* new McpConnectionError({
+                message:
+                  "The sign-in finished but the server did not confirm access. Check the connection.",
+              });
+
+            return checked.name;
+          }).pipe(Effect.result);
+
+          const current = yield* signInFor(id);
+
+          if (current?.nonce !== nonce || current.done)
+            return yield* new McpConnectionError({ message: changed });
+          yield* kv.put(SignIn, `mcpsignin:${id}`, {
+            ...current,
+            done: true,
+            error: Result.isFailure(result) ? result.failure.message : null,
           });
 
-          const connection = (yield* list).find((item) => item.id === id);
-
-          if (connection === undefined || (pending.value.url ?? connection.url) !== connection.url)
-            return yield* replaced;
-
-          const tokens = yield* McpAuth.exchange(pending.value, answer.code).pipe(
-            Effect.mapError((cause) => new McpConnectionError({ message: cause.message })),
-          );
-
-          const own = yield* loadOwn(id);
-
-          const isKept = yield* saveOAuth(
-            connection,
-            { client: pending.value.client, tokens },
-            own === null ? null : { ...own, issuer: pending.value.client.issuer ?? null },
-          );
-
-          if (!isKept) return yield* replaced;
-
-          yield* kv.remove(`mcpscope:${id}`);
-          yield* kv.remove(`mcptoken:${id}`);
-          yield* update(id, { auth: "oauth", status: "pending" });
-
-          return (yield* check(id)).find((item) => item.id === id)?.name ?? "MCP server";
+          return Result.isFailure(result) ? yield* result.failure : result.success;
         }),
 
       /**

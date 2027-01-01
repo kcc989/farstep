@@ -1,0 +1,12 @@
+[
+  { "t": 0.3, "type": "tap", "key": "mcp-add", "wait_s": 5 },
+  { "t": 0.5, "type": "tap", "key": "mcp-url", "wait_s": 5 },
+  { "t": 0.6, "type": "type", "text": "https://example.org/" },
+  { "t": 2, "paste": "services/abcdefghijklmnopqrstuvwxyz0123456789/writer/mcx" },
+  { "t": 2.2, "type": "key", "name": "Home" },
+  { "t": 2.3, "type": "mark", "name": "start" },
+  { "t": 2.4, "type": "key", "name": "End" },
+  { "t": 2.5, "type": "key", "name": "Left", "shift": true },
+  { "t": 2.6, "type": "type", "text": "p" },
+  { "t": 2.7, "type": "mark", "name": "end" }
+]

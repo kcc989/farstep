@@ -63,6 +63,18 @@ const FLOWS = {
   // A key goes into the prompt of an agent's question, and the prompt closes.
   "key-ask": { scene: "key-ask", shows: "The key is saved. The agent does not see it." },
   "mcp-input": { scene: "mcp-app", shows: "Farstep" },
+  // The full value survives scrolling and replacing a selection; faultsOf checks the caret.
+  "mcp-url": {
+    scene: "plugins",
+    shows: "https://example.org/services/abcdefghijklmnopqrstuvwxyz0123456789/writer/mcp",
+    size: "860x700",
+  },
+  // The callback, not another press, brings back this connection's tools.
+  "mcp-sign-in": {
+    scene: "plugins",
+    shows: "1 tool",
+    data: { FARSTEP_DEV_MCP_SIGN_IN: "ok" },
+  },
   "mcp-app-message": { scene: "mcp-app-message", shows: "Triage Linear inbox" },
   // Settings name merging only while changes merge by themselves. One press ends that.
   merging: {

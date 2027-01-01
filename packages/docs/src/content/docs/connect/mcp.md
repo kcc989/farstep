@@ -9,12 +9,14 @@ An MCP connection gives agents the tools of another service. You own it: you con
 
 1. Open **Plugins** in the sidebar, and press **Add connection**.
 2. Give it a short lowercase name, and paste the server's `https` address.
-3. Under **Access**, choose how to sign in:
-   - **Sign in with the browser, or none**: for most servers.
+3. Leave **Access** on **Detect automatically** and press **Add connection**. Farstep checks the server. If it needs OAuth, Farstep prepares a sign-in link. If it allows public access, the tools appear without sign-in.
+
+   If the provider gives you credentials instead, choose one of these options before adding the connection:
    - **Token**: paste the server's token.
    - **Sign in with my own OAuth app**: for a provider that lets no new apps register. Give the provider the redirect address that the form shows.
    - **App credentials, no person**: the app signs in as itself, with a client ID and secret.
-4. If the connection asks you to sign in, press **Open sign-in page**, approve it, then press **I signed in**.
+
+4. If asked, press **Open sign-in page** and approve access in the browser. Return to Farstep. The connection updates automatically. If you cancel or the link expires, press **Sign in** to try again.
 
 Farstep checks the connection and lists its tools. The token stays on the server. Agents reach the service through a gateway, which adds the token.
 

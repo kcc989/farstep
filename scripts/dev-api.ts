@@ -7197,7 +7197,23 @@ const mainHandlers = MainApi.toLayer({
               ),
       }),
     ),
-  StartMcpSignIn: () => Effect.succeed({ url: "https://example.com/authorize" }),
+  StartMcpSignIn: ({ connectionId }) =>
+    Effect.succeed({ url: "https://example.com/authorize", attempt: connectionId }),
+  FollowMcpSignIn: ({ connectionId, attempt, cancel }) =>
+    Effect.sync(() => {
+      const result = process.env["FARSTEP_DEV_MCP_SIGN_IN"];
+
+      if (cancel || attempt !== connectionId) return { done: true, error: "Sign-in cancelled." };
+
+      if (!result) return { done: false, error: null };
+
+      if (result !== "ok") return { done: true, error: result };
+      connections = connections.map((item) =>
+        item.id === connectionId ? { ...item, status: "active", tools: ["search"] } : item,
+      );
+
+      return { done: true, error: null };
+    }),
   GetGitHub: () => Effect.succeed(devGithub),
   // The dev api has no GitHub: starting acts as if the owner made and installed the App.
   // The delay stands for the owner's clicks on GitHub.
