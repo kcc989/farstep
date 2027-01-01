@@ -58,7 +58,20 @@ const web = () => {
       });
     }
 
-    if (url.pathname === "/mcp") return new Response(null, { status: token === null ? 401 : 500 });
+    if (url.pathname === "/mcp") {
+      if (token === null) return new Response(null, { status: 401 });
+
+      const rpc = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject))(
+        String(init?.body),
+      );
+
+      const result =
+        rpc["method"] === "tools/list"
+          ? { tools: [{ name: "search", inputSchema: { type: "object" } }] }
+          : { supportedVersions: ["2026-07-28"], capabilities: { tools: {} } };
+
+      return Response.json({ jsonrpc: "2.0", id: rpc["id"], result });
+    }
 
     return new Response(null, { status: 404 });
   });
@@ -106,10 +119,7 @@ const open = async () => {
 
     await run(mcp.finishSignIn(nonce, { code, iss: null, error: null }));
 
-    // As after a check that passed, so that a project may ask for the token.
-    const list = data.get("mcp-connections") ?? "";
-
-    data.set("mcp-connections", list.replace('"pending"', '"active"'));
+    expect((await run(mcp.list)).find((item) => item.id === id)?.status).toBe("active");
   };
 
   return { data, id, mcp, signIn };
@@ -117,6 +127,65 @@ const open = async () => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it("follows only the current OAuth attempt, through the callback and tool check", async () => {
+  const { during } = web();
+  const { id, mcp } = await open();
+  const other = (await run(mcp.add("other", B, "", null))).find((c) => c.name === "other");
+
+  if (!other) throw new Error("missing second server");
+
+  const start = async () => {
+    const { url, attempt } = await run(
+      mcp.startSignIn("owner", id, "https://f.example/callback", "https://f.example/client.json"),
+    );
+
+    const nonce = new URL(url).searchParams.get("state")?.split("~")[1] ?? "";
+
+    return {
+      follow: (cancel = false) => run(mcp.followSignIn(id, attempt, cancel)),
+      finish: (iss: string | null = null, error: string | null = null) =>
+        run(mcp.finishSignIn(nonce, { code: error === null ? "ok" : null, iss, error })),
+      attempt,
+    };
+  };
+
+  const old = await start();
+  const latest = await start();
+  await expect(old.finish()).rejects.toThrow("expired");
+  expect((await old.follow(true)).error).toBeTruthy();
+  expect((await run(mcp.followSignIn(other.id, latest.attempt, true))).error).toBeTruthy();
+  expect(await latest.follow()).toEqual({ done: false, error: null });
+  await latest.finish();
+  expect(await latest.follow()).toEqual({ done: true, error: null });
+  expect(await run(mcp.list)).toMatchObject([
+    { id, status: "active", tools: ["search"] },
+    { id: other.id, status: "pending" },
+  ]);
+  await expect(latest.finish()).rejects.toThrow("expired");
+
+  const denied = await start();
+  await expect(denied.finish(null, "access_denied")).rejects.toThrow("cancelled");
+  expect((await denied.follow()).error).toContain("cancelled");
+  const wrong = await start();
+  await expect(wrong.finish(B)).rejects.toThrow("provider");
+  expect((await wrong.follow()).error).toContain("provider");
+  const cancelled = await start();
+  during.push(async () => {
+    await cancelled.follow(true);
+  });
+  await expect(cancelled.finish()).rejects.toThrow("Sign in again");
+  expect((await cancelled.follow()).error).toContain("cancelled");
+  const timedOut = await start();
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 16 * 60_000);
+
+  try {
+    expect((await timedOut.follow()).error).toContain("expired");
+    await expect(timedOut.finish()).rejects.toThrow("expired");
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it("sends the token of one address to no other when the connection changes", async () => {

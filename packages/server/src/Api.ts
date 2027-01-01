@@ -3582,17 +3582,22 @@ export default class Api extends Cloudflare.Worker<Api>()(
      */
     const mcpCallback = (url: URL) =>
       Effect.gen(function* () {
-        const [space = "", nonce = ""] = (url.searchParams.get("state") ?? "").split("~");
+        const [space = "", nonce = "", extra] = (url.searchParams.get("state") ?? "").split("~");
 
-        if (!Auth.isSpace(space) || nonce === "")
+        if (
+          !Auth.isSpace(space) ||
+          nonce === "" ||
+          extra !== undefined ||
+          url.searchParams.getAll("state").length !== 1
+        )
           return signInPage("Sign-in failed", "The link is not valid. Start the sign-in again.");
 
         return yield* owners
           .getByName(space)
           .finishMcpSignIn(nonce, {
-            code: url.searchParams.get("code"),
+            code: url.searchParams.has("error") ? null : url.searchParams.get("code"),
             iss: url.searchParams.get("iss"),
-            error: url.searchParams.get("error_description") ?? url.searchParams.get("error"),
+            error: url.searchParams.get("error"),
           })
           .pipe(
             Effect.map((name) =>
@@ -8857,6 +8862,9 @@ export default class Api extends Cloudflare.Worker<Api>()(
               message: "Update the app, then ask for an automation in the project chat.",
             }),
           UnsubscribeMcpEvent: () => Effect.succeed([]),
+
+          FollowMcpSignIn: ({ connectionId, attempt, cancel }) =>
+            owner().followMcpSignIn(connectionId, attempt, cancel),
 
           StartMcpSignIn: (payload, { headers }) =>
             Effect.gen(function* () {

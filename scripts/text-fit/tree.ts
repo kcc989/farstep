@@ -14,6 +14,8 @@ interface Drawn {
   readonly key?: string;
   readonly role: string;
   readonly rect: Rect;
+  readonly caret?: Rect;
+  readonly inkBounds?: Rect;
   readonly opacity: number;
   readonly layerOpacity: number;
   readonly text?: string;
@@ -154,6 +156,19 @@ export const faultsOf = ({ elements }: Tree): ReadonlyArray<Fault> => {
   const faults: Array<Fault> = [];
 
   for (const item of elements) {
+    // A field can scroll. Measure the visible ink, not the width of the whole value.
+    if (item.role === "textbox") {
+      for (const part of ["inkBounds", "caret"] as const) {
+        const bounds = item[part];
+
+        if (bounds === undefined) continue;
+
+        const by = Math.max(right(bounds) - right(item.rect), item.rect[0] - bounds[0]);
+
+        if (by > ENOUGH) faults.push({ path: item.path, by, what: `${part} outside ${item.path}` });
+      }
+    }
+
     if (item.role !== "text" && item.role !== "icon") continue;
 
     if (!isSeen(item)) continue;

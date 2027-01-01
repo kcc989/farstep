@@ -1982,7 +1982,14 @@ const CheckMcpConnection = Rpc.make("CheckMcpConnection", {
 /** Start an OAuth sign-in. The owner opens `url`; the server's redirect lands on the Api. */
 const StartMcpSignIn = Rpc.make("StartMcpSignIn", {
   payload: { connectionId: McpConnectionId },
-  success: Schema.Struct({ url: Schema.String }),
+  success: Schema.Struct({ url: Schema.String, attempt: Schema.optional(Schema.String) }),
+  error: ApiError,
+});
+
+/** Only the owner can follow or cancel this attempt. Never use OAuth state as its ID. */
+const FollowMcpSignIn = Rpc.make("FollowMcpSignIn", {
+  payload: { connectionId: McpConnectionId, attempt: Schema.String, cancel: Schema.Boolean },
+  success: Schema.Struct({ done: Schema.Boolean, error: Schema.NullOr(Schema.String) }),
   error: ApiError,
 });
 
@@ -2612,6 +2619,7 @@ export const MainApi = RpcGroup.make(
   RemoveMcpConnection,
   CheckMcpConnection,
   StartMcpSignIn,
+  FollowMcpSignIn,
   SetMcpGateway,
   GetGitHub,
   StartGitHubApp,

@@ -158,6 +158,11 @@ pub fn avatar(p: &Palette, name: &str, size: f32) -> El {
 
 /// An `input`. The caller adds `on_edit` and `on_submit`.
 pub fn input(p: &Palette, key: &'static str, title: &str, edit: &TextEdit, code: bool, placeholder: &str) -> El {
+    // Rune scrolls the text with the caret only in single-line mode.
+    textarea(p, key, title, edit, code, placeholder).single_line()
+}
+
+pub fn textarea(p: &Palette, key: &'static str, title: &str, edit: &TextEdit, code: bool, placeholder: &str) -> El {
     let style = if code { mono(13.0, 20.0, 400.0) } else { sans(14.0, 21.0, 400.0) };
     text_input(edit, style)
         .key(key)

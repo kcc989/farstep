@@ -62297,6 +62297,16 @@
           "properties": {
             "url": {
               "type": "string"
+            },
+            "attempt": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -62314,6 +62324,79 @@
         },
         "required": [
           "connectionId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "FollowMcpSignIn",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "connectionId",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "attempt",
+          "schema": {
+            "type": "string"
+          },
+          "required": true
+        },
+        {
+          "name": "cancel",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "done": {
+              "type": "boolean"
+            },
+            "error": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "done",
+            "error"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string"
+          },
+          "attempt": {
+            "type": "string"
+          },
+          "cancel": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "connectionId",
+          "attempt",
+          "cancel"
         ],
         "additionalProperties": false
       }

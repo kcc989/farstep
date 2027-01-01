@@ -4556,6 +4556,20 @@ textarea:focus,
 
 /* MCP */
 
+.mcp-list {
+  container-type: inline-size;
+}
+
+@container (width < 660px) {
+  .mcp-list .mcp-row {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+
+  .mcp-row > .button-row {
+    grid-column: 1 / -1;
+  }
+}
+
 .mcp-row {
   display: grid;
   align-items: center;

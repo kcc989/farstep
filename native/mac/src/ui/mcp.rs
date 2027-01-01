@@ -77,7 +77,11 @@ pub fn view(s: &State, p: &Palette) -> Vec<El> {
     }
     match &s.data.connections {
         Some(connections) if !connections.is_empty() => {
-            parts.push(list_box(p, connections.iter().map(|connection| connection_row(s, p, connection))));
+            let mut rows: Vec<_> = connections.iter().collect();
+            if let Some(login) = &page.sign_in {
+                rows.sort_by_key(|c| c.id != login.id);
+            }
+            parts.push(list_box(p, rows.into_iter().map(|connection| connection_row(s, p, connection))));
         }
         Some(_) if page.form.is_some() => {}
         Some(_) => parts.push(empty(p)),
@@ -117,7 +121,7 @@ fn form(s: &State, p: &Palette, draft: &Form) -> El {
         // The name says which connection gets the new secret.
         label(&draft.name.text, mono(13.0, 38.0, 400.0), p.ink.c())
     } else {
-        input(p, "mcp-name", "Name", &draft.name, true, "linear")
+        input(p, "mcp-name", "Name", &draft.name, true, "my-server")
             .on_edit(|s: &mut State| &mut edit(s).name)
             .on_submit(|s: &mut State, _| save_form(s))
     };
@@ -161,7 +165,7 @@ fn form(s: &State, p: &Palette, draft: &Form) -> El {
         }
     };
     let save = match (s.plugins.busy, draft.replacing) {
-        (true, _) => "Saving",
+        (true, _) => "Connecting…",
         (false, true) => "Save",
         (false, false) => "Add connection",
     };
@@ -214,35 +218,32 @@ fn actions(p: &Palette, connection: &McpConnection) -> El {
     row().gap(8.0).items_center().children(first).child(remove)
 }
 
-/// `.mcp-signin`: the page that signs in opens in the browser; then the connection is checked.
-fn sign_in(p: &Palette, connection_id: &str, url: &str) -> El {
-    let (id, url) = (connection_id.to_owned(), url.to_owned());
-    let text = "Finish the sign-in in the browser, then check the connection.";
+fn sign_in(p: &Palette, url: &str) -> El {
+    let url = url.to_owned();
+    let text = "Finish OAuth sign-in in your browser. This connection updates automatically.";
     let open = button(p, "Open sign-in page", true, 36.0).key("mcp-sign-in-open").on_press(
         move |_: &mut State, tx: &mut Tx| {
             let _ = tx.open_url_redacted(&url);
         },
     );
-    let done = button(p, "I signed in", false, 36.0)
-        .key("mcp-sign-in-done")
-        .on_press(move |s: &mut State| check(s, id.clone()));
-    let cancel = quiet_button(p, "Cancel").on_press(|s: &mut State| s.plugins.sign_in = None);
+    let cancel = quiet_button(p, "Cancel").key("mcp-sign-in-cancel").on_press(crate::plugins::cancel);
     col()
         .w_full()
         .gap(10.0)
         .child(label(text, sans(13.0, 19.5, 400.0), p.ink2.c()).wraps())
-        .child(row().gap(8.0).items_center().children([open, done, cancel]))
+        .child(row().gap(8.0).items_center().flex_wrap().children([open, cancel]))
 }
 
 fn connection_row(s: &State, p: &Palette, connection: &McpConnection) -> El {
     let needs_you = connection.status != McpConnectionStatus::Active;
-    let main = connection_line(p, connection, status_text(connection), needs_you).child(actions(p, connection));
+    let signing = s.plugins.sign_in.as_ref().filter(|login| login.id == connection.id);
+    let main = connection_line(p, connection, status_text(connection), needs_you)
+        .children(signing.is_none().then(|| actions(p, connection)));
 
     // The detail lines sit under the name, past the tile (`grid-column: 2 / -1`).
     let error = connection.error.as_ref().and_then(Option::as_ref);
     let error = error.map(|error| label(error, sans(13.0, 19.5, 400.0), p.danger.c()).wraps());
-    let signing = s.plugins.sign_in.as_ref().filter(|(id, _)| *id == connection.id);
-    let signing = signing.map(|(id, url)| sign_in(p, id, url));
+    let signing = signing.map(|login| sign_in(p, &login.url));
     let tools = connection.tools.as_ref().and_then(Option::as_deref).unwrap_or_default();
     let tools = (!tools.is_empty() && !needs_you).then(|| {
         let shown = tools.iter().take(8).map(|tool| {

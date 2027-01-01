@@ -4773,6 +4773,23 @@ pub struct RemoveMcpConnectionPayload {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StartMcpSignInSuccess {
     pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", with = "crate::rpc::tristate")]
+    pub attempt: Option<Option<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FollowMcpSignInPayload {
+    #[serde(rename = "connectionId")]
+    pub connection_id: String,
+    pub attempt: String,
+    pub cancel: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FollowMcpSignInSuccess {
+    pub done: bool,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4845,6 +4862,11 @@ pub struct StartGitHubAppPayload {
     pub name: String,
     #[serde(default)]
     pub organization: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StartGitHubAppSuccess {
+    pub url: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -7468,6 +7490,15 @@ impl Rpc for StartMcpSignIn {
     type Success = StartMcpSignInSuccess;
 }
 
+/// The `FollowMcpSignIn` RPC.
+pub struct FollowMcpSignIn;
+
+impl Rpc for FollowMcpSignIn {
+    const TAG: &'static str = "FollowMcpSignIn";
+    type Payload = FollowMcpSignInPayload;
+    type Success = FollowMcpSignInSuccess;
+}
+
 /// The `SetMcpGateway` RPC.
 pub struct SetMcpGateway;
 
@@ -7494,7 +7525,7 @@ pub struct StartGitHubApp;
 impl Rpc for StartGitHubApp {
     const TAG: &'static str = "StartGitHubApp";
     type Payload = StartGitHubAppPayload;
-    type Success = StartMcpSignInSuccess;
+    type Success = StartGitHubAppSuccess;
 }
 
 pub type RefreshGitHubPayload = EmptyPayload;
@@ -7616,7 +7647,7 @@ pub struct StartLinearSignIn;
 impl Rpc for StartLinearSignIn {
     const TAG: &'static str = "StartLinearSignIn";
     type Payload = StartLinearSignInPayload;
-    type Success = StartMcpSignInSuccess;
+    type Success = StartGitHubAppSuccess;
 }
 
 pub type SetLinearProjectPayload = ListMemoryPayload;

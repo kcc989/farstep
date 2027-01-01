@@ -2691,6 +2691,7 @@ fn poll_side(s: &mut State, clock: f64, tx: &mut rune::Tx) -> bool {
     }
     // Asked first: a sooner wake below takes its place, and each poll asks again.
     track_cards(s, tx);
+    crate::plugins::track(s, tx);
     changed |= crate::mcp_app::track(s, tx);
     changed |= crate::page::track(s, tx);
     changed |= crate::screen::track_panel(s, tx);

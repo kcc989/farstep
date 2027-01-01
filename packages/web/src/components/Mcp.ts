@@ -3,11 +3,13 @@ import { type ApiError, Invalid } from "@farstep/contract/Errors";
 import type { McpConnection } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
-import { Command, Component, type UiRpc, UiSchema } from "effect/ui";
+import * as Stream from "effect/Stream";
+import { Command, Component, Subscription, type UiRpc, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   AddMcpConnection,
   CheckMcpConnection,
+  FollowMcpSignIn,
   ListMcpConnections,
   RemoveMcpConnection,
   StartMcpSignIn,
@@ -28,8 +30,8 @@ const ACCESS: ReadonlyArray<{
 }> = [
   {
     value: "auto",
-    label: "Sign in with the browser, or none",
-    hint: "Farstep checks what the server needs and offers a sign-in.",
+    label: "Detect automatically",
+    hint: "Farstep checks the URL and offers OAuth sign-in if the server requires it.",
   },
   {
     value: "token",
@@ -61,8 +63,10 @@ const Message = UiSchema.TaggedEnum({
   ClickedRemove: { id: Schema.String },
   ClickedCheck: { id: Schema.String },
   ClickedSignIn: { id: Schema.String },
-  GotSignInUrl: { id: Schema.String, url: Schema.String },
-  ClosedSignIn: {},
+  GotSignInUrl: { id: Schema.String, url: Schema.String, attempt: Schema.String },
+  Follow: { cancel: Schema.Boolean },
+  Followed: { attempt: Schema.String, done: Schema.Boolean, error: Schema.NullOr(Schema.String) },
+  Added: { login: Schema.NullOr(Schema.String) },
   Saved: { ok: Schema.Boolean },
   Failed: { message: Schema.String },
 });
@@ -100,7 +104,24 @@ export const monogram = (name: string) =>
 
 export const shortUrl = (url: string) => url.replace(/^https?:\/\//, "");
 
-const SignIn = Schema.Struct({ id: Schema.String, url: Schema.String });
+const SignIn = Schema.Struct({
+  id: Schema.String,
+  url: Schema.String,
+  attempt: Schema.String,
+  started: Schema.Number,
+  checked: Schema.NullOr(Schema.Number),
+});
+
+const reload = Command.make("farstep/ReloadMcp", {}, () => ListMcpConnections.invalidate());
+
+const begin = (id: string) =>
+  StartMcpSignIn.make({ connectionId: McpConnectionId.make(id) }).pipe(
+    Command.match({
+      onSuccess: ({ url, attempt }) => Message.GotSignInUrl({ id, url, attempt: attempt ?? "" }),
+      onFailure: (error) =>
+        Message.Failed({ message: messageOf(error, "Sign-in could not start") }),
+    }),
+  );
 
 /** The server's message when it sent one, else a plain fallback. */
 const messageOf = (error: ApiError | UiRpc.UiRpcError, fallback: string) =>
@@ -159,44 +180,48 @@ const row = (h: H, connection: McpConnection, signIn: typeof SignIn.Type | null)
       h.span
         .class("mcp-status", needsYou && "signal")
         .children(h.span.class("status-dot"), statusText(connection)),
-      h.div.class("button-row").children(
-        primary,
-        h.button
-          .class("button")
-          .disabled(h.isRunning(CheckMcpConnection))
-          .on("click", Message.ClickedCheck({ id: connection.id }))
-          .children("Check"),
-        needsYou
-          ? null
-          : oauth
-            ? h.button
-                .class("button")
-                .disabled(h.isRunning(StartMcpSignIn))
-                .on("click", Message.ClickedSignIn({ id: connection.id }))
-                .children("Sign in again")
-            : h.button
-                .class("button")
-                .on(
-                  "click",
-                  Message.ClickedReplace({
-                    name: connection.name,
-                    url: connection.url,
-                    access: app ? "app" : "token",
-                  }),
-                )
-                .children(app ? "Change credentials" : "Change token"),
-        h.button
-          .class("button button-quiet")
-          .on("click", Message.ClickedRemove({ id: connection.id }))
-          .children("Remove"),
-      ),
+      signingIn
+        ? null
+        : h.div.class("button-row").children(
+            primary,
+            h.button
+              .class("button")
+              .disabled(h.isRunning(CheckMcpConnection))
+              .on("click", Message.ClickedCheck({ id: connection.id }))
+              .children("Check"),
+            needsYou
+              ? null
+              : oauth
+                ? h.button
+                    .class("button")
+                    .disabled(h.isRunning(StartMcpSignIn))
+                    .on("click", Message.ClickedSignIn({ id: connection.id }))
+                    .children("Sign in again")
+                : h.button
+                    .class("button")
+                    .on(
+                      "click",
+                      Message.ClickedReplace({
+                        name: connection.name,
+                        url: connection.url,
+                        access: app ? "app" : "token",
+                      }),
+                    )
+                    .children(app ? "Change credentials" : "Change token"),
+            h.button
+              .class("button button-quiet")
+              .on("click", Message.ClickedRemove({ id: connection.id }))
+              .children("Remove"),
+          ),
       connection.error === undefined || connection.error === null
         ? null
         : h.p.class("mcp-detail bad").attr("role", "alert").children(connection.error),
       !signingIn
         ? null
         : h.div.class("mcp-detail mcp-signin").children(
-            h.span.children("Finish the sign-in in the new tab, then check the connection."),
+            h.span.children(
+              "Finish OAuth sign-in in your browser. This connection updates automatically.",
+            ),
             h.div.class("button-row").children(
               h.a
                 .class("button button-primary")
@@ -205,12 +230,8 @@ const row = (h: H, connection: McpConnection, signIn: typeof SignIn.Type | null)
                 .attr("rel", "noreferrer")
                 .children("Open sign-in page"),
               h.button
-                .class("button")
-                .on("click", Message.ClickedCheck({ id: connection.id }))
-                .children("I signed in"),
-              h.button
                 .class("button button-quiet")
-                .on("click", Message.ClosedSignIn())
+                .on("click", Message.Follow({ cancel: true }))
                 .children("Cancel"),
             ),
           ),
@@ -256,7 +277,7 @@ const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
           h.span.class("field-label").children("Name"),
           h.input
             .class("mono")
-            .attr("placeholder", "linear")
+            .attr("placeholder", "my-server")
             .attr("readonly", draft.replacing ? "readonly" : undefined)
             .value(draft.name)
             .on("input", ({ value }) => Message.ChangedField({ field: "name", value })),
@@ -319,7 +340,13 @@ const form = (h: H, draft: typeof Form.Type, notice: string | null) =>
           .class("button button-primary")
           .attr("type", "submit")
           .disabled(h.isRunning(AddMcpConnection))
-          .children(draft.replacing ? "Save" : "Add connection"),
+          .children(
+            h.isRunning(AddMcpConnection)
+              ? "Connecting…"
+              : draft.replacing
+                ? "Save"
+                : "Add connection",
+          ),
       ),
     );
 
@@ -388,7 +415,17 @@ export const McpPage = Html.component({
                 : undefined,
           }).pipe(
             Command.match({
-              onSuccess: () => Message.Saved({ ok: true }),
+              onSuccess: (list) => {
+                const added = list.find((item) => item.name === name);
+
+                const login =
+                  added?.status === "pending" &&
+                  added.auth === "oauth" &&
+                  !added.app &&
+                  !added.error;
+
+                return Message.Added({ login: login ? added.id : null });
+              },
               onFailure: (error) => Message.Failed({ message: messageOf(error, "Could not save") }),
             }),
           ),
@@ -406,7 +443,7 @@ export const McpPage = Html.component({
           ),
         ),
       ClickedCheck: ($, { id }) =>
-        $.evolve({ signIn: null, error: null }).run(
+        $.evolve({ error: null }).run(
           CheckMcpConnection.make({
             connectionId: McpConnectionId.make(id),
           }).pipe(
@@ -416,20 +453,52 @@ export const McpPage = Html.component({
             }),
           ),
         ),
-      ClickedSignIn: ($, { id }) =>
-        $.evolve({ error: null }).run(
-          StartMcpSignIn.make({
-            connectionId: McpConnectionId.make(id),
-          }).pipe(
+      Added: ($, { login }) => {
+        const saved = $.evolve({ open: false, form: emptyForm, notice: null, error: null });
+
+        return login === null ? saved : saved.run(begin(login));
+      },
+      ClickedSignIn: ($, { id }) => $.evolve({ error: null }).run(begin(id)),
+      GotSignInUrl: ($, { id, url, attempt }) => {
+        const list = AsyncResult.getOrElse($.queries.connections, () => []);
+        const checked = list.find((item) => item.id === id)?.checkedAt ?? null;
+
+        return $.evolve({ signIn: { id, url, attempt, started: Date.now(), checked } });
+      },
+      Follow: ($, { cancel }) => {
+        if ($.model.signIn === null) return $;
+        const { id, attempt, checked, started } = $.model.signIn;
+
+        // Older deployments return just a URL. Their callback still updates checkedAt.
+        if (!attempt) {
+          const list = AsyncResult.getOrElse($.queries.connections, () => []);
+          const current = list.find((item) => item.id === id);
+
+          return cancel ||
+            Date.now() - started >= 900_000 ||
+            (current?.checkedAt ?? null) !== checked
+            ? $.evolve({ signIn: null })
+            : $.run(reload.make({}).pipe(Command.asNoop));
+        }
+
+        return $.run(
+          FollowMcpSignIn.make({ connectionId: McpConnectionId.make(id), attempt, cancel }).pipe(
             Command.match({
-              onSuccess: ({ url }) => Message.GotSignInUrl({ id, url }),
-              onFailure: (error) =>
-                Message.Failed({ message: messageOf(error, "Sign-in could not start") }),
+              onSuccess: ({ done, error }) => Message.Followed({ attempt, done, error }),
+              onFailure: () =>
+                Message.Followed({
+                  attempt,
+                  done: true,
+                  error: "Could not follow sign-in. Check the connection.",
+                }),
             }),
           ),
-        ),
-      GotSignInUrl: ($, { id, url }) => $.evolve({ signIn: { id, url } }),
-      ClosedSignIn: ($) => $.evolve({ signIn: null }),
+        );
+      },
+      Followed: ($, { attempt, done, error }) =>
+        done && $.model.signIn?.attempt === attempt
+          ? $.evolve({ signIn: null, error }).run(reload.make({}).pipe(Command.asNoop))
+          : $,
       Saved: ($, { ok }) =>
         ok
           ? $.evolve({ open: false, form: emptyForm, notice: null, error: null })
@@ -437,6 +506,16 @@ export const McpPage = Html.component({
       Failed: ($, { message }) =>
         $.model.open ? $.evolve({ notice: message }) : $.evolve({ error: message }),
     },
+    subscriptions: ({ model }) => [
+      model.signIn !== null &&
+        Subscription.make(
+          "mcp-sign-in",
+          Stream.tick("2 seconds").pipe(
+            Stream.drop(1),
+            Stream.as(Message.Follow({ cancel: false })),
+          ),
+        ),
+    ],
     view: (h, model) => {
       const connections = AsyncResult.getOrElse(
         h.queries.connections,
@@ -483,7 +562,14 @@ export const McpPage = Html.component({
                     )
             : h.div
                 .class("mcp-list")
-                .children(connections.map((connection) => row(h, connection, model.signIn))),
+                .children(
+                  connections
+                    .toSorted(
+                      (a, b) =>
+                        Number(b.id === model.signIn?.id) - Number(a.id === model.signIn?.id),
+                    )
+                    .map((connection) => row(h, connection, model.signIn)),
+                ),
           h.div
             .class("lock-note")
             .children(
@@ -502,5 +588,6 @@ export const McpPage = Html.component({
       RemoveMcpConnection.layer,
       CheckMcpConnection.layer,
       StartMcpSignIn.layer,
+      FollowMcpSignIn.layer,
     ]),
   );

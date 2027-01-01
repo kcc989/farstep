@@ -266,6 +266,9 @@ export default class Owner extends Cloudflare.DurableObject<Owner>()(
           documentUrl: string,
         ) => mcp.startSignIn(space, id, redirectUri, documentUrl),
 
+        followMcpSignIn: (id: McpConnectionId, attempt: string, cancel: boolean) =>
+          mcp.followSignIn(id, attempt, cancel),
+
         finishMcpSignIn: (nonce: string, answer: Parameters<typeof mcp.finishSignIn>[1]) =>
           mcp.finishSignIn(nonce, answer),
 
