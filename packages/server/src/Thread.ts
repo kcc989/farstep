@@ -422,6 +422,7 @@ const Queued = Schema.Struct({
   requestId: Schema.String,
   /** Read it with `sourceOf`: messages stored before this field have none. */
   source: Schema.optional(MessageSource),
+  replyPath: Schema.optionalKey(Schema.Array(Schema.String)),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   /** In a shared project: who wrote it, or whose work it carries on. */
@@ -449,6 +450,7 @@ const mayJoin = ({ soon, waiting }: Queued) => waiting === true || soon === true
 const Turn = Schema.Struct({
   requestId: Schema.String,
   source: Schema.optional(MessageSource),
+  replyPath: Schema.optionalKey(Schema.Array(Schema.String)),
   text: Schema.String,
   attachments: Schema.optionalKey(Schema.Array(Attachment)),
   author: Schema.optionalKey(Author),
@@ -489,6 +491,7 @@ const againOf = (turn: Turn, began: boolean): ReadonlyArray<Queued> => [
   {
     requestId: crypto.randomUUID(),
     source: sourceOf(turn),
+    ...(turn.replyPath && { replyPath: turn.replyPath }),
     text: turn.text,
     attachments: turn.attachments ?? [],
     ...Runs.authored(turn.author),
@@ -6217,6 +6220,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           turn = {
             requestId: next.requestId,
             source: sourceOf(next),
+            ...(next.replyPath && { replyPath: next.replyPath }),
             text: next.text,
             attachments: next.attachments ?? [],
             ...Runs.authored(next.author),
@@ -8766,6 +8770,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
           instead = false,
           replyTo?: ReplyTo,
           comments?: SentComments,
+          replyPath?: ReadonlyArray<string>,
         ) =>
           Effect.gen(function* () {
             const seen = yield* state.storage.get<boolean>(`req:${requestId}`).pipe(Effect.orDie);
@@ -8845,6 +8850,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                   text,
                   attachments: [...attachments],
                   waiting,
+                  ...(replyPath && { replyPath }),
                   ...Runs.authored(author),
                   ...passed,
                 },
@@ -10608,6 +10614,7 @@ export default class Thread extends Cloudflare.DurableObject<Thread>()(
                 ? null
                 : {
                     requestId: turn.requestId,
+                    replyPath: Routing.currentPath([turn, ...(turn.joined ?? [])]),
                     words: [turn, ...(turn.joined ?? [])]
                       .flatMap((item) => (sourceOf(item) === "person" ? [item.text] : []))
                       .join("\n\n"),

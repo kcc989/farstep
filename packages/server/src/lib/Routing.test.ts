@@ -2,7 +2,51 @@ import { expect, it } from "vitest";
 import { ThreadId } from "@farstep/contract/Ids";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { forwardedText, noteProblem, NOTE_LIMIT, routeKey, reserveWorker } from "./Routing.ts";
+import {
+  currentPath,
+  replyPath,
+  forwardedText,
+  noteProblem,
+  NOTE_LIMIT,
+  routeKey,
+  reserveWorker,
+} from "./Routing.ts";
+
+it("allows independent messages, stops circular replies and lets the owner continue", () => {
+  const owner = { requestId: "owner" };
+  const start = currentPath([owner]);
+
+  for (let i = 0; i < 10; i++) {
+    expect(replyPath(start, "a", "b")).toEqual(["a"]);
+    expect(replyPath(start, "a", `other-${i}`)).toEqual(["a"]);
+  }
+
+  for (const ring of [
+    ["a", "b"],
+    ["a", "project", "b"],
+  ]) {
+    let path = start;
+    let sender = "a";
+
+    for (const target of Array.from({ length: 6 }, () => ring)
+      .flat()
+      .slice(1)) {
+      const next = replyPath(path, sender, target);
+
+      if (next === null) throw new Error("stopped too early");
+      path = currentPath([{ requestId: `relay:${path.length}`, replyPath: next }]);
+      sender = target;
+    }
+
+    const turn = { requestId: "relay:last", replyPath: path };
+    expect(replyPath(currentPath([turn, { requestId: "ci:update" }]), "b", "a")).toBeNull();
+    expect(replyPath(path, "b", "other")).not.toBeNull();
+
+    for (const input of [owner, { requestId: "route:owner", forwarded: { note: "" } }]) {
+      expect(replyPath(currentPath([turn, input]), "b", "a")).toEqual(["b"]);
+    }
+  }
+});
 
 it("resumes a reserved assignment on a reworded retry and still starts distinct work", () => {
   const saved = new Map<string, ThreadId>();

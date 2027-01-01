@@ -5,10 +5,36 @@ import {
   type ThreadSummary,
 } from "@farstep/contract/Thread";
 import { ThreadId } from "@farstep/contract/Ids";
+import type { MessageSource } from "@farstep/contract/Run";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { sourceOf } from "./Source.ts";
 import { sinceText } from "./Report.ts";
 import { textKey } from "./TextKey.ts";
+
+/** Owner input can join a running turn. Other updates must not erase its reply history. */
+export const currentPath = (
+  messages: ReadonlyArray<{
+    readonly requestId: string;
+    readonly source?: MessageSource | undefined;
+    readonly forwarded?: Forwarded;
+    readonly replyPath?: ReadonlyArray<string>;
+  }>,
+) =>
+  messages.findLast(
+    (item) =>
+      sourceOf(item) === "person" || item.forwarded !== undefined || item.replyPath !== undefined,
+  )?.replyPath ?? [];
+
+/** Each delivery carries its own ancestry, not a counter shared by sibling messages. */
+export const replyPath = (path: ReadonlyArray<string>, sender: string, target: string | null) => {
+  if (path.filter((id) => id === target).length >= 6) return null;
+
+  return [...path, sender];
+};
+
+export const replyLoop =
+  "this reply would keep a thread message loop going. Wait for the owner to continue";
 
 /** A retry may reword a title or brief. Older callers identified a task by its text. */
 export const routeKey = (
