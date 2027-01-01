@@ -60,9 +60,10 @@ file is silent, the Claude Code Projects design applies.
 - The owner can write to any worker thread directly.
 - Threads message each other directly with the `message_thread` tool, and read each other's
   messages with `thread_read`. The Project DO checks both threads belong to it, notes the
-  message in both transcripts, and queues it as the receiver's next turn. One thread can send
-  6 messages an hour, so two threads cannot keep each other busy without end. The UI calls
-  the orchestrator thread the project chat.
+  message in both transcripts, and queues it as the receiver's next turn. Each message carries
+  the list of threads that led to it. Farstep stops a reply that would return to a thread that
+  already sent six times in that chain. Separate messages do not count against each other.
+  A person's message starts a fresh chain, including when forwarded by the project chat.
 - **States**: `Working`, `WaitingOnYou`, `ReadyForReview`, `Landing`, `Idle`, `Resolved`.
   The project chat's Threads panel lists threads by whose turn it is: the person's first.
 - A thread's summary also holds what it asks (`ask`) and what it does now (`doing`, from the

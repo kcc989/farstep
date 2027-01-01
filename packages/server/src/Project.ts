@@ -292,7 +292,6 @@ const AUTOMATION_PAGES = "web:automation:";
 /** When each recent message from one thread was sent. */
 const RelayLog = Schema.Struct({ at: Schema.Array(Schema.Number) });
 
-const RELAY_LIMIT = 6;
 const RELAY_WINDOW_MS = 3_600_000;
 const RELAY_TEXT_LIMIT = 8000;
 
@@ -1979,6 +1978,7 @@ This project is shared, so it has no general memory: use only the project scope,
         place?: { readonly folder: ThreadFolder; readonly key: string },
         /** It is one of several attempts at the task. `controls`: those of the first attempt. */
         trial?: { readonly attempt: Attempt; readonly controls?: Controls },
+        replyPath?: ReadonlyArray<string>,
       ) =>
         Effect.gen(function* () {
           const project = yield* info;
@@ -2024,6 +2024,8 @@ This project is shared, so it has no general memory: use only the project scope,
             forwarded,
             false,
             replyTo,
+            undefined,
+            replyPath,
           );
           yield* emit(Events.threadStarted(summary));
 
@@ -3738,6 +3740,12 @@ This project is shared, so it has no general memory: use only the project scope,
           if (to.threadId !== null && target === undefined)
             return refused(`no worker thread has the id ${to.threadId}`);
 
+          const path = passesOn
+            ? undefined
+            : Routing.replyPath(asked.replyPath, project.orchestratorId, target?.id ?? null);
+
+          if (path === null) return refused(Routing.replyLoop);
+
           if (question && target !== undefined) {
             const why =
               target.state === "Resolved"
@@ -3796,6 +3804,8 @@ This project is shared, so it has no general memory: use only the project scope,
                 forwarded,
                 false,
                 replyTo,
+                undefined,
+                path,
               );
 
             // A question about the work changes nothing in it, and a note alone is not the owner's.
@@ -3817,6 +3827,7 @@ This project is shared, so it has no general memory: use only the project scope,
                 replyTo,
                 undefined,
                 trial,
+                path,
               );
             });
 
@@ -5501,8 +5512,7 @@ This project is shared, so it has no general memory: use only the project scope,
 
         /**
          * A thread messaged another thread of this project. The receiver gets it as its next
-         * turn; both transcripts show it. "project" names the project chat. A sender may send
-         * RELAY_LIMIT messages an hour, so two threads cannot keep each other busy forever.
+         * turn; both transcripts show it. "project" names the project chat.
          */
         relay: (from: string, to: string, text: string, requestId: string, question = false) =>
           Effect.gen(function* () {
@@ -5538,25 +5548,21 @@ This project is shared, so it has no general memory: use only the project scope,
 
             const now = Date.now();
 
-            const recent = yield* kv
-              .get(RelayLog, `relay:${sender.id}`)
-              .pipe(Effect.map(Option.match({ onNone: () => [], onSome: (log) => log.at })));
-
-            const window = recent.filter((at) => now - at < RELAY_WINDOW_MS);
-
             const senderThread = threads.getByName(sender.id);
+            const asked = yield* senderThread.asked();
+            const path = Routing.replyPath(asked?.replyPath ?? [], sender.id, target.id);
 
-            if (window.length >= RELAY_LIMIT) {
+            if (path === null) {
               yield* senderThread.note(
                 Entry.cases.Notice.make({
                   id: "",
                   at: 0,
-                  text: `Message to ${target.title} not sent: at most ${RELAY_LIMIT} messages an hour.`,
+                  text: `Message to ${target.title} not sent: ${Routing.replyLoop}.`,
                 }),
                 requestId,
               );
 
-              return `at most ${RELAY_LIMIT} messages an hour`;
+              return Routing.replyLoop;
             }
 
             const body = text.trim().slice(0, RELAY_TEXT_LIMIT);
@@ -5566,7 +5572,6 @@ This project is shared, so it has no general memory: use only the project scope,
             // An agent that calls the tool again with the same words: the message goes once.
             if (now - sameAt < RELAY_SAME_MS) return null;
 
-            yield* kv.put(RelayLog, `relay:${sender.id}`, { at: [...window, now] });
             yield* kv.put(Schema.Number, same, now);
 
             yield* senderThread.note(
@@ -5584,7 +5589,6 @@ This project is shared, so it has no general memory: use only the project scope,
             const kind = target.kind === "orchestrator" ? "orchestrator" : "worker";
 
             yield* automations.setChain(target.id, yield* automations.chainOf(sender.id));
-            // The hourly limit of the sender also stops two threads that reopen each other.
             yield* openFor(target);
             yield* threads.getByName(target.id).send(
               `Message from the thread "${sender.title}" (id ${sender.id}):\n\n${body}`,
@@ -5601,6 +5605,11 @@ This project is shared, so it has no general memory: use only the project scope,
               [],
               yield* authorOf(sender.id),
               "thread",
+              undefined,
+              false,
+              undefined,
+              undefined,
+              path,
             );
 
             return null;
