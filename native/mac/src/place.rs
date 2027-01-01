@@ -404,6 +404,15 @@ fn load(s: &mut State, to: Option<String>) {
     });
 }
 
+/// A long answer can fill a part without a user message or report. Hold a real row, not
+/// an entry that might be inside a group. The first row can join a group or gain a gap.
+fn hold_row(s: &State) -> Option<String> {
+    let rows = crate::ui::row_ids(s);
+    let mut keyed = rows.iter().filter(|id| !id.is_empty());
+    let first = keyed.next();
+    keyed.next().or(first).map(|id| s.at(&format!("row-{id}")))
+}
+
 /// A page came, or not (`None`).
 pub fn take(s: &mut State, tx: &mut Tx, page: Option<Older>) {
     s.place.loading = false;
@@ -411,10 +420,7 @@ pub fn take(s: &mut State, tx: &mut Tx, page: Option<Older>) {
         s.place.failed_at = Some(now_ms());
         return;
     };
-    // The start of a turn is a row in every part. The first one gets more space above it now.
-    let held = |entry: &&Entry| matches!(entry, Entry::User { .. } | Entry::Report { .. });
-    let rows = s.data.part_entries().iter().filter(held).chain(s.data.part_entries().first()).nth(1);
-    let row = rows.map(|entry| s.at(&format!("row-{}", steady_id(entry))));
+    let row = hold_row(s);
     if apply_older(&mut s.data, page) {
         // Rows that come in above must not grow in: that moves the text.
         s.opening = crate::reveal::Opening::default();
@@ -463,7 +469,7 @@ pub fn track(s: &mut State, tx: &mut Tx, changed: bool) {
     let waits = s.place.failed_at.map_or(0.0, |at| at + AGAIN_MS - now_ms());
     let near = s.place.down.get().is_some_and(|down| down < AHEAD);
     // Find looks in all messages.
-    let all = s.place.export.is_some() || s.find.is_some();
+    let all = s.place.export.is_some() || crate::find::searching(s);
     let wanted = near || s.place.show.is_some() || all;
     if wanted && s.data.part.older && !s.place.loading {
         if waits > 0.0 {
@@ -552,6 +558,26 @@ mod tests {
         apply_replay(&mut data, None, events(1..=72), true);
         assert_eq!((data.entries.len(), data.part.older), (72, false));
         assert_eq!(ends(&data, ["1", "70", "threads"].into_iter()), [69, 72, 72]);
+    }
+
+    #[test]
+    fn find_holds_a_row_even_when_only_the_agent_spoke() {
+        let mut s = crate::app::State::default();
+        let answers = (50..=70).map(|id| {
+            serde_json::from_value(serde_json::json!({
+                "_tag": "Assistant", "id": id.to_string(), "at": 1, "text": "Still looking."
+            }))
+            .unwrap()
+        });
+        s.data.set_part(super::Part { from: Some("50".into()), older: true, ..Default::default() }, answers.collect());
+        crate::find::open(&mut s, &mut rune::Tx::default());
+        assert!(!crate::find::searching(&s));
+        crate::find::show_now(&mut s, "looking");
+        assert!(crate::find::searching(&s));
+        let held = super::hold_row(&s).unwrap();
+        let page = Older { before: "50".into(), from: "1".into(), older: false, entries: (1..50).map(said).collect() };
+        assert!(apply_older(&mut s.data, page));
+        assert!(crate::ui::row_ids(&s).iter().any(|id| format!("row-{id}") == held));
     }
 
     #[test]
