@@ -51,7 +51,7 @@ import {
 } from "@farstep/contract/Credential";
 import { ArtifactId } from "@farstep/contract/Artifact";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
-import { COMMON_EFFORTS, Effort, levelOf, resolveControls } from "@farstep/contract/Controls";
+import { Effort, resolveControls } from "@farstep/contract/Controls";
 import {
   hueOf,
   iconOf,
@@ -296,7 +296,7 @@ import {
   SlashItem,
   tokenOf,
 } from "../ui/Slash.ts";
-import { levelsFor, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
+import { menuEffort, ModelMenu, type ModelOption, modelOptions } from "./ModelMenu.ts";
 import { pictureLinks } from "./Picture.ts";
 import { writtenWords } from "./Words.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
@@ -4341,12 +4341,6 @@ const modelPicker = (
 
   const { options, current } = modelOptions(modelSettings, credentials, effective);
 
-  const levels =
-    thinking === undefined ? undefined : levelsFor(thinking.known, credentials, effective);
-
-  const level =
-    thinking === undefined || effective === null ? null : levelOf(levels, thinking.wanted);
-
   // Known from the first message on: the server picks the sign-in for the project's model.
   const runsOn = credentials.find((item) => item.id === summary.model?.credentialId);
 
@@ -4360,7 +4354,7 @@ const modelPicker = (
           ? "Change the list in Settings > Models."
           : `Runs on ${providerName[runsOn.provider]}. Change the list in Settings > Models.`,
       ariaLabel: "Model for this thread",
-      effort: level === null ? null : { current: level, levels: levels?.efforts ?? COMMON_EFFORTS },
+      effort: menuEffort(credentials, effective, thinking),
     },
     onEmit: {
       Picked: ({ value }) => ThreadPageMessage.PickedModel({ value }),

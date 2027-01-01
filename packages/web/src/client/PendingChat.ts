@@ -1,3 +1,4 @@
+import { Effort } from "@farstep/contract/Controls";
 import { ProjectId } from "@farstep/contract/Ids";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -9,6 +10,7 @@ export interface PendingChat {
   readonly files: ReadonlyArray<StagedFile>;
   /** The model picked on Home, as "credentialId|model", or "" for the default. */
   readonly choice: string;
+  readonly effort?: Effort | undefined;
   /** The server takes a message with the same id once. */
   readonly requestId: string;
 }
@@ -21,7 +23,12 @@ export const newProjectId = () =>
 
 /** The same shape without files, which a tab cannot keep over a reload. */
 const Kept = Schema.fromJsonString(
-  Schema.Struct({ text: Schema.String, choice: Schema.String, requestId: Schema.String }),
+  Schema.Struct({
+    text: Schema.String,
+    choice: Schema.String,
+    effort: Schema.optional(Effort),
+    requestId: Schema.String,
+  }),
 );
 
 const keyOf = (projectId: string) => `farstep.first.${projectId}`;
@@ -45,7 +52,12 @@ export const holdChat = (projectId: string, chat: Omit<PendingChat, "requestId">
     inStorage((storage) => {
       storage.setItem(
         keyOf(projectId),
-        JSON.stringify({ text: held.text, choice: held.choice, requestId: held.requestId }),
+        JSON.stringify({
+          text: held.text,
+          choice: held.choice,
+          effort: held.effort,
+          requestId: held.requestId,
+        }),
       );
     });
 };

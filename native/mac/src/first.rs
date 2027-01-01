@@ -141,6 +141,8 @@ pub fn unsent(s: &State) -> bool {
 /// Opens a new conversation with its first message, and has the server make it.
 pub fn start(s: &mut State, text: String, files: Vec<Staged>, folder: Option<Chosen>) {
     let choice = new_chat_choice(s);
+    let effort = s.new_chat_effort.and_then(|_| crate::app::new_chat_level(s).map(|(level, _)| level));
+    s.new_chat_effort = None;
     let chat = First::new(text.clone(), files.clone(), folder.clone(), choice.clone());
     let (id, name) = (chat.project.id.clone(), chat.project.name.clone());
     s.first.push(chat);
@@ -149,7 +151,7 @@ pub fn start(s: &mut State, text: String, files: Vec<Staged>, folder: Option<Cho
         let made = |project| {
             send(Update::First(id.clone(), News::Made(Box::new(project))));
         };
-        if let Err(reason) = make(client, &id, name, &text, &files, folder.as_ref(), choice, made) {
+        if let Err(reason) = make(client, &id, name, &text, &files, folder.as_ref(), choice, effort, made) {
             send(Update::First(id.clone(), News::Failed(reason)));
         }
     });
@@ -166,6 +168,7 @@ fn make(
     files: &[Staged],
     folder: Option<&Chosen>,
     model: Option<ModelChoice>,
+    effort: Option<crate::generated::contract::Effort>,
     made: impl FnOnce(Project),
 ) -> Result<(), String> {
     let mut project = client
@@ -193,7 +196,7 @@ fn make(
             environment_id: None,
             model: Some(Some(model.clone())),
             orchestrator_model: None,
-            orchestrator_effort: None,
+            orchestrator_effort: effort.map(Some),
             thread_effort: None,
             pinned: None,
             icon: None,
@@ -202,6 +205,7 @@ fn make(
         set = client.call::<UpdateProject>(&payload).map(drop).map_err(|_| "The model could not be set.".to_owned());
         if set.is_ok() {
             project.model = Some(model);
+            project.orchestrator_effort = effort.map(Some);
         }
     }
     made(project);

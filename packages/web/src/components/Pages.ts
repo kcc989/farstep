@@ -6,6 +6,7 @@ import {
   offerFor,
   offersOf,
 } from "@farstep/contract/Credential";
+import { Effort } from "@farstep/contract/Controls";
 import { GENERAL_SCOPE } from "@farstep/contract/Customization";
 import { CredentialId, ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { hueOf, iconOf, type Project } from "@farstep/contract/Project";
@@ -28,6 +29,8 @@ import {
   GetGitHub,
   GetCloudflare,
   GetLinear,
+  GetControls,
+  ListModelEfforts,
   GetModelSettings,
   GetPreferences,
   GetProject,
@@ -62,7 +65,7 @@ import { chatTitle, PendingMessage, pendingThread } from "./PendingChat.ts";
 import { AppRoute } from "../routes.ts";
 import { greeting } from "../ui/Greeting.ts";
 import { icon, mark } from "../ui/Icons.ts";
-import { ModelMenu, modelOptions } from "./ModelMenu.ts";
+import { menuEffort, ModelMenu, modelOptions } from "./ModelMenu.ts";
 import { VoiceInput, hasVoiceInput, hearsWith, withHeard } from "./VoiceInput.ts";
 import { ThreadPage, untilLoaded } from "./Lazy.ts";
 import {
@@ -134,7 +137,8 @@ const NewChatMessage = UiSchema.TaggedEnum({
   PickedSlash: { item: SlashItem },
   ClosedSlash: {},
   /** choice is the picker's model as "credentialId|model", or "" when there is none. */
-  SubmittedDraft: { choice: Schema.String },
+  SubmittedDraft: { choice: Schema.String, effort: Schema.NullOr(Effort) },
+  PickedEffort: { effort: Effort },
   PickedModel: { value: Schema.String },
   Navigated: {},
   AddedFiles: { files: Schema.Array(Schema.instanceOf(File)) },
@@ -166,6 +170,7 @@ export const NewChatPage = Html.component({
     error: Schema.NullOr(Schema.String),
     /** The picked model as "credentialId|model"; null until a pick or a saved one. */
     picked: Schema.NullOr(Schema.String),
+    effort: Schema.NullOr(Effort),
     /** This device's place in the welcome flow (client/Onboarding.ts). */
     onboarding: Schema.NullOr(OnboardingMark),
   }),
@@ -177,6 +182,8 @@ export const NewChatPage = Html.component({
       onChange: () => NewChatMessage.LoadedSetup(),
     },
     modelSettings: { query: GetModelSettings, args: () => ({}) },
+    controls: { query: GetControls, args: () => ({ projectId: null, threadId: null }) },
+    efforts: { query: ListModelEfforts, args: () => ({}) },
     // Only read when the person types a `/`.
     customizations: {
       query: ListCustomizations,
@@ -221,6 +228,7 @@ export const NewChatPage = Html.component({
       filesNear: false,
       error: null,
       picked: readNewChatModel(),
+      effort: null,
       onboarding: readOnboarding(),
     }),
     update: {
@@ -238,10 +246,11 @@ export const NewChatPage = Html.component({
           ? $.evolve({ draft: replaceToken($.model.draft, item.text), slashIndex: 0 })
           : $.model,
       ClosedSlash: ($) => $.evolve({ slashClosed: true }),
+      PickedEffort: ($, { effort }) => $.evolve({ effort }),
       PickedModel: ($, { value }) =>
         $.evolve({ picked: value }).run(SaveNewChatModel.make({ value }).pipe(Command.asNoop)),
       /** Open the new chat's page at once; that page makes the chat and sends the message. */
-      SubmittedDraft: ($, { choice }) => {
+      SubmittedDraft: ($, { choice, effort }) => {
         const text = $.model.draft.trim();
 
         if (text === "" && $.model.files.length === 0) return $.model;
@@ -262,7 +271,7 @@ export const NewChatPage = Html.component({
 
         const projectId = newProjectId();
 
-        holdChat(projectId, { text, files: $.model.files, choice });
+        holdChat(projectId, { text, files: $.model.files, choice, effort: effort ?? undefined });
 
         return $.evolve({ draft: "", files: [], error: null }).run(
           Navigation.Chat.push({ params: { projectId } }).pipe(
@@ -338,7 +347,21 @@ export const NewChatPage = Html.component({
         model.picked,
       );
 
-      const submit = NewChatMessage.SubmittedDraft({ choice: current });
+      const controls = AsyncResult.getOrElse(h.queries.controls, () => null);
+      const known = AsyncResult.getOrElse(h.queries.efforts, () => null);
+
+      const effort = menuEffort(
+        credentials,
+        choiceOf(current),
+        controls === null || known === null
+          ? undefined
+          : { known, wanted: model.effort ?? controls.general.effort ?? null },
+      );
+
+      const submit = NewChatMessage.SubmittedDraft({
+        choice: current,
+        effort: model.effort === null ? null : (effort?.current ?? null),
+      });
 
       // Null until the list is there.
       const customizations = AsyncResult.match(h.queries.customizations, {
@@ -490,11 +513,12 @@ export const NewChatPage = Html.component({
                         current,
                         note: "New chats start on this model. Change the list in Settings > Models.",
                         ariaLabel: "Model for this chat",
-                        effort: null,
+                        effort,
                       },
                       onEmit: {
                         Picked: ({ value }) => NewChatMessage.PickedModel({ value }),
-                        PickedEffort: () => undefined,
+                        PickedEffort: ({ effort: picked }) =>
+                          NewChatMessage.PickedEffort({ effort: picked }),
                       },
                     }),
             ),
@@ -513,6 +537,8 @@ export const NewChatPage = Html.component({
       ListCredentials.layer,
       ListCustomizations.layer,
       GetModelSettings.layer,
+      GetControls.layer,
+      ListModelEfforts.layer,
       ListProjects.layer,
       GetGitHub.layer,
       GetLinear.layer,
@@ -603,6 +629,7 @@ export const ChatPage = Html.component({
     choice: Schema.String,
     /** The picked model is saved on the chat (or there was none to save). */
     modelSet: Schema.Boolean,
+    effort: Schema.NullOr(Effort),
     sent: Schema.Boolean,
     error: Schema.NullOr(Schema.String),
   }),
@@ -622,6 +649,7 @@ export const ChatPage = Html.component({
         threadId: null,
         choice,
         modelSet: choiceOf(choice) === null,
+        effort: held?.effort ?? null,
         sent: false,
         error: null,
       };
@@ -639,6 +667,7 @@ export const ChatPage = Html.component({
                 $.props.projectId,
                 threadId,
                 $.model.choice,
+                $.model.effort,
                 $.model.modelSet,
                 $.model.pending,
               ),
@@ -665,7 +694,7 @@ export const ChatPage = Html.component({
         return $.evolve({ error: null }).run(
           threadId === null
             ? createChat($.props.projectId, pending)
-            : nextStep($.props.projectId, threadId, choice, modelSet, pending),
+            : nextStep($.props.projectId, threadId, choice, $.model.effort, modelSet, pending),
         );
       },
     },
@@ -723,8 +752,12 @@ const createChat = (projectId: string, pending: PendingMessage) =>
     }),
   );
 
-const setModel = (projectId: string, model: ModelChoice) =>
-  UpdateProject.make({ projectId: ProjectId.make(projectId), model }).pipe(
+const setModel = (projectId: string, model: ModelChoice, effort: Effort | null) =>
+  UpdateProject.make({
+    projectId: ProjectId.make(projectId),
+    model,
+    orchestratorEffort: effort ?? undefined,
+  }).pipe(
     Command.match({
       onSuccess: () => ChatMessage.ModelSet(),
       onFailure: () => ChatMessage.Failed({ reason: "The model could not be set." }),
@@ -736,6 +769,7 @@ const nextStep = (
   projectId: string,
   threadId: string,
   choice: string,
+  effort: Effort | null,
   modelSet: boolean,
   pending: PendingMessage,
 ) => {
@@ -743,7 +777,7 @@ const nextStep = (
 
   return model === null || modelSet
     ? sendFirst(projectId, ThreadId.make(threadId), pending)
-    : setModel(projectId, model);
+    : setModel(projectId, model, effort);
 };
 
 const sendFirst = (projectId: string, threadId: ThreadId, pending: PendingMessage) =>

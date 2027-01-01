@@ -376,7 +376,8 @@ pub fn home_model_picker(s: &State, p: &Palette) -> El {
         return picker_button(s, p, "Connect a model".to_owned(), None)
             .on_press(|s: &mut State| navigate(s, Route::Models));
     };
-    lit(picker_button(s, p, model_name(&current.model), None), s, p, Place::Home)
+    let effort = crate::app::new_chat_level(s).map(|(level, _)| effort_label(level));
+    lit(picker_button(s, p, model_name(&current.model), effort), s, p, Place::Home)
         .on_press(|s: &mut State| toggle(s, Place::Home))
 }
 
