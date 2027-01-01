@@ -259,8 +259,11 @@ pub fn open(s: &mut State, tx: &mut Tx) {
     let end = find.field.text.len();
     find.field.set_selection(0, end);
     tx.focus(s.at("find"), false);
-    // The older messages start to load.
-    tx.wake_after(Duration::ZERO);
+}
+
+/// An empty bar does not need the rest of the chat.
+pub fn searching(s: &State) -> bool {
+    s.find.as_ref().is_some_and(|find| !find.field.text.trim().is_empty())
 }
 
 /// Opens the bar with `words` in it, for a scene.

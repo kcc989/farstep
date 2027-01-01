@@ -197,8 +197,9 @@ Review changes opens it. Comments that are not sent stay in `reviews.json`.
 `--scene review-turn` render it.
 
 Find (⌘F, `src/find.rs`, `src/ui/find.rs`) marks words on the side that has the keys: `find::mark` goes
-around each part of a screen, so a new screen beside a chat needs one too. It loads all older messages of
-a chat first. It does not see the text in a web view, such as an HTML artifact. `--scene find` renders it.
+around each part of a screen, so a new screen beside a chat needs one too. When you type, it loads
+older messages without moving the rows you are reading. It does not see the text in a web view, such
+as an HTML artifact. `--scene find` renders it.
 
 Search (⌘K, `src/layer.rs`) finds the threads of all projects: it asks for them when it opens.
 
