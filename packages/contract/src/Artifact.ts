@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { ProjectId, ThreadId } from "./Ids.ts";
 import { IssueStatus } from "./Issue.ts";
-import { ThreadState } from "./Project.ts";
+import { isMcpServerName, ThreadState } from "./Project.ts";
 import { Author } from "./Thread.ts";
 
 export * from "./ArtifactPage.ts";
@@ -62,7 +62,7 @@ export const parseArtifactTools = (text: string) => {
     const server = item.slice(0, cut);
     const tool = item.slice(cut + 1);
 
-    if (cut < 1 || tool === "" || !/^[a-z0-9-]{1,40}$/.test(server) || tool.length > 120) continue;
+    if (cut < 1 || tool === "" || !isMcpServerName(server) || tool.length > 120) continue;
 
     if (out.some((known) => known.server === server && known.tool === tool)) continue;
 

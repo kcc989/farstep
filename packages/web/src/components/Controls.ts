@@ -21,7 +21,7 @@ import {
 import { type ProjectCustomization } from "@farstep/contract/Customization";
 import { ProjectId, ThreadId } from "@farstep/contract/Ids";
 import { GRANT_TOOL, GrantRequest } from "@farstep/contract/Merge";
-import { McpConnection } from "@farstep/contract/Project";
+import { McpConnection, mcpServerName } from "@farstep/contract/Project";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
@@ -359,7 +359,8 @@ export const ControlsEditor = Html.component({
                     .class("controls-section-head")
                     .children(h.span.class("controls-section-title").children("Connectors")),
                   ...active.map((server) => {
-                    const on = effective.servers[server.name] ?? true;
+                    const key = mcpServerName(server.name);
+                    const on = effective.servers[key] ?? true;
                     const expanded = model.open === server.name;
                     const tools = server.tools ?? [];
 
@@ -391,19 +392,19 @@ export const ControlsEditor = Html.component({
                             ),
                           fromNote(
                             h,
-                            sourceOf(view, (layer) => layer.servers?.[server.name] !== undefined),
+                            sourceOf(view, (layer) => layer.servers?.[key] !== undefined),
                           ),
                           switchButton(
                             h,
                             server.name,
                             on,
-                            EditorMessage.ToggledServer({ name: server.name, on: !on }),
+                            EditorMessage.ToggledServer({ name: key, on: !on }),
                           ),
                         ),
                         expanded && on
                           ? h.div.class("controls-tools").children(
                               tools.map((tool) => {
-                                const keys = [mcpToolKey(server.name, tool)];
+                                const keys = [mcpToolKey(key, tool)];
 
                                 return ruleRow(h, view, { label: tool, keys });
                               }),

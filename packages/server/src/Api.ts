@@ -96,6 +96,8 @@ import {
   refOf,
   tabNameOf,
   threadLimitProblem,
+  isMcpName,
+  mcpNameProblem,
 } from "@farstep/contract/Project";
 import {
   addressIn,
@@ -8643,62 +8645,60 @@ export default class Api extends Cloudflare.Worker<Api>()(
 
           AddMcpConnection: (payload) =>
             Effect.gen(function* () {
-              if (!/^[a-z0-9-]{1,40}$/.test(payload.name)) {
-                return yield* new Invalid({
-                  message: "Use lowercase letters, digits and dashes for the name.",
-                });
-              }
+              if (!isMcpName(payload.name)) return yield* new Invalid({ message: mcpNameProblem });
 
-              if (payload.name === Memory.MEMORY_SERVER) {
+              const key = payload.name.toLowerCase();
+
+              if (key === Memory.MEMORY_SERVER) {
                 return yield* new Invalid({
                   message: `"${Memory.MEMORY_SERVER}" is the built-in memory server. Pick another name.`,
                 });
               }
 
-              if (payload.name === LINEAR_SERVER) {
+              if (key === LINEAR_SERVER) {
                 return yield* new Invalid({
                   message: `"${LINEAR_SERVER}" is the built-in Linear server (Settings > Tools). Pick another name.`,
                 });
               }
 
-              if (payload.name === CARDS_SERVER) {
+              if (key === CARDS_SERVER) {
                 return yield* new Invalid({
                   message: `"${CARDS_SERVER}" is the built-in cards server. Pick another name.`,
                 });
               }
 
-              if (payload.name === FilesMcp.FILES_SERVER) {
+              if (key === FilesMcp.FILES_SERVER) {
                 return yield* new Invalid({
                   message: `"${FilesMcp.FILES_SERVER}" is the built-in project files server. Pick another name.`,
                 });
               }
 
-              if (payload.name === ProjectMcp.PROJECT_SERVER) {
+              if (key === ProjectMcp.PROJECT_SERVER) {
                 return yield* new Invalid({
                   message: `"${ProjectMcp.PROJECT_SERVER}" is the built-in project server. Pick another name.`,
                 });
               }
 
-              if (payload.name === Artifacts.ARTIFACTS_SERVER) {
+              if (key === Artifacts.ARTIFACTS_SERVER) {
                 return yield* new Invalid({
                   message: `"${Artifacts.ARTIFACTS_SERVER}" is the built-in artifacts server. Pick another name.`,
                 });
               }
 
-              if (payload.name === FolderMcp.FOLDER_SERVER) {
+              if (key === FolderMcp.FOLDER_SERVER) {
                 return yield* new Invalid({
                   message: `"${FolderMcp.FOLDER_SERVER}" is the built-in server for folders on a Mac. Pick another name.`,
                 });
               }
 
-              if (payload.name === PermitMcp.SERVER) {
+              if (key === PermitMcp.SERVER) {
                 return yield* new Invalid({
                   message: `"${PermitMcp.SERVER}" is a built-in server. Pick another name.`,
                 });
               }
 
-              if (!payload.url.startsWith("https://")) {
-                return yield* new Invalid({ message: "Use an https URL." });
+              if (!payload.url.startsWith("https://") || !URL.canParse(payload.url)) {
+                return yield* new Invalid({ message: "Use an HTTPS server URL." });
               }
 
               const { client } = payload;

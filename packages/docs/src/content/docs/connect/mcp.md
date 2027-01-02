@@ -8,7 +8,7 @@ An MCP connection gives agents the tools of another service. You own it: you con
 ## Add a connection
 
 1. Open **Plugins** in the sidebar, and press **Add connection**.
-2. Give it a short lowercase name, and paste the server's `https` address.
+2. Give it a name, such as `Lore News`, and paste the server's `https` address. Use up to 40 letters (A–Z or a–z), digits, spaces or hyphens. Tools use hyphens in place of spaces, so `Lore News` and `lore-news` count as the same name.
 3. Leave **Access** on **Detect automatically** and press **Add connection**. Farstep checks the server. If it needs OAuth, Farstep prepares a sign-in link. If it allows public access, the tools appear without sign-in.
 
    If the provider gives you credentials instead, choose one of these options before adding the connection:

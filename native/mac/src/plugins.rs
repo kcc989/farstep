@@ -195,9 +195,11 @@ fn payload(form: &Form) -> Result<AddMcpConnectionPayload, &'static str> {
     let text = |edit: &TextEdit| edit.text.trim().to_owned();
     let (name, url, token) = (text(&form.name), text(&form.url), text(&form.token));
     let (id, secret) = (text(&form.client_id), text(&form.client_secret));
-    let plain = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-';
-    if name.is_empty() || !name.chars().all(plain) || !url.starts_with("https://") {
-        return Err("Use a lowercase name and an https URL.");
+    if !(1..=40).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ' ') {
+        return Err("Use 1 to 40 letters (A–Z or a–z), digits, spaces or hyphens for the name.");
+    }
+    if !url.starts_with("https://") {
+        return Err("Use an HTTPS server URL.");
     }
     let sign_in = match form.access {
         Access::Token if token.is_empty() => return Err("Enter the token."),
@@ -429,9 +431,15 @@ mod tests {
     #[test]
     fn a_form_says_what_is_missing_and_sends_only_what_its_access_needs() {
         let mut form =
-            Form { name: TextEdit::new("Linear"), url: TextEdit::new("https://a.dev/mcp"), ..Form::default() };
-        assert!(payload(&form).is_err(), "a name is lowercase");
-        form.name = TextEdit::new("linear");
+            Form { name: TextEdit::new("Lore"), url: TextEdit::new("http://a.example/mcp"), ..Form::default() };
+        assert!(payload(&form).is_err());
+        form.url = TextEdit::new("https://a.example/mcp");
+        assert_eq!(payload(&form).unwrap().name, "Lore");
+        form.name = TextEdit::new(" Lore News ");
+        assert_eq!(payload(&form).unwrap().name, "Lore News");
+        form.name = TextEdit::new("bad/name");
+        assert!(payload(&form).is_err());
+        form.name = TextEdit::new("lore");
         form.token = TextEdit::new("left over");
         let open = payload(&form).expect("an open server needs no secret");
         assert_eq!((open.token.as_str(), open.client), ("", None));

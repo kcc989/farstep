@@ -338,7 +338,7 @@ fn editor(s: &State, p: &Palette) -> El {
     if !servers.is_empty() {
         let mut section = col().w_full().gap(8.0).child(section_head(p, "Connectors", None));
         for server in servers {
-            let name = server.name.clone();
+            let name = server.name.replace(' ', "-");
             let on = effective.servers.get(&name).copied().unwrap_or(true);
             let tools: Vec<String> = server.tools.clone().flatten().unwrap_or_default();
             let expanded = s.controls_expanded.as_deref() == Some(name.as_str());
@@ -361,7 +361,7 @@ fn editor(s: &State, p: &Palette) -> El {
                 .gap(8.0)
                 .items_center()
                 .child(tile)
-                .child(label(&name, sans(14.0, 21.0, 500.0), if on { p.ink.c() } else { p.ink3.c() }).truncate())
+                .child(label(&server.name, sans(14.0, 21.0, 500.0), if on { p.ink.c() } else { p.ink3.c() }).truncate())
                 .child(label(count, sans(tokens::TYPE_META, 18.75, 400.0), p.ink3.c()));
             if !tools.is_empty() {
                 let toggled = name.clone();

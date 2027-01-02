@@ -3,6 +3,7 @@ import {
   type McpGateway,
   type McpGatewayServer,
   mayOpen,
+  mcpServerName,
   type ProjectSharing,
 } from "@farstep/contract/Project";
 import * as Option from "effect/Option";
@@ -17,6 +18,8 @@ import * as Schema from "effect/Schema";
 
 /** A connection as a project knows it. */
 export interface Reach {
+  /** The space-free name used by agents, controls and artifacts. */
+  readonly server: string;
   /** With the name that the project uses, and only the tools that it may use. */
   readonly connection: McpConnection;
   /** Null: every tool. */
@@ -27,7 +30,12 @@ export interface Reach {
 
 /** All connections of the owner. */
 export const inherit = (connections: ReadonlyArray<McpConnection>): ReadonlyArray<Reach> =>
-  connections.map((connection) => ({ connection, tools: null, userId: null }));
+  connections.map((connection) => ({
+    server: mcpServerName(connection.name),
+    connection,
+    tools: null,
+    userId: null,
+  }));
 
 /** The entries that still count: in a shared project, those of the people who are in it. */
 export const entriesOf = (gateway: McpGateway, sharing: ProjectSharing | null) =>
@@ -51,14 +59,18 @@ export const reach = (
 
     const name = entry.name ?? found.name;
 
-    if (taken.has(name)) return [];
+    const server = mcpServerName(name);
+    const key = server.toLowerCase();
 
-    taken.add(name);
+    if (taken.has(key)) return [];
+
+    taken.add(key);
 
     const { tools } = entry;
 
     return [
       {
+        server,
         connection: {
           ...found,
           name,
