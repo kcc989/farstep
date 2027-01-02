@@ -34,7 +34,9 @@ it("saves a whole page, and tells an agent whose call was cut off to write a sho
     tab: () => unused,
   };
 
-  const write = (args: Partial<Pick<ArtifactBlock, "title" | "html">> & { artifact?: string }) =>
+  const write = (
+    args: Partial<Pick<ArtifactBlock, "title" | "html">> & { artifact?: string; tools?: string },
+  ) =>
     Effect.runPromise(
       callTool(deps, { name: "page_write", arguments: args }).pipe(
         Effect.provideService(RuntimeContext, testContext),
@@ -45,8 +47,15 @@ it("saves a whole page, and tells an agent whose call was cut off to write a sho
   expect((await write({ title: "Books", artifact: "books" })).text).toContain("cut off");
   expect(saved).toEqual([]);
 
-  const done = await write({ title: "Books", artifact: "books", html: "<p>Hi</p>" });
+  const done = await write({
+    title: "Books",
+    artifact: "books",
+    html: "<p>Hi</p>",
+    tools: "Lore/search",
+  });
 
   expect(done.isError).toBe(false);
-  expect(saved).toEqual([{ id: "books", title: "Books", html: "<p>Hi</p>", tools: [] }]);
+  expect(saved).toEqual([
+    { id: "books", title: "Books", html: "<p>Hi</p>", tools: [{ server: "Lore", tool: "search" }] },
+  ]);
 });

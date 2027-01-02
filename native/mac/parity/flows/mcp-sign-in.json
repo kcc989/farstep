@@ -1,7 +1,7 @@
 [
   { "t": 0.3, "type": "tap", "key": "mcp-add" },
   { "t": 0.5, "type": "tap", "key": "mcp-name" },
-  { "t": 0.6, "paste": "example" },
+  { "t": 0.6, "paste": "Lore" },
   { "t": 0.8, "type": "tap", "key": "mcp-url" },
   { "t": 1, "paste": "https://example.org/mcp" },
   { "t": 1.2, "type": "tap", "key": "mcp-save" },

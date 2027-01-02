@@ -165,6 +165,7 @@ export const make = (host: Host) =>
 
     // One refresh at a time: parallel threads never refresh the same token.
     const lock = yield* Semaphore.make(1);
+    const names = yield* Semaphore.make(1);
 
     const seal = (plain: string) => Crypto.encrypt(host.dataKey(), plain).pipe(Effect.orDie);
 
@@ -538,7 +539,7 @@ export const make = (host: Host) =>
 
           let { name } = connection;
 
-          for (let n = 2; all.some((item) => item.name === name); n++)
+          for (let n = 2; all.some((item) => item.name.toLowerCase() === name.toLowerCase()); n++)
             name = `${connection.name}-${n}`;
 
           for (const [kind, raw] of Object.entries(kept))
@@ -546,12 +547,19 @@ export const make = (host: Host) =>
 
           // Last: a connection on the list has its sign-in.
           yield* save([...all, { ...connection, name }]);
-        }),
+        }).pipe(names.withPermits(1)),
 
       /** Add or replace a connection. An empty token means no token or an OAuth sign-in. */
       add: (name: string, url: string, token: string, own: McpAuth.OwnClient | null) =>
         Effect.gen(function* () {
-          const previous = (yield* list).find((item) => item.name === name);
+          const key = name.toLowerCase();
+          const previous = (yield* list).find((item) => item.name.toLowerCase() === key);
+
+          if (previous !== undefined && previous.name !== name)
+            return yield* new McpConnectionError({
+              message: `You already have a connection named "${previous.name}". Choose a different name.`,
+            });
+
           const id = previous?.id ?? McpConnectionId.make(newId("mcp"));
 
           // First, because a seal takes a moment: the address and its secrets change in one step.
@@ -579,8 +587,8 @@ export const make = (host: Host) =>
 
           yield* save([...(yield* list).filter((item) => item.id !== id), connection]);
 
-          return yield* check(id);
-        }),
+          return id;
+        }).pipe(names.withPermits(1), Effect.flatMap(check)),
 
       remove: (id: McpConnectionId) =>
         Effect.gen(function* () {

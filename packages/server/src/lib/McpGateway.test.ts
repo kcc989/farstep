@@ -46,6 +46,17 @@ describe("a project's gateway", () => {
     ]);
   });
 
+  it("keeps the selected spelling and tools when another member uses the same name", () => {
+    const found = reach(
+      [entry("a", ["read"], "ana"), entry("b", null, "ben")],
+      [connection("a", "Lore"), connection("b", "lore")],
+    );
+
+    expect(found.map((item) => [item.connection.name, item.connection.tools])).toEqual([
+      ["Lore", ["read"]],
+    ]);
+  });
+
   it("drops the connections of someone who left a shared project", () => {
     const servers = [entry("a", null, "ana"), entry("b", null, "ben"), entry("c", null)];
 

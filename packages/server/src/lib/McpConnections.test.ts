@@ -79,7 +79,7 @@ const web = () => {
   return { sent, during, faults, last: (next: number) => void (seconds = next) };
 };
 
-const open = async () => {
+const open = async (name = "docs") => {
   const data = new Map<string, string>();
 
   const kv: McpConnections.Host["kv"] = {
@@ -102,7 +102,7 @@ const open = async () => {
 
   const mcp = await run(McpConnections.make({ kv, dataKey: () => Redacted.make("11".repeat(32)) }));
 
-  const [connection] = await run(mcp.add("docs", A, "", null));
+  const [connection] = await run(mcp.add(name, A, "", null));
 
   if (connection === undefined) throw new Error("no connection");
 
@@ -131,7 +131,9 @@ afterEach(() => {
 
 it("follows only the current OAuth attempt, through the callback and tool check", async () => {
   const { during } = web();
-  const { id, mcp } = await open();
+  const { id, mcp } = await open("Lore");
+  await expect(run(mcp.add("lore", B, "", null))).rejects.toThrow("Lore");
+  expect(await run(mcp.list)).toMatchObject([{ id, name: "Lore", url: A }]);
   const other = (await run(mcp.add("other", B, "", null))).find((c) => c.name === "other");
 
   if (!other) throw new Error("missing second server");
@@ -160,7 +162,7 @@ it("follows only the current OAuth attempt, through the callback and tool check"
   await latest.finish();
   expect(await latest.follow()).toEqual({ done: true, error: null });
   expect(await run(mcp.list)).toMatchObject([
-    { id, status: "active", tools: ["search"] },
+    { id, name: "Lore", status: "active", tools: ["search"] },
     { id: other.id, status: "pending" },
   ]);
   await expect(latest.finish()).rejects.toThrow("expired");

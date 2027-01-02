@@ -1,6 +1,6 @@
 import { McpConnectionId } from "@farstep/contract/Ids";
 import { type ApiError, Invalid } from "@farstep/contract/Errors";
-import type { McpConnection } from "@farstep/contract/Project";
+import { isMcpName, type McpConnection, mcpNameProblem } from "@farstep/contract/Project";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import * as Stream from "effect/Stream";
@@ -388,8 +388,10 @@ export const McpPage = Html.component({
         const name = $.model.form.name.trim();
         const url = $.model.form.url.trim();
 
-        if (!/^[a-z0-9-]+$/.test(name) || !url.startsWith("https://"))
-          return $.evolve({ notice: "Use a lowercase name and an https URL." });
+        if (!isMcpName(name)) return $.evolve({ notice: mcpNameProblem });
+
+        if (!url.startsWith("https://") || !URL.canParse(url))
+          return $.evolve({ notice: "Use an HTTPS server URL." });
 
         const { access } = $.model.form;
         const token = $.model.form.token.trim();

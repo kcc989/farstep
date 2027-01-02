@@ -51,9 +51,11 @@ export const reach = (
 
     const name = entry.name ?? found.name;
 
-    if (taken.has(name)) return [];
+    const key = name.toLowerCase();
 
-    taken.add(name);
+    if (taken.has(key)) return [];
+
+    taken.add(key);
 
     const { tools } = entry;
 
