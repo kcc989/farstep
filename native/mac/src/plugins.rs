@@ -195,8 +195,8 @@ fn payload(form: &Form) -> Result<AddMcpConnectionPayload, &'static str> {
     let text = |edit: &TextEdit| edit.text.trim().to_owned();
     let (name, url, token) = (text(&form.name), text(&form.url), text(&form.token));
     let (id, secret) = (text(&form.client_id), text(&form.client_secret));
-    if !(1..=40).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("Use 1 to 40 letters (A–Z or a–z), digits or hyphens for the name.");
+    if !(1..=40).contains(&name.len()) || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == ' ') {
+        return Err("Use 1 to 40 letters (A–Z or a–z), digits, spaces or hyphens for the name.");
     }
     if !url.starts_with("https://") {
         return Err("Use an HTTPS server URL.");
@@ -435,7 +435,9 @@ mod tests {
         assert!(payload(&form).is_err());
         form.url = TextEdit::new("https://a.example/mcp");
         assert_eq!(payload(&form).unwrap().name, "Lore");
-        form.name = TextEdit::new("bad name");
+        form.name = TextEdit::new(" Lore News ");
+        assert_eq!(payload(&form).unwrap().name, "Lore News");
+        form.name = TextEdit::new("bad/name");
         assert!(payload(&form).is_err());
         form.name = TextEdit::new("lore");
         form.token = TextEdit::new("left over");

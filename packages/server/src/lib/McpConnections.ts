@@ -1,5 +1,5 @@
 import { McpConnectionId } from "@farstep/contract/Ids";
-import { McpConnection } from "@farstep/contract/Project";
+import { McpConnection, mcpServerName } from "@farstep/contract/Project";
 import type { RuntimeContext } from "alchemy";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -109,6 +109,7 @@ export type Handover = typeof Handover.Type;
 
 type KvStore = Effect.Success<typeof Kv.make>;
 
+const nameKey = (name: string) => mcpServerName(name).toLowerCase();
 const Connections = Schema.Array(McpConnection);
 const LIST = "mcp-connections";
 
@@ -539,7 +540,7 @@ export const make = (host: Host) =>
 
           let { name } = connection;
 
-          for (let n = 2; all.some((item) => item.name.toLowerCase() === name.toLowerCase()); n++)
+          for (let n = 2; all.some((item) => nameKey(item.name) === nameKey(name)); n++)
             name = `${connection.name}-${n}`;
 
           for (const [kind, raw] of Object.entries(kept))
@@ -552,12 +553,12 @@ export const make = (host: Host) =>
       /** Add or replace a connection. An empty token means no token or an OAuth sign-in. */
       add: (name: string, url: string, token: string, own: McpAuth.OwnClient | null) =>
         Effect.gen(function* () {
-          const key = name.toLowerCase();
-          const previous = (yield* list).find((item) => item.name.toLowerCase() === key);
+          const key = nameKey(name);
+          const previous = (yield* list).find((item) => nameKey(item.name) === key);
 
           if (previous !== undefined && previous.name !== name)
             return yield* new McpConnectionError({
-              message: `You already have a connection named "${previous.name}". Choose a different name.`,
+              message: `This name conflicts with "${previous.name}". Choose a name that differs by more than capitalization, spaces or hyphens.`,
             });
 
           const id = previous?.id ?? McpConnectionId.make(newId("mcp"));

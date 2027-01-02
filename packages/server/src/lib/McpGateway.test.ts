@@ -12,7 +12,7 @@ import * as McpConnections from "./McpConnections.ts";
 const connection = (id: string, name: string): McpConnection => ({
   id: McpConnectionId.make(id),
   name,
-  url: `https://${name}.example/mcp`,
+  url: `https://${id}.example/mcp`,
   status: "active",
   auth: "token",
   tools: ["read", "write"],
@@ -49,12 +49,12 @@ describe("a project's gateway", () => {
   it("keeps the selected spelling and tools when another member uses the same name", () => {
     const found = reach(
       [entry("a", ["read"], "ana"), entry("b", null, "ben")],
-      [connection("a", "Lore"), connection("b", "lore")],
+      [connection("a", "Lore News"), connection("b", "lore-news")],
     );
 
-    expect(found.map((item) => [item.connection.name, item.connection.tools])).toEqual([
-      ["Lore", ["read"]],
-    ]);
+    expect(found.map((item) => [item.server, item.connection.name, item.connection.tools])).toEqual(
+      [["Lore-News", "Lore News", ["read"]]],
+    );
   });
 
   it("drops the connections of someone who left a shared project", () => {

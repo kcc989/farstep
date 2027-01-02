@@ -131,9 +131,10 @@ afterEach(() => {
 
 it("follows only the current OAuth attempt, through the callback and tool check", async () => {
   const { during } = web();
-  const { id, mcp } = await open("Lore");
-  await expect(run(mcp.add("lore", B, "", null))).rejects.toThrow("Lore");
-  expect(await run(mcp.list)).toMatchObject([{ id, name: "Lore", url: A }]);
+  const { id, mcp } = await open("Lore News");
+  await expect(run(mcp.add("lore news", B, "", null))).rejects.toThrow("Lore News");
+  await expect(run(mcp.add("Lore-News", B, "", null))).rejects.toThrow("Lore News");
+  expect(await run(mcp.list)).toMatchObject([{ id, name: "Lore News", url: A }]);
   const other = (await run(mcp.add("other", B, "", null))).find((c) => c.name === "other");
 
   if (!other) throw new Error("missing second server");
@@ -162,7 +163,7 @@ it("follows only the current OAuth attempt, through the callback and tool check"
   await latest.finish();
   expect(await latest.follow()).toEqual({ done: true, error: null });
   expect(await run(mcp.list)).toMatchObject([
-    { id, name: "Lore", status: "active", tools: ["search"] },
+    { id, name: "Lore News", status: "active", tools: ["search"] },
     { id: other.id, status: "pending" },
   ]);
   await expect(latest.finish()).rejects.toThrow("expired");

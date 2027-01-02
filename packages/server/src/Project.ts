@@ -811,7 +811,7 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
         Effect.map(reach, (all) => all.find((item) => item.connection.id === id) ?? null);
 
       const reachByName = (name: string) =>
-        Effect.map(reach, (all) => all.find((item) => item.connection.name === name) ?? null);
+        Effect.map(reach, (all) => all.find((item) => item.server === name) ?? null);
 
       /** A client to one connection, signed with its token, for this object's own calls. */
       const signed = (id: string) =>
@@ -1053,7 +1053,11 @@ export default class Project extends Cloudflare.DurableObject<Project>()(
       const artifactTools = ArtifactTools.make({
         kv,
         connections: Effect.map(reach, (all) =>
-          all.map(({ connection, tools }) => ({ ...connection, allowed: tools })),
+          all.map(({ connection, server, tools }) => ({
+            ...connection,
+            name: server,
+            allowed: tools,
+          })),
         ),
         signed,
         controls: Effect.all([owner.controls(), controls]).pipe(
@@ -1510,16 +1514,13 @@ This project is shared, so it has no general memory: use only the project scope,
 
           const usable = (yield* reach).filter(
             // Its name was free before the built-in server took it.
-            ({ connection }) =>
-              connection.status === "active" && connection.name !== PROJECT_SERVER,
+            ({ connection, server }) => connection.status === "active" && server !== PROJECT_SERVER,
           );
 
-          const connected = usable.map(({ connection }) => connection.name);
+          const connected = usable.map(({ server }) => server);
 
           const mcpTools = Object.fromEntries(
-            usable.flatMap(({ connection, tools }) =>
-              tools === null ? [] : [[connection.name, tools]],
-            ),
+            usable.flatMap(({ server, tools }) => (tools === null ? [] : [[server, tools]])),
           );
 
           const servers = [...connected, ...linear];
@@ -1542,7 +1543,7 @@ This project is shared, so it has no general memory: use only the project scope,
             .flatMap(({ id, instructions }) =>
               usable
                 .filter((item) => item.connection.id === id)
-                .map((item) => ({ name: item.connection.name, instructions })),
+                .map((item) => ({ name: item.server, instructions })),
             );
 
           const mcpPrompt =
@@ -7136,7 +7137,7 @@ This project is shared, so it has no general memory: use only the project scope,
             const found = yield* reachByName(name);
 
             if (found === null) {
-              const names = (yield* reach).map((item) => item.connection.name);
+              const names = (yield* reach).map((item) => item.server);
 
               return `This project uses no server named ${name}. It uses: ${names.join(", ") || "none"}.`;
             }

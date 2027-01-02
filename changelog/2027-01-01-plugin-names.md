@@ -1,3 +1,3 @@
-Fixed: MCP connection names can include capital letters
+Fixed: MCP connection names can include capital letters and spaces
 
-Farstep keeps the capitalization you enter, such as Lore.
+Farstep keeps names such as Lore News as you enter them.

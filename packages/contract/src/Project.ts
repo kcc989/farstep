@@ -100,9 +100,16 @@ export const CodeRepoAccess = Schema.Struct({
 
 export type CodeRepoAccess = typeof CodeRepoAccess.Type;
 
-export const isMcpName = (name: string) => /^[A-Za-z0-9-]{1,40}$/.test(name);
+/** Tool names cannot contain spaces. Keep the original name on the connection. */
+export const mcpServerName = (name: string) => name.replaceAll(" ", "-");
 
-export const mcpNameProblem = "Use 1 to 40 letters (A–Z or a–z), digits or hyphens for the name.";
+export const isMcpServerName = (name: string) => /^[A-Za-z0-9-]{1,40}$/.test(name);
+
+export const isMcpName = (name: string) =>
+  name === name.trim() && isMcpServerName(mcpServerName(name));
+
+export const mcpNameProblem =
+  "Use 1 to 40 letters (A–Z or a–z), digits, spaces or hyphens for the name.";
 
 export const McpConnection = Schema.Struct({
   id: McpConnectionId,
